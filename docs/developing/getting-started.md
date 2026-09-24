@@ -36,16 +36,17 @@ Run the deterministic HTTP qualification checks with:
 cargo test -p agentic-server --test messages_stop_test --test messages_tool_disconnect_test
 ```
 
-These tests bind the real gateway router to a local TCP port. The tool-disconnect case uses a temporary SQLite
-database and local inference/search fixtures. It waits until search starts, disconnects the HTTP client while the
-search response is incomplete, and requires the outbound response body to be released within five seconds. It also
-checks that only one search and one inference request ran and that no Messages state was persisted.
+These tests bind the real gateway router to a local TCP port. The tool-loop disconnect cases use a temporary SQLite
+database and local inference/search fixtures. They disconnect either during an incomplete tool-use inference round
+or after search starts, and require the pending outbound response body to be released within five seconds. The body
+must stay open while the client is connected. They check that inference runs once, no search runs before the inference
+round completes, a started search is not replayed, and no Messages state is persisted.
 
 This is a focused part of [Enterprise Readiness qualification #110](https://github.com/vllm-project/agentic-api/issues/110):
 
 | Scenario | Evidence | Coverage limit |
 | --- | --- | --- |
-| Client disconnect during inference | `messages_stop_test` | Local HTTP, deterministic upstream |
+| Client disconnect during inference | `messages_stop_test`, `messages_tool_disconnect_test` | Local HTTP, deterministic upstream, no premature tool dispatch, SQLite |
 | Client disconnect during built-in search | `messages_tool_disconnect_test` | Local HTTP, deterministic search, SQLite |
 | Remote tool side effects after disconnect | Not established | Cancelling the HTTP request does not undo a remote action |
 | Hosted ingress, PostgreSQL, live engines, OIDC and WebSocket cancellation | Not exercised by these tests | Require their own qualification evidence |
