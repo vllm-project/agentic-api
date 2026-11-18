@@ -67,7 +67,7 @@ pub(super) async fn run_stream(
     let clock = execution.clock().clone();
     let relay_clock = clock.clone();
     let mut frames = Box::pin(stream! {
-        let failure_context = StreamFailureContext::from(&ctx);
+        let failure_context = ResponseShell::from(&ctx);
         let (event_tx, event_rx) = mpsc::channel(STREAM_EVENT_BUFFER);
         let exec_ctx_for_run = Arc::clone(&exec_ctx);
         let relay = StreamRelay::client(event_tx, RelayLimits::with_event_bytes(options.max_event_bytes));
@@ -153,7 +153,7 @@ pub(super) async fn run_stream(
 
 fn failed_stream_chunk(
     error: &ExecutorError,
-    context: &StreamFailureContext,
+    context: &ResponseShell,
     accumulator: &mut GatewayStreamAccumulator,
     next_sequence_number: u64,
 ) -> String {
@@ -176,7 +176,7 @@ fn failed_stream_chunk(
 fn mcp_list_tools_failed_chunk(
     listing: &McpListTools,
     error: &ExecutorError,
-    context: &StreamFailureContext,
+    context: &ResponseShell,
     accumulator: &mut GatewayStreamAccumulator,
 ) -> Result<String, ExecutorError> {
     let item = OutputItem::McpListTools(listing.clone());
@@ -252,11 +252,12 @@ async fn completed_stream_chunk(
     }
 }
 
-/// The `response.failed` payload, built before the request context moves into the run; a failure sets its time and
-/// error.
-pub(super) struct StreamFailureContext(ResponsePayload);
+/// A response with this request's identity, echoed settings, and public tool declarations and no output, built
+/// before the request context moves into the run: a stream failure, or a background response before its terminal
+/// result.
+pub(super) struct ResponseShell(ResponsePayload);
 
-impl From<&RequestContext> for StreamFailureContext {
+impl From<&RequestContext> for ResponseShell {
     fn from(ctx: &RequestContext) -> Self {
         let mut payload = ctx.response_shell(ctx.enriched_request.model.clone(), "failed");
         payload.instructions.clone_from(&ctx.original_request.instructions);
@@ -271,21 +272,18 @@ impl From<&RequestContext> for StreamFailureContext {
     }
 }
 
-impl StreamFailureContext {
+impl ResponseShell {
     pub(super) fn failed_payload(&self, error: &ExecutorError) -> ResponsePayload {
+        let mut payload = self.payload("failed");
+        payload.error = Some(error.failed_response_error());
+        payload
+    }
+
+    /// The response with `status`, no output, and no error, created now.
+    pub(super) fn payload(&self, status: &str) -> ResponsePayload {
         let mut payload = self.0.clone();
+        status.clone_into(&mut payload.status);
         payload.created_at = utcnow_str();
-        payload.error = Some({
-            let mut details = serde_json::json!({
-                "message": error.error_message(),
-                "type": error.error_type(),
-                "code": error.error_code(),
-            });
-            if let Some(param) = error.error_param() {
-                details["param"] = serde_json::json!(param);
-            }
-            details
-        });
         payload
     }
 }

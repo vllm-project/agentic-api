@@ -5,6 +5,9 @@ use std::time::Duration;
 use super::messages_threads::MessagesThreadStore;
 use crate::config::{Config, ResponsesConfig, SqliteConfig, default_database_url};
 use crate::error::Error;
+use crate::executor::background::BackgroundJobs;
+#[cfg(test)]
+use crate::executor::background::LeaseTiming;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::gateway::GatewaySchedulerPolicy;
 use crate::executor::inference::direct::DirectInferenceBackend;
@@ -156,6 +159,7 @@ pub struct ExecutionContext {
     /// globally registered meter provider at construction time.
     pub metrics: ExecutorMetrics,
     storage_pool: Option<Arc<crate::storage::DbPool>>,
+    background: BackgroundJobs,
 }
 
 impl ExecutionContext {
@@ -171,6 +175,20 @@ impl ExecutionContext {
     pub fn with_direct_inference(mut self, backend: Arc<dyn DirectInferenceBackend>) -> Self {
         self.direct_inference = Some(backend);
         self
+    }
+
+    /// Rebuild the background jobs with a lease short enough for tests to observe renewals.
+    #[cfg(test)]
+    pub(crate) fn with_background_timing(mut self, timing: LeaseTiming) -> Self {
+        self.background =
+            BackgroundJobs::with_timing(self.resp_handler.clone(), self.responses_config.background, timing);
+        self
+    }
+
+    /// The background jobs this context admits, cancels, and shuts down.
+    #[must_use]
+    pub fn background_jobs(&self) -> &BackgroundJobs {
+        &self.background
     }
 
     /// The key that seals and opens search results returned to Messages clients.
@@ -206,6 +224,14 @@ impl ExecutionContext {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn detach_storage_pool(&mut self) {
         self.storage_pool = None;
+    }
+
+    /// Uses these handlers, and runs background responses on the new response handler's store.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn replace_handlers(&mut self, conv_handler: ConversationHandler, resp_handler: ResponseHandler) {
+        self.conv_handler = conv_handler;
+        self.resp_handler = resp_handler;
+        self.background = BackgroundJobs::new(self.resp_handler.clone(), self.responses_config.background);
     }
 
     /// Seal the search results returned to Messages clients with `key`, so they
@@ -259,6 +285,13 @@ impl ExecutionContext {
 
         let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
         let resp_handler = ResponseHandler::new(ResponseStore::new(pool.clone()));
+        let background = BackgroundJobs::new(resp_handler.clone(), cfg.responses.background);
+        // Rows whose owner stopped renewing are failed now; live instances keep theirs.
+        match background.recover().await {
+            Ok(0) => {}
+            Ok(failed) => tracing::info!(failed, "failed background responses left by a stopped gateway instance"),
+            Err(error) => tracing::warn!(error = %error, "cannot recover background responses at startup"),
+        }
         let client = Arc::new(
             reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
@@ -303,6 +336,7 @@ impl ExecutionContext {
             model_capabilities: cfg.model_capabilities.clone(),
             metrics: ExecutorMetrics::from_global(),
             storage_pool: Some(pool),
+            background,
         })
     }
 }

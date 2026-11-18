@@ -231,14 +231,14 @@ async fn assert_reference_contract(mode: &str, actual_turns: &[Value]) {
 
 #[tokio::test]
 async fn mixed_tools_store_false_json_runs_through_gateway() {
-    timeout(Duration::from_secs(60), replay_mode("nonstreaming"))
+    Box::pin(timeout(Duration::from_secs(60), replay_mode("nonstreaming")))
         .await
         .expect("gateway replay timed out");
 }
 
 #[tokio::test]
 async fn mixed_tools_store_false_sse_runs_through_gateway() {
-    timeout(Duration::from_secs(60), replay_mode("streaming"))
+    Box::pin(timeout(Duration::from_secs(60), replay_mode("streaming")))
         .await
         .expect("gateway replay timed out");
 }
