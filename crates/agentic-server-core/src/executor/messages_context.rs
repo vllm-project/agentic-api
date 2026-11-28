@@ -11,7 +11,7 @@ mod registry;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::messages_connector::{has_mcp_state, normalize_replayed_mcp};
+use super::messages_connector::{ConnectorMode, normalize_replayed_mcp};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::messages_request::{ServerToolBudgets, normalize_native_server_tools};
 use crate::executor::messages_server_tools::NativeServerTools;
@@ -72,15 +72,12 @@ impl ParsedMessagesRequest {
         match Self::parse(body) {
             Ok(parsed) => Ok((parsed.is_thread()
                 || has_gateway_tool(parsed.tools(), gateway_map, upstream)
-                || parsed.typed.mcp_servers.is_some()
-                || parsed
-                    .typed
-                    .messages
-                    .iter()
-                    .any(|message| message.content.has_mcp_blocks()))
-            .then_some(parsed)),
+                || ConnectorMode::from_declarations(parsed.tools(), parsed.typed.mcp_servers.as_deref(), &parsed.raw)
+                    != ConnectorMode::Passthrough)
+                .then_some(parsed)),
             Err(error) => {
-                let declares_connector = serde_json::from_slice::<Value>(body).is_ok_and(|raw| has_mcp_state(&raw));
+                let declares_connector = serde_json::from_slice::<Value>(body)
+                    .is_ok_and(|raw| ConnectorMode::from_raw(&raw) != ConnectorMode::Passthrough);
                 let declares_gateway_tool =
                     serde_json::from_slice::<MessagesToolDeclarations>(body).is_ok_and(|request| {
                         request.thread.is_some() || has_gateway_tool(request.tools.as_ref(), gateway_map, upstream)

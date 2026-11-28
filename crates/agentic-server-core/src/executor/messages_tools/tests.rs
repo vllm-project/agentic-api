@@ -223,7 +223,9 @@ impl Harness {
             context.tools(),
             &exec.messages_gateway_tools,
             &exec.messages_upstream_server_tools,
-        );
+            &[],
+        )
+        .expect("valid declarations");
         let registry = ToolRegistry::build_with_handlers(&mut declarations, &mut exec.gateway_executors)
             .await
             .unwrap();

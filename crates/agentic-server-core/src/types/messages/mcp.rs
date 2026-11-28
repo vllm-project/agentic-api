@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use super::GatewayToolResult;
 use super::parameters::{CacheControl, RequestField};
+use crate::types::tools::McpToolFilter;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -17,25 +18,41 @@ pub struct McpToolConfig {
     pub defer_loading: Option<bool>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct McpToolsetConfig {
-    pub default_config: McpToolConfig,
-    pub configs: HashMap<String, McpToolConfig>,
-}
-
-impl McpToolsetConfig {
+impl MessagesMcpToolset {
     pub(crate) fn effective(&self, name: &str) -> (bool, bool) {
-        let config = self.configs.get(name);
+        let config = self.configs.as_ref().and_then(|configs| configs.get(name));
         (
             config
                 .and_then(|c| c.enabled)
-                .or(self.default_config.enabled)
+                .or_else(|| self.default_config.as_ref().and_then(|config| config.enabled))
                 .unwrap_or(true),
             config
                 .and_then(|c| c.defer_loading)
-                .or(self.default_config.defer_loading)
+                .or_else(|| self.default_config.as_ref().and_then(|config| config.defer_loading))
                 .unwrap_or(false),
         )
+    }
+}
+
+impl From<&MessagesMcpToolset> for McpToolFilter {
+    fn from(toolset: &MessagesMcpToolset) -> Self {
+        let default_enabled = toolset
+            .default_config
+            .as_ref()
+            .and_then(|config| config.enabled)
+            .unwrap_or(true);
+        let exceptions = toolset
+            .configs
+            .iter()
+            .flat_map(|configs| configs.iter())
+            .filter(|(_, config)| config.enabled.is_some_and(|enabled| enabled != default_enabled))
+            .map(|(name, _)| name.clone())
+            .collect();
+        if default_enabled {
+            Self::Deny(exceptions)
+        } else {
+            Self::Allow(exceptions)
+        }
     }
 }
 
@@ -128,7 +145,7 @@ impl McpContentBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tool::mcp::messages::connector_tools;
+    use crate::tool::mcp::messages::validate_connector;
     use crate::types::messages::ToolParam;
     use crate::types::messages::parameters::McpServer;
     use serde_json::json;
@@ -142,15 +159,12 @@ mod tests {
         let ToolParam::McpToolset(tool) = tool else {
             panic!("expected MCP toolset")
         };
-        let config = McpToolsetConfig {
-            default_config: tool.default_config.unwrap(),
-            configs: tool.configs.unwrap(),
-        };
-        assert_eq!(config.effective("unknown"), (false, true));
-        assert_eq!(config.effective("enabled"), (true, true));
-        assert_eq!(config.effective("eager"), (true, false));
-        assert_eq!(config.effective("disabled"), (false, false));
-        assert_eq!(McpToolsetConfig::default().effective("any"), (true, false));
+        assert_eq!(tool.effective("unknown"), (false, true));
+        assert_eq!(tool.effective("enabled"), (true, true));
+        assert_eq!(tool.effective("eager"), (true, false));
+        assert_eq!(tool.effective("disabled"), (false, false));
+        let defaults: MessagesMcpToolset = serde_json::from_value(json!({"mcp_server_name":"s"})).unwrap();
+        assert_eq!(defaults.effective("any"), (true, false));
     }
 
     #[test]
@@ -158,13 +172,33 @@ mod tests {
         let server: McpServer =
             serde_json::from_value(json!({"type":"url", "name":"s", "url":"https://example.com/mcp"})).unwrap();
         let tool: ToolParam = serde_json::from_value(json!({"type":"mcp_toolset", "mcp_server_name":"s"})).unwrap();
-        assert!(connector_tools(std::slice::from_ref(&server), std::slice::from_ref(&tool)).is_ok());
-        assert!(connector_tools(&[server.clone(), server.clone()], std::slice::from_ref(&tool)).is_err());
-        assert!(connector_tools(std::slice::from_ref(&server), &[tool.clone(), tool.clone()]).is_err());
-        assert!(connector_tools(std::slice::from_ref(&server), &[]).is_err());
-        assert!(connector_tools(&[], std::slice::from_ref(&tool)).is_err());
+        assert!(validate_connector(std::slice::from_ref(&server), std::slice::from_ref(&tool)).is_ok());
+        assert!(validate_connector(&[server.clone(), server.clone()], std::slice::from_ref(&tool)).is_err());
+        assert!(validate_connector(std::slice::from_ref(&server), &[tool.clone(), tool.clone()]).is_err());
+        assert!(validate_connector(std::slice::from_ref(&server), &[]).is_err());
+        assert!(validate_connector(&[], std::slice::from_ref(&tool)).is_err());
         let mut invalid = server;
         invalid.configuration.url = "http://example.com/mcp".to_owned();
-        assert!(connector_tools(&[invalid], &[tool]).is_err());
+        assert!(validate_connector(&[invalid], &[tool]).is_err());
+    }
+
+    #[test]
+    fn neutral_filter_preserves_enabled_selection_without_carrying_loading_policy() {
+        for default in [json!(null), json!(true), json!(false)] {
+            let tool: MessagesMcpToolset = serde_json::from_value(json!({
+                "mcp_server_name":"s",
+                "default_config":{"enabled":default,"defer_loading":true},
+                "configs":{
+                    "enabled":{"enabled":true},
+                    "disabled":{"enabled":false},
+                    "inherited":{"defer_loading":false}
+                }
+            }))
+            .unwrap();
+            let filter = McpToolFilter::from(&tool);
+            for name in ["enabled", "disabled", "inherited", "unknown"] {
+                assert_eq!(filter.allows(name), tool.effective(name).0, "{default}: {name}");
+            }
+        }
     }
 }

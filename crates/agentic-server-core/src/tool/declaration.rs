@@ -12,6 +12,9 @@
 //! the other API's wire enum. The Messages-only `web_fetch` declaration lives
 //! here, in [`ToolDeclaration::WebFetch`].
 
+use super::ToolError;
+use super::mcp::messages::{connector_tool, validate_connector};
+use crate::types::messages::parameters::McpServer;
 use crate::types::messages::request::ToolParam;
 use crate::types::messages::tool_seam::{
     GatewayToolMap, UpstreamServerTools, WEB_SEARCH_EXECUTOR, is_native_web_fetch_type,
@@ -183,28 +186,43 @@ pub fn record_discovered_mcp_tools(declarations: Vec<ToolDeclaration>, tools: &m
 /// `web_search` executor under its canonical name, and dispatch canonicalises
 /// the call name to match (`tool_seam::tool_use_to_call`). A native
 /// `web_fetch_*` declaration becomes [`ToolDeclaration::WebFetch`]. Everything
-/// else is a client-owned function.
-#[must_use]
+/// else is a client-owned function. MCP toolsets resolve in the same declaration
+/// order after their server references have been validated.
+///
+/// # Errors
+/// Returns invalid local connector configuration before discovery begins.
 pub fn registry_tools(
     tools: Option<&Vec<ToolParam>>,
     map: &GatewayToolMap,
     upstream: &UpstreamServerTools,
-) -> Vec<ToolDeclaration> {
+    servers: &[McpServer],
+) -> Result<Vec<ToolDeclaration>, ToolError> {
     let Some(tools) = tools else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    tools.iter().filter_map(|tool| map_tool(tool, map, upstream)).collect()
+    if tools.iter().any(|tool| matches!(tool, ToolParam::McpToolset(_))) {
+        validate_connector(servers, tools)?;
+    }
+    tools
+        .iter()
+        .filter_map(|tool| map_tool(tool, map, upstream, servers).transpose())
+        .collect()
 }
 
-fn map_tool(tool: &ToolParam, map: &GatewayToolMap, upstream: &UpstreamServerTools) -> Option<ToolDeclaration> {
+fn map_tool(
+    tool: &ToolParam,
+    map: &GatewayToolMap,
+    upstream: &UpstreamServerTools,
+    servers: &[McpServer],
+) -> Result<Option<ToolDeclaration>, ToolError> {
     // A version the upstream runs itself is forwarded unchanged and never
     // binds a gateway executor (an optional executor, e.g. web_fetch, that is
     // disabled must not fail a request the upstream answers).
     if upstream.contains(tool.tool_type()) {
-        return None;
+        return Ok(None);
     }
-    match tool {
-        ToolParam::McpToolset(_) => None,
+    Ok(match tool {
+        ToolParam::McpToolset(tool) => Some(ToolDeclaration::Mcp(connector_tool(servers, tool)?)),
         ToolParam::WebFetch(_) => web_fetch_config(tool).map(ToolDeclaration::WebFetch),
         // Keep unsupported fetch versions on the validation path; they must not
         // become client tools and bypass the existing version rejection.
@@ -212,7 +230,7 @@ fn map_tool(tool: &ToolParam, map: &GatewayToolMap, upstream: &UpstreamServerToo
             web_fetch_config(tool).map(ToolDeclaration::WebFetch)
         }
         ToolParam::Function(_) | ToolParam::WebSearch(_) | ToolParam::Provider(_) => map_named_tool(tool, map),
-    }
+    })
 }
 
 fn map_named_tool(tool: &ToolParam, map: &GatewayToolMap) -> Option<ToolDeclaration> {
@@ -293,7 +311,7 @@ mod tests {
     use crate::types::messages::tool_seam::{NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS};
 
     fn registry_tools(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap) -> Vec<ToolDeclaration> {
-        super::registry_tools(tools, map, &UpstreamServerTools::default())
+        super::registry_tools(tools, map, &UpstreamServerTools::default(), &[]).unwrap()
     }
     use crate::types::tools::McpDiscoveredToolParam;
 
@@ -302,6 +320,66 @@ mod tests {
             .unwrap()
             .tools
             .into_option()
+    }
+
+    #[test]
+    fn messages_connector_declarations_keep_order_when_other_tools_are_not_registered() {
+        let tools = tools_of(json!({
+            "model":"m", "max_tokens":10, "messages":[],
+            "tools":[
+                {"name":"first"},
+                {"type":"mcp_toolset","mcp_server_name":"b"},
+                {"type":"web_search_20250305","name":"web_search"},
+                {"name":""},
+                {"type":"mcp_toolset","mcp_server_name":"a"},
+                {"name":"last"}
+            ]
+        }));
+        let servers: Vec<McpServer> = serde_json::from_value(json!([
+            {"type":"url","name":"a","url":"https://example.com/a"},
+            {"type":"url","name":"b","url":"https://example.com/b"}
+        ]))
+        .unwrap();
+        let upstream = UpstreamServerTools::parse("web_search_20250305").unwrap();
+        let mapped = super::registry_tools(tools.as_ref(), &GatewayToolMap::default(), &upstream, &servers).unwrap();
+        let names: Vec<_> = mapped
+            .iter()
+            .map(|tool| match tool {
+                ToolDeclaration::Function(tool) => tool.name.as_str(),
+                ToolDeclaration::Mcp(tool) => tool.server_label.as_str(),
+                other => panic!("unexpected declaration: {other:?}"),
+            })
+            .collect();
+        assert_eq!(names, ["first", "b", "a", "last"]);
+    }
+
+    #[test]
+    fn legacy_server_configuration_is_rejected_only_for_a_local_connector() {
+        for config in [json!({}), json!({"enabled":false}), json!({"allowed_tools":["read"]})] {
+            let servers: Vec<McpServer> = serde_json::from_value(json!([
+                {"type":"url","name":"s","url":"https://example.com/mcp","tool_configuration":config}
+            ]))
+            .unwrap();
+            let toolset = vec![serde_json::from_value(json!({"type":"mcp_toolset","mcp_server_name":"s"})).unwrap()];
+            let error = super::registry_tools(
+                Some(&toolset),
+                &GatewayToolMap::default(),
+                &UpstreamServerTools::default(),
+                &servers,
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("legacy tool_configuration"), "{error}");
+            let client = vec![serde_json::from_value(json!({"name":"echo"})).unwrap()];
+            assert!(
+                super::registry_tools(
+                    Some(&client),
+                    &GatewayToolMap::default(),
+                    &UpstreamServerTools::default(),
+                    &servers,
+                )
+                .is_ok()
+            );
+        }
     }
 
     fn wire(tools: Value) -> Vec<ResponsesTool> {

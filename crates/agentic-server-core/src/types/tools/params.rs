@@ -6,7 +6,6 @@ pub use file_search::FileSearchToolParam;
 use super::domain::DomainFilters;
 use super::mcp_approval::McpApprovalPolicy;
 pub use super::tool_search::{ToolSearchExecution, ToolSearchStatus, ToolSearchToolParam};
-use crate::types::messages::mcp::McpToolsetConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -205,10 +204,10 @@ impl CustomToolParam {
 #[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct McpToolParam {
-    /// Messages connector selection, applied before registration.
+    /// Request-scoped tool selection, applied before registration.
     #[serde(skip)]
     #[cfg_attr(feature = "openapi", schema(ignore))]
-    pub(crate) messages_config: Option<McpToolsetConfig>,
+    pub(crate) tool_filter: Option<McpToolFilter>,
     pub server_label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_url: Option<String>,
@@ -257,6 +256,22 @@ pub struct McpDiscoveredToolParam {
     pub tool_name: String,
     pub internal_name: String,
     pub tool: rmcp::model::Tool,
+}
+
+/// A tool-name policy, independent of the API that declared it.
+#[derive(Debug, Clone)]
+pub(crate) enum McpToolFilter {
+    Allow(Vec<String>),
+    Deny(Vec<String>),
+}
+
+impl McpToolFilter {
+    pub(crate) fn allows(&self, name: &str) -> bool {
+        match self {
+            Self::Allow(names) => names.iter().any(|candidate| candidate == name),
+            Self::Deny(names) => !names.iter().any(|candidate| candidate == name),
+        }
+    }
 }
 
 impl std::fmt::Debug for McpToolParam {

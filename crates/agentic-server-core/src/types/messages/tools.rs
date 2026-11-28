@@ -7,10 +7,10 @@ use std::collections::HashMap;
 
 use super::mcp::MessagesMcpToolset;
 use super::parameters::{CacheControl, RequestField};
-use serde::de::{Error as _, MapAccess, Visitor};
+use crate::types::io::FunctionTool;
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Map, Value};
-use std::fmt;
+use serde_json::Value;
 
 mod versions;
 
@@ -61,6 +61,18 @@ pub struct MessagesToolFields {
     pub input_schema: Option<Value>,
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
+}
+
+impl From<FunctionTool> for MessagesToolFields {
+    fn from(tool: FunctionTool) -> Self {
+        Self {
+            name: tool.name,
+            cache_control: RequestField::Missing,
+            description: tool.description,
+            input_schema: tool.parameters,
+            extra: HashMap::new(),
+        }
+    }
 }
 
 /// An unrecognized provider declaration, retained for pass-through. Future
@@ -135,56 +147,43 @@ impl ToolParam {
     }
 }
 
-// Inspect the discriminator before decoding its fields: an MCP toolset has no
-// function name, and malformed known declarations must never enter the fallback.
-struct DeclarationFields;
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DeclarationBody {
+    Mcp {
+        #[serde(rename = "type")]
+        _kind: McpToolsetTag,
+        #[serde(flatten)]
+        fields: MessagesMcpToolset,
+    },
+    Named {
+        #[serde(rename = "type", default, deserialize_with = "named_tool_type")]
+        tool_type: Option<String>,
+        #[serde(flatten)]
+        fields: MessagesToolFields,
+    },
+}
 
-impl<'de> Visitor<'de> for DeclarationFields {
-    type Value = Map<String, Value>;
+#[derive(Deserialize)]
+enum McpToolsetTag {
+    #[serde(rename = "mcp_toolset")]
+    McpToolset,
+}
 
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a Messages tool declaration")
+fn named_tool_type<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let kind = Option::<String>::deserialize(deserializer)?;
+    if kind.as_deref() == Some("mcp_toolset") {
+        return Err(D::Error::custom("mcp_toolset must use an MCP toolset declaration"));
     }
-
-    fn visit_map<M: MapAccess<'de>>(self, mut access: M) -> Result<Self::Value, M::Error> {
-        let mut fields = Map::new();
-        while let Some((key, value)) = access.next_entry::<String, Value>()? {
-            if fields.contains_key(&key)
-                && matches!(
-                    key.as_str(),
-                    "type"
-                        | "name"
-                        | "description"
-                        | "input_schema"
-                        | "mcp_server_name"
-                        | "default_config"
-                        | "configs"
-                        | "cache_control"
-                )
-            {
-                return Err(M::Error::custom(format!("duplicate tool declaration field `{key}`")));
-            }
-            fields.insert(key, value);
-        }
-        Ok(fields)
-    }
+    Ok(kind)
 }
 
 impl<'de> Deserialize<'de> for ToolParam {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut fields = deserializer.deserialize_map(DeclarationFields)?;
-        let tool_type: Option<String> = fields
-            .remove("type")
-            .map(serde_json::from_value::<Option<String>>)
-            .transpose()
-            .map_err(D::Error::custom)?
-            .flatten();
-        if tool_type.as_deref() == Some("mcp_toolset") {
-            return serde_json::from_value(Value::Object(fields))
-                .map(Self::McpToolset)
-                .map_err(D::Error::custom);
-        }
-        let fields = serde_json::from_value(Value::Object(fields)).map_err(D::Error::custom)?;
+        let (tool_type, fields) = match DeclarationBody::deserialize(deserializer)? {
+            DeclarationBody::Mcp { fields, .. } => return Ok(Self::McpToolset(fields)),
+            DeclarationBody::Named { tool_type, fields } => (tool_type, fields),
+        };
         Ok(match tool_type {
             None => Self::Function(fields),
             Some(tool_type) => {

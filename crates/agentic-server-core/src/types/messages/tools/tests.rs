@@ -163,6 +163,15 @@ fn duplicate_known_fields_remain_invalid() {
         assert!(serde_json::from_str::<LegacyTool>(body).is_err());
         assert!(serde_json::from_str::<ToolParam>(body).is_err(), "{body}");
     }
+    for body in [
+        r#"{"type":"mcp_toolset","mcp_server_name":"a","mcp_server_name":"b"}"#,
+        r#"{"type":"mcp_toolset","mcp_server_name":"s","default_config":{},"default_config":{}}"#,
+        r#"{"type":"mcp_toolset","mcp_server_name":"s","configs":{},"configs":{}}"#,
+        r#"{"type":"mcp_toolset","mcp_server_name":"s","cache_control":null,"cache_control":null}"#,
+        r#"{"type":"mcp_toolset","type":"future","mcp_server_name":"s","name":"a"}"#,
+    ] {
+        assert!(serde_json::from_str::<ToolParam>(body).is_err(), "{body}");
+    }
 }
 
 #[test]
@@ -215,4 +224,22 @@ fn mcp_toolset_preserves_an_opaque_name_extension() {
     let tool: ToolParam = serde_json::from_value(value.clone()).unwrap();
     assert!(matches!(tool, ToolParam::McpToolset(_)));
     assert_eq!(serde_json::to_value(tool).unwrap(), value);
+}
+
+#[test]
+fn normalized_function_uses_messages_fields_without_responses_only_metadata() {
+    let function = FunctionTool {
+        type_: "function".to_owned(),
+        name: "echo".to_owned(),
+        description: Some("Echo the input".to_owned()),
+        parameters: Some(json!({"type":"object","properties":{}})),
+        strict: Some(false),
+    };
+    let tool = ToolParam::Function(MessagesToolFields::from(function));
+    assert_eq!(
+        serde_json::to_value(tool).unwrap(),
+        json!({
+            "name":"echo", "description":"Echo the input", "input_schema":{"type":"object","properties":{}}
+        })
+    );
 }

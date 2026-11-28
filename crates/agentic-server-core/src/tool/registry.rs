@@ -17,7 +17,7 @@ use super::custom::{CustomHandler, CustomToolMap, insert_custom_entry};
 use super::declaration::ToolDeclaration;
 use super::executors::GatewayExecutors;
 use super::function::insert_function_entry;
-use super::mcp::registry::{apply_messages_config, insert_discovered_mcp_entry};
+use super::mcp::registry::{apply_tool_filter, insert_discovered_mcp_entry};
 use super::normalize::code_interpreter_unavailable_error;
 use super::ownership::{GatewayBinding, ToolOwnership};
 use super::shell::insert_shell_entry;
@@ -33,7 +33,7 @@ use crate::types::tools::{CodeInterpreterToolParam, WebFetchToolParam};
 
 const MAX_MCP_SERVERS_PER_REQUEST: usize = 64;
 const MAX_DISCOVERED_MCP_TOOLS_PER_REQUEST: usize = 128;
-const MAX_MCP_DISCOVERY_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_MCP_DISCOVERY_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -321,7 +321,7 @@ impl ToolRegistry {
                             continue;
                         }
                     };
-                    apply_messages_config(&mut tool_set, p);
+                    apply_tool_filter(&mut tool_set, p);
                     let handlers = tool_set.discovered_handlers;
                     discovered_mcp_tools = discovered_mcp_tools.checked_add(handlers.len()).ok_or_else(|| {
                         E::from(ToolError::Execution(

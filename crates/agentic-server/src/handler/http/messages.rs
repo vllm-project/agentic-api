@@ -9,9 +9,9 @@ use tracing::debug;
 
 use agentic_core::executor::telemetry::Api;
 use agentic_core::executor::{
-    ExecutorError, MessagesRequestContext, MessagesUpstream, ParsedMessagesRequest, declares_gateway_native_web_fetch,
-    may_carry_gateway_server_tool_blocks, normalize_native_server_tools_for_upstream, prepare_messages_count_tokens,
-    replay_server_tool_blocks, run_messages_loop, run_messages_stream,
+    ExecutorError, MessagesRequestContext, MessagesUpstream, ParsedMessagesRequest,
+    may_carry_gateway_server_tool_blocks, prepare_messages_count_tokens, replay_server_tool_blocks, run_messages_loop,
+    run_messages_stream,
 };
 use agentic_core::proxy::{ProxyAuth, ProxyRequest, error_response_for_auth, upstream_request_headers};
 use agentic_core::types::messages::thread::MESSAGE_THREADS_BETA;
@@ -66,15 +66,9 @@ async fn execute_messages(
     query: Option<&str>,
     mut ctx: MessagesRequestContext,
 ) -> Response {
-    // Build the request-scoped registry from the declared tools (M6). Gateway
-    // ownership (incl. configured aliases like Claude Code's `WebSearch`) is
-    // resolved against the operator-configured map.
-    let gateway_map = &state.exec_ctx.messages_gateway_tools;
-    let upstream_tools = &state.exec_ctx.messages_upstream_server_tools;
-    let mut executors = state.exec_ctx.gateway_executors.clone();
-    let registry = match ctx.prepare_registry(gateway_map, upstream_tools, &mut executors).await {
-        Ok(r) => r,
-        Err(e) => return messages_error_response(e),
+    let registry = match ctx.prepare_registry(&state.exec_ctx).await {
+        Ok(registry) => registry,
+        Err(error) => return messages_error_response(error),
     };
 
     let upstream = MessagesUpstream::new(
@@ -269,46 +263,7 @@ pub async fn count_tokens(State(state): State<AppState>, request: Request) -> Re
     if let Err(error) = scope_session_id(&mut parts, &bytes) {
         return error.into();
     }
-    if let Ok(mut request_json) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-        if request_json.get("thread").is_some() {
-            return messages_error_response(ExecutorError::InvalidRequest(
-                "token counting does not support thread; send the full conversation".to_owned(),
-            ));
-        }
-        // The executors own the availability policy: a disabled executor
-        // refuses the declaration here too, so counting tokens and sending the
-        // request answer alike.
-        let upstream_tools = &state.exec_ctx.messages_upstream_server_tools;
-        if declares_gateway_native_web_fetch(&request_json, upstream_tools)
-            && let Err(error) = state.exec_ctx.gateway_executors.require_web_fetch()
-        {
-            return messages_error_response(ExecutorError::from(error));
-        }
-        // Count what the upstream would receive: rewritten native declarations
-        // and the rounds behind earlier gateway server tool blocks.
-        let normalized = match normalize_native_server_tools_for_upstream(&mut request_json, upstream_tools) {
-            Ok(normalized) => normalized,
-            Err(error) => return messages_error_response(error),
-        };
-        match replayed_body(&state, &mut request_json) {
-            ReplayedBody::Changed(body) => bytes = body,
-            ReplayedBody::Unchanged if normalized => match serde_json::to_vec(&request_json) {
-                Ok(body) => bytes = Bytes::from(body),
-                Err(error) => return messages_error_response(ExecutorError::from(error)),
-            },
-            ReplayedBody::Unchanged => {}
-            ReplayedBody::Refused(response) => return response,
-        }
-    }
-    let mut executors = state.exec_ctx.gateway_executors.clone();
-    match prepare_messages_count_tokens(
-        &bytes,
-        &state.exec_ctx.messages_gateway_tools,
-        &state.exec_ctx.messages_upstream_server_tools,
-        &mut executors,
-    )
-    .await
-    {
+    match prepare_messages_count_tokens(&bytes, &state.exec_ctx).await {
         Ok(Some(body)) => bytes = Bytes::from(body),
         Ok(None) => {}
         Err(error) => return messages_error_response(error),

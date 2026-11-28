@@ -988,3 +988,81 @@ async fn multiple_pending_calls_resume_in_order_with_failures_and_complete_clien
     let _ = task.await;
     mcp.stop().await;
 }
+
+#[tokio::test]
+async fn legacy_mcp_configuration_and_history_stay_upstream() {
+    let mcp = fixture::HttpsMcp::start().await;
+    let (url, requests, task) = fixture::inference().await;
+    let router = build_router(
+        common::test_state(&common::test_config(&url)),
+        &ServerConfig::from_env(),
+    );
+
+    for (path, stream) in [
+        ("/v1/messages", false),
+        ("/v1/messages", true),
+        ("/v1/messages/count_tokens", false),
+    ] {
+        let mut body = request(&mcp.url, stream, "echo");
+        body["mcp_servers"][0]["tool_configuration"] = json!({"enabled":false, "allowed_tools":["fail"]});
+        body.as_object_mut().unwrap().remove("tools");
+        body["messages"].as_array_mut().unwrap().extend([
+            json!({"role":"assistant","content":[
+                {"type":"mcp_tool_use","id":"prior","name":"echo","server_name":"counter","input":{"text":"prior"}},
+                {"type":"mcp_tool_result","tool_use_id":"prior","content":"prior","is_error":false}
+            ]}),
+            json!({"role":"user","content":"continue"}),
+        ]);
+        if path.ends_with("count_tokens") {
+            body.as_object_mut().unwrap().remove("max_tokens");
+        }
+        let response = router
+            .clone()
+            .oneshot(
+                http::Request::post(path)
+                    .header(http::header::CONTENT_TYPE, "application/json")
+                    .header("x-api-key", "test-key")
+                    .header("anthropic-beta", "mcp-client-2025-04-04")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let captured = requests.lock().await;
+        assert_eq!(captured.last(), Some(&body));
+    }
+    assert!(mcp.observations().await.is_empty());
+    task.abort();
+    let _ = task.await;
+    mcp.stop().await;
+}
+
+#[tokio::test]
+async fn local_mcp_rejects_mixed_legacy_configuration_before_discovery() {
+    let mcp = fixture::HttpsMcp::start().await;
+    let (url, requests, task) = fixture::inference().await;
+    let router = build_router(
+        common::test_state(&common::test_config(&url)),
+        &ServerConfig::from_env(),
+    );
+    for (path, stream) in [
+        ("/v1/messages", false),
+        ("/v1/messages", true),
+        ("/v1/messages/count_tokens", false),
+    ] {
+        let mut body = request(&mcp.url, stream, "echo");
+        body["mcp_servers"][0]["tool_configuration"] = json!({"enabled":false, "allowed_tools":["fail"]});
+        if path.ends_with("count_tokens") {
+            body.as_object_mut().unwrap().remove("max_tokens");
+        }
+        let (status, response) = trusted_post(&router, path, &body, &mcp.certificate).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+        assert!(response.contains("tool_configuration"), "{response}");
+    }
+    assert!(requests.lock().await.is_empty());
+    assert!(mcp.observations().await.is_empty());
+    task.abort();
+    let _ = task.await;
+    mcp.stop().await;
+}
