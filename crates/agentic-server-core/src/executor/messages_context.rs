@@ -18,9 +18,10 @@ use crate::executor::messages_server_tools::NativeServerTools;
 use crate::executor::messages_server_tools::replay::replay_server_tool_blocks;
 use crate::executor::messages_server_tools::sealing::MessagesResultKey;
 use crate::executor::messages_threads::{MessagesThreadTurn, ThreadRetention};
-use crate::types::messages::mcp::PendingMcpCall;
+use crate::tool::ToolRegistry;
 use crate::types::messages::parameters::McpServer;
 use crate::types::messages::request::MessagesToolDeclarations;
+use crate::types::messages::tool_call::MessagesToolCall;
 use crate::types::messages::{
     GatewayToolMap, GatewayToolResult, MessagesRequest, MessagesToolChoice, ToolParam, UpstreamServerTools,
     has_gateway_tool,
@@ -173,8 +174,7 @@ pub struct MessagesRequestContext {
     budgets: ServerToolBudgets,
     /// The native server tools the client declared, whose calls it is shown.
     native: NativeServerTools,
-    gateway_tools: Option<GatewayToolMap>,
-    pending_mcp: Vec<PendingMcpCall>,
+    pending_mcp: Vec<MessagesToolCall>,
 }
 
 /// Whether `text` mentions `url` as a whole URL rather than as the prefix of a
@@ -257,7 +257,6 @@ impl MessagesRequestContext {
             typed: typed.into(),
             raw,
             budgets,
-            gateway_tools: None,
             pending_mcp: Vec::new(),
         })
     }
@@ -295,10 +294,16 @@ impl MessagesRequestContext {
     /// # Errors
     /// Returns [`ExecutorError::InvalidRequest`] when such a block is
     /// malformed, unpaired, or was modified.
-    pub(super) fn replay_server_tool_blocks(&mut self, key: &MessagesResultKey) -> ExecutorResult<()> {
+    pub(super) fn replay_server_tool_blocks(
+        &mut self,
+        key: &MessagesResultKey,
+        registry: &ToolRegistry,
+    ) -> ExecutorResult<()> {
         replay_server_tool_blocks(&mut self.raw, key)?;
-        if let Some(map) = &self.gateway_tools {
-            normalize_replayed_mcp(&mut self.raw, map)?;
+        if ConnectorMode::from_declarations(self.tools(), self.typed.mcp_servers.as_deref(), &self.raw)
+            != ConnectorMode::Passthrough
+        {
+            normalize_replayed_mcp(&mut self.raw, registry)?;
         }
         Ok(())
     }

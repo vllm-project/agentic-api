@@ -191,6 +191,7 @@ fn mcp_toolsets_have_typed_configuration_without_a_function_name() {
 fn malformed_mcp_toolsets_cannot_fall_through_to_provider_tools() {
     for value in [
         json!({"type":"mcp_toolset", "name":"not_a_function"}),
+        json!({"type":{"mcp_toolset":null}, "mcp_server_name":"s"}),
         json!({"type":"mcp_toolset", "mcp_server_name":42}),
         json!({"type":"mcp_toolset", "mcp_server_name":"s", "default_config":{"enabled":"yes"}}),
         json!({"type":"mcp_toolset", "mcp_server_name":"s", "configs":{"echo":{"defer_loading":1}}}),

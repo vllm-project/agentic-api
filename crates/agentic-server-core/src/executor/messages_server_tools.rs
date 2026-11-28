@@ -19,13 +19,15 @@ mod projection;
 pub(crate) mod replay;
 pub(crate) mod sealing;
 
-use crate::executor::messages_tools::ExecutedCall;
-use crate::types::messages::mcp::McpContentBlock;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::executor::messages_tools::is_gateway_call;
 use crate::executor::messages_usage::ServerToolUses;
+use crate::tool::ToolRegistry;
+use crate::types::messages::content::KnownContentBlock;
+use crate::types::messages::tool_call::MessagesToolInputError;
 use crate::types::messages::{
     GatewayToolMap, GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock, ToolParam, UpstreamServerTools,
 };
@@ -123,11 +125,17 @@ impl NativeServerTools {
     pub(super) fn client_tool_use(
         self,
         block: &Value,
-        map: &GatewayToolMap,
+        registry: &ToolRegistry,
         show_native: bool,
     ) -> Option<ClientToolUse> {
-        if let Some(call) = map.public_mcp_call(block) {
-            Some(ClientToolUse::Mcp(call))
+        if block["type"] == "tool_use"
+            && let Some(params) = block["name"].as_str().and_then(|name| registry.mcp_tool(name))
+        {
+            Some(ClientToolUse::Mcp(KnownContentBlock::mcp_tool_use(
+                block["id"].as_str()?.to_owned(),
+                params,
+                block["input"].as_object()?.clone(),
+            )))
         } else if show_native {
             self.server_tool_use(block).map(ClientToolUse::Native)
         } else {
@@ -144,16 +152,21 @@ impl NativeServerTools {
     pub(super) fn executed_round<'b>(
         self,
         content: &[Value],
-        gateway_map: &GatewayToolMap,
-        results: impl IntoIterator<Item = ClientToolResult<'b>>,
+        registry: &ToolRegistry,
+        map: &GatewayToolMap,
+        results: impl IntoIterator<Item = &'b ClientToolResult>,
     ) -> ExecutorResult<Vec<Value>> {
         let mut shown = Vec::with_capacity(content.len());
         for block in content {
             let gateway_call = block.get("type").and_then(Value::as_str) == Some("tool_use")
-                && gateway_map.is_gateway_owned(block.get("name").and_then(Value::as_str).unwrap_or_default());
+                && is_gateway_call(
+                    block.get("name").and_then(Value::as_str).unwrap_or_default(),
+                    registry,
+                    map,
+                );
             if !gateway_call {
                 shown.push(block.clone());
-            } else if let Some(call) = self.client_tool_use(block, gateway_map, true) {
+            } else if let Some(call) = self.client_tool_use(block, registry, true) {
                 shown.push(serde_json::to_value(call).map_err(ExecutorError::JsonError)?);
             }
         }
@@ -217,48 +230,65 @@ mod tests;
 #[serde(untagged)]
 pub(super) enum ClientToolUse {
     Native(ServerToolUseBlock),
-    Mcp(McpContentBlock),
+    Mcp(KnownContentBlock),
 }
 
 impl ClientToolUse {
-    pub(super) fn streamed(self) -> (Value, String) {
+    pub(super) fn streamed(self) -> ExecutorResult<(Value, String)> {
         match self {
             Self::Native(call) => {
-                let input = serde_json::to_string(&call.input).unwrap_or_else(|_| "{}".to_owned());
-                (
-                    serde_json::to_value(ServerToolUseBlock::new(call.id, call.name, json!({}))).unwrap_or_default(),
+                let input = serde_json::to_string(&call.input)?;
+                Ok((
+                    serde_json::to_value(ServerToolUseBlock::new(call.id, call.name, json!({})))?,
                     input,
-                )
+                ))
             }
             Self::Mcp(call) => {
-                let input = call.input_json().unwrap_or_else(|| "{}".to_owned());
-                (serde_json::to_value(call.with_empty_input()).unwrap_or_default(), input)
+                let input = call.input_json()?.unwrap_or_else(|| "{}".to_owned());
+                Ok((serde_json::to_value(call.with_empty_input())?, input))
             }
         }
     }
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(untagged)]
-pub(super) enum ClientToolResult<'a> {
-    Native(&'a ServerToolResultBlock),
-    Mcp(McpContentBlock),
+pub(super) enum ClientToolResult {
+    Native(ServerToolResultBlock),
+    Mcp(KnownContentBlock),
 }
 
-/// Project an executed result using the same call identity as the public call.
-pub(super) fn client_tool_result<'a>(
-    executed: &'a ExecutedCall,
+/// Keep terminal MCP calls public when their object arguments are complete.
+/// Normal mixed calls must remain executable after the client supplies its outputs.
+pub(super) fn project_pending_mcp(
     content: &[Value],
+    registry: &ToolRegistry,
     map: &GatewayToolMap,
-) -> Option<ClientToolResult<'a>> {
-    if let Some(result) = &executed.server_result {
-        Some(ClientToolResult::Native(result))
-    } else if content
-        .iter()
-        .any(|block| block["id"] == executed.tool_result.tool_use_id && map.public_mcp_call(block).is_some())
-    {
-        Some(ClientToolResult::Mcp(McpContentBlock::result(&executed.tool_result)))
-    } else {
-        None
+    require_valid: bool,
+) -> ExecutorResult<Vec<Value>> {
+    let mut shown = Vec::with_capacity(content.len());
+    for block in content {
+        let name = block["name"].as_str().unwrap_or_default();
+        if block["type"] != "tool_use" || !is_gateway_call(name, registry, map) {
+            shown.push(block.clone());
+        } else if let Some(params) = registry.mcp_tool(name) {
+            let Some(input) = block["input"].as_object() else {
+                if require_valid {
+                    return Err(ExecutorError::InvalidRequest(format!(
+                        "invalid arguments in pending MCP call: {}",
+                        MessagesToolInputError::NonObject
+                    )));
+                }
+                continue;
+            };
+            if let Some(id) = block["id"].as_str() {
+                shown.push(serde_json::to_value(KnownContentBlock::mcp_tool_use(
+                    id.to_owned(),
+                    params,
+                    input.clone(),
+                ))?);
+            }
+        }
     }
+    Ok(shown)
 }

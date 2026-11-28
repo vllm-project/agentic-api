@@ -151,8 +151,8 @@ impl ToolParam {
 #[serde(untagged)]
 enum DeclarationBody {
     Mcp {
-        #[serde(rename = "type")]
-        _kind: McpToolsetTag,
+        #[serde(rename = "type", deserialize_with = "mcp_toolset_type")]
+        _kind: (),
         #[serde(flatten)]
         fields: MessagesMcpToolset,
     },
@@ -164,10 +164,11 @@ enum DeclarationBody {
     },
 }
 
-#[derive(Deserialize)]
-enum McpToolsetTag {
-    #[serde(rename = "mcp_toolset")]
-    McpToolset,
+fn mcp_toolset_type<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    if String::deserialize(deserializer)? != "mcp_toolset" {
+        return Err(D::Error::custom("expected the mcp_toolset discriminator"));
+    }
+    Ok(())
 }
 
 fn named_tool_type<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {

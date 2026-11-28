@@ -24,16 +24,19 @@ use crate::executor::inference::{UpstreamHeaders, fetch_response_json};
 use crate::executor::messages_connector::mixed_mcp_continuation;
 use crate::executor::messages_context::MessagesRequestContext;
 use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
-use crate::executor::messages_server_tools::{NativeServerTools, ServerToolView, client_tool_result};
+use crate::executor::messages_server_tools::{
+    ClientToolResult, NativeServerTools, ServerToolView, project_pending_mcp,
+};
 use crate::executor::messages_threads::ThreadRetention;
-use crate::executor::messages_tools::{ExecutedCall, execute_gateway_calls, request_gateway_map, resume_pending_mcp};
+use crate::executor::messages_tools::{
+    ExecutedCall, execute_gateway_calls, is_gateway_call, request_gateway_map, resume_pending_mcp,
+};
 use crate::executor::messages_usage::{MessagesUsageTotals, has_fallback};
 use crate::executor::request::ExecutionContext;
 use crate::executor::telemetry::metrics::{ExecutorMetrics, Stage};
 use crate::executor::telemetry::{Api, ExecutionSpan, FailureCategory, Route};
 use crate::tool::ToolRegistry;
 use crate::types::messages::GatewayToolResult;
-use crate::types::messages::mcp::McpContentBlock;
 use crate::types::messages::tool_call::{MessagesToolCall, MessagesToolInputError};
 use crate::types::messages::tool_seam;
 use crate::utils::common::deserialize_from_str;
@@ -127,7 +130,7 @@ async fn run_messages_loop_traced(
     // what the client asked (the handler routes streaming elsewhere).
     ctx.force_stream(false);
     let key = exec_ctx.messages_result_key()?;
-    ctx.replay_server_tool_blocks(key)?;
+    ctx.replay_server_tool_blocks(key, registry)?;
     let view = ServerToolView {
         native: ctx.native_server_tools(),
         key,
@@ -135,7 +138,7 @@ async fn run_messages_loop_traced(
     let mut turn = ClientTurn::default();
     // Gateway ownership is request-scoped: the operator aliases plus the
     // gateway tools this request's registry resolved.
-    let gateway_map = request_gateway_map(ctx.gateway_tools_or(&exec_ctx.messages_gateway_tools), registry);
+    let gateway_map = request_gateway_map(&exec_ctx.messages_gateway_tools, registry);
     let resumed = resume_pending_mcp(
         &mut ctx,
         registry,
@@ -145,7 +148,7 @@ async fn run_messages_loop_traced(
         &exec_ctx.metrics,
     )
     .await?;
-    turn.record_resumed(&resumed)?;
+    turn.record_resumed(resumed)?;
     let mut rounds = exec_ctx.metrics.rounds(Api::Messages);
 
     for round in 0..MAX_GATEWAY_TOOL_ROUNDS {
@@ -194,7 +197,7 @@ async fn run_messages_loop_traced(
         for block in content {
             if block.get("type").and_then(Value::as_str) == Some("tool_use") {
                 let name = block.get("name").and_then(Value::as_str).unwrap_or_default();
-                if gateway_map.is_gateway_owned(name) {
+                if is_gateway_call(name, registry, &gateway_map) {
                     gateway_calls.push(block);
                 } else {
                     has_client_tool_use = true;
@@ -211,7 +214,16 @@ async fn run_messages_loop_traced(
         match decision {
             MessagesRoundDecision::ContinueGateway => {}
             MessagesRoundDecision::ReturnClient | MessagesRoundDecision::Finish => {
-                return deliver(message, turn, &gateway_map, decision, response_headers, &mut ctx).await;
+                return deliver(
+                    message,
+                    turn,
+                    registry,
+                    &gateway_map,
+                    decision,
+                    response_headers,
+                    &mut ctx,
+                )
+                .await;
             }
         }
         // Pure gateway-tool round: execute the calls, then feed the model's FULL
@@ -229,7 +241,7 @@ async fn run_messages_loop_traced(
             &exec_ctx.metrics,
         )
         .await;
-        let tool_results = turn.record_round(view.native, content, &gateway_map, executed)?;
+        let tool_results = turn.record_round(view.native, content, registry, &gateway_map, executed)?;
         ctx.append_round(content, tool_results)?;
     }
 
@@ -267,10 +279,9 @@ struct ClientTurn {
 
 impl ClientTurn {
     /// Restored calls already appeared in the preceding response; show only their outputs.
-    fn record_resumed(&mut self, resumed: &[GatewayToolResult]) -> ExecutorResult<()> {
+    fn record_resumed(&mut self, resumed: Vec<ClientToolResult>) -> ExecutorResult<()> {
         for result in resumed {
-            self.shown
-                .push(serde_json::to_value(McpContentBlock::result(result)).map_err(ExecutorError::JsonError)?);
+            self.shown.push(serde_json::to_value(result)?);
         }
         Ok(())
     }
@@ -281,13 +292,13 @@ impl ClientTurn {
         &mut self,
         native: NativeServerTools,
         content: &[Value],
-        gateway_map: &tool_seam::GatewayToolMap,
+        registry: &ToolRegistry,
+        map: &tool_seam::GatewayToolMap,
         executed: Vec<ExecutedCall>,
     ) -> ExecutorResult<Vec<GatewayToolResult>> {
-        let results = executed
-            .iter()
-            .filter_map(|call| client_tool_result(call, content, gateway_map));
-        self.shown.extend(native.executed_round(content, gateway_map, results)?);
+        let results = executed.iter().filter_map(|call| call.server_result.as_ref());
+        self.shown
+            .extend(native.executed_round(content, registry, map, results)?);
         Ok(executed
             .into_iter()
             .map(|call| {
@@ -314,7 +325,8 @@ fn record_message_usage(metrics: &ExecutorMetrics, usage: Option<&Value>) {
 async fn deliver(
     mut message: Value,
     turn: ClientTurn,
-    gateway_map: &tool_seam::GatewayToolMap,
+    registry: &ToolRegistry,
+    map: &tool_seam::GatewayToolMap,
     decision: MessagesRoundDecision,
     headers: http::HeaderMap,
     ctx: &mut MessagesRequestContext,
@@ -327,23 +339,7 @@ async fn deliver(
         fallback,
     } = turn;
     let visible = match message.get("content") {
-        Some(Value::Array(content)) => {
-            if require_valid_pending
-                && content.iter().any(|block| {
-                    block["type"] == "tool_use"
-                        && gateway_map
-                            .mcp_identity(block["name"].as_str().unwrap_or_default())
-                            .is_some()
-                        && !block["input"].is_object()
-                })
-            {
-                return Err(ExecutorError::InvalidRequest(format!(
-                    "invalid arguments in pending MCP call: {}",
-                    MessagesToolInputError::NonObject
-                )));
-            }
-            Some(tool_seam::project_pending_mcp(content, gateway_map)?)
-        }
+        Some(Value::Array(content)) => Some(project_pending_mcp(content, registry, map, require_valid_pending)?),
         Some(Value::String(text)) => (!shown.is_empty()).then(|| vec![json!({"type": "text", "text": text})]),
         _ => (!shown.is_empty()).then(Vec::new),
     };
@@ -360,7 +356,16 @@ async fn deliver(
         let retained = if require_valid_pending {
             Value::Array(visible.clone().unwrap_or_default())
         } else {
-            Value::Array(tool_seam::strip_gateway_tool_use(content, gateway_map))
+            Value::Array(
+                content
+                    .iter()
+                    .filter(|block| {
+                        block["type"] != "tool_use"
+                            || !is_gateway_call(block["name"].as_str().unwrap_or_default(), registry, map)
+                    })
+                    .cloned()
+                    .collect(),
+            )
         };
         message["id"] = json!(id);
         ctx.complete_thread(&retained, retention).await?;
@@ -399,8 +404,13 @@ mod terminal_tests {
 
     #[tokio::test]
     async fn mixed_terminal_rejects_invalid_mcp_arguments_but_preserves_truncation() {
-        let mut map = tool_seam::GatewayToolMap::default();
-        map.insert_mcp("mcp_echo".to_owned(), "server".to_owned(), "echo".to_owned());
+        let registry = ToolRegistry::from_mcp_tools(vec![
+            serde_json::from_value(json!({
+                "internal_name":"mcp_echo", "server_label":"server", "tool_name":"echo",
+                "tool":{"name":"echo", "inputSchema":{"type":"object"}}
+            }))
+            .unwrap(),
+        ]);
         let mut ctx = MessagesRequestContext::from_value(json!({"model":"m", "max_tokens":1, "messages":[]})).unwrap();
         for reason in ["tool_use", "end_turn", "max_tokens"] {
             for input in [json!({"text":"hello"}), json!(["invalid"]), Value::Null] {
@@ -412,7 +422,8 @@ mod terminal_tests {
                 let result = deliver(
                     message,
                     ClientTurn::default(),
-                    &map,
+                    &registry,
+                    &tool_seam::GatewayToolMap::default(),
                     MessagesRoundDecision::ReturnClient,
                     http::HeaderMap::new(),
                     &mut ctx,

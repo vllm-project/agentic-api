@@ -1,0 +1,181 @@
+//! Local preparation, routing, and shared discovery admission.
+use super::*;
+use crate::executor::gateway::MAX_CONCURRENT_MATERIALIZATIONS;
+use crate::tool::mcp::McpDiscoveredHandler;
+use crate::types::tools::McpDiscoveredToolParam;
+
+#[tokio::test]
+async fn upstream_native_tools_stay_opaque_when_mcp_history_needs_replay() {
+    let upstream = UpstreamServerTools::parse("web_search_20250305,web_fetch_20250910").unwrap();
+    let map = GatewayToolMap::default();
+    let mut raw = json!({"model":"test", "max_tokens":128,
+        "tools":[
+            {"type":"web_search_20250305", "name":"web_search", "allowed_domains":["example.com"], "provider_extension":true},
+            {"type":"web_fetch_20250910", "name":"web_fetch", "max_content_tokens":128}
+        ],
+        "messages":[{"role":"assistant", "content":[
+            {"type":"mcp_tool_use", "id":"old", "server_name":"counter", "name":"echo", "input":{"text":"hello"}},
+            {"type":"mcp_tool_result", "tool_use_id":"old", "is_error":false, "content":"hello"}
+        ]}, {"role":"user", "content":"continue"}]});
+    let expected_tools = raw["tools"].clone();
+    let parsed = ParsedMessagesRequest::parse_for_gateway(&serde_json::to_vec(&raw).unwrap(), &map, &upstream)
+        .unwrap()
+        .unwrap();
+    let mut ctx = MessagesRequestContext::new(parsed, &upstream).unwrap();
+    let registry = ctx
+        .prepare_registry(&execution_context().with_messages_upstream_server_tools(upstream.clone()))
+        .await
+        .unwrap();
+    assert!(registry.is_empty());
+    assert!(ctx.native.tool("web_search").is_none());
+    assert!(ctx.native.tool("web_fetch").is_none());
+    assert_eq!(ctx.raw["tools"], expected_tools);
+    ctx.replay_server_tool_blocks(&MessagesResultKey::from_secret(&[7; 32]).unwrap(), &registry)
+        .unwrap();
+    assert_eq!(ctx.raw["messages"][0]["content"][0]["type"], "tool_use");
+    assert_eq!(ctx.raw["messages"][1]["content"][0]["type"], "tool_result");
+
+    raw.as_object_mut().unwrap().remove("max_tokens");
+    let normalized = crate::executor::prepare_messages_count_tokens(
+        &serde_json::to_vec(&raw).unwrap(),
+        &execution_context().with_messages_upstream_server_tools(upstream.clone()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let normalized: Value = serde_json::from_slice(&normalized).unwrap();
+    assert_eq!(normalized["tools"], expected_tools);
+    assert!(normalized.get("max_tokens").is_none());
+    assert_eq!(normalized["messages"][0]["content"][0]["type"], "tool_use");
+    assert_eq!(normalized["messages"][1]["content"][0]["type"], "tool_result");
+}
+
+#[tokio::test]
+async fn routing_and_count_tokens_keep_connector_validation_local() {
+    let map = GatewayToolMap::default();
+    let count_body = json!({"model":"test", "messages":[], "mcp_servers":[], "tools":[], "extension":true});
+    let normalized =
+        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&count_body).unwrap(), &execution_context())
+            .await
+            .unwrap();
+    assert!(
+        normalized.is_none(),
+        "legacy connector configuration stays byte-preserving"
+    );
+    let mut raw = request(false);
+    assert!(
+        ParsedMessagesRequest::parse_for_gateway(
+            &serde_json::to_vec(&raw).unwrap(),
+            &map,
+            &UpstreamServerTools::default(),
+        )
+        .unwrap()
+        .is_some()
+    );
+    raw["tool_choice"] = json!({"type":"tool"});
+    assert!(
+        ParsedMessagesRequest::parse_for_gateway(
+            &serde_json::to_vec(&raw).unwrap(),
+            &map,
+            &UpstreamServerTools::default(),
+        )
+        .is_err()
+    );
+    raw = request(false);
+    raw["mcp_servers"] = json!([{"type":"url", "url":"https://mcp.example", "name":"unused"}]);
+    assert!(
+        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context())
+            .await
+            .is_err()
+    );
+    let mut ctx = MessagesRequestContext::from_value(request(false)).unwrap();
+    let error = ctx.prepare_registry(&execution_context()).await.unwrap_err();
+    assert!(!error.to_string().contains("connector-secret"));
+    assert!(error.to_string().contains("no valid request-declared configuration"));
+}
+
+#[tokio::test]
+async fn token_counting_replays_pending_history_without_execution_admission() {
+    let raw = json!({"model":"test", "tools":null, "opaque":{"provider":true}, "messages":[
+        {"role":"assistant", "provider_message":true, "content":[
+            {"type":"mcp_tool_use", "id":"pending", "server_name":"old", "name":"echo", "input":{"text":"hello"}},
+            {"type":"tool_use", "id":"client", "name":"client_echo", "input":{}}
+        ]}
+    ]});
+    let body = crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context())
+        .await
+        .unwrap()
+        .unwrap();
+    let normalized: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(normalized["tools"], Value::Null);
+    assert_eq!(normalized["opaque"], raw["opaque"]);
+    assert_eq!(normalized["messages"][0]["provider_message"], true);
+    assert_eq!(normalized["messages"][0]["content"][0]["type"], "tool_use");
+    assert_eq!(
+        normalized["messages"][0]["content"][1],
+        raw["messages"][0]["content"][1]
+    );
+    assert!(normalized.get("max_tokens").is_none());
+}
+
+#[tokio::test]
+async fn preparation_waits_for_shared_materialization_capacity() {
+    for count_tokens in [false, true] {
+        let mut exec = execution_context();
+        exec.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
+            server_label: "counter".to_owned(),
+            handlers: vec![McpDiscoveredHandler {
+                param: McpDiscoveredToolParam {
+                    server_label: "counter".to_owned(),
+                    tool_name: "echo".to_owned(),
+                    internal_name: "mcp__counter__echo".to_owned(),
+                    tool: serde_json::from_value(json!({"name":"echo", "inputSchema":{"type":"object"}})).unwrap(),
+                },
+                handler: Arc::new(McpHandler::discovered_tool_spec_only()),
+            }],
+        });
+        let mut permits = Vec::new();
+        for _ in 0..MAX_CONCURRENT_MATERIALIZATIONS {
+            permits.push(exec.gateway_scheduler_policy.acquire_materialization_permit().await);
+        }
+        let mut raw = request(false);
+        if count_tokens {
+            raw.as_object_mut().unwrap().remove("max_tokens");
+        }
+        let body = serde_json::to_vec(&raw).unwrap();
+        let mut prepared = Box::pin(async {
+            if count_tokens {
+                crate::executor::prepare_messages_count_tokens(&body, &exec)
+                    .await
+                    .map(|_| ())
+            } else {
+                MessagesRequestContext::from_value(raw)
+                    .unwrap()
+                    .prepare_registry(&exec)
+                    .await
+                    .map(|_| ())
+            }
+        });
+        assert!(futures::poll!(prepared.as_mut()).is_pending());
+        drop(permits.pop());
+        let error = prepared.await.unwrap_err();
+        assert!(error.to_string().contains("configured"), "{error}");
+        assert!(!error.to_string().contains("connector-secret"));
+    }
+}
+
+#[tokio::test]
+async fn discovery_failure_stops_messages_and_count_tokens_before_inference() {
+    let mut raw = request(false);
+    raw["mcp_servers"][0]["url"] = json!("https://127.0.0.1:1/mcp");
+    let mut ctx = MessagesRequestContext::from_value(raw.clone()).unwrap();
+    let error = ctx.prepare_registry(&execution_context()).await.unwrap_err();
+    assert!(error.to_string().contains("MCP connector discovery failed"));
+    assert!(!error.to_string().contains("connector-secret"));
+    let error =
+        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context())
+            .await
+            .unwrap_err();
+    assert!(error.to_string().contains("MCP connector discovery failed"));
+    assert!(!error.to_string().contains("connector-secret"));
+}

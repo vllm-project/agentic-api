@@ -5,7 +5,8 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 use super::parameters::{CacheControl, RequestField};
-use super::request::ToolResultContent;
+use super::request::{GatewayToolResult, ToolResultBlock, ToolResultContent};
+use crate::types::tools::McpDiscoveredToolParam;
 
 /// Known blocks validate their payload; future provider blocks retain their fields.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -102,6 +103,48 @@ pub enum KnownContentBlock {
     },
     #[serde(other)]
     Unknown,
+}
+
+impl KnownContentBlock {
+    pub(crate) fn mcp_tool_use(id: String, params: &McpDiscoveredToolParam, input: Map<String, Value>) -> Self {
+        Self::McpToolUse {
+            id,
+            name: params.tool_name.clone(),
+            server_name: params.server_label.clone(),
+            input,
+            cache_control: RequestField::Missing,
+            extra: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn mcp_tool_result(result: &GatewayToolResult) -> Self {
+        Self::McpToolResult {
+            tool_use_id: result.tool_use_id.clone(),
+            is_error: result.is_error,
+            content: ToolResultContent::Blocks(vec![ToolResultBlock {
+                kind: RequestField::Value("text".to_owned()),
+                text: RequestField::Value(result.content.clone()),
+                cache_control: RequestField::Missing,
+                extra: HashMap::new(),
+            }]),
+            cache_control: RequestField::Missing,
+            extra: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn input_json(&self) -> Result<Option<String>, serde_json::Error> {
+        match self {
+            Self::McpToolUse { input, .. } => serde_json::to_string(input).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn with_empty_input(mut self) -> Self {
+        if let Self::McpToolUse { input, .. } = &mut self {
+            input.clear();
+        }
+        self
+    }
 }
 
 /// Provider blocks whose payload is not interpreted by the gateway. Media,
@@ -316,5 +359,44 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<ContentBlock>(value).is_err());
         }
+    }
+
+    #[test]
+    fn mcp_projection_uses_the_replayable_content_type_and_preserves_stream_metadata() {
+        let params: McpDiscoveredToolParam = serde_json::from_value(json!({
+            "server_label":"counter", "tool_name":"echo", "internal_name":"mcp__counter__echo",
+            "tool":{"name":"echo","inputSchema":{"type":"object"}}
+        }))
+        .unwrap();
+        let input = serde_json::from_value(json!({"text":"snow 雪 \\"})).unwrap();
+        let call = KnownContentBlock::mcp_tool_use("call".to_owned(), &params, input);
+        let wire = serde_json::to_value(call).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "type":"mcp_tool_use", "id":"call", "name":"echo", "server_name":"counter",
+                "input":{"text":"snow 雪 \\"}
+            })
+        );
+        let mut replayable = wire.clone();
+        replayable["cache_control"] = Value::Null;
+        replayable["opaque"] = json!({"keep":true});
+        let call: KnownContentBlock = serde_json::from_value(replayable.clone()).unwrap();
+        let arguments = call.input_json().unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&arguments).unwrap(), wire["input"]);
+        replayable["input"] = json!({});
+        assert_eq!(serde_json::to_value(call.with_empty_input()).unwrap(), replayable);
+
+        let output = GatewayToolResult::new("call", "fixture failure".to_owned(), true);
+        let result = KnownContentBlock::mcp_tool_result(&output);
+        let value = serde_json::to_value(result).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "type":"mcp_tool_result", "tool_use_id":"call", "is_error":true,
+                "content":[{"type":"text","text":"fixture failure"}]
+            })
+        );
+        assert!(serde_json::from_value::<ContentBlock>(value).is_ok());
     }
 }

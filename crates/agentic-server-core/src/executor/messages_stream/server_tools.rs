@@ -13,15 +13,55 @@ use serde_json::{Value, json};
 
 use super::ingestion::Frame;
 use super::{MessagesRoundDecision, MessagesStreamAccumulator, sse};
-use crate::executor::messages_server_tools::{ClientToolUse, client_tool_result};
+use crate::executor::error::ExecutorResult;
+use crate::executor::messages_context::MessagesRequestContext;
+use crate::executor::messages_server_tools::{ClientToolUse, ServerToolView, project_pending_mcp};
 use crate::executor::messages_tools::ExecutedCall;
+use crate::executor::messages_tools::resume_pending_mcp;
+use crate::executor::request::ExecutionContext;
 use crate::types::messages::GatewayToolResult;
-use crate::types::messages::mcp::McpContentBlock;
 
 impl MessagesStreamAccumulator {
+    /// Resume the validated prior turn through the shared dispatcher before inference.
+    pub(super) async fn resume_pending_mcp(
+        &mut self,
+        ctx: &mut MessagesRequestContext,
+        exec_ctx: &ExecutionContext,
+    ) -> ExecutorResult<()> {
+        let view = ServerToolView {
+            native: self.native,
+            key: exec_ctx.messages_result_key()?,
+        };
+        self.pending_mcp_results = resume_pending_mcp(
+            ctx,
+            &self.registry,
+            &self.gateway_map,
+            view,
+            &exec_ctx.gateway_scheduler_policy,
+            &exec_ctx.metrics,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The pending projection kept in a mixed turn's durable checkpoint.
+    pub(super) fn pending_mcp_content(&mut self) -> ExecutorResult<Value> {
+        let blocks = self
+            .blocks
+            .values_mut()
+            .map(super::BufferedBlock::completed_block)
+            .collect::<Vec<_>>();
+        Ok(Value::Array(project_pending_mcp(
+            &blocks,
+            &self.registry,
+            &self.gateway_map,
+            true,
+        )?))
+    }
+
     /// Release the blocks held since the round's first native call, showing
     /// the native calls when `show_native_calls` (the round runs them).
-    pub(super) fn release_held(&mut self, show_native_calls: bool, show_mcp_calls: bool) -> Vec<Frame> {
+    pub(super) fn release_held(&mut self, show_native_calls: bool, show_mcp_calls: bool) -> ExecutorResult<Vec<Frame>> {
         let held = std::mem::take(&mut self.held);
         let mut frames = Vec::with_capacity(held.len());
         for event in held {
@@ -33,42 +73,38 @@ impl MessagesStreamAccumulator {
                         return None;
                     }
                     self.native
-                        .client_tool_use(&block.completed_block(), &self.gateway_map, show_native_calls)
+                        .client_tool_use(&block.completed_block(), &self.registry, show_native_calls)
                 });
                 if let Some(call) = call.filter(|call| show_mcp_calls || matches!(call, ClientToolUse::Native(_))) {
                     let index = self.next_client_index();
-                    frames.extend(server_tool_use_frames(index, call));
+                    frames.extend(server_tool_use_frames(index, call)?);
                 }
                 continue;
             }
             frames.extend(self.forward(event));
         }
-        frames
+        Ok(frames)
     }
 
     /// The frames that end a round whose calls did not run: the held blocks,
     /// with the native calls hidden like any unexecuted gateway call, then the
     /// message's terminal.
-    pub(super) fn terminal_frames(&mut self, decision: MessagesRoundDecision) -> Vec<Frame> {
+    pub(super) fn terminal_frames(&mut self, decision: MessagesRoundDecision) -> ExecutorResult<Vec<Frame>> {
         let show_mcp = self.has_completed_round();
-        let mut frames = self.release_held(false, show_mcp);
+        let mut frames = self.release_held(false, show_mcp)?;
         frames.extend(self.finish(decision).into_iter().map(|frame| (frame, false)));
-        frames
+        Ok(frames)
     }
 
     /// The result blocks of the round's executed native calls, in call order,
     /// and every call's `tool_result` for the next round; each call's server
     /// tool uses join the turn's usage.
-    pub(super) fn record_executed(
-        &mut self,
-        executed: Vec<ExecutedCall>,
-        content: &[Value],
-    ) -> (Vec<Frame>, Vec<GatewayToolResult>) {
+    pub(super) fn record_executed(&mut self, executed: Vec<ExecutedCall>) -> (Vec<Frame>, Vec<GatewayToolResult>) {
         let mut frames = Vec::new();
         let mut tool_results = Vec::with_capacity(executed.len());
         for call in executed {
             self.usage.add_server_tool_uses(call.uses);
-            if let Some(result) = client_tool_result(&call, content, &self.gateway_map) {
+            if let Some(result) = call.server_result {
                 let index = self.next_client_index();
                 let start = json!({"type": "content_block_start", "index": index, "content_block": result});
                 frames.push((sse("content_block_start", &start), false));
@@ -87,7 +123,7 @@ impl MessagesStreamAccumulator {
         for result in std::mem::take(&mut self.pending_mcp_results) {
             let index = self.next_client_index();
             let event = json!({"type":"content_block_start", "index":index,
-                "content_block":McpContentBlock::result(&result)});
+                "content_block":result});
             frames.push((sse("content_block_start", &event), false));
             frames.push((stop_frame(index), false));
         }
@@ -95,18 +131,18 @@ impl MessagesStreamAccumulator {
     }
 }
 
-fn server_tool_use_frames(index: u32, call: ClientToolUse) -> [Frame; 3] {
-    let (skeleton, input) = call.streamed();
+fn server_tool_use_frames(index: u32, call: ClientToolUse) -> ExecutorResult<[Frame; 3]> {
+    let (skeleton, input) = call.streamed()?;
     let start = json!({"type": "content_block_start", "index": index, "content_block": skeleton});
     let delta = json!({
         "type": "content_block_delta", "index": index,
         "delta": {"type": "input_json_delta", "partial_json": input}
     });
-    [
+    Ok([
         (sse("content_block_start", &start), false),
         (sse("content_block_delta", &delta), false),
         (stop_frame(index), false),
-    ]
+    ])
 }
 
 fn stop_frame(index: u32) -> String {
@@ -119,14 +155,21 @@ fn stop_frame(index: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tool::ToolRegistry;
+    use std::sync::Arc;
 
     #[test]
     fn truncated_calls_keep_valid_arguments_public_without_empty_fallback_or_results() {
         for input in [r#"{"text":"你好"}"#, r#"{"text":"#] {
             let valid = input.ends_with('}');
             let mut acc = MessagesStreamAccumulator::default();
-            acc.gateway_map
-                .insert_mcp("mcp_echo".to_owned(), "s".to_owned(), "echo".to_owned());
+            acc.registry = Arc::new(ToolRegistry::from_mcp_tools(vec![
+                serde_json::from_value(json!({
+                    "internal_name":"mcp_echo", "server_label":"s", "tool_name":"echo",
+                    "tool":{"name":"echo", "inputSchema":{"type":"object"}}
+                }))
+                .unwrap(),
+            ]));
             acc.push(r#"data: {"type":"message_start","message":{"id":"m"}}"#);
             acc.push(r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c","name":"mcp_echo","input":{}}}"#);
             acc.push(&format!(
@@ -139,6 +182,7 @@ mod tests {
             acc.push(r#"data: {"type":"message_stop"}"#);
             let frames = acc
                 .terminal_frames(MessagesRoundDecision::Finish)
+                .unwrap()
                 .into_iter()
                 .map(|(frame, _)| frame)
                 .collect::<String>();

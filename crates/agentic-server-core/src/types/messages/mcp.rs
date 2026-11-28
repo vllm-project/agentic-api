@@ -3,9 +3,8 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use super::GatewayToolResult;
 use super::parameters::{CacheControl, RequestField};
 use crate::types::tools::McpToolFilter;
 
@@ -70,76 +69,6 @@ pub struct MessagesMcpToolset {
     pub cache_control: RequestField<CacheControl>,
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
-}
-
-/// A pending connector call carried by a mixed-turn continuation.
-/// Object arguments are retained verbatim; execution identity is resolved against
-/// the current request registry before this call can be dispatched.
-#[derive(Debug, Deserialize)]
-pub(crate) struct PendingMcpCall {
-    pub id: String,
-    pub name: String,
-    pub server_name: String,
-    pub input: Map<String, Value>,
-}
-
-/// Public Messages projections; execution and call IDs stay in the shared tool path.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum McpContentBlock {
-    McpToolUse {
-        id: String,
-        name: String,
-        server_name: String,
-        input: Value,
-    },
-    McpToolResult {
-        tool_use_id: String,
-        is_error: bool,
-        content: Vec<McpTextBlock>,
-    },
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct McpTextBlock {
-    #[serde(rename = "type")]
-    kind: McpTextKind,
-    text: String,
-}
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum McpTextKind {
-    Text,
-}
-
-impl McpContentBlock {
-    #[must_use]
-    pub fn input_json(&self) -> Option<String> {
-        match self {
-            Self::McpToolUse { input, .. } => Some(input.to_string()),
-            Self::McpToolResult { .. } => None,
-        }
-    }
-
-    #[must_use]
-    pub fn with_empty_input(mut self) -> Self {
-        if let Self::McpToolUse { input, .. } = &mut self {
-            *input = serde_json::json!({});
-        }
-        self
-    }
-
-    #[must_use]
-    pub fn result(result: &GatewayToolResult) -> Self {
-        Self::McpToolResult {
-            tool_use_id: result.tool_use_id.clone(),
-            is_error: result.is_error,
-            content: vec![McpTextBlock {
-                kind: McpTextKind::Text,
-                text: result.content.clone(),
-            }],
-        }
-    }
 }
 
 #[cfg(test)]

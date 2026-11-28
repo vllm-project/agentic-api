@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::Value;
 
-use super::content::{ContentBlock, KnownContentBlock};
+use super::content::ContentBlock;
 use super::parameters::{
     CacheControl, CompactionConfig, Container, ContextManagement, Fallbacks, McpServer, RequestField, ThinkingConfig,
 };
@@ -198,20 +198,6 @@ pub struct MessageParam {
 pub enum MessageContent {
     Text(String),
     Blocks(Vec<ContentBlock>),
-}
-
-impl MessageContent {
-    pub(crate) fn has_mcp_blocks(&self) -> bool {
-        match self {
-            Self::Text(_) => false,
-            Self::Blocks(blocks) => blocks.iter().any(|block| {
-                matches!(
-                    block,
-                    ContentBlock::Known(KnownContentBlock::McpToolUse { .. } | KnownContentBlock::McpToolResult { .. })
-                )
-            }),
-        }
-    }
 }
 
 #[cfg(feature = "openapi")]

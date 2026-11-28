@@ -1,53 +1,17 @@
 //! Typed connector history lowering and mixed-call continuation validation.
 use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::executor::messages_tools::is_gateway_call;
+use crate::tool::ToolRegistry;
 use crate::types::io::input::internal_mcp_tool_name;
 use crate::types::messages::GatewayToolMap;
-use crate::types::messages::mcp::PendingMcpCall;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use crate::types::messages::content::KnownContentBlock;
+use crate::types::messages::parameters::RequestField;
+use crate::types::messages::tool_call::MessagesToolCall;
+use serde::Deserialize;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ConnectorHistoryBlock {
-    McpToolUse {
-        id: String,
-        name: String,
-        server_name: String,
-        input: Map<String, Value>,
-        #[serde(flatten)]
-        extra: HashMap<String, Value>,
-    },
-    McpToolResult {
-        tool_use_id: String,
-        #[serde(default)]
-        is_error: bool,
-        content: Value,
-        #[serde(flatten)]
-        extra: HashMap<String, Value>,
-    },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum UpstreamConnectorBlock {
-    ToolUse {
-        id: String,
-        name: String,
-        input: Map<String, Value>,
-        #[serde(flatten)]
-        extra: HashMap<String, Value>,
-    },
-    ToolResult {
-        tool_use_id: String,
-        is_error: bool,
-        content: Value,
-        #[serde(flatten)]
-        extra: HashMap<String, Value>,
-    },
-}
-
-pub(in crate::executor) fn normalize_replayed_mcp(raw: &mut Value, map: &GatewayToolMap) -> ExecutorResult<()> {
+pub(in crate::executor) fn normalize_replayed_mcp(raw: &mut Value, registry: &ToolRegistry) -> ExecutorResult<()> {
     let available_tools = raw["tools"]
         .as_array()
         .into_iter()
@@ -58,9 +22,14 @@ pub(in crate::executor) fn normalize_replayed_mcp(raw: &mut Value, map: &Gateway
         return Ok(());
     };
     let mut normalized = Vec::with_capacity(messages.len());
-    let mut names = map
-        .mcp_names()
-        .map(|(name, server, tool)| (name.to_owned(), (server.to_owned(), tool.to_owned())))
+    let mut names = registry
+        .mcp_tools()
+        .map(|params| {
+            (
+                params.internal_name.clone(),
+                (params.server_label.clone(), params.tool_name.clone()),
+            )
+        })
         .collect();
     for mut message in std::mem::take(messages) {
         let Some(blocks) = message["content"].as_array_mut() else {
@@ -90,7 +59,7 @@ pub(in crate::executor) fn normalize_replayed_mcp(raw: &mut Value, map: &Gateway
             }
             // Preserve the chronology: assistant calls, user outputs, then the
             // assistant's answer or next calls. Do not move the answer before its outputs.
-            let is_mcp_result = normalize_replayed_mcp_block(&mut block, map, &mut names)?;
+            let is_mcp_result = normalize_replayed_mcp_block(&mut block, registry, &mut names)?;
             let role = if is_mcp_result { "user" } else { original_role.as_str() };
             if role != segment_role && !segment.is_empty() {
                 normalized.push(replay_segment(&message, segment_role, std::mem::take(&mut segment)));
@@ -113,19 +82,20 @@ fn replay_segment(message: &Value, role: &str, blocks: Vec<Value>) -> Value {
 
 fn normalize_replayed_mcp_block(
     block: &mut Value,
-    map: &GatewayToolMap,
+    registry: &ToolRegistry,
     names: &mut HashMap<String, (String, String)>,
 ) -> ExecutorResult<bool> {
     if !matches!(block["type"].as_str(), Some("mcp_tool_use" | "mcp_tool_result")) {
         return Ok(false);
     }
-    let parsed = ConnectorHistoryBlock::deserialize(&*block).map_err(ExecutorError::JsonError)?;
+    let parsed = KnownContentBlock::deserialize(&*block).map_err(ExecutorError::JsonError)?;
     let (lowered, result) = match parsed {
-        ConnectorHistoryBlock::McpToolUse {
+        KnownContentBlock::McpToolUse {
             id,
             name,
             server_name,
             input,
+            cache_control,
             extra,
         } => {
             if id.is_empty() || name.is_empty() || server_name.is_empty() {
@@ -134,33 +104,38 @@ fn normalize_replayed_mcp_block(
                 ));
             }
             // Replaying an old call does not grant execution permission.
-            let internal = map
-                .mcp_internal_name(&server_name, &name)
-                .map_or_else(|| internal_mcp_tool_name(&server_name, &name, names), str::to_owned);
+            let internal = registry.mcp_tool_by_identity(&server_name, &name).map_or_else(
+                || internal_mcp_tool_name(&server_name, &name, names),
+                |params| params.internal_name.clone(),
+            );
             (
-                UpstreamConnectorBlock::ToolUse {
+                KnownContentBlock::ToolUse {
                     id,
                     name: internal,
-                    input,
+                    input: RequestField::Value(Value::Object(input)),
+                    cache_control,
                     extra,
                 },
                 false,
             )
         }
-        ConnectorHistoryBlock::McpToolResult {
+        KnownContentBlock::McpToolResult {
             tool_use_id,
             is_error,
             content,
+            cache_control,
             extra,
         } => (
-            UpstreamConnectorBlock::ToolResult {
+            KnownContentBlock::ToolResult {
                 tool_use_id,
-                is_error,
-                content,
+                is_error: RequestField::Value(is_error),
+                content: RequestField::Value(content),
+                cache_control,
                 extra,
             },
             true,
         ),
+        _ => return Ok(false),
     };
     *block = serde_json::to_value(lowered).map_err(ExecutorError::JsonError)?;
     Ok(result)
@@ -168,7 +143,11 @@ fn normalize_replayed_mcp_block(
 
 /// Recognize an unresolved mixed turn before replay normalization loses MCP identity.
 /// Historical completed calls never become execution grants.
-pub(in crate::executor) fn pending_mcp_calls(raw: &Value, map: &GatewayToolMap) -> ExecutorResult<Vec<PendingMcpCall>> {
+pub(in crate::executor) fn pending_mcp_calls(
+    raw: &Value,
+    registry: &ToolRegistry,
+    map: &GatewayToolMap,
+) -> ExecutorResult<Vec<MessagesToolCall>> {
     let invalid = || {
         ExecutorError::InvalidRequest("invalid pending MCP continuation: provide all matching client tool_result blocks immediately after the mixed assistant turn".to_owned())
     };
@@ -181,21 +160,30 @@ pub(in crate::executor) fn pending_mcp_calls(raw: &Value, map: &GatewayToolMap) 
         for block in message["content"].as_array().into_iter().flatten() {
             match block["type"].as_str() {
                 Some("mcp_tool_use") => {
-                    let call = PendingMcpCall::deserialize(block).map_err(|_| invalid())?;
+                    let call = KnownContentBlock::deserialize(block).map_err(|_| invalid())?;
+                    let KnownContentBlock::McpToolUse {
+                        id, name, server_name, ..
+                    } = &call
+                    else {
+                        return Err(invalid());
+                    };
                     if message["role"] != "assistant"
-                        || call.id.is_empty()
-                        || call.name.is_empty()
-                        || call.server_name.is_empty()
-                        || !seen.insert(call.id.clone())
+                        || id.is_empty()
+                        || name.is_empty()
+                        || server_name.is_empty()
+                        || !seen.insert(id.clone())
                     {
                         return Err(invalid());
                     }
-                    pending.insert(call.id.clone(), (index, call));
+                    pending.insert(id.clone(), (index, call));
                 }
                 Some("mcp_tool_result") => {
-                    if let Some(id) = block["tool_use_id"].as_str() {
-                        pending.remove(id);
-                    }
+                    let KnownContentBlock::McpToolResult { tool_use_id, .. } =
+                        KnownContentBlock::deserialize(block).map_err(|_| invalid())?
+                    else {
+                        return Err(invalid());
+                    };
+                    pending.remove(&tool_use_id);
                 }
                 _ => {}
             }
@@ -214,15 +202,16 @@ pub(in crate::executor) fn pending_mcp_calls(raw: &Value, map: &GatewayToolMap) 
     let assistant = messages[assistant_index]["content"].as_array().ok_or_else(invalid)?;
     let mut clients = HashSet::new();
     for block in assistant.iter().filter(|block| block["type"] == "tool_use") {
-        let name = block["name"]
-            .as_str()
-            .filter(|name| !name.is_empty())
-            .ok_or_else(invalid)?;
-        if !map.is_gateway_owned(name) {
-            let id = block["id"].as_str().filter(|id| !id.is_empty()).ok_or_else(invalid)?;
-            if seen.contains(id) || !clients.insert(id) {
-                return Err(invalid());
-            }
+        let KnownContentBlock::ToolUse { id, name, .. } =
+            KnownContentBlock::deserialize(block).map_err(|_| invalid())?
+        else {
+            return Err(invalid());
+        };
+        if name.is_empty() {
+            return Err(invalid());
+        }
+        if !is_gateway_call(&name, registry, map) && (id.is_empty() || seen.contains(&id) || !clients.insert(id)) {
+            return Err(invalid());
         }
     }
     let results = messages[assistant_index + 1]["content"]
@@ -232,20 +221,42 @@ pub(in crate::executor) fn pending_mcp_calls(raw: &Value, map: &GatewayToolMap) 
         return Err(invalid());
     }
     for result in results {
-        if result["type"] != "tool_result" || !result["tool_use_id"].as_str().is_some_and(|id| clients.remove(id)) {
+        let KnownContentBlock::ToolResult { tool_use_id, .. } =
+            KnownContentBlock::deserialize(result).map_err(|_| invalid())?
+        else {
+            return Err(invalid());
+        };
+        if !clients.remove(&tool_use_id) {
             return Err(invalid());
         }
     }
-    // Preserve the assistant's call order rather than HashMap iteration order.
-    Ok(assistant
-        .iter()
-        .filter_map(|block| {
-            block["id"]
-                .as_str()
-                .and_then(|id| pending.remove(id))
-                .map(|(_, call)| call)
-        })
-        .collect())
+    // Preserve model order. Only unresolved calls are resolved against current executable bindings.
+    let mut calls = Vec::with_capacity(pending.len());
+    for block in assistant {
+        if let Some((_, call)) = block["id"].as_str().and_then(|id| pending.remove(id)) {
+            let KnownContentBlock::McpToolUse {
+                id,
+                name,
+                server_name,
+                input,
+                ..
+            } = call
+            else {
+                return Err(invalid());
+            };
+            let params = registry.mcp_tool_by_identity(&server_name, &name).ok_or_else(|| {
+                ExecutorError::InvalidRequest(
+                    "pending MCP tool must remain enabled in the continuation request".to_owned(),
+                )
+            })?;
+            calls.push(MessagesToolCall {
+                id,
+                name: params.internal_name.clone(),
+                input: Ok(input),
+            });
+        }
+    }
+    Ok(calls)
 }
 
 #[cfg(test)]
@@ -261,15 +272,15 @@ mod tests {
             {"type":"mcp_tool_result", "tool_use_id":"call", "is_error":false,
                 "content":[{"type":"text","text":"ok","provider_text":true}], "provider_result":42}
         ]}]});
-        let map = GatewayToolMap::default();
-        normalize_replayed_mcp(&mut raw, &map).unwrap();
+        let registry = ToolRegistry::default();
+        normalize_replayed_mcp(&mut raw, &registry).unwrap();
         assert_eq!(raw["messages"][0]["role"], "assistant");
         assert_eq!(raw["messages"][1]["role"], "user");
         let call = &raw["messages"][0]["content"][0];
         assert_eq!(call["type"], "tool_use");
         assert_eq!(call["input"], json!({"nested":[1,true]}));
         assert_eq!(call["cache_control"], json!({"type":"ephemeral"}));
-        assert!(!map.is_gateway_owned(call["name"].as_str().unwrap()));
+        assert!(!registry.is_gateway_owned_name(call["name"].as_str().unwrap()));
         let result = &raw["messages"][1]["content"][0];
         assert_eq!(result["type"], "tool_result");
         assert_eq!(result["provider_result"], 42);

@@ -989,6 +989,23 @@ mod tests {
         assert!(registry.contains_mcp_server_label("counter"));
         assert!(!registry.contains_mcp_server_label("missing"));
         assert_mcp_list_tools_metadata(&registry);
+        let internal_name = "mcp__counter__increment";
+        let mcp = registry.mcp_tool(internal_name).expect("bound MCP parameters");
+        assert_eq!(mcp.internal_name, internal_name);
+        assert_eq!(mcp.server_label, "counter");
+        assert_eq!(mcp.tool_name, "increment");
+        assert!(std::ptr::eq(
+            mcp,
+            registry.mcp_tool_by_identity("counter", "increment").unwrap()
+        ));
+        assert!(registry.mcp_tool_by_identity("Counter", "increment").is_none());
+        assert!(registry.mcp_tool_by_identity("counter", internal_name).is_none());
+        assert_eq!(registry.mcp_tools().count(), 2);
+        let cloned = registry.clone();
+        assert!(std::ptr::eq(mcp, cloned.mcp_tool(internal_name).unwrap()));
+        for name in ["echo", "web_search", "missing"] {
+            assert!(registry.mcp_tool(name).is_none());
+        }
 
         let expected_entries = [
             ("echo", ToolType::Function, None, false),

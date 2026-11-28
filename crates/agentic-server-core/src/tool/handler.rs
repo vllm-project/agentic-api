@@ -6,7 +6,7 @@ use super::registry::ToolType;
 use crate::types::io::input::hosted_search_output_text;
 use crate::types::io::output::{FunctionToolCall, GatewayCallStatus, OutputItem};
 use crate::types::io::{FunctionTool, InputItem, InputToolSearchCall, ToolSearchCall, ToolSearchOutputMessage};
-use crate::types::tools::ToolSearchStatus;
+use crate::types::tools::{McpDiscoveredToolParam, ToolSearchStatus};
 
 pub(crate) const MAX_GATEWAY_TOOL_OUTPUT_BYTES: usize = 1024 * 1024;
 
@@ -227,6 +227,12 @@ pub trait GatewayExecutor: ToolHandler + 'static {
     /// declaration but executes one
     /// [`McpDiscoveredToolParam`](crate::types::tools::McpDiscoveredToolParam).
     type ExecutionParams: Clone + Send + Sync + 'static;
+
+    /// The discovered MCP parameters bound to this executable tool, when applicable.
+    #[must_use]
+    fn mcp_tool<'a>(&self, _params: &'a Self::ExecutionParams) -> Option<&'a McpDiscoveredToolParam> {
+        None
+    }
 
     /// Execute a tool call and return the result.
     ///

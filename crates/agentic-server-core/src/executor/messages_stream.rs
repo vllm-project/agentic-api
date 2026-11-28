@@ -39,16 +39,15 @@ use crate::executor::inference::{BoxStream, UpstreamHeaders, response_lines, sen
 use crate::executor::messages_connector::mixed_mcp_continuation;
 use crate::executor::messages_context::MessagesRequestContext;
 use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
-use crate::executor::messages_server_tools::{NativeServerTools, ServerToolView};
+use crate::executor::messages_server_tools::{ClientToolResult, NativeServerTools, ServerToolView};
 use crate::executor::messages_threads::ThreadRetention;
-use crate::executor::messages_tools::{execute_gateway_calls, request_gateway_map, resume_pending_mcp};
+use crate::executor::messages_tools::{execute_gateway_calls, request_gateway_map};
 use crate::executor::messages_usage::MessagesUsageTotals;
 use crate::executor::request::ExecutionContext;
 use crate::executor::telemetry::metrics::{Stage, StageTimer};
 use crate::executor::telemetry::{Api, ExecutionSpan, FailureCategory, InstrumentedStream, Route};
 use crate::proxy::processed_response_headers;
 use crate::tool::ToolRegistry;
-use crate::types::messages::GatewayToolResult;
 use crate::types::messages::tool_call::MessagesToolCall;
 use crate::types::messages::tool_seam;
 
@@ -75,35 +74,18 @@ pub async fn run_messages_stream(
     // so an invalid one is refused with its own status.
     if let Err(error) = exec_ctx
         .messages_result_key()
-        .and_then(|key| ctx.replay_server_tool_blocks(key))
+        .and_then(|key| ctx.replay_server_tool_blocks(key, &registry))
     {
         execution.failed(&error);
         execution.not_delivered();
         return Err(error);
     }
-    let key = exec_ctx.messages_result_key()?;
-    let view = ServerToolView {
-        native: ctx.native_server_tools(),
-        key,
-    };
-    let gateway_map = request_gateway_map(ctx.gateway_tools_or(&exec_ctx.messages_gateway_tools), &registry);
-    let resumed = match resume_pending_mcp(
-        &mut ctx,
-        &registry,
-        &gateway_map,
-        view,
-        &exec_ctx.gateway_scheduler_policy,
-        &exec_ctx.metrics,
-    )
-    .await
-    {
-        Ok(results) => results,
-        Err(error) => {
-            execution.failed(&error);
-            execution.not_delivered();
-            return Err(error);
-        }
-    };
+    let mut acc = MessagesStreamAccumulator::for_request(&ctx, Arc::clone(&registry), &exec_ctx);
+    if let Err(error) = acc.resume_pending_mcp(&mut ctx, &exec_ctx).await {
+        execution.failed(&error);
+        execution.not_delivered();
+        return Err(error);
+    }
     // Send the first upstream request before the handler commits an HTTP 200,
     // so initial vLLM errors retain their original status and body.
     let opened = open_round(&ctx, &exec_ctx, &upstream, 0).instrument(span.clone()).await;
@@ -117,7 +99,6 @@ pub async fn run_messages_stream(
     };
     let response_headers = processed_response_headers(first_round.response.headers());
     let clock = execution.clock().clone();
-    let acc = MessagesStreamAccumulator::for_request(&ctx, gateway_map, resumed);
     let body = messages_stream_body(ctx, registry, exec_ctx, upstream, first_round, execution, acc);
     Ok(MessagesResponse {
         body: Box::pin(InstrumentedStream::delivering(body, span, clock)),
@@ -168,9 +149,9 @@ async fn open_round(
 }
 
 /// A clean EOF without `message_stop` is a failure, not a completed turn.
-fn record_terminal_outcome(acc: &MessagesStreamAccumulator, execution: &mut ExecutionSpan) {
+fn record_terminal_outcome(acc: &MessagesStreamAccumulator, execution: &mut ExecutionSpan, stop_reason: Option<&str>) {
     if acc.has_completed_round() {
-        execution.completed_with_stop_reason(acc.stop_reason());
+        execution.completed_with_stop_reason(stop_reason);
     } else {
         execution.failed_with(FailureCategory::Stream);
     }
@@ -259,15 +240,21 @@ fn messages_stream_body(
             match decision {
                 MessagesRoundDecision::ContinueGateway => {}
                 MessagesRoundDecision::ReturnClient | MessagesRoundDecision::Finish => {
-                    if let Err(error) = complete_round(&mut ctx, &mut acc, decision).await {
-                        execution.failed(&error);
-                        execution.delivered();
-                        yield executor_error_sse(&error);
-                        return;
-                    }
-                    record_terminal_outcome(&acc, &mut execution);
+                    let stop_reason = acc.stop_reason().map(str::to_owned);
+                    let terminal = complete_round(&mut ctx, &mut acc, decision).await
+                        .and_then(|()| acc.terminal_frames(decision));
+                    let frames = match terminal {
+                        Ok(frames) => frames,
+                        Err(error) => {
+                            execution.failed(&error);
+                            execution.delivered();
+                            yield executor_error_sse(&error);
+                            return;
+                        }
+                    };
+                    record_terminal_outcome(&acc, &mut execution, stop_reason.as_deref());
                     execution.delivered();
-                    for (out, text) in acc.terminal_frames(decision) {
+                    for (out, text) in frames {
                         clock.client_event(text);
                         yield out;
                     }
@@ -275,7 +262,16 @@ fn messages_stream_body(
                 }
             }
             // The round runs its calls: show them before they execute.
-            for (out, text) in acc.release_held(true, true) {
+            let frames = match acc.release_held(true, true) {
+                Ok(frames) => frames,
+                Err(error) => {
+                    execution.failed(&error);
+                    execution.delivered();
+                    yield executor_error_sse(&error);
+                    return;
+                }
+            };
+            for (out, text) in frames {
                 clock.client_event(text);
                 yield out;
             }
@@ -348,7 +344,7 @@ async fn execute_round(
         &exec_ctx.metrics,
     )
     .await;
-    let (results, tool_results) = acc.record_executed(executed, &assistant_content);
+    let (results, tool_results) = acc.record_executed(executed);
     ctx.append_round(&assistant_content, tool_results)?;
     Ok(results)
 }
@@ -403,24 +399,22 @@ struct MessagesStreamAccumulator {
     /// tool like Claude Code's `WebSearch` is classified gateway-owned (and
     /// suppressed) the same way the built-in `web_search` is.
     gateway_map: tool_seam::GatewayToolMap,
+    /// The same executable bindings used by the runner, without an identity copy.
+    registry: Arc<ToolRegistry>,
     /// The native server tools the client declared, whose calls it is shown.
     native: NativeServerTools,
     /// Events held since this round's first native call, in arrival order.
     held: Vec<Value>,
     /// Results of prior mixed-round MCP calls, shown after `message_start`.
-    pending_mcp_results: Vec<GatewayToolResult>,
+    pending_mcp_results: Vec<ClientToolResult>,
 }
 
 impl MessagesStreamAccumulator {
     /// Initialize request-scoped ownership and projection state.
-    fn for_request(
-        ctx: &MessagesRequestContext,
-        gateway_map: tool_seam::GatewayToolMap,
-        resumed: Vec<GatewayToolResult>,
-    ) -> Self {
+    fn for_request(ctx: &MessagesRequestContext, registry: Arc<ToolRegistry>, exec_ctx: &ExecutionContext) -> Self {
         Self {
-            gateway_map,
-            pending_mcp_results: resumed,
+            gateway_map: request_gateway_map(&exec_ctx.messages_gateway_tools, &registry),
+            registry,
             native: ctx.native_server_tools(),
             thread_message_id: ctx.thread_message_id().map(str::to_owned),
             ..Self::default()
@@ -444,19 +438,16 @@ impl MessagesStreamAccumulator {
     /// Retain the terminal round and any mixed MCP calls awaiting client results.
     /// Executed rounds already belong to the context's model-facing conversation.
     fn terminal_content(&mut self) -> ExecutorResult<Value> {
-        let include_pending = mixed_mcp_continuation(self.has_client_tool_use, self.stop_reason());
-        let blocks = self
-            .blocks
-            .values_mut()
-            .filter(|block| include_pending || !block.is_gateway_tool)
-            .map(BufferedBlock::completed_block)
-            .collect::<Vec<_>>();
-        let blocks = if include_pending {
-            tool_seam::project_pending_mcp(&blocks, &self.gateway_map)?
-        } else {
-            blocks
-        };
-        Ok(Value::Array(blocks))
+        if mixed_mcp_continuation(self.has_client_tool_use, self.stop_reason()) {
+            return self.pending_mcp_content();
+        }
+        Ok(Value::Array(
+            self.blocks
+                .values_mut()
+                .filter(|block| !block.is_gateway_tool)
+                .map(BufferedBlock::completed_block)
+                .collect(),
+        ))
     }
 
     /// Consume this round's buffered blocks, returning (full assistant content in
@@ -546,14 +537,21 @@ mod tests {
     use crate::executor::gateway::GatewaySchedulerPolicy;
     use crate::executor::messages_server_tools::sealing::process_result_key;
     use crate::executor::telemetry::metrics::ExecutorMetrics;
+    use crate::tool::ToolType;
 
     fn line(v: &Value) -> String {
         format!("data: {v}")
     }
 
     /// Accumulator with the default gateway map (built-in `web_search` only).
-    fn acc() -> MessagesStreamAccumulator {
-        MessagesStreamAccumulator::default()
+    pub(super) fn acc() -> MessagesStreamAccumulator {
+        MessagesStreamAccumulator {
+            registry: Arc::new(ToolRegistry::from_tool_types(HashMap::from([(
+                "web_search".to_owned(),
+                ToolType::WebSearch,
+            )]))),
+            ..MessagesStreamAccumulator::default()
+        }
     }
 
     fn context() -> MessagesRequestContext {

@@ -6,6 +6,7 @@ use super::{BufferedBlock, MessagesStreamAccumulator, RoundState, error_sse, sse
 use crate::events::{ClassifiedSseLine, SseLine};
 use crate::executor::messages_connector::mixed_mcp_continuation;
 use crate::executor::messages_threads::MAX_CHECKPOINT_BYTES;
+use crate::executor::messages_tools::is_gateway_call;
 use crate::executor::messages_usage::has_fallback;
 use crate::utils::common::deserialize_from_str;
 
@@ -91,8 +92,8 @@ impl MessagesStreamAccumulator {
                     && self.blocks.values_mut().any(|block| {
                         block.is_gateway_tool
                             && self
-                                .gateway_map
-                                .mcp_identity(block.block["name"].as_str().unwrap_or_default())
+                                .registry
+                                .mcp_tool(block.block["name"].as_str().unwrap_or_default())
                                 .is_some()
                             && block.input().is_err()
                     })
@@ -157,7 +158,7 @@ impl MessagesStreamAccumulator {
         }
 
         // Buffer every block for history reconstruction (F3), preserving order.
-        let is_gateway_tool = block_type == "tool_use" && self.gateway_map.is_gateway_owned(name);
+        let is_gateway_tool = block_type == "tool_use" && is_gateway_call(name, &self.registry, &self.gateway_map);
         self.blocks.insert(
             up_index,
             BufferedBlock {
@@ -180,7 +181,7 @@ impl MessagesStreamAccumulator {
                 // shown if its round runs it, so it and the rest of the round
                 // wait for the round's end in its place.
                 self.suppressed_indices.insert(up_index);
-                if self.native.tool(name).is_some() || self.gateway_map.mcp_identity(name).is_some() {
+                if self.native.tool(name).is_some() || self.registry.mcp_tool(name).is_some() {
                     self.held.push(std::mem::take(event));
                 }
                 return Vec::new();
@@ -312,7 +313,7 @@ mod tests {
             (Some(json!(["invalid"])), None, None),
             (Some(json!({"query":"start"})), Some(r#"{"query":"delta"}"#), None),
         ] {
-            let mut acc = MessagesStreamAccumulator::default();
+            let mut acc = super::super::tests::acc();
             acc.push(r#"data: {"type":"message_start","message":{"id":"m"}}"#);
             let mut block = json!({"type":"tool_use", "id":"call", "name":"web_search"});
             if let Some(input) = input {

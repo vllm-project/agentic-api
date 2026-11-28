@@ -2,11 +2,11 @@
 
 use super::MessagesRequestContext;
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::types::messages::mcp::PendingMcpCall;
+use crate::types::messages::tool_call::MessagesToolCall;
 use crate::types::messages::{GatewayToolResult, MessagesToolChoice};
 
 impl MessagesRequestContext {
-    pub(in crate::executor) fn take_pending_mcp(&mut self) -> Vec<PendingMcpCall> {
+    pub(in crate::executor) fn take_pending_mcp(&mut self) -> Vec<MessagesToolCall> {
         std::mem::take(&mut self.pending_mcp)
     }
 

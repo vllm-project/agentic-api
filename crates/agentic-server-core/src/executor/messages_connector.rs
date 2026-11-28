@@ -9,10 +9,10 @@ use crate::executor::messages_server_tools::replay::replay_server_tool_blocks;
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::tool::registry::MAX_MCP_DISCOVERY_BYTES;
 use crate::tool::{ToolDeclaration, ToolError, ToolRegistry, registry_tools};
+use crate::types::messages::ToolParam;
 use crate::types::messages::parameters::{McpServer, RequestField};
 use crate::types::messages::request::MessagesToolDeclarations;
 use crate::types::messages::tools::MessagesToolFields;
-use crate::types::messages::{GatewayToolMap, ToolParam};
 use crate::utils::common::serialize_to_value;
 pub(super) use replay::{normalize_replayed_mcp, pending_mcp_calls};
 use serde::Deserialize;
@@ -102,22 +102,23 @@ pub async fn prepare_messages_count_tokens(
         exec_ctx.gateway_executors.require_web_fetch()?;
     }
     let normalized = normalize_native_server_tools_for_upstream(&mut raw, upstream)?;
-    let gateway_tools = if let Some(declarations) = declarations {
-        let (_, map) = prepare_registry(
-            &mut raw,
-            declarations.tools.as_ref(),
-            declarations.mcp_servers.as_deref(),
-            exec_ctx,
+    let registry = if let Some(declarations) = declarations {
+        Some(
+            prepare_registry(
+                &mut raw,
+                declarations.tools.as_ref(),
+                declarations.mcp_servers.as_deref(),
+                exec_ctx,
+            )
+            .await?,
         )
-        .await?;
-        map
     } else {
         None
     };
     // Native replay must retain its original call/result pairs until its owner has validated them.
     let replayed = replay_server_tool_blocks(&mut raw, exec_ctx.messages_result_key()?)?;
-    if let Some(map) = gateway_tools {
-        normalize_replayed_mcp(&mut raw, &map)?;
+    if let Some(registry) = registry {
+        normalize_replayed_mcp(&mut raw, &registry)?;
     }
     if normalized || replayed || connector_mode != ConnectorMode::Passthrough {
         Ok(Some(serde_json::to_vec(&raw).map_err(ExecutorError::JsonError)?))
@@ -132,7 +133,7 @@ pub(super) async fn prepare_registry(
     declared_tools: Option<&Vec<ToolParam>>,
     servers: Option<&[McpServer]>,
     exec_ctx: &ExecutionContext,
-) -> ExecutorResult<(ToolRegistry, Option<GatewayToolMap>)> {
+) -> ExecutorResult<ToolRegistry> {
     let mode = ConnectorMode::from_declarations(declared_tools, servers, raw);
     let map = &exec_ctx.messages_gateway_tools;
     let mut tools = registry_tools(
@@ -157,17 +158,11 @@ pub(super) async fn prepare_registry(
     )
     .await?;
     if mode == ConnectorMode::Passthrough {
-        return Ok((registry, None));
+        return Ok(registry);
     }
     validate_connector_discovery(&registry)?;
-    let mut gateway_tools = map.clone();
-    normalize_connector(
-        raw,
-        declared_tools.map_or(&[], Vec::as_slice),
-        &tools,
-        &mut gateway_tools,
-    )?;
-    Ok((registry, Some(gateway_tools)))
+    normalize_connector(raw, declared_tools.map_or(&[], Vec::as_slice), &tools)?;
+    Ok(registry)
 }
 
 /// A completed mixed call stop can grant a continuation after client results.
@@ -194,7 +189,6 @@ pub(super) fn normalize_connector(
     raw: &mut Value,
     declared_tools: &[ToolParam],
     tools: &[ToolDeclaration],
-    map: &mut GatewayToolMap,
 ) -> ExecutorResult<()> {
     if ConnectorMode::from_raw(raw) != ConnectorMode::Local {
         return Ok(());
@@ -262,11 +256,6 @@ pub(super) fn normalize_connector(
                     "discovered MCP name conflicts with a declared Messages tool".to_owned(),
                 ));
             }
-            map.insert_mcp(
-                discovered.internal_name.clone(),
-                discovered.server_label.clone(),
-                discovered.tool_name.clone(),
-            );
             let deferred = declaration.effective(&discovered.tool_name).1;
             if deferred && !has_hosted_search {
                 return Err(ExecutorError::InvalidRequest(
