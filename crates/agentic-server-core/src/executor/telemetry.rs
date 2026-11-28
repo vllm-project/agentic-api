@@ -200,16 +200,16 @@ impl From<&ExecutorError> for FailureCategory {
             ExecutorError::ConversationLocked { .. } => Self::ConversationLocked,
             ExecutorError::LLMRequest { .. } => Self::UpstreamStatus,
             ExecutorError::LLMTransport { .. } => Self::UpstreamTransport,
-            ExecutorError::UpstreamProtocol(_) => Self::UpstreamError,
+            ExecutorError::DirectInference { status, .. } if status.is_client_error() => Self::InvalidRequest,
+            ExecutorError::DirectInference { .. } | ExecutorError::UpstreamProtocol(_) => Self::UpstreamError,
             ExecutorError::NetworkError(_) => Self::Network,
             ExecutorError::JsonError(_) | ExecutorError::ParseError(_) => Self::Parse,
             ExecutorError::StreamError(_) => Self::Stream,
-            ExecutorError::NotFound { .. } => Self::NotFound,
+            ExecutorError::NotFound { .. } | ExecutorError::FileReferencesNotFound { .. } => Self::NotFound,
             ExecutorError::InvalidRequest(_)
             | ExecutorError::InvalidInput(_)
             | ExecutorError::ClientItem(_)
             | ExecutorError::InvalidMaxToolCalls(_)
-            | ExecutorError::InvalidPromptCacheOptions(_)
             | ExecutorError::UnsupportedValue { .. }
             | ExecutorError::UnsupportedParameter(_) => Self::InvalidRequest,
             ExecutorError::PayloadTooLarge(_) => Self::PayloadTooLarge,

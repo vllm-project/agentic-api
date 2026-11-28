@@ -5,7 +5,7 @@ mod prompt_cache_breakpoints;
 #[path = "responses_websocket/prompt_cache_options.rs"]
 mod prompt_cache_options;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -30,9 +30,7 @@ use tokio_util::sync::CancellationToken;
 use agentic_core::config::ResponsesConfig;
 use agentic_core::executor::{ConversationHandler, ExecutionContext, RequestContext, ResponseHandler};
 use agentic_core::proxy::ProxyState;
-use agentic_core::storage::{
-    ConversationStore, DbPool, ResponseData, ResponseMetadata, ResponseStore, create_pool_with_schema,
-};
+use agentic_core::storage::{ConversationStore, DbPool, ResponseMetadata, ResponseStore, create_pool_with_schema};
 use agentic_core::tool::{WebSearchHandler, model_visible_namespace_member_name};
 use agentic_core::types::RequestPayload;
 use agentic_core::types::io::InOutItem;
@@ -763,7 +761,8 @@ mod steering {
                 "model":"test-model", "input":steering_input}))
             .unwrap();
             steering.input = ResponsesInput::from(steering.input.into_canonical_items());
-            let expected = serialize_to_value(&steering.to_upstream_request(true).unwrap().input).unwrap();
+            let expected =
+                serialize_to_value(&steering.to_upstream_request(true, &HashMap::default()).unwrap().input).unwrap();
             let expected = expected.as_array().unwrap();
             assert!(
                 requests[1]["input"].as_array().unwrap().ends_with(expected),
@@ -1347,13 +1346,13 @@ fn persistence_disabled_state(llm_url: &str) -> AppState {
         proxy_state,
         exec_ctx,
         llm_readiness_client: agentic_core::readiness::llm_readiness_client().expect("readiness client"),
+        direct_status: None,
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
         llm_api_base: config.llm_api_base,
         skip_llm_ready_check: config.skip_llm_ready_check,
         openai_api_key: config.openai_api_key,
-        model_capabilities: std::sync::Arc::default(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     }
 }
@@ -1395,13 +1394,13 @@ async fn storage_backed_state_with(
         proxy_state,
         exec_ctx,
         llm_readiness_client: agentic_core::readiness::llm_readiness_client().expect("readiness client"),
+        direct_status: None,
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
         llm_api_base: config.llm_api_base,
         skip_llm_ready_check: config.skip_llm_ready_check,
         openai_api_key: config.openai_api_key,
-        model_capabilities: std::sync::Arc::default(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
     StorageBackedState { state, pool, _db: db }
@@ -1747,6 +1746,18 @@ async fn websocket_rejects_unsupported_parameters_and_keeps_the_connection() {
             json!({"id": "pmpt_1"}),
             "unsupported_parameter",
             "reusable prompt templates are not supported; send `instructions` and `input` instead of `prompt`",
+        ),
+        (
+            "previous_input_messages",
+            json!([{"role": "user", "content": "My name is Zedoriah."}]),
+            "unsupported_parameter",
+            "previous_input_messages is not supported; send earlier turns as `input` items, or continue with `previous_response_id` or `conversation`",
+        ),
+        (
+            "enable_response_messages",
+            json!(true),
+            "unsupported_parameter",
+            "enable_response_messages is not supported; the gateway does not return upstream input or output messages",
         ),
     ] {
         let mut request = json!({"type": "response.create", "model": "test-model", "input": "bad"});
@@ -2274,7 +2285,6 @@ async fn test_websocket_generate_false_prewarm_redacts_mcp_runtime_credentials()
         .get(&lookup_ctx)
         .await
         .expect("stored prewarm response");
-    let stored = ResponseData::try_from(stored).expect("decode prewarm response");
     let tools = stored.metadata.effective_tools.expect("persisted tools");
     let ResponsesTool::Mcp(tool) = &tools[0] else {
         panic!("expected MCP tool");
@@ -4622,33 +4632,41 @@ async fn prewarm_private(
 
 #[tokio::test]
 async fn websocket_validation_failure_evicts_only_its_valid_lane_parent() {
-    for (routing, should_evict) in [(json!("source"), true), (json!("fork"), false), (Value::Null, false)] {
-        let mock = MockResponsesServer::start(vec![]).await;
-        let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url)).await;
-        let mut ws = connect_responses_ws(&gateway_url).await;
-        // Null routing must never be interpreted as the default lane for eviction.
-        let lane = if routing.is_null() { None } else { Some("source") };
-        let parent = prewarm_private(&mut ws, lane, "private").await;
-        send_json(
-            &mut ws,
-            json!({"type":"response.create", "stream_id":routing,
-            "previous_response_id":parent, "model":7, "store":false, "input":[]}),
-        )
-        .await;
-        assert_eq!(recv_json(&mut ws).await["type"], "error");
-        let mut request = json!({"type":"response.create", "model":"test-model",
+    for fields in [
+        json!({"model":7}),
+        json!({"reasoning":{"effort":"hgih"}}),
+        json!({"service_tier":"custom"}),
+        json!({"top_logprobs":"3"}),
+    ] {
+        for (routing, should_evict) in [(json!("source"), true), (json!("fork"), false), (Value::Null, false)] {
+            let mock = MockResponsesServer::start(vec![]).await;
+            let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url)).await;
+            let mut ws = connect_responses_ws(&gateway_url).await;
+            // Null routing must never be interpreted as the default lane for eviction.
+            let lane = if routing.is_null() { None } else { Some("source") };
+            let parent = prewarm_private(&mut ws, lane, "private").await;
+            let mut invalid = json!({"type":"response.create", "stream_id":routing,
+            "previous_response_id":parent, "model":"test-model", "store":false, "input":[]});
+            invalid
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            send_json(&mut ws, invalid).await;
+            assert_eq!(recv_json(&mut ws).await["type"], "error");
+            let mut request = json!({"type":"response.create", "model":"test-model",
             "previous_response_id":parent, "input":[], "store":false, "generate":false});
-        if let Some(lane) = lane {
-            request["stream_id"] = json!(lane);
+            if let Some(lane) = lane {
+                request["stream_id"] = json!(lane);
+            }
+            send_json(&mut ws, request).await;
+            let events = recv_until_completed(&mut ws).await;
+            if should_evict {
+                assert_eq!(events.last().unwrap()["error"]["code"], "previous_response_not_found");
+            } else {
+                assert_eq!(events.last().unwrap()["type"], "response.completed");
+            }
+            assert!(mock.request_bodies().await.is_empty());
         }
-        send_json(&mut ws, request).await;
-        let events = recv_until_completed(&mut ws).await;
-        if should_evict {
-            assert_eq!(events.last().unwrap()["error"]["code"], "previous_response_not_found");
-        } else {
-            assert_eq!(events.last().unwrap()["type"], "response.completed");
-        }
-        assert!(mock.request_bodies().await.is_empty());
     }
 }
 
@@ -7442,7 +7460,7 @@ mod duplex_replay {
         request.input = ResponsesInput::from(input.into_canonical_items());
         // to_upstream_request invokes the existing crate-private
         // ResponsesInput::normalized_model_input, including image defaults.
-        let upstream = request.to_upstream_request(true).unwrap();
+        let upstream = request.to_upstream_request(true, &HashMap::default()).unwrap();
         user_messages(&serialize_to_value(&upstream.input).unwrap())
     }
 
@@ -7654,8 +7672,12 @@ mod duplex_replay {
                             if search.is_active() {
                                 search.prepare_inference_request(&mut inference_settings).unwrap();
                             }
-                            let normalized =
-                                serialize_to_value(&inference_settings.to_upstream_request(true).unwrap()).unwrap();
+                            let normalized = serialize_to_value(
+                                &inference_settings
+                                    .to_upstream_request(true, &HashMap::default())
+                                    .unwrap(),
+                            )
+                            .unwrap();
                             loaded_tool_profiles.insert(source.to_owned(), loaded_tools);
                             settings_spies.push((next_model, normalized));
                             profiles.insert(source.to_owned(), profile);

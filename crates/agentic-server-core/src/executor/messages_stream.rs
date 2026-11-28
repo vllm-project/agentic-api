@@ -20,11 +20,10 @@
 
 mod blocks;
 mod ingestion;
-mod round;
 mod server_tools;
 mod wire;
 use blocks::BufferedBlock;
-use round::{complete_round, execute_round};
+use ingestion::Frame;
 use wire::{error_sse, executor_error_sse, sse};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -35,12 +34,14 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use tracing::Instrument as _;
 
-use crate::executor::error::ExecutorResult;
-use crate::executor::inference::{BoxStream, response_lines, send_request};
+use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::executor::inference::{BoxStream, UpstreamHeaders, response_lines, send_request};
+use crate::executor::messages_connector::mixed_mcp_continuation;
 use crate::executor::messages_context::MessagesRequestContext;
-use crate::executor::messages_round::MessagesRoundDecision;
+use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
 use crate::executor::messages_server_tools::{NativeServerTools, ServerToolView};
-use crate::executor::messages_tools::{request_gateway_map, resume_pending_mcp};
+use crate::executor::messages_threads::ThreadRetention;
+use crate::executor::messages_tools::{execute_gateway_calls, request_gateway_map, resume_pending_mcp};
 use crate::executor::messages_usage::MessagesUsageTotals;
 use crate::executor::request::ExecutionContext;
 use crate::executor::telemetry::metrics::{Stage, StageTimer};
@@ -48,6 +49,7 @@ use crate::executor::telemetry::{Api, ExecutionSpan, FailureCategory, Instrument
 use crate::proxy::processed_response_headers;
 use crate::tool::ToolRegistry;
 use crate::types::messages::GatewayToolResult;
+use crate::types::messages::tool_call::MessagesToolCall;
 use crate::types::messages::tool_seam;
 
 // Shared with the non-streaming loop so the two Messages loops can't drift.
@@ -149,8 +151,7 @@ async fn open_round(
             &exec_ctx.client,
             upstream.url(),
             body,
-            None,
-            Some(upstream.headers()),
+            Some(&UpstreamHeaders::Forwarded(upstream.headers().clone())),
             exec_ctx.streaming_timeout,
         )
         .await
@@ -163,6 +164,15 @@ async fn open_round(
             stage.finish(Some(FailureCategory::from(&error)));
             Err(error)
         }
+    }
+}
+
+/// A clean EOF without `message_stop` is a failure, not a completed turn.
+fn record_terminal_outcome(acc: &MessagesStreamAccumulator, execution: &mut ExecutionSpan) {
+    if acc.has_completed_round() {
+        execution.completed_with_stop_reason(acc.stop_reason());
+    } else {
+        execution.failed_with(FailureCategory::Stream);
     }
 }
 
@@ -236,10 +246,10 @@ fn messages_stream_body(
                     break;
                 }
             }
-            // Release an upstream body that can remain open after its terminal,
-            // including before awaiting gateway tool execution for the next round.
+            // Release a body still open after its terminal before the next round.
             drop(response_stream);
-            stage.finish(None);
+            // Clean EOF without `message_stop` fails the stage like the execution.
+            stage.finish((!acc.has_completed_round()).then_some(FailureCategory::Stream));
             let (input_tokens, output_tokens) = acc.usage.round_tokens();
             exec_ctx.metrics.record_token_usage(Api::Messages, input_tokens, output_tokens);
 
@@ -255,7 +265,7 @@ fn messages_stream_body(
                         yield executor_error_sse(&error);
                         return;
                     }
-                    execution.completed_with_stop_reason(acc.stop_reason());
+                    record_terminal_outcome(&acc, &mut execution);
                     execution.delivered();
                     for (out, text) in acc.terminal_frames(decision) {
                         clock.client_event(text);
@@ -288,6 +298,59 @@ fn messages_stream_body(
         execution.delivered();
         yield error_sse(&format!("gateway tool loop exceeded {MAX_GATEWAY_TOOL_ROUNDS} rounds"));
     })
+}
+
+/// Publish only after ingestion has established a completed round, before the
+/// runner releases the public terminal. Assembly remains owned by ingestion.
+async fn complete_round(
+    ctx: &mut MessagesRequestContext,
+    acc: &mut MessagesStreamAccumulator,
+    decision: MessagesRoundDecision,
+) -> ExecutorResult<()> {
+    if ctx.thread_message_id().is_some() {
+        if !acc.has_completed_round() {
+            return Err(ExecutorError::StreamError(
+                "upstream Messages stream ended before message_stop".to_owned(),
+            ));
+        }
+        let stop_reason = decision
+            .visible_stop_reason(acc.stop_reason())
+            .filter(|_| !acc.fallback);
+        let has_tool_call = acc.blocks.values().any(|block| block.block["type"] == "tool_use");
+        let retention = ThreadRetention::for_response(stop_reason, has_tool_call);
+        let content = acc.terminal_content()?;
+        ctx.complete_thread(&content, retention).await?;
+    }
+    Ok(())
+}
+
+/// Execute a completed round's gateway calls and append the round for the next
+/// inference; returns the result blocks the client is shown.
+async fn execute_round(
+    acc: &mut MessagesStreamAccumulator,
+    ctx: &mut MessagesRequestContext,
+    registry: &ToolRegistry,
+    exec_ctx: &ExecutionContext,
+    view: ServerToolView<'_>,
+) -> ExecutorResult<Vec<Frame>> {
+    // Reconstruct the FULL assistant turn (thinking/text/signature + gateway
+    // tool_use, in order) for the next round's history — not just the gateway
+    // tool_use (F3, streaming half). The gateway calls are derived from the
+    // same buffered blocks for dispatch.
+    let (assistant_content, calls) = acc.take_round();
+    let executed = execute_gateway_calls(
+        calls,
+        ctx,
+        registry,
+        &acc.gateway_map,
+        view,
+        &exec_ctx.gateway_scheduler_policy,
+        &exec_ctx.metrics,
+    )
+    .await;
+    let (results, tool_results) = acc.record_executed(executed, &assistant_content);
+    ctx.append_round(&assistant_content, tool_results)?;
+    Ok(results)
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -378,6 +441,60 @@ impl MessagesStreamAccumulator {
         self.final_message_delta = None;
     }
 
+    /// Retain the terminal round and any mixed MCP calls awaiting client results.
+    /// Executed rounds already belong to the context's model-facing conversation.
+    fn terminal_content(&mut self) -> ExecutorResult<Value> {
+        let include_pending = mixed_mcp_continuation(self.has_client_tool_use, self.stop_reason());
+        let blocks = self
+            .blocks
+            .values_mut()
+            .filter(|block| include_pending || !block.is_gateway_tool)
+            .map(BufferedBlock::completed_block)
+            .collect::<Vec<_>>();
+        let blocks = if include_pending {
+            tool_seam::project_pending_mcp(&blocks, &self.gateway_map)?
+        } else {
+            blocks
+        };
+        Ok(Value::Array(blocks))
+    }
+
+    /// Consume this round's buffered blocks, returning (full assistant content in
+    /// order, gateway calls to dispatch). The assistant content preserves
+    /// `thinking`/`text`/`signature` and the gateway `tool_use` blocks (F3); the
+    /// calls are the gateway `tool_use` blocks reconstructed for dispatch.
+    fn take_round(&mut self) -> (Vec<Value>, Vec<MessagesToolCall>) {
+        // This round's terminal is suppressed; its usage joins the final one's.
+        self.usage.commit();
+        let blocks = std::mem::take(&mut self.blocks);
+        let mut assistant_content = Vec::with_capacity(blocks.len());
+        let mut calls = Vec::new();
+        for buffered in blocks.into_values() {
+            let (block, call) = buffered.into_parts();
+            assistant_content.push(block);
+            if let Some(call) = call {
+                calls.push(call);
+            }
+        }
+        (assistant_content, calls)
+    }
+
+    /// Only ingestion's completed round may ask the shared execution policy.
+    fn round_decision(&self, ctx: &MessagesRequestContext) -> MessagesRoundDecision {
+        if !self.has_completed_round() {
+            return MessagesRoundDecision::Finish;
+        }
+        decide_round(
+            ctx,
+            self.stop_reason(),
+            self.has_client_tool_use,
+            self.blocks
+                .values()
+                .filter(|block| block.is_gateway_tool)
+                .filter_map(|block| block.block["name"].as_str()),
+        )
+    }
+
     fn has_error(&self) -> bool {
         matches!(self.round_state, RoundState::Failed | RoundState::UpstreamError)
     }
@@ -428,7 +545,6 @@ mod tests {
     use super::*;
     use crate::executor::gateway::GatewaySchedulerPolicy;
     use crate::executor::messages_server_tools::sealing::process_result_key;
-    use crate::executor::messages_tools::execute_gateway_calls;
     use crate::executor::telemetry::metrics::ExecutorMetrics;
 
     fn line(v: &Value) -> String {

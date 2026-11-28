@@ -1,20 +1,28 @@
 mod catalog;
+mod harness;
+mod server;
+
+pub use server::{run_server, server_args, server_binary_path};
+use server::{server_command, stop_server};
 
 pub use catalog::resolve_model;
 #[cfg(test)]
 use catalog::{CATALOG_MODEL_GRACE, CatalogBudget, MAX_CATALOG_BYTES, catalog_selection};
 use catalog::{CodexModelSelection, resolve_codex_selection};
+#[cfg(test)]
+use harness::{build_harness_command, harness_launch_args};
+use harness::{harness_environment, prepare_attached_harness_environment, spawn_harness, validate_claude_passthrough};
 
-use std::{ffi::OsString, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 use agentic_core::error::Error;
 use reqwest::Client;
 use tokio::time::{Instant, sleep};
 
 use crate::{
-    agentic_cli::{CommonOptions, Harness, HarnessOptions, SourceOptions},
-    agentic_harness::HarnessEnv,
+    agentic_cli::{Harness, HarnessOptions},
     agentic_output::redact_url,
+    server::shutdown_signal,
 };
 
 /// Reasoning effort passed to Claude Code unless `AGENTIC_CLAUDE_EFFORT` overrides it.
@@ -24,52 +32,10 @@ use crate::{
 pub const DEFAULT_CLAUDE_EFFORT: &str = "medium";
 const CLAUDE_EFFORT_ENV: &str = "AGENTIC_CLAUDE_EFFORT";
 const PLACEHOLDER_MODEL: &str = "agentic-api";
-const CLAUDE_TOOLS: &str = "Bash,Edit,Read,WebSearch";
 /// Readiness budget for a gateway the launcher did not start.
 const ATTACHED_GATEWAY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Readiness poll interval for a gateway the launcher did not start.
 const ATTACHED_GATEWAY_INTERVAL: Duration = Duration::from_millis(250);
-
-#[must_use]
-pub fn server_args(source: &SourceOptions, common: &CommonOptions) -> Vec<OsString> {
-    let mut args = Vec::new();
-    if let Some(upstream) = &source.upstream {
-        args.extend([OsString::from("--llm-api-base"), OsString::from(upstream)]);
-    } else if let Some(model) = &source.model {
-        args.extend([OsString::from("serve"), OsString::from(model)]);
-        args.extend([OsString::from("--port"), OsString::from(source.llm_port.to_string())]);
-    }
-    args.extend([
-        OsString::from("--gateway-host"),
-        OsString::from(&common.gateway_host),
-        OsString::from("--gateway-port"),
-        OsString::from(common.gateway_port.to_string()),
-        OsString::from("--db-url"),
-        OsString::from(&common.database_url),
-        OsString::from("--llm-ready-timeout-s"),
-        OsString::from(common.llm_ready_timeout_s.to_string()),
-        OsString::from("--llm-ready-interval-s"),
-        OsString::from(common.llm_ready_interval_s.to_string()),
-    ]);
-    if let Some(max_request_body_size_bytes) = common.max_request_body_size_bytes {
-        args.extend([
-            OsString::from("--max-request-body-size-bytes"),
-            OsString::from(max_request_body_size_bytes.to_string()),
-        ]);
-    }
-    if let Some(api_key) = &common.api_key {
-        args.extend([OsString::from("--openai-api-key"), OsString::from(api_key)]);
-    }
-    if common.skip_llm_ready_check {
-        args.push(OsString::from("--skip-llm-ready-check"));
-    }
-    args
-}
-
-#[must_use]
-pub fn server_binary_path(current_exe: &Path) -> std::path::PathBuf {
-    current_exe.with_file_name("agentic-server")
-}
 
 #[must_use]
 pub fn claude_effort() -> String {
@@ -78,66 +44,6 @@ pub fn claude_effort() -> String {
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| DEFAULT_CLAUDE_EFFORT.to_owned())
-}
-
-const fn harness_binary_names(harness: Harness) -> (&'static str, &'static str) {
-    match harness {
-        Harness::Codex => ("codex", "AGENTIC_CODEX_BIN"),
-        Harness::Claude => ("claude", "AGENTIC_CLAUDE_BIN"),
-    }
-}
-
-fn harness_binary(harness: Harness) -> OsString {
-    let (binary_name, override_name) = harness_binary_names(harness);
-    std::env::var_os(override_name).unwrap_or_else(|| binary_name.into())
-}
-
-fn harness_launch_args(
-    harness: crate::agentic_cli::Harness,
-    yolo: bool,
-    claude_effort: &str,
-    managed: &[String],
-    passthrough: &[String],
-) -> Vec<String> {
-    let mut args = Vec::with_capacity(managed.len() + passthrough.len() + 3);
-    match harness {
-        crate::agentic_cli::Harness::Codex => {
-            if yolo {
-                args.push("--dangerously-bypass-approvals-and-sandbox".to_owned());
-            }
-        }
-        crate::agentic_cli::Harness::Claude => {
-            if yolo {
-                args.push("--dangerously-skip-permissions".to_owned());
-            }
-            args.extend([
-                "--model".to_owned(),
-                crate::agentic_harness::CLAUDE_CANONICAL_MODEL.to_owned(),
-                "--tools".to_owned(),
-                CLAUDE_TOOLS.to_owned(),
-                "--setting-sources".to_owned(),
-                "user".to_owned(),
-            ]);
-            args.extend(["--effort".to_owned(), claude_effort.to_owned()]);
-        }
-    }
-    args.extend_from_slice(managed);
-    args.extend_from_slice(passthrough);
-    args
-}
-
-fn validate_claude_passthrough(passthrough: &[String]) -> Result<(), Error> {
-    const MANAGED_FLAGS: [&str; 4] = ["--model", "--settings", "--setting-sources", "--bare"];
-    if let Some(argument) = passthrough.iter().find(|argument| {
-        MANAGED_FLAGS
-            .iter()
-            .any(|flag| argument.as_str() == *flag || argument.starts_with(&format!("{flag}=")))
-    }) {
-        return Err(Error::Config(format!(
-            "Claude Code argument {argument} cannot be forwarded because Agentic API manages model and setting isolation"
-        )));
-    }
-    Ok(())
 }
 
 /// Wait until the gateway is live and, unless skipped, its upstream is ready.
@@ -215,7 +121,7 @@ async fn resolve_harness_model(
             resolve_codex_selection(
                 client,
                 gateway_url,
-                options.source.model.as_deref(),
+                options.source.upstream.as_ref().and(options.source.model.as_deref()),
                 options.common.api_key.as_deref(),
                 Duration::from_secs_f64(options.common.llm_ready_timeout_s),
                 Duration::from_secs_f64(options.common.llm_ready_interval_s),
@@ -235,206 +141,63 @@ async fn resolve_harness_model(
 /// Returns an error when a child cannot start or readiness fails.
 pub async fn run_session(
     current_exe: &Path,
-    harness: crate::agentic_cli::Harness,
-    options: crate::agentic_cli::HarnessOptions,
+    harness: Harness,
+    options: HarnessOptions,
 ) -> Result<std::process::ExitStatus, Error> {
-    if matches!(harness, crate::agentic_cli::Harness::Claude) {
+    if matches!(harness, Harness::Claude) {
+        if options.source.upstream.is_none() {
+            return Err(Error::Config(
+                "Claude Code requires --upstream; direct Messages inference is not supported yet".to_owned(),
+            ));
+        }
         validate_claude_passthrough(&options.harness_args)?;
     }
+    let shutdown = shutdown_signal()?;
+    tokio::pin!(shutdown);
     let gateway_url = format!("http://{}:{}", options.common.gateway_host, options.common.gateway_port);
     let session_root = create_session_root("agentic-api-session")?;
     let claude_state_root = harness_state_root(harness, session_root.path())?;
-
-    let mut server = start_server(current_exe, &options)?;
-
-    let client = match gateway_client() {
-        Ok(client) => client,
-        Err(error) => {
-            cleanup(&mut server, session_root.path()).await;
-            return Err(error);
+    let mut server = server_command(current_exe, &options.source, &options.common)?.spawn()?;
+    let result = async {
+        let preparation = async {
+            let client = gateway_client()?;
+            wait_for_gateway(
+                &client,
+                &gateway_url,
+                Duration::from_secs_f64(options.common.llm_ready_timeout_s),
+                Duration::from_secs_f64(options.common.llm_ready_interval_s),
+                options.common.skip_llm_ready_check,
+            )
+            .await?;
+            let model = resolve_harness_model(&client, harness, &gateway_url, &options).await?;
+            harness_environment(&model, &gateway_url, &options, session_root.path(), &claude_state_root)
+        };
+        let harness_env = tokio::select! {
+            biased;
+            () = &mut shutdown => return stop_server(&mut server).await.map_err(Into::into),
+            status = server.wait() => return Err(Error::LlmProcessExited { status: status?.to_string() }),
+            result = preparation => result?,
+        };
+        if !options.common.quiet {
+            println!("{}", harness_env.summary);
         }
-    };
-    if let Err(error) = wait_for_gateway(
-        &client,
-        &gateway_url,
-        Duration::from_secs_f64(options.common.llm_ready_timeout_s),
-        Duration::from_secs_f64(options.common.llm_ready_interval_s),
-        options.common.skip_llm_ready_check,
-    )
-    .await
-    {
-        cleanup(&mut server, session_root.path()).await;
-        return Err(error);
+        let mut harness_child = spawn_harness(harness, options.common.yolo, &options.harness_args, &harness_env)?;
+        tokio::select! {
+            status = harness_child.wait() => status.map_err(Into::into),
+            () = &mut shutdown => {
+                let _ = harness_child.kill().await;
+                harness_child.wait().await.map_err(Into::into)
+            }
+            status = server.wait() => {
+                let _ = harness_child.kill().await;
+                let _ = harness_child.wait().await;
+                Err(Error::LlmProcessExited { status: status?.to_string() })
+            }
+        }
     }
-
-    let harness_model = match resolve_harness_model(&client, harness, &gateway_url, &options).await {
-        Ok(harness_model) => harness_model,
-        Err(error) => {
-            cleanup(&mut server, session_root.path()).await;
-            return Err(error);
-        }
-    };
-    let harness_env = match harness_environment(
-        &harness_model,
-        &gateway_url,
-        &options,
-        session_root.path(),
-        &claude_state_root,
-    ) {
-        Ok(environment) => environment,
-        Err(error) => {
-            cleanup(&mut server, session_root.path()).await;
-            return Err(error);
-        }
-    };
-    if !options.common.quiet {
-        println!("{}", harness_env.summary);
-    }
-
-    let mut harness_child = match spawn_harness(harness, options.common.yolo, &options.harness_args, &harness_env) {
-        Ok(child) => child,
-        Err(error) => {
-            cleanup(&mut server, session_root.path()).await;
-            return Err(error);
-        }
-    };
-
-    let harness_status = tokio::select! {
-        status = harness_child.wait() => status?,
-        signal = tokio::signal::ctrl_c() => {
-            signal?;
-            let _ = harness_child.kill().await;
-            harness_child.wait().await?
-        }
-    };
+    .await;
     cleanup(&mut server, session_root.path()).await;
-    Ok(harness_status)
-}
-
-fn start_server(
-    current_exe: &Path,
-    options: &crate::agentic_cli::HarnessOptions,
-) -> Result<tokio::process::Child, Error> {
-    let server_path = server_binary_path(current_exe);
-    if !server_path.is_file() {
-        return Err(Error::Config(format!(
-            "agentic-server binary not found beside {}; run cargo build -p agentic-server --bins first",
-            current_exe.display()
-        )));
-    }
-    let mut server = tokio::process::Command::new(server_path);
-    server.kill_on_drop(true);
-    server.args(server_args(&options.source, &options.common));
-    server.stdout(std::process::Stdio::inherit());
-    server.stderr(std::process::Stdio::inherit());
-    Ok(server.spawn()?)
-}
-
-fn harness_environment(
-    harness_model: &HarnessModel,
-    gateway_url: &str,
-    options: &HarnessOptions,
-    session_root: &Path,
-    claude_state_root: &Path,
-) -> Result<HarnessEnv, Error> {
-    let inherited_auth_token = std::env::var("ANTHROPIC_AUTH_TOKEN")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
-    let mut environment = match harness_model {
-        HarnessModel::Codex(selection) => crate::agentic_harness::prepare_codex_home(
-            session_root,
-            gateway_url,
-            &selection.model,
-            &selection.capabilities,
-            options.common.api_key.as_deref(),
-        )
-        .map_err(Error::from),
-        HarnessModel::Claude(model) => crate::agentic_harness::prepare_claude_home_with_state(
-            session_root,
-            claude_state_root,
-            gateway_url,
-            model,
-            inherited_auth_token.as_deref(),
-            options.common.api_key.as_deref(),
-        )
-        .map_err(Error::from),
-    }?;
-    if matches!(harness_model, HarnessModel::Claude(_)) {
-        // Claude Code gives CLAUDE_CODE_EFFORT_LEVEL precedence over --effort, so set both
-        // to keep an inherited `high` from reaching the Qwen chat template.
-        environment
-            .environment
-            .insert("CLAUDE_CODE_EFFORT_LEVEL".to_owned(), claude_effort());
-    }
-    Ok(environment)
-}
-
-fn spawn_harness(
-    harness: crate::agentic_cli::Harness,
-    yolo: bool,
-    passthrough: &[String],
-    harness_env: &crate::agentic_harness::HarnessEnv,
-) -> Result<tokio::process::Child, Error> {
-    let (binary_name, override_name) = harness_binary_names(harness);
-    let binary = harness_binary(harness);
-    let mut harness_command = build_harness_command(&binary, harness, yolo, passthrough, harness_env);
-    harness_command
-        .spawn()
-        .map_err(|error| Error::Config(format!("failed to launch {binary_name} ({override_name}): {error}")))
-}
-
-fn build_harness_command(
-    binary: &std::ffi::OsStr,
-    harness: crate::agentic_cli::Harness,
-    yolo: bool,
-    passthrough: &[String],
-    harness_env: &crate::agentic_harness::HarnessEnv,
-) -> tokio::process::Command {
-    let mut harness_command = tokio::process::Command::new(binary);
-    harness_command.kill_on_drop(true);
-    harness_command.args(harness_launch_args(
-        harness,
-        yolo,
-        &claude_effort(),
-        &harness_env.arguments,
-        passthrough,
-    ));
-    for name in &harness_env.environment_remove {
-        harness_command.env_remove(name);
-    }
-    harness_command.envs(&harness_env.environment);
-    harness_command.stdin(std::process::Stdio::inherit());
-    harness_command.stdout(std::process::Stdio::inherit());
-    harness_command.stderr(std::process::Stdio::inherit());
-    harness_command
-}
-
-fn prepare_attached_harness_environment(
-    harness_model: &HarnessModel,
-    session_root: &Path,
-    claude_state_root: &Path,
-    gateway_url: &str,
-    api_key: Option<&str>,
-) -> Result<HarnessEnv, Error> {
-    match harness_model {
-        HarnessModel::Codex(selection) => crate::agentic_harness::prepare_codex_home(
-            session_root,
-            gateway_url,
-            &selection.model,
-            &selection.capabilities,
-            api_key,
-        )
-        .map_err(Error::from),
-        HarnessModel::Claude(model) => crate::agentic_harness::prepare_claude_home_with_state(
-            session_root,
-            claude_state_root,
-            gateway_url,
-            model,
-            None,
-            api_key,
-        )
-        .map_err(Error::from),
-    }
+    result
 }
 
 /// Launch a coding harness against an already-running Agentic API gateway.
@@ -508,8 +271,9 @@ pub async fn run_attached_harness(
 }
 
 async fn cleanup(server: &mut tokio::process::Child, session_root: &Path) {
-    let _ = server.kill().await;
-    let _ = server.wait().await;
+    if let Err(error) = stop_server(server).await {
+        tracing::warn!(%error, "gateway process cleanup failed");
+    }
     let _ = tokio::fs::remove_dir_all(session_root).await;
 }
 

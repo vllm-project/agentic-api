@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Error;
 use crate::tool::McpServerEntry;
 use crate::types::file_search::FileSearchConfig;
+use crate::types::model_capabilities::ModelCapabilities;
 
 mod web_fetch;
 pub use web_fetch::{
@@ -335,11 +336,19 @@ pub enum WebSearchProviderKind {
     Tavily,
     Searxng,
     Serply,
+    Keenable,
 }
 
 impl WebSearchProviderKind {
     /// Every selectable provider, in the order operator-facing messages list them.
-    pub const ALL: &'static [Self] = &[Self::You, Self::Brave, Self::Tavily, Self::Searxng, Self::Serply];
+    pub const ALL: &'static [Self] = &[
+        Self::You,
+        Self::Brave,
+        Self::Tavily,
+        Self::Searxng,
+        Self::Serply,
+        Self::Keenable,
+    ];
 
     /// Environment variable that conventionally carries this provider's API key.
     #[must_use]
@@ -350,6 +359,7 @@ impl WebSearchProviderKind {
             Self::Tavily => "TAVILY_API_KEY",
             Self::Searxng => "SEARXNG_API_KEY",
             Self::Serply => "SERPLY_API_KEY",
+            Self::Keenable => "KEENABLE_API_KEY",
         }
     }
 
@@ -364,18 +374,19 @@ impl WebSearchProviderKind {
             Self::Brave => Some("https://api.search.brave.com"),
             Self::Tavily => Some("https://api.tavily.com"),
             Self::Serply => Some("https://api.serply.io"),
+            Self::Keenable => Some("https://api.keenable.ai"),
         }
     }
 
     /// Provider-imposed default ceiling on concurrent search requests. `None`
     /// inherits the gateway-wide limit. Brave's free plan allows roughly one
     /// request per second, so it defaults to serial queries; Tavily's plans
-    /// are metered per minute, Serply's per request, and SearXNG is
-    /// operator-hosted, so all three inherit the gateway limit.
+    /// are metered per minute, Serply's and Keenable's per request, and SearXNG
+    /// is operator-hosted, so all four inherit the gateway limit.
     #[must_use]
     pub const fn default_max_concurrent_queries(self) -> Option<NonZeroUsize> {
         match self {
-            Self::You | Self::Tavily | Self::Searxng | Self::Serply => None,
+            Self::You | Self::Tavily | Self::Searxng | Self::Serply | Self::Keenable => None,
             Self::Brave => Some(DEFAULT_BRAVE_MAX_CONCURRENT_QUERIES),
         }
     }
@@ -389,10 +400,11 @@ impl WebSearchProviderKind {
             Self::Tavily => "Tavily",
             Self::Searxng => "SearXNG",
             Self::Serply => "Serply",
+            Self::Keenable => "Keenable",
         }
     }
 
-    /// Configuration label (`you`, `brave`, `tavily`, `searxng`, `serply`) matching the serialized form.
+    /// Configuration label (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`) matching the serialized form.
     #[must_use]
     pub const fn config_name(self) -> &'static str {
         match self {
@@ -401,6 +413,7 @@ impl WebSearchProviderKind {
             Self::Tavily => "tavily",
             Self::Searxng => "searxng",
             Self::Serply => "serply",
+            Self::Keenable => "keenable",
         }
     }
 
@@ -505,6 +518,10 @@ pub struct ToolRuntimeConfig {
     pub mcp_servers: HashMap<String, McpServerEntry>,
     pub mcp_allowed_hosts: Vec<String>,
     pub messages_gateway_tool_aliases: Option<String>,
+    /// Native server-tool `type`s the upstream endpoint runs itself, as a
+    /// comma-separated list (e.g. `web_search_20250305`); `None` runs every
+    /// supported native server tool in the gateway.
+    pub messages_upstream_server_tools: Option<String>,
     /// Operator-only limits for the opt-in code interpreter. A default config
     /// is disabled and does not make the tool available.
     pub code_interpreter: CodeInterpreterRuntimeConfig,
@@ -526,6 +543,7 @@ impl Default for ToolRuntimeConfig {
             mcp_servers: HashMap::default(),
             mcp_allowed_hosts: Vec::default(),
             messages_gateway_tool_aliases: None,
+            messages_upstream_server_tools: None,
             code_interpreter: CodeInterpreterRuntimeConfig::default(),
             max_concurrent_gateway_calls: DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
         }
@@ -544,8 +562,13 @@ pub struct Config {
     pub db_url: Option<String>,
     pub postgres: PostgresConfig,
     pub sqlite: SqliteConfig,
+    /// Ceiling on serialized inbound request bytes. Resolved `file_id` content counts
+    /// against it, so the executor and the transport use the same limit.
+    pub max_request_body_size: usize,
     pub tools: ToolRuntimeConfig,
     pub responses: ResponsesConfig,
+    /// Explicit model capabilities shared by request admission and model catalogs.
+    pub model_capabilities: ModelCapabilities,
 }
 
 /// Resolves the directory used for user configuration and local state.
@@ -634,6 +657,8 @@ fn default_database_url_in(home: &Path) -> Result<String, Error> {
         .ok_or_else(|| Error::Config(format!("default database path is not valid UTF-8: {}", path.display())))?;
     #[cfg(windows)]
     let path = path.replace('\\', "/");
+    #[cfg(windows)]
+    let path = path.as_str();
     let encoded = percent_encoding::utf8_percent_encode(path, SQLITE_PATH_ENCODE_SET);
     Ok(format!("sqlite://{encoded}"))
 }
@@ -733,6 +758,18 @@ mod tests {
         );
         assert_eq!(WebSearchProviderKind::Serply.default_max_concurrent_queries(), None);
         assert!(!WebSearchProviderKind::Serply.is_you());
+
+        assert_eq!(WebSearchProviderKind::Keenable.to_string(), "Keenable");
+        assert_eq!(
+            WebSearchProviderKind::Keenable.default_api_key_env(),
+            "KEENABLE_API_KEY"
+        );
+        assert_eq!(
+            WebSearchProviderKind::Keenable.default_base_url(),
+            Some("https://api.keenable.ai")
+        );
+        assert_eq!(WebSearchProviderKind::Keenable.default_max_concurrent_queries(), None);
+        assert!(!WebSearchProviderKind::Keenable.is_you());
     }
 
     #[test]
@@ -758,7 +795,7 @@ mod tests {
         let error = "bing".parse::<WebSearchProviderKind>().unwrap_err();
         assert_eq!(
             error.to_string(),
-            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply"
+            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable"
         );
 
         assert_eq!(
@@ -847,11 +884,11 @@ mod tests {
     #[test]
     fn responses_config_validation() {
         let valid = ResponsesConfig {
-            prompt_cache_options_supported: false,
             max_retained_bytes: 1024 * 1024,
             max_upstream_json_bytes: 2 * 1024 * 1024,
             max_upstream_sse_line_bytes: 2 * 1024 * 1024,
             max_stream_event_bytes: 2 * 1024 * 1024,
+            ..ResponsesConfig::default()
         };
         assert!(valid.validate().is_ok());
 
@@ -869,11 +906,11 @@ mod tests {
 
         // For 4 MiB retained, 64 KiB is not enough headroom (requires 25% = 1 MiB)
         let borderline = ResponsesConfig {
-            prompt_cache_options_supported: false,
             max_retained_bytes: 4 * 1024 * 1024,
             max_upstream_json_bytes: 4 * 1024 * 1024 + 64 * 1024,
             max_upstream_sse_line_bytes: 5 * 1024 * 1024,
             max_stream_event_bytes: 5 * 1024 * 1024,
+            ..ResponsesConfig::default()
         };
         assert!(borderline.validate().is_err());
     }

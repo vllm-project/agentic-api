@@ -5,6 +5,9 @@ pub mod event;
 pub mod file_search;
 pub mod io;
 pub mod messages;
+pub mod model_capabilities;
+mod parameters;
+pub use parameters::{ReasoningEffortLevel, RequestField, ServiceTier};
 pub mod request_response;
 pub mod tools;
 
@@ -43,5 +46,7 @@ pub mod agent_commands;
 pub mod agent_tree;
 
 pub mod injection;
+
+pub mod session_id;
 
 pub mod websocket;

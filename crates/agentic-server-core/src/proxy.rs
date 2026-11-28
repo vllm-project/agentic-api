@@ -404,6 +404,7 @@ async fn relay_upstream_response(sent: Result<reqwest::Response, reqwest::Error>
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::types::model_capabilities::ModelCapabilities;
 
     fn test_config() -> Config {
         Config {
@@ -415,8 +416,10 @@ mod tests {
             db_url: None,
             postgres: crate::config::PostgresConfig::default(),
             sqlite: crate::config::SqliteConfig::default(),
+            max_request_body_size: crate::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
             tools: crate::config::ToolRuntimeConfig::default(),
             responses: crate::config::ResponsesConfig::default(),
+            model_capabilities: ModelCapabilities::default(),
         }
     }
 

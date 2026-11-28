@@ -1,9 +1,8 @@
-use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Map;
 
 use super::{PromptCacheOptions, RequestPayload, ResponseTextConfig, ResponseTextFormat};
+use crate::types::conversations::ConversationMetadata;
 use crate::types::io::ToolChoice;
 use crate::types::tools::ResponsesTool;
 
@@ -50,7 +49,7 @@ pub struct StandardResponseFields {
     #[serde(default = "default_stored_response")]
     pub store: bool,
     pub background: bool,
-    pub metadata: HashMap<String, Value>,
+    pub metadata: ConversationMetadata,
     pub safety_identifier: Option<String>,
     pub prompt_cache_key: Option<String>,
     /// Current request settings, echoed consistently across response lifecycle and storage.
@@ -84,7 +83,7 @@ impl Default for StandardResponseFields {
             max_output_tokens: None,
             store: false,
             background: false,
-            metadata: HashMap::new(),
+            metadata: ConversationMetadata::new(),
             safety_identifier: None,
             prompt_cache_key: None,
             prompt_cache_options: None,
@@ -111,20 +110,11 @@ impl StandardResponseFields {
         self.temperature = request.temperature.unwrap_or(1.0);
         self.max_output_tokens = request.max_output_tokens;
         self.reasoning = request.reasoning.as_deref().map(|reasoning| ResponseReasoning {
-            effort: reasoning.effort.clone(),
+            effort: reasoning.effort.map(|effort| effort.as_str().to_owned()),
             summary: reasoning.summary.clone(),
         });
-        self.metadata = request
-            .metadata
-            .as_ref()
-            .and_then(Value::as_object)
-            .map(|metadata| {
-                metadata
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        self.metadata = request.metadata.clone().unwrap_or_default();
+        self.safety_identifier.clone_from(&request.safety_identifier);
         self.prompt_cache_key.clone_from(&request.prompt_cache_key);
         self.prompt_cache_options = request.prompt_cache_options;
     }
@@ -133,6 +123,22 @@ impl StandardResponseFields {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safety_identifier_is_echoed_from_the_request_and_cleared_when_absent() {
+        let mut fields = StandardResponseFields::default();
+        let request = RequestPayload {
+            safety_identifier: Some("end-user-1234".to_owned()),
+            ..Default::default()
+        };
+        fields.apply_request(&request);
+        let serialized = serde_json::to_value(&fields).unwrap();
+        assert_eq!(serialized["safety_identifier"], "end-user-1234");
+
+        fields.apply_request(&RequestPayload::default());
+        let serialized = serde_json::to_value(&fields).unwrap();
+        assert!(serialized["safety_identifier"].is_null());
+    }
 
     #[test]
     fn legacy_snapshot_defaults_and_current_request_options_round_trip() {

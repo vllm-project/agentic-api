@@ -9,6 +9,7 @@ use crate::storage::{ConversationStore, ResponseStore};
 use crate::tool::mcp::messages::connector_tools;
 use crate::tool::{GatewayExecutorRegistration, GatewayExecutors, McpClient, McpHandler, ToolRegistry, ToolType};
 use crate::types::messages::mcp::McpContentBlock;
+use crate::types::tools::{McpApprovalMode, McpApprovalPolicy};
 use futures::StreamExt;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -72,7 +73,10 @@ async fn prepare_fixture(raw: Value) -> (MessagesRequestContext, ToolRegistry) {
     for tool in &mut tools {
         if let crate::tool::ToolDeclaration::Mcp(param) = tool {
             assert_eq!(param.authorization.as_deref(), Some("connector-secret"));
-            assert_eq!(param.require_approval.as_deref(), Some("never"));
+            assert_eq!(
+                param.require_approval,
+                Some(McpApprovalPolicy::Mode(McpApprovalMode::Never))
+            );
             param.server_url = None;
             param.authorization = None;
         }
@@ -339,10 +343,12 @@ async fn disabled_tools_replay_without_becoming_executable() {
     raw.as_object_mut().unwrap().remove("tools");
     let body = serde_json::to_vec(&raw).unwrap();
     let map = GatewayToolMap::default();
-    let parsed = ParsedMessagesRequest::parse_for_gateway(&body, &map).unwrap().unwrap();
-    let mut ctx = MessagesRequestContext::new(parsed).unwrap();
+    let parsed = ParsedMessagesRequest::parse_for_gateway(&body, &map, &UpstreamServerTools::default())
+        .unwrap()
+        .unwrap();
+    let mut ctx = MessagesRequestContext::new(parsed, &UpstreamServerTools::default()).unwrap();
     let registry = ctx
-        .prepare_registry(&map, &mut GatewayExecutors::default())
+        .prepare_registry(&map, &UpstreamServerTools::default(), &mut GatewayExecutors::default())
         .await
         .unwrap();
     ctx.replay_server_tool_blocks(&key).unwrap();
@@ -356,6 +362,7 @@ async fn disabled_tools_replay_without_becoming_executable() {
     let count = crate::executor::prepare_messages_count_tokens(
         &serde_json::to_vec(&raw).unwrap(),
         &map,
+        &UpstreamServerTools::default(),
         &mut GatewayExecutors::default(),
     )
     .await
@@ -366,12 +373,61 @@ async fn disabled_tools_replay_without_becoming_executable() {
 }
 
 #[tokio::test]
+async fn upstream_native_tools_stay_opaque_when_mcp_history_needs_replay() {
+    let upstream = UpstreamServerTools::parse("web_search_20250305,web_fetch_20250910").unwrap();
+    let map = GatewayToolMap::default();
+    let mut raw = json!({"model":"test", "max_tokens":128,
+        "tools":[
+            {"type":"web_search_20250305", "name":"web_search", "allowed_domains":["example.com"], "provider_extension":true},
+            {"type":"web_fetch_20250910", "name":"web_fetch", "max_content_tokens":128}
+        ],
+        "messages":[{"role":"assistant", "content":[
+            {"type":"mcp_tool_use", "id":"old", "server_name":"counter", "name":"echo", "input":{"text":"hello"}},
+            {"type":"mcp_tool_result", "tool_use_id":"old", "is_error":false, "content":"hello"}
+        ]}, {"role":"user", "content":"continue"}]});
+    let expected_tools = raw["tools"].clone();
+    let parsed = ParsedMessagesRequest::parse_for_gateway(&serde_json::to_vec(&raw).unwrap(), &map, &upstream)
+        .unwrap()
+        .unwrap();
+    let mut ctx = MessagesRequestContext::new(parsed, &upstream).unwrap();
+    let registry = ctx
+        .prepare_registry(&map, &upstream, &mut GatewayExecutors::default())
+        .await
+        .unwrap();
+    assert!(registry.is_empty());
+    assert!(ctx.native.tool("web_search").is_none());
+    assert!(ctx.native.tool("web_fetch").is_none());
+    assert_eq!(ctx.raw["tools"], expected_tools);
+    ctx.replay_server_tool_blocks(&MessagesResultKey::from_secret(&[7; 32]).unwrap())
+        .unwrap();
+    assert_eq!(ctx.raw["messages"][0]["content"][0]["type"], "tool_use");
+    assert_eq!(ctx.raw["messages"][1]["content"][0]["type"], "tool_result");
+
+    raw.as_object_mut().unwrap().remove("max_tokens");
+    let normalized = crate::executor::prepare_messages_count_tokens(
+        &serde_json::to_vec(&raw).unwrap(),
+        &map,
+        &upstream,
+        &mut GatewayExecutors::default(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let normalized: Value = serde_json::from_slice(&normalized).unwrap();
+    assert_eq!(normalized["tools"], expected_tools);
+    assert!(normalized.get("max_tokens").is_none());
+    assert_eq!(normalized["messages"][0]["content"][0]["type"], "tool_use");
+    assert_eq!(normalized["messages"][1]["content"][0]["type"], "tool_result");
+}
+
+#[tokio::test]
 async fn routing_and_count_tokens_keep_connector_validation_local() {
     let map = GatewayToolMap::default();
     let count_body = json!({"model":"test", "messages":[], "mcp_servers":[], "tools":[], "extension":true});
     let normalized = crate::executor::prepare_messages_count_tokens(
         &serde_json::to_vec(&count_body).unwrap(),
         &map,
+        &UpstreamServerTools::default(),
         &mut GatewayExecutors::default(),
     )
     .await
@@ -383,18 +439,30 @@ async fn routing_and_count_tokens_keep_connector_validation_local() {
     assert_eq!(normalized["extension"], true);
     let mut raw = request(false);
     assert!(
-        ParsedMessagesRequest::parse_for_gateway(&serde_json::to_vec(&raw).unwrap(), &map)
-            .unwrap()
-            .is_some()
+        ParsedMessagesRequest::parse_for_gateway(
+            &serde_json::to_vec(&raw).unwrap(),
+            &map,
+            &UpstreamServerTools::default(),
+        )
+        .unwrap()
+        .is_some()
     );
     raw["tool_choice"] = json!({"type":"tool"});
-    assert!(ParsedMessagesRequest::parse_for_gateway(&serde_json::to_vec(&raw).unwrap(), &map).is_err());
+    assert!(
+        ParsedMessagesRequest::parse_for_gateway(
+            &serde_json::to_vec(&raw).unwrap(),
+            &map,
+            &UpstreamServerTools::default(),
+        )
+        .is_err()
+    );
     raw = request(false);
     raw["mcp_servers"] = json!([{"type":"url", "url":"https://mcp.example", "name":"unused"}]);
     assert!(
         crate::executor::prepare_messages_count_tokens(
             &serde_json::to_vec(&raw).unwrap(),
             &map,
+            &UpstreamServerTools::default(),
             &mut GatewayExecutors::default()
         )
         .await
@@ -402,7 +470,7 @@ async fn routing_and_count_tokens_keep_connector_validation_local() {
     );
     let mut ctx = MessagesRequestContext::from_value(request(false)).unwrap();
     let error = ctx
-        .prepare_registry(&map, &mut GatewayExecutors::default())
+        .prepare_registry(&map, &UpstreamServerTools::default(), &mut GatewayExecutors::default())
         .await
         .unwrap_err();
     assert!(!error.to_string().contains("connector-secret"));
@@ -416,7 +484,7 @@ async fn discovery_failure_stops_messages_and_count_tokens_before_inference() {
     let mut ctx = MessagesRequestContext::from_value(raw.clone()).unwrap();
     let map = GatewayToolMap::default();
     let error = ctx
-        .prepare_registry(&map, &mut GatewayExecutors::default())
+        .prepare_registry(&map, &UpstreamServerTools::default(), &mut GatewayExecutors::default())
         .await
         .unwrap_err();
     assert!(error.to_string().contains("MCP connector discovery failed"));
@@ -424,6 +492,7 @@ async fn discovery_failure_stops_messages_and_count_tokens_before_inference() {
     let error = crate::executor::prepare_messages_count_tokens(
         &serde_json::to_vec(&raw).unwrap(),
         &map,
+        &UpstreamServerTools::default(),
         &mut GatewayExecutors::default(),
     )
     .await

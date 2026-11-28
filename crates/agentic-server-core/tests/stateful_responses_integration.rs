@@ -6,8 +6,9 @@
 mod support;
 
 use agentic_core::executor::request::RequestContext;
-use agentic_core::executor::{ExecutionContext, ExecutorError, commit, execute, persist_turn, rehydrate_conversation};
-use agentic_core::storage::{ResponseData, StorageError};
+use agentic_core::executor::{ExecutionContext, ExecutorError, commit, execute, persist_turn, rehydrate};
+use agentic_core::storage::{ResponseStore, StorageError};
+use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use agentic_core::types::tools::{FunctionToolParam, NonEmptyToolName};
@@ -693,7 +694,7 @@ async fn test_public_persist_steps_honor_the_storage_policy() {
     for store in [false, true] {
         let follow_up = || make_request("follow up", store, false, Some(parent.id.clone()), None);
 
-        let ctx = rehydrate_conversation(follow_up(), &exec_ctx)
+        let ctx = rehydrate(follow_up(), &exec_ctx, None)
             .await
             .expect("hydrates from the stored parent");
         let id = ctx.response_id.clone();
@@ -706,7 +707,7 @@ async fn test_public_persist_steps_honor_the_storage_policy() {
         Box::pin(commit(ctx, payload, &exec_ctx)).await.expect("commit");
         assert_eq!(is_continuable(&exec_ctx, &id).await, store, "commit with store={store}");
 
-        let ctx = rehydrate_conversation(follow_up(), &exec_ctx)
+        let ctx = rehydrate(follow_up(), &exec_ctx, None)
             .await
             .expect("hydrates from the stored parent");
         let id = ctx.response_id.clone();
@@ -721,7 +722,13 @@ async fn test_public_persist_steps_honor_the_storage_policy() {
 
 /// Whether `id` resolves as `previous_response_id`; a missing row is the only accepted failure.
 async fn is_continuable(exec_ctx: &ExecutionContext, id: &str) -> bool {
-    match rehydrate_conversation(make_request("next", true, false, Some(id.to_owned()), None), exec_ctx).await {
+    match rehydrate(
+        make_request("next", true, false, Some(id.to_owned()), None),
+        exec_ctx,
+        None,
+    )
+    .await
+    {
         Ok(_) => true,
         Err(ExecutorError::Storage(StorageError::PreviousResponseNotFound { .. })) => false,
         Err(error) => panic!("unexpected rehydration error for {id}: {error}"),
@@ -1065,7 +1072,6 @@ async fn test_previous_response_id_persists_inherited_tools_and_choice() {
         .get(&lookup_ctx)
         .await
         .expect("fetch persisted response");
-    let stored = ResponseData::try_from(stored).expect("decode persisted response");
 
     assert_eq!(stored.metadata.model, "test-model");
     assert!(matches!(stored.metadata.effective_tool_choice, ToolChoice::Required));
@@ -1307,7 +1313,19 @@ async fn assert_plaintext_reasoning_replay(stream: bool, conversation: bool, opa
         follow_up,
     ])
     .await;
-    let conversation_id = conversation.then(|| "conv_reasoning_replay".to_owned());
+    let conversation_id = if conversation {
+        Some(
+            fixture
+                .exec_ctx
+                .conv_handler
+                .create("default_tenant", &ConversationMetadata::new(), &[])
+                .await
+                .expect("create conversation")
+                .conversation_id,
+        )
+    } else {
+        None
+    };
     let first = run_response(
         make_request("historical user", true, stream, None, conversation_id.clone()),
         Arc::clone(&fixture.exec_ctx),
@@ -1393,7 +1411,19 @@ async fn assert_summary_only_reasoning_not_replayed(stream: bool, conversation: 
         text_response("follow-up answer")
     };
     let fixture = TestFixture::new_with_responses(vec![reasoning_response(stream, &[], false), follow_up]).await;
-    let conversation_id = conversation.then(|| format!("conv_summary_only_{stream}"));
+    let conversation_id = if conversation {
+        Some(
+            fixture
+                .exec_ctx
+                .conv_handler
+                .create("default_tenant", &ConversationMetadata::new(), &[])
+                .await
+                .expect("create conversation")
+                .conversation_id,
+        )
+    } else {
+        None
+    };
     let first = run_response(
         make_request("historical user", true, stream, None, conversation_id.clone()),
         Arc::clone(&fixture.exec_ctx),
@@ -1472,8 +1502,15 @@ async fn stored_history(
         let snapshot = fixture.exec_ctx.conv_handler.rehydrate(&lookup).await;
         snapshot.expect("rehydrate conversation").items
     } else {
-        let response = fixture.exec_ctx.resp_handler.rehydrate(&lookup).await;
-        response.expect("rehydrate response").expect("previous response").1
+        let response_id = lookup
+            .original_request
+            .previous_response_id
+            .as_deref()
+            .expect("previous response");
+        let response = ResponseStore::new(Arc::clone(&fixture.pool))
+            .rehydrate(response_id)
+            .await;
+        response.expect("rehydrate response").1
     }
 }
 

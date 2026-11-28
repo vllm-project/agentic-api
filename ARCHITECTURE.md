@@ -45,6 +45,16 @@ The dependency direction is one-way: `agentic-server` and `agentic-llm-d` depend
 client-facing HTTP/WS transport belongs to the adapter crates, while upstream HTTP/SSE
 I/O lives in core inference transport.
 
+Core reuses `events::EventFrame` for HTTP and direct inference. The injected
+`executor::inference::direct::DirectInferenceBackend` consumes the existing
+`UpstreamRequest` projection and returns normalized events. `agentic-vllm` implements
+that boundary using shared vLLM model preparation and EngineCore communication;
+core and the existing server do not depend on this unpublished integration crate.
+The unpublished `agentic-server-native` composes both libraries and owns a managed headless engine.
+The CLI selects it without `--upstream`, loading startup model settings from `model.config`.
+Distributed contracts remain proposed in the
+[shared inference and session contracts](docs/design/shared-responses-library.md).
+
 ## Request flow at a glance
 
 ```
@@ -122,7 +132,7 @@ The crate produces a library plus two independent binaries. `src/lib.rs` exports
 
 | Binary | Entry point | Uses |
 |---|---|---|
-| `agentic-server` (the gateway) | `src/main.rs` | `app`, `auth`, `handler`, `model_capabilities`, `rate_limit`, plus binary-private `server.rs`, `config_file.rs`, and `server_settings.rs` |
+| `agentic-server` (the gateway) | `src/main.rs` | `app`, `auth`, `handler`, `model_capabilities`, `rate_limit`, plus shared `server.rs` and `startup/` configuration |
 | `agentic` (the CLI launcher) | `src/bin/agentic.rs` | `agentic_cli`, `agentic_harness`, `agentic_output`, `agentic_process`, `model_capabilities` |
 
 These are two unrelated concerns bundled in one crate. If you're working on request
@@ -131,11 +141,13 @@ handling, ignore `agentic_cli*`/`agentic_harness.rs`/`agentic_output.rs`/
 a coding harness (Codex or Claude Code) as subprocesses for local, single-command use
 (`agentic serve <model>`), and never touch the request path.
 
-`model_capabilities.rs` is the one deliberate exception: it is the shared contract both
-sides speak. The gateway resolves each model's `InputModalities` and reasoning effort levels
-there and serves them in the Codex catalog; the launcher parses that same catalog back through
-`CodexCatalogCapabilities` before writing an isolated Codex home. Keeping one definition is
-what stops the HTTP catalog and a launcher catalog from disagreeing about image support.
+`model_capabilities.rs` is the one deliberate exception: it owns the Codex catalog
+representation shared by the gateway and launcher. Core's `types/model_capabilities.rs`
+owns `ModelOverride`, `ModelCapabilities`, and their validated settings. Its immutable override table is
+shared through `Arc`, so cloning transport configuration does not copy every model entry. The gateway
+uses the same configured values for the catalog and Responses admission; the launcher
+parses the catalog through `CodexCatalogCapabilities` before writing an isolated Codex home.
+Catalog display defaults do not become admission limits.
 
 ### `app.rs`, `server.rs`, `main.rs`
 
@@ -145,22 +157,23 @@ what stops the HTTP catalog and a launcher catalog from disagreeing about image 
   route and layers [request admission](#request-admission-authentication-then-rate-limits)
   onto the protected ones: optional OIDC auth (`auth::require_oidc`), then optional rate
   limiting (`rate_limit::enforce_rate_limit`).
-- **`server.rs`** (binary-private) owns process lifecycle: `build_state` (constructs
+- **`server.rs`** (library) owns process lifecycle: `build_state` (constructs
   `ExecutionContext::from_config`, i.e. where the DB pool actually gets created),
   `serve_gateway`/`serve_gateway_until_signal` (bind, serve, graceful shutdown with a
   bounded drain), and `run`/`run_with_llm` (standalone mode, optionally spawning a vLLM
   subprocess). It serves with `into_make_service_with_connect_info::<SocketAddr>()`, so
   middleware can read each connection's peer address.
-- **`main.rs`** (binary-private) is the `clap` CLI front end: parses config from
-  flags/env/`config.toml`, then calls `server::run` or `server::run_with_llm`.
-- **`server_settings.rs`** (binary-private) resolves the gateway admission settings from
+- **`main.rs`** calls the shared `startup::main` entry point. `startup/` owns the `clap` CLI and
+  flags/env/`config.toml` resolution. The native composition binary supplies its startup runner;
+  the published server does not depend on the native integration crate.
+- **`startup/server_settings.rs`** resolves the gateway admission settings from
   the `[server]` table: the request body size ceiling (`resolve_max_request_body_size`)
   and the per-caller rate limit (`resolve_rate_limit`, which returns `None` when no rate
   is set and rejects a burst without a rate). Each setting resolves as CLI argument >
   environment variable > configuration file > default, and an explicit CLI argument
   skips the lower sources, so a malformed inherited environment value cannot block
   startup. `generated_server_file_config` records the same environment variables when
-  `main.rs` generates a configuration file.
+  `startup/` generates a configuration file.
 
 ### HTTP handlers (`handler/http/`)
 
@@ -190,6 +203,26 @@ Unmodeled top-level provider parameters, such as `chat_template_kwargs` and `top
 are retained in `RequestPayload::extra` and borrowed by `UpstreamRequest` for forwarding
 on each inference round. Known fields keep their typed validation and conversion;
 gateway state controls and WebSocket event metadata are not provider extensions.
+Extensions that conflict with rehydration or response assembly (vLLM's
+`previous_input_messages` and `enable_response_messages`) are rejected from
+`extra` by `validate_modeled_extensions()` instead of being forwarded.
+`RequestPayload::ensure_supported_parameters()` checks explicit `[models]`
+capabilities for the current request's exact model ID before history lookup or
+inference, returning typed `UnsupportedParameterError` variants. The same check
+runs at core admission, WebSocket preflight, and summary inference. Embedded and
+split execution receive capabilities through core `Config` and `ExecutionContext`.
+The deployment cache-options default applies when the selected model has no override.
+WebSocket policy rejection precedes checkpoint acquisition, preserving the parent
+for retry. Unknown effort/tier values and malformed `top_logprobs` fail decoding
+instead and follow the existing parse-error checkpoint cleanup.
+
+`reasoning.effort`, `service_tier`, and `top_logprobs` are modeled request fields.
+`top_logprobs` preserves omission, explicit null, and signed integers through the
+upstream conversion; its numerical limits remain upstream-owned. Direct Rust
+construction must not place it in `extra`, which would bypass typed validation or
+serialize duplicate keys. Actual response tiers and stored response snapshots retain
+their existing string representation.
+
 With `store: false` and no state IDs, execution does not rehydrate stored history or
 persist the turn. Clients supply the complete item history in `input`, including
 prior output items and tool call outputs. `previous_response_id` still loads an
@@ -433,8 +466,8 @@ not attempt to write a response.
 `session/steering.rs` owns accepted input, successor reservations, and publication.
 The public types remain re-exported through `executor::session`.
 
-Core callers can use `ExecuteRequest::with_session(session, pin)` or `rehydrate_in_session` to
-retain response state without durable storage. The WebSocket multiplexer owns one
+Core callers can use `ExecuteRequest::with_session(session, pin)`, or pass `rehydrate` the session, to retain
+response state without durable storage. The WebSocket multiplexer owns one
 `ResponseSessionGroup` per connection and keeps one session per lane, including idle
 lanes. No-session HTTP and split execution keep their existing behavior.
 
@@ -570,7 +603,7 @@ the retry hints. Executor errors keep going through `handler/common.rs`.
 **Nothing in `agentic-server`'s request-handling code (`handler/*`, `app.rs`,
 `server.rs`) imports `agentic_core::storage` directly.** All persistence goes through
 `AppState.exec_ctx: Arc<ExecutionContext>` — e.g. `ExecuteRequest::run()`,
-`ConversationHandler::create()`, `persist_turn()`, `rehydrate_conversation()`,
+`ConversationHandler::create()`, `persist_turn()`, `rehydrate()`,
 `ExecutionContext::storage_ready()`. `ExecutionContext::from_config` is the only place
 that constructs the storage handlers, and it does so precisely so callers don't need
 to depend on the storage layer:
@@ -663,6 +696,9 @@ goes through it, so it lowers the public records the model never read (search it
   Input validation also runs before and after rehydration. It is separate from
   deserialization because raw proxy routing preserves unsupported content for the
   upstream to interpret; typed construction reports input and tool errors separately.
+- **`types/model_capabilities.rs`** — shared model settings and resolution for catalog
+  presentation and Responses admission. Only explicit overrides restrict requests;
+  the catalog's default reasoning levels are presentation defaults.
 - **`types/io/`** — `input.rs` (inbound message/tool-call/tool-result shapes,
   `ResponsesInput`), `output.rs` (outbound output items: messages, function calls, web
   search/MCP calls, reasoning — plus the `ApplyDone` trait described below), `tools.rs`
@@ -671,9 +707,9 @@ goes through it, so it lowers the public records the model never read (search it
   state), and `usage.rs` (token accounting structs). `ResponsesInput::model_input()` (through
   `normalized_model_input`) is the final model-visibility boundary used by `RequestPayload::to_upstream_request`.
   `input/search_history.rs` pairs search items (a client item by its `call_id`, a hosted output with the oldest open
-  hosted call, whose item id is the model's call id) and lowers them. A replayed `mcp_call` or `web_search_call` is
-  not lowered yet and reaches the model as the public record. It removes orchestration-only `McpListTools`,
-  `CompactionTrigger`, and public collaboration input items. A persisted
+  hosted call, whose item id is the model's call id) and lowers them. Replayed `mcp_call`, `web_search_call` and
+  `code_interpreter_call` records are lowered by `normalized_model_input`, as stored ones are. It removes
+  orchestration-only `McpListTools`, `CompactionTrigger`, and public collaboration input items. A persisted
   `Compaction` item is different: the latest checkpoint supersedes earlier model
   context and is converted into an assistant `output_text` summary, while canonical
   retained user messages and items after the checkpoint remain. This keeps rich
@@ -682,7 +718,12 @@ goes through it, so it lowers the public records the model never read (search it
   Message-file conversion belongs to `input/file_text.rs`: supported inline UTF-8
   text files become model-facing text with their `prompt_cache_breakpoint` retained.
   Canonical history keeps the original file; unrelated file extensions are not copied
-  onto the text part.
+  onto the text part. `input/content.rs` holds the per-request lookup behind a
+  `file_id` reference: `InputFileContent::to_text`, `InputImageContent::inline_file`
+  and `ToolCallOutput::inline_files` replace an `input_file` with text or an
+  `input_image` with a data URL, choosing the type from the stored filename's
+  extension, while the client-facing part keeps its reference. The lookup starts
+  from `executor/modes/files.rs` and is never stored.
 
 - **`types/io/item.rs`** — `InOutItem` is the shared input/output union used by
   `ResponsesInput::Items`, conversation requests/resources, and retained history.
@@ -828,12 +869,18 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   what `AppState` holds; it exposes `conv_handler`/`resp_handler` (the `modes/`
   handlers below), never the raw stores. See [original and enriched requests](#original-and-enriched-requests)
   for the two request copies' responsibilities.
-- **`rehydrate.rs`** — `rehydrate_conversation()` loads prior history from either the
+- **`rehydrate.rs`** — `rehydrate()` loads prior history from either the
   conversation store or the response store depending on which ID the request carries,
-  and builds the enriched `RequestContext`. It keeps the continued response's or conversation turn's
-  `ResponseMetadata` on the context (`rehydrated_metadata`), so `prepare.rs` restores tool-search state after
-  compaction without another storage read, and `persist.rs` builds the new turn's metadata (`prepare_metadata`)
-  from the same context. Rehydration retains internal
+  and builds the enriched `RequestContext`. Every source (a stored response, a session parent, or a
+  conversation turn) leaves its `ResponseCheckpoint` on the context (`checkpoint`): the continued turn's
+  metadata and its stored history rows. `prepare.rs` restores tool-search
+  state after compaction from it without another storage read, and persistence extends it: a response's history
+  is its parent's rows plus the new ones, so neither store reads the parent again. A conversation turn's response
+  keeps the history the turn continued, as OpenAI does, while its items are appended after whatever the
+  conversation holds when it is stored. A session keeps the same
+  checkpoint type in memory, with the history items, as the next turn's parent. A conversation is read in one
+  statement; a missing one is rejected with a 404 for both stored and unstored turns. Client-supplied item IDs are checked and resolved against storage
+  in bounded query batches. Rehydration retains internal
   `InputItem::McpListTools` records so `ToolRegistry` can suppress repeated MCP
   discovery lifecycle output. After stored history and the new request input are
   combined, `pending_calls.rs` validates the complete continuation's function/custom
@@ -849,14 +896,17 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   and the first unresolved synchronous client-executed call produces the existing
   missing-output error. An async call (`async: true` on the call item) may stay
   unresolved; it ends neither the resolved prefix used by
-  compaction nor the continuation. A compaction window (`model_items`,
-  `canonical_session_history`) shows the model an async call that was still open at its
-  checkpoint. Retained histories (`retain_window`, a session whose history compaction
-  replaces, and a multi-agent compaction, before its compaction item) also keep every async
+  compaction nor the continuation. A compaction window (`model_items`) shows the model an async
+  call that was still open at its checkpoint. `types/io/input/window.rs` owns the async-record
+  retention rule used by request replacement, multi-agent compaction, and session histories.
+  `executor/compaction/carry_over.rs` places the request's own retained records around its checkpoint.
+  The retained-window scanner keeps every async
   call and the last output that answers it, outside the model view, so a further output still
-  finds its call while repeated outputs do not accumulate. A compacted call's public form
+  finds its call while repeated outputs do not accumulate. Durable single-agent continuation separately trims
+  stored row references at automatic compaction, so this scanner does not guarantee retention across later stored
+  turns; the tool-loop cassettes cover immediate and delayed results at that boundary. A compacted call's public form
   comes from stored history, not from the current tool declarations.
-  Compaction replaces the request's own items, so it stores some of them again, as the
+  Standalone and explicit-trigger compaction replace the request's own items, so they store some of them again, as the
   request supplied them. Before the compaction item (the answered call and its output leave the
   window together) go outputs that answer calls made before the request, and the request's own
   answered async calls with the last output for each; after it go the async calls the request
@@ -872,11 +922,22 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
 - **`upstream.rs`** — the narrow adapter between inference transport and the pipeline.
   It builds `UpstreamRequest`s, snapshots registry classification facts into an owned
   `TranslationContext`, passes the shared retained-data budget into ingestion, and
-  passes each live JSON or SSE body to `AgentPipeline`. It does not charge SSE wire bytes.
-- **`inference.rs`** — `call_inference()`: the raw HTTP/SSE transport to vLLM. No
-  parsing beyond splitting `data: ...` lines and stopping at `[DONE]`.
+  chooses HTTP or the injected direct backend, passing JSON, SSE, or normalized
+  events to `AgentPipeline`. Request preparation remains shared in `prepare.rs`.
+- **`inference/http/`** — HTTP request encoding, transport, and SSE framing. `send_request`,
+  `fetch_response_json`, and `response_lines` remain available to shared orchestration.
+  Transport splits `data: ...` lines and stops at `[DONE]`; events own semantic parsing.
+  The shared client built by `ExecutionContext::from_config` has a 10-second connect
+  timeout. Streaming header waits and body reads use the existing progress window;
+  JSON uses zero (no timeout), and there is no total inference deadline. Progress means
+  wire bytes, not semantic tokens. Body byte ceilings remain enforced. See the
+  [configuration guide](docs/guides/configuration.md#typed-upstream-timeouts) for the security tradeoff.
+- **`inference/direct/`** — the injected runtime boundary, attempt identity,
+  cancellation, idle/admission timeouts, and event-size enforcement. `agentic-vllm`
+  loads tokenizer/template/parser resources once; its shared frontend renders and
+  tokenizes each prepared request before direct EngineCore submission.
 - **`pipeline.rs`, `pipeline/`** — `AgentPipeline`, the request-owned entry point for
-  both response body formats. `RoundIngestion` owns the synchronous per-round semantic
+  JSON, SSE, and normalized events. `RoundIngestion` owns the synchronous per-round semantic
   core; its `StreamRelay` (`relay.rs`, `relay/`) owns awaited, ordered client delivery
   across rounds.
 - **`engine.rs`** — the top-level orchestrator: `ExecuteRequest`/`execute()`
@@ -949,7 +1010,20 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   `ResponseHandler` in `modes/`, which only write.
 - **`compaction.rs`** — `compact_response()` (the explicit `/v1/responses/compact`
   path) and `maybe_compact_context()` (automatic, threshold-triggered, called from the
-  round loop before each inference call).
+  round loop before each inference call and after a completed single-agent answer). Automatic compaction leaves
+  `new_input_items` intact and emits a public compaction output through the existing relay. Its `CompactionItem`
+  carries the summary and retained user messages; `ResponsesInput` expands that carried window only for the model.
+  On a later single-agent continuation, `ResponseCheckpoint::continue_from_compaction` trims the referenced history
+  rows to the latest compaction, so input-item listings begin there. Multi-agent continuation keeps public history
+  and restores its separate tree; its coordinator currently compacts only before inference, without a final pass.
+  All paths share `summarize_items`, which summarizes context and returns a typed `CompactedWindow`.
+  `compaction/carry_over.rs` selects and places the request's own async records kept through compaction;
+  tree replacement places async records before the checkpoint. MCP discovery is absorbed with the old window:
+  it is absent from standalone compact output and must run again on continuation. The shared
+  `ResponsesInput::mcp_list_tools` view in `types/io/input/window.rs` exposes only listings after the latest
+  checkpoint, for tool-search preparation, discovery reuse, and registry lifecycle suppression. Loaded deferred
+  tools remain in typed checkpoint metadata even when their search pair and discovery listing were summarized.
+  Model visibility remains in `types/io/input/window.rs`.
 - **`modes/conversation.rs`, `modes/response.rs`** — `ConversationHandler` and
   `ResponseHandler`. Thin, 1:1 wrappers around `storage::ConversationStore` /
   `storage::ResponseStore` that translate `RequestContext` into store calls and
@@ -958,9 +1032,16 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   `storage::conversation`/`storage::response` directly. Today they only cover what the
   pipeline and retrieval need. Each handler has one `rehydrate` and one `persist`; `persist` takes the turn's
   output items, its snapshot, and the `ResponseMetadata` that `persist.rs` builds, including any multi-agent tree.
-  Lookups and retrieval are separate methods (`get`, `get_or_create`, `create`, `retrieve`, `validate_exists`);
+  Lookups and retrieval are separate methods (`get`, `create`, `retrieve`, `validate_exists`);
   **any new CRUD operation
   beyond persist/rehydrate belongs here**, added as a new method that delegates to the corresponding store.
+- **`modes/files.rs`** — `FileHandler`, the access seam to the gateway file store, next to the conversation and
+  response handlers. It owns the executor's one file service. One `resolve` returns the lookup for the input the
+  model-facing request will lower; `upstream_request` calls it while building that body, and `execute.rs::prepare`
+  builds the same body before tool preparation so a bad reference fails early. The lookup is used only by
+  `normalized_model_input` and is never stored, checkpointed, or snapshotted. It reports a missing reference with
+  `OpenAI`'s `Files [<id>...] were not found` envelope, and `upstream_request` checks the serialized body against
+  the request body limit when it carries resolved file content.
 - **`error.rs`** — `ExecutorError`, with the mapping methods (`http_status()`,
   `error_type()`, `into_response_body()`, ...) handlers use to render errors.
 
@@ -1160,11 +1241,13 @@ stored tree continuation, so submitting a sibling's client tool output does not
 execute completed Python calls again. Feature, operator and readiness gates apply
 before inference, including when the tool declaration is inherited from storage.
 
-**Compaction.** Automatic compaction is per agent. `prepare_agent` supplies a default
-compaction threshold of 100,000 estimated tokens when none is configured. A
+**Compaction.** Automatic compaction is per agent. `prepare_agent` uses
+`RequestPayload::set_default_compact_threshold` to supply 100,000 estimated tokens when the first compaction policy
+has no threshold or is absent; `RequestPayload` owns the shared policy lookup. A
 `CompactionPlan` owns a resolved-prefix snapshot, agent identity and context generation.
 Its completion replaces that prefix only when the generation still matches
-(`CompactionCommit::Applied`); a stale result leaves current history intact. The
+(`CompactionCommit::Applied`); a stale result leaves current history intact. The commit returns the exact typed
+checkpoint it inserted, so automatic and explicit callers do not search the resulting history for it. The
 coordinator accounts for completed compaction work once even when the result is stale.
 Pending calls, unresolved suffixes and new mail are not discarded by prefix replacement.
 
@@ -1239,12 +1322,12 @@ capture remains in the Python recorder and scenario shell script.
 
 RFC [#241](https://github.com/vllm-project/agentic-api/issues/241) and issue
 [#243](https://github.com/vllm-project/agentic-api/issues/243) established one path for
-JSON and live SSE response bodies:
+JSON, live SSE response bodies, and normalized direct events:
 
 ```text
-inference.rs
-  ├─complete JSON───────────────────────┐
-  └─framed SSE lines─▶ SseLine::parse───┤
+inference/http/ ─complete JSON───────────┐
+               └framed SSE─▶ SseLine────┤
+inference/direct/ ─EventFrame───────────┤
                                         ▼
                                   AgentPipeline
                          │
@@ -1274,9 +1357,10 @@ inference rounds → gateway execution → terminal policy → persistence
 
 | Stage | Responsibility |
 | --- | --- |
-| Inference transport (`inference.rs`) | HTTP I/O, byte chunks, SSE framing, timeouts, and `[DONE]` detection. |
+| HTTP inference (`inference/http/`) | HTTP I/O, request encoding, byte chunks, SSE framing, timeouts, and `[DONE]` detection. |
+| Direct inference (`inference/direct/`, `agentic-vllm`) | Model/runtime preparation, per-round rendering/tokenization, engine submission, and conversion to existing events. |
 | Event parsing (`events/`) | Classify one SSE line and normalize one data payload into an `EventFrame`. |
-| Request pipeline (`pipeline.rs`) | Hold one request context, tool-search state, the response's stream relay, and the JSON/SSE body entry points. |
+| Request pipeline (`pipeline.rs`) | Hold one request context, tool-search state, the response's stream relay, and the JSON/SSE/normalized-event entry points. |
 | Round ingestion (`pipeline/ingest.rs`) | Process one body with one `ResponseAccumulator`, one `TranslationDispatcher`, and final response normalization. |
 | Stream relay (`relay.rs`) | Own the client sink, presentation state, round offset, deferred buffer, and their limits; present local and upstream frames through one send path. |
 | Agent execution (`engine/agent_turn.rs`) | Own the per-agent registry and round progress; perform inference/tool work and return typed round outcomes. |
@@ -1285,7 +1369,7 @@ inference rounds → gateway execution → terminal policy → persistence
 `AgentPipeline` currently lives for the complete public response. `EngineOrchestration`
 creates the shared response budget and an `AgentTurn` that retains its own registry
 and exclusively borrows the pipeline. Each turn step asks `upstream.rs` to run the
-inference body through `run_with_json_body` or live `run_with_stream_body`. A new
+inference body through `run_with_json_body`, live `run_with_stream_body`, or `run_with_event_body`. A new
 `RoundIngestion` is created for every body and consumed by finalization, while
 `StreamRelay` and its `GatewayStreamAccumulator` survive across inference rounds.
 
@@ -1362,12 +1446,19 @@ Steering therefore extends the existing completion transitions and consuming
 finalizer; it has no second parser, completion classifier or output-item hierarchy.
 Only received usage is retained; a cut round may lack terminal usage accounting.
 
-The pipeline's streaming entry is `process_line(ClassifiedSseLine)`. It normalizes and
-validates a data line, applies the event to the slot keyed by its validated output
-index, and returns at most one validated `EventFrame` for translation. For function
-events, `accumulated_function_call(output_index)` exposes a borrowed typed call and its
-folded arguments. `finish` applies SSE end-of-stream policy; `finalize` preserves the
-status loaded from a complete JSON body.
+The pipeline's HTTP/SSE streaming entry is `RoundIngestion::push(ClassifiedSseLine)`.
+It normalizes the data using the accumulator's fixed validation policy, then calls
+`RoundIngestion::push_frame(EventFrame)`. Already normalized events enter at that
+same method. Both paths use `ResponseAccumulator::process_event_frame` for validation
+and assembly, followed by the existing tool translator. `GatewayStreamAccumulator`
+continues to own client sequence numbers and output offsets. Native adapters should
+produce the existing `EventFrame`/`EventPayload`/`SSEEventType` representations; a second
+inference-event enum or output-item assembler is unnecessary. `ExecutionContext::with_direct_inference`
+selects the native backend for inference rounds and compaction. `decode_upstream` uses the same pipeline for buffered bodies.
+For function events,
+`accumulated_function_call(output_index)` exposes a borrowed typed call and its folded
+arguments. `finish` applies SSE end-of-stream policy; `finalize` preserves the status
+loaded from a complete JSON body.
 
 When adding an output-item kind, extend its typed construction and completion logic in
 `types/io/output.rs`, the variants and exhaustive dispatch in `accumulator/active.rs`,
@@ -1473,7 +1564,8 @@ still holds deferred frames. Every method reaches the client through one private
 sink: `StreamRelay::client` for the bounded SSE channel, `response` for a retained
 WebSocket response's `ResponseEventSink`, `agent` for a multi-agent round's
 `AgentFrameSink`, and `detached` for collect-only and JSON execution. `AgentPipeline::new`
-takes the configured relay, so the pipeline never handles a sender.
+takes the configured relay, so the pipeline never handles a sender, and the request's upstream headers, which every
+upstream call of the pipeline and of the round and compaction tasks it spawns sends.
 Sequence and response-start deduplication state is committed after the sink accepts
 the event, so a failed serialization, closed receiver, or cancelled send cannot consume
 it. Enqueueing is not client receipt or playback acknowledgement, and this does not
@@ -1815,7 +1907,11 @@ final round alone. A streamed round counts its `message_start.usage` overlaid by
 pass through from the final round, a single-round turn is returned unchanged, and a final
 round that omits `usage` still reports the hidden rounds' counters. `usage.server_tool_use`
 adds the gateway's successful native searches (one per query) and fetches to the counters
-the upstream reported.
+the upstream reported. When a JSON turn ends in an upstream error or round-budget
+exhaustion, the error body's `usage` carries the counters observed up to that point
+(committed rounds plus the failing round) as a partial total; no terminal round is
+fabricated and no counter absent everywhere is invented. The error envelope itself marks
+the turn incomplete, so the partial total needs no extra wire field.
 
 `messages_connector.rs` normalizes connector declarations and replay within the existing
 Messages request preparation. `tool/mcp/messages.rs` maps toolsets to `ToolDeclaration::Mcp`;
@@ -1923,12 +2019,10 @@ for the five-minute lifetime, serialized-size budget, and crash recovery rules.
   `InOutItem::into_input_items` turns a full
   history into the `Vec<InputItem>` used for continuation processing: stored
   `InputItem`s pass through, while stored `OutputItem`s go through
-  `OutputItem::to_input_item()`. Messages, reasoning, function/custom calls,
-  compaction checkpoints, and MCP list-tools records are retained. Public
-  `web_search_call`, `mcp_call`, and `code_interpreter_call` outputs are deliberately omitted because their
-  model-facing function calls and results are already persisted as input items;
-  reconstructing them here would duplicate and lose information from that canonical
-  pair.
+  `OutputItem::to_input_item()`. Every public item is retained in its public type, including `web_search_call`,
+  `mcp_call`, and `code_interpreter_call`; `ResponsesInput::normalized_model_input` lowers them for the model
+  ([What a turn persists](#what-a-turn-persists)). `file_search_call` is the one exception still recorded
+  through its model-facing call and output ([#482](https://github.com/vllm-project/agentic-api/issues/482)).
 
   This conversion is **not** the model visibility boundary. The resulting enriched
   history still contains `InputItem::Compaction`, `InputItem::CompactionTrigger`, and
@@ -1941,7 +2035,10 @@ for the five-minute lifetime, serialized-size budget, and crash recovery rules.
   but it is never serialized to vLLM.
 - **`conversation.rs`, `response.rs`** — `ConversationStore` and `ResponseStore`: one
   typed function per operation, taking and returning `InOutItem` and storage types rather
-  than rows (`create`, `get`, `get_or_create`, `rehydrate`, `persist`, and the item CRUD).
+  than rows (`create`, `get`, `rehydrate`, `persist`, and the item CRUD).
+  `ResponseStore::get` decodes `ResponseData` at the store boundary; handlers and executor callers receive the
+  typed value. Split commit reuses a checkpoint or, when its wire context omitted it, rehydrates the parent and
+  resolves the turn's input against it.
   Conversation `rehydrate` is one query; response `rehydrate` reads the response row and then its
   history items. Conversation `persist` locks the conversation and appends the turn after whatever it holds
   then, as OpenAI does. A turn that answers the history's pending call fails with `conversation_locked` when another
@@ -1959,6 +2056,54 @@ lists the history without the snapshot's output. Only the retrieval reads decode
 `get_input_items`, which counts its outputs), so a continuation, and a session checkpoint built from it, never
 carries the parent's full response. A response stored without a snapshot, such as a `store: false` session checkpoint, remains
 usable for continuation, but GET retrieval reports a conflict rather than fabricating status, usage, or output.
+
+#### What a turn persists
+
+Stored history is the client-facing record of a turn: the items the client sent and the public output it received,
+in that order. Model-facing shapes (the gateway's lowered `function_call` / `function_call_output` pairs, the assistant summary a
+compaction item becomes, upstream-specific item forms) are never stored. They are built for each upstream request at the one
+lowering point, `ResponsesInput::normalized_model_input`. `input_items`, conversation items, and continuation all read
+the same rows, so they share one client-facing representation (`input_items` lists a turn's history without its own
+output). A change that stores a model-facing item, or a second
+copy of history in another shape, breaks that contract; the `file_search` path is the one leftover
+([#482](https://github.com/vllm-project/agentic-api/issues/482)).
+
+One typed flow carries history through a turn:
+
+- **Rehydrate.** Rehydration produces a `ResponseCheckpoint`: the parent's metadata and its ordered
+  `history_item_ids`. The turn runs on it, and nothing reads the parent again to rebuild history.
+- **Persist.** `write_turn` stores the request's own items, then the public output, and `ResponseStore::persist`
+  extends the checkpoint's `history_item_ids` with the new rows. It re-reads only the parent row, to drop rows a
+  deletion removed while the turn ran.
+- **Sessions.** A WebSocket session publishes the same checkpoint in memory for the next turn on the connection. It
+  is durable only when the request is stored; a stored child of an unstored parent stores the parent's history
+  itself.
+
+What a continuation sees, and therefore what each turn's list holds, follows OpenAI's recorded behavior:
+
+- **Compaction.** A single-agent continuation starts at the latest compaction a turn produced
+  (`ResponseCheckpoint::continue_from_compaction` trims `history_item_ids`), so the list restarts at every
+  compaction. Automatic compaction and `compaction_trigger` carry their retained user messages, including media,
+  inside the compaction item; standalone `/v1/responses/compact` stores the window it built. Open async calls are not
+  part of the item: automatic compaction keeps them as separate items next to it, and the standalone window returns
+  them in their public form, so replaying the compaction item alone does not restore pending call IDs. A compacting turn keeps its own original input. Multi-agent continuations keep their full public history,
+  with the agent tree in `responses.metadata`.
+- **Compaction sent back as input.** `InOutItem::filter_for_compaction` decides what a turn stores of a request that
+  carries a compaction. One from an unstored turn is used for that turn only: it and the items before it are not
+  stored, except the user messages its window keeps. A stored compaction sent back stays history, and the stored
+  window starts at it.
+- **Items sent back by ID.** A client item that names a stored item takes the stored item's content, not what the
+  client sent, and each occurrence gets its own history row, so a repeated public ID keeps every position. A stored
+  turn may not resend an item the conversation or response chain it continues already holds: it gets the error for an
+  ID repeated in its input, before inference. An unstored turn is not checked.
+- **Deletion.** Deleting a response removes its rows from every descendant's `history_item_ids`, and a turn that
+  was running at the time does not restore them.
+- **Conversations.** A conversation turn stores the history it started from plus its own items, appended at commit
+  after whatever the conversation holds then. A turn that answers a pending call, or runs with multi-agent enabled,
+  must still continue the latest turn, and is refused with `conversation_locked` otherwise.
+
+Evidence for each rule lives in the OpenAI and gateway cassettes (`compaction/`, `responses/`, `conversations/`). A
+change to what is persisted needs the same: record OpenAI with the recorder, then the gateway, and assert both.
 
 #### Schema, migrations, and where data goes
 
@@ -2070,7 +2215,9 @@ the operator enables it, and Eryx runtime readiness succeeds.
   declarations make a tool async and which carry `async` where it is not accepted;
   `GatewayExecutors::validate_declarations` rejects the latter with its declared index.
 - **`file_search/`** — `FileSearchHandler` normalizes the built-in declaration and
-  projects typed call items and citations. Its shared `FileSearchService` handles
+  projects typed call items and citations. Citation validation uses the registry's
+  gateway ownership; native upstream annotations survive unrelated requests and
+  client-owned functions named `file_search`. Its shared `FileSearchService` handles
   file ingestion and semantic, keyword, and hybrid retrieval against
   injected `FileSearchRepository` and `FileBlobStore` implementations. The default
   repository uses `storage::file_search`, while the default blob store uses local
@@ -2149,8 +2296,8 @@ the operator enables it, and Eryx runtime readiness succeeds.
     gateway does not execute them.
   - **Gateway-owned / built-in** tools implement both traits: see `web_search/mod.rs`
     (`WebSearchHandler`, backed by the configured `WebSearchProvider` in `web_search/you.rs`,
-    `web_search/brave.rs`, `web_search/tavily.rs`, `web_search/searxng.rs`, or `web_search/serply.rs`) and
-    `mcp/handler.rs` (`McpHandler`, backed by `mcp/client.rs`'s MCP protocol client and `mcp/pool.rs`'s connection
+    `web_search/brave.rs`, `web_search/tavily.rs`, `web_search/searxng.rs`, `web_search/serply.rs`, or
+    `web_search/keenable.rs`) and `mcp/handler.rs` (`McpHandler`, backed by `mcp/client.rs`'s MCP protocol client and `mcp/pool.rs`'s connection
     pool).
     `web_fetch/mod.rs` (`WebFetchHandler`, Messages-only, backed by a `WebFetchBackend` —
     the built-in `web_fetch/http.rs` fetcher — with `web_fetch/policy.rs` for URL and
@@ -2202,11 +2349,11 @@ the operator enables it, and Eryx runtime readiness succeeds.
   `server_label`. Registry construction accepts the response's discovery history
   before materialization, so restored children can reuse the root's successful
   listing even when their forked message context omits it. Current declarations
-  and allowlists still validate the tools exposed for execution. Reusable
-  retained listings must cover an explicit `allowed_tools` set. Removing that
-  restriction cannot prove a public listing is complete, so request-declared
-  servers rediscover their catalog; configured servers can use their authoritative
-  discovery cache. Expanding a restriction beyond the listing also rediscovers.
+  and allowlists still validate the tools exposed for execution. Successful listings,
+  including empty listings, are reused for ordinary continuations. Expanding or
+  removing `allowed_tools` keeps that discovery snapshot, as on OpenAI; narrowing
+  permissions filters the available handlers. Compaction invalidates listings before
+  the latest checkpoint, so the next continuation discovers the server's tools again.
   Preparation appends newly discovered listings to the parent request's enriched input,
   so subsequent restored agents reuse them without a separate discovery history. Each
   agent's model context still comes from its own stored history. This also applies when
@@ -2281,7 +2428,7 @@ router, reusing the same core logic in-process.
 | Task | Where |
 |---|---|
 | Add a new HTTP or WebSocket route | `agentic-server/src/handler/{http,websocket}/`, wire it in `app.rs`'s `build_router_with_auth` |
-| Change request admission (authentication, rate limits, or gateway-raised errors) | The layer order in `app.rs`'s `build_router_with_auth`, then `auth.rs`, `rate_limit.rs`, or `error_response.rs`; startup settings in `server_settings.rs` |
+| Change request admission (authentication, rate limits, or gateway-raised errors) | The layer order in `app.rs`'s `build_router_with_auth`, then `auth.rs`, `rate_limit.rs`, or `error_response.rs`; startup settings in `startup/server_settings.rs` |
 | Support a new upstream SSE event | `events/types.rs` → `events/normalize.rs` → `executor/accumulator/` → `executor/translate/` when the event needs public tool-shape translation |
 | Add a new tool type | `tool/handler.rs` impl(s) → `tool/declaration.rs` (a `ToolDeclaration` kind and its view) → `tool/normalize.rs` → `tool/registry.rs` → `executor/translate/client.rs` for client-executed function shapes → `tool/executors.rs` for lazy gateway setup |
 | Change gateway-round concurrency or lifecycle ordering | `executor/gateway.rs` (`GatewayScheduler`/event plans) + `executor/engine.rs` (round decision/ordered streaming) + `tool/ownership.rs` (typed binding and same-tool safety) |

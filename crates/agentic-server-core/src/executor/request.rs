@@ -7,8 +7,9 @@ use crate::config::{Config, ResponsesConfig, SqliteConfig, default_database_url}
 use crate::error::Error;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::gateway::GatewaySchedulerPolicy;
+use crate::executor::inference::direct::DirectInferenceBackend;
 use crate::executor::messages_server_tools::sealing::{MessagesResultKey, process_result_key};
-use crate::executor::modes::{ConversationHandler, ResponseHandler};
+use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
 use crate::executor::multi_agent::ValidatedTreeCheckpoint;
 use crate::executor::session::ResponseContinuation;
 use crate::executor::telemetry::ExecutorMetrics;
@@ -19,15 +20,20 @@ use crate::storage::{
 };
 use crate::tool::{GatewayExecutorRegistration, GatewayExecutors, file_search::FileSearchService};
 use crate::types::io::{InOutItem, ToolChoice};
-use crate::types::messages::GatewayToolMap;
-use crate::types::request_response::{RequestPayload, ResponsePayload};
+use crate::types::messages::{GatewayToolMap, UpstreamServerTools};
+use crate::types::model_capabilities::ModelCapabilities;
+use crate::types::request_response::{RequestPayload, ResponsePayload, StandardResponseFields};
+use crate::utils::common::utcnow_str;
 
 /// Env var configuring client-tool → gateway-executor aliases for `/v1/messages`
 /// (e.g. `WebSearch=web_search`). Empty/unset means no aliases — client
 /// functions stay client-owned (the ownership doctrine's default).
 const GATEWAY_TOOL_ALIASES_ENV: &str = "MESSAGES_GATEWAY_TOOL_ALIASES";
+/// Env var naming native server tools the upstream runs itself; the constant
+/// is the typed policy's own so docs and parsing share one spelling.
+const UPSTREAM_SERVER_TOOLS_ENV: &str = crate::types::messages::UPSTREAM_SERVER_TOOLS_ENV;
 
-/// Context built by `rehydrate_conversation`, threaded through the execute pipeline.
+/// Context built by `rehydrate`, threaded through the execute pipeline.
 #[derive(Debug)]
 pub struct RequestContext {
     /// Private canonical tree for stored or connection-local continuation.
@@ -46,13 +52,32 @@ pub struct RequestContext {
     /// Resolved conversation ID. `None` when `store=false` or non-conversational.
     pub conversation_id: Option<String>,
     /// The turn this request continues (a stored response, a conversation's latest turn, or a session parent), as
-    /// rehydration read it.
+    /// rehydration read it: its metadata and stored history, which persistence extends.
     pub checkpoint: Option<ResponseCheckpoint>,
     /// Optional transient-session lease and canonical parent snapshot. Never serialized.
     pub continuation: Option<ResponseContinuation>,
 }
 
 impl RequestContext {
+    /// A context attached to no stored turn, conversation, or session yet, and with no input items of its own to
+    /// persist: an internal summary or agent-round request as it stays, or a client turn before rehydration.
+    pub(super) fn fresh(
+        original_request: RequestPayload,
+        enriched_request: RequestPayload,
+        response_id: String,
+    ) -> Self {
+        Self {
+            multi_agent_tree: None,
+            original_request,
+            enriched_request,
+            new_input_items: Vec::new(),
+            response_id,
+            conversation_id: None,
+            checkpoint: None,
+            continuation: None,
+        }
+    }
+
     /// Submitted or inherited selector for public metadata and continuation settings.
     /// The enriched selector is only a fallback before any inference override.
     pub(super) fn public_tool_choice(&self) -> Option<&ToolChoice> {
@@ -60,6 +85,14 @@ impl RequestContext {
             .tool_choice
             .as_ref()
             .or(self.enriched_request.tool_choice.as_ref())
+    }
+
+    /// Moves the public selector out, as persistence records it.
+    pub(super) fn take_public_tool_choice(&mut self) -> Option<ToolChoice> {
+        self.original_request
+            .tool_choice
+            .take()
+            .or_else(|| self.enriched_request.tool_choice.take())
     }
 
     /// Allow a follow-up inference to finish after tool execution, retaining the
@@ -78,9 +111,40 @@ impl RequestContext {
         self.original_request.max_tool_calls_limit().ok().flatten()
     }
 
+    /// A gateway-built response with this request's identity and echoed settings and no output yet. It stamps no
+    /// `completed_at`, unlike [`Self::inject_ids`], since a shell can be presented before the response completes.
+    pub(super) fn response_shell(&self, model: String, status: &str) -> ResponsePayload {
+        let mut payload = ResponsePayload {
+            id: String::new(),
+            object: "response".to_owned(),
+            created_at: utcnow_str(),
+            model,
+            status: status.to_owned(),
+            output: Vec::new(),
+            usage: None,
+            incomplete_details: None,
+            error: None,
+            previous_response_id: None,
+            conversation: None,
+            instructions: None,
+            max_tool_calls: None,
+            service_tier: None,
+            tools: None,
+            tool_choice: None,
+            standard_fields: StandardResponseFields::default(),
+        };
+        self.inject_identity(&mut payload);
+        payload
+    }
+
     /// Inject our `response_id` and `conversation` into a `ResponsePayload`
     /// received from the LLM (which carries the upstream's own IDs).
     pub(crate) fn inject_ids(&self, payload: &mut ResponsePayload) {
+        self.inject_identity(payload);
+        payload.standard_fields.completed_at = (payload.status == "completed").then(utcnow_str);
+    }
+
+    fn inject_identity(&self, payload: &mut ResponsePayload) {
         payload.id.clone_from(&self.response_id);
         payload.conversation.clone_from(&self.conversation_id);
         payload
@@ -88,7 +152,6 @@ impl RequestContext {
             .clone_from(&self.original_request.previous_response_id);
         payload.max_tool_calls = self.max_tool_calls().map(NonZeroU64::get);
         payload.standard_fields.apply_request(&self.original_request);
-        payload.standard_fields.completed_at = (payload.status == "completed").then(crate::utils::common::utcnow_str);
     }
 }
 
@@ -99,8 +162,11 @@ impl RequestContext {
 /// rather than stored here, keeping this context purely shared and immutable.
 #[derive(Clone, Debug)]
 pub struct ExecutionContext {
-    /// Shared in-tree file ingestion and retrieval, available when persistence is configured.
-    pub file_search: Option<FileSearchService>,
+    /// The executor's file ingestion and retrieval handler, available when persistence is
+    /// configured. It owns the one file service, which the HTTP Files API routes share.
+    pub file_handler: FileHandler,
+    /// Ceiling on serialized inbound request bytes; resolved file content counts against it.
+    pub(crate) max_request_body_size: usize,
     pub conv_handler: ConversationHandler,
     pub resp_handler: ResponseHandler,
     pub client: Arc<reqwest::Client>,
@@ -108,6 +174,9 @@ pub struct ExecutionContext {
     /// Client-tool → gateway-executor aliases for the `/v1/messages` loop
     /// (e.g. Claude Code's `WebSearch` → `web_search`). Empty unless configured.
     pub messages_gateway_tools: GatewayToolMap,
+    /// Native server-tool versions the upstream runs itself; their
+    /// declarations and blocks pass through unchanged. Empty by default.
+    pub messages_upstream_server_tools: UpstreamServerTools,
     /// The operator's key for search results returned to Messages clients;
     /// without one, a key generated once per process is used.
     messages_result_key: Option<Arc<MessagesResultKey>>,
@@ -116,13 +185,15 @@ pub struct ExecutionContext {
     /// Base URL for the LLM backend, e.g. `"http://localhost:8000"`.
     pub llm_base_url: String,
     /// Maximum wait for the next body chunk in a streaming request, including HTTP error bodies.
-    /// Applies after response headers arrive; `Duration::ZERO` disables the timeout.
+    /// Bounds sending/receiving response headers and each body chunk read; `Duration::ZERO` disables the timeout.
     /// Sourced from the `STREAMING_CHUNK_TIMEOUT_S` environment variable, defaulting to
     /// [`DEFAULT_STREAMING_TIMEOUT`] when unset or unparseable.
     pub streaming_timeout: Duration,
     /// Bounded-concurrency policy applied to gateway-owned calls in each round.
     pub(crate) gateway_scheduler_policy: GatewaySchedulerPolicy,
     pub responses_config: ResponsesConfig,
+    pub(crate) direct_inference: Option<Arc<dyn DirectInferenceBackend>>,
+    pub model_capabilities: ModelCapabilities,
     /// Execution, stage, token, and timing instruments. Defaults to the
     /// globally registered meter provider at construction time.
     pub metrics: ExecutorMetrics,
@@ -136,12 +207,7 @@ impl ExecutionContext {
         format!("{}/v1/responses", self.llm_base_url)
     }
 
-    /// Returns the full URL for the `/v1/conversations` endpoint.
-    #[must_use]
-    pub fn conversations_url(&self) -> String {
-        format!("{}/v1/conversations", self.llm_base_url)
-    }
-
+    /// Uses the supplied client unchanged; embedders must configure its connect timeout.
     #[must_use]
     pub fn new(
         conv_handler: ConversationHandler,
@@ -151,18 +217,22 @@ impl ExecutionContext {
     ) -> Self {
         let gateway_executors = GatewayExecutors::from_env(Arc::clone(&client));
         Self {
-            file_search: None,
+            file_handler: FileHandler::default(),
+            max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
             conv_handler,
             resp_handler,
             client,
             gateway_executors,
             messages_gateway_tools: messages_gateway_tools_from_env(),
+            messages_upstream_server_tools: messages_upstream_server_tools_from_env(),
             messages_result_key: None,
             messages_threads: MessagesThreadStore::default(),
             llm_base_url,
             streaming_timeout: streaming_timeout_from_env(),
             gateway_scheduler_policy: GatewaySchedulerPolicy::default(),
             responses_config: ResponsesConfig::default(),
+            direct_inference: None,
+            model_capabilities: ModelCapabilities::default(),
             metrics: ExecutorMetrics::from_global(),
             storage_pool: None,
         }
@@ -182,21 +252,24 @@ impl ExecutionContext {
         self
     }
 
+    /// Use an injected native runtime for Responses inference, including compaction.
+    /// Shared history, tools, response assembly, and persistence stay in the executor.
     #[must_use]
-    pub fn with_gateway_executor(mut self, executor: impl Into<GatewayExecutorRegistration>) -> Self {
-        self.gateway_executors.insert(executor);
+    pub fn with_direct_inference(mut self, backend: Arc<dyn DirectInferenceBackend>) -> Self {
+        self.direct_inference = Some(backend);
         self
     }
 
-    /// Installs one file search service for both the Files API and the
-    /// gateway-executed built-in tool.
+    /// Use the same configured capabilities for request admission and catalog projection.
     #[must_use]
-    pub fn with_file_search_service(mut self, service: FileSearchService) -> Self {
-        self.gateway_executors
-            .insert(GatewayExecutorRegistration::FileSearch(Arc::new(
-                crate::tool::file_search::FileSearchHandler::new(service.clone()),
-            )));
-        self.file_search = Some(service);
+    pub fn with_model_capabilities(mut self, model_capabilities: ModelCapabilities) -> Self {
+        self.model_capabilities = model_capabilities;
+        self
+    }
+
+    #[must_use]
+    pub fn with_gateway_executor(mut self, executor: impl Into<GatewayExecutorRegistration>) -> Self {
+        self.gateway_executors.insert(executor);
         self
     }
 
@@ -205,6 +278,15 @@ impl ExecutionContext {
     #[must_use]
     pub fn with_messages_result_key(mut self, key: MessagesResultKey) -> Self {
         self.messages_result_key = Some(Arc::new(key));
+        self
+    }
+
+    /// List the native server-tool versions this context's upstream runs
+    /// itself, instead of the gateway. Used by tests and embedders; the server
+    /// loads the value from configuration in [`ExecutionContext::from_config`].
+    #[must_use]
+    pub fn with_messages_upstream_server_tools(mut self, upstream: UpstreamServerTools) -> Self {
+        self.messages_upstream_server_tools = upstream;
         self
     }
 
@@ -271,8 +353,13 @@ impl ExecutionContext {
 
         let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
         let resp_handler = ResponseHandler::new(ResponseStore::new(pool.clone()));
-        let client = Arc::new(reqwest::Client::new());
-        let gateway_executors = GatewayExecutors::from_config(Arc::clone(&client), &cfg.tools)
+        let client = Arc::new(
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .build()
+                .map_err(|error| Error::Config(format!("failed to build upstream HTTP client: {error}")))?,
+        );
+        let mut gateway_executors = GatewayExecutors::from_config(Arc::clone(&client), &cfg.tools)
             .map_err(|error| Error::Config(format!("failed to validate configured gateway tool policies: {error}")))?;
         let file_search =
             FileSearchService::configured(Arc::clone(&pool), Arc::clone(&client), cfg.tools.file_search.clone())
@@ -288,8 +375,12 @@ impl ExecutionContext {
         if let Err(error) = file_search.reconcile_blob_cleanup().await {
             tracing::warn!(%error, "file blob reconciliation will retry while the gateway runs");
         }
+        gateway_executors.insert(GatewayExecutorRegistration::FileSearch(Arc::new(
+            crate::tool::file_search::FileSearchHandler::new(file_search.clone()),
+        )));
         Ok(Self {
-            file_search: Some(file_search),
+            file_handler: FileHandler::new(file_search),
+            max_request_body_size: cfg.max_request_body_size,
             conv_handler,
             resp_handler,
             client,
@@ -300,6 +391,16 @@ impl ExecutionContext {
                 .or(cfg.tools.messages_gateway_tool_aliases.as_deref())
                 .map(GatewayToolMap::from_env_str)
                 .unwrap_or_default(),
+            messages_upstream_server_tools: {
+                let env_value = std::env::var(UPSTREAM_SERVER_TOOLS_ENV).ok();
+                let raw = env_value
+                    .as_deref()
+                    .or(cfg.tools.messages_upstream_server_tools.as_deref());
+                match raw {
+                    Some(raw) => UpstreamServerTools::parse(raw).map_err(Error::Config)?,
+                    None => UpstreamServerTools::default(),
+                }
+            },
             messages_result_key: MessagesResultKey::from_env()
                 .map_err(|error| Error::Config(error.to_string()))?
                 .map(Arc::new),
@@ -308,11 +409,17 @@ impl ExecutionContext {
             streaming_timeout: streaming_timeout_from_env(),
             gateway_scheduler_policy: GatewaySchedulerPolicy::new(cfg.tools.max_concurrent_gateway_calls),
             responses_config: cfg.responses,
+            direct_inference: None,
+            model_capabilities: cfg.model_capabilities.clone(),
             metrics: ExecutorMetrics::from_global(),
             storage_pool: Some(pool),
         })
     }
 }
+
+/// Default ceiling on serialized inbound request bytes, used for resolved file content when the
+/// server does not supply its own limit.
+pub const DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES: usize = 10 * 1024 * 1024;
 
 /// Default streaming chunk timeout when `STREAMING_CHUNK_TIMEOUT_S` is unset or
 /// unparseable. Generous to accommodate long-prefill / high-TTFT workloads.
@@ -365,6 +472,20 @@ fn messages_gateway_tools_from_env() -> GatewayToolMap {
         .ok()
         .map(|raw| GatewayToolMap::from_env_str(&raw))
         .unwrap_or_default()
+}
+
+/// Load the native server tools the upstream runs itself from the
+/// environment. A malformed value cannot keep an infallible context from
+/// constructing (tests, embedders); it is logged and ignored. The server's
+/// configuration-validating constructor parses the same value as an error.
+fn messages_upstream_server_tools_from_env() -> UpstreamServerTools {
+    match std::env::var(UPSTREAM_SERVER_TOOLS_ENV) {
+        Ok(raw) => UpstreamServerTools::parse(&raw).unwrap_or_else(|error| {
+            tracing::error!("{error}; running every native server tool in the gateway");
+            UpstreamServerTools::default()
+        }),
+        Err(_) => UpstreamServerTools::default(),
+    }
 }
 
 #[cfg(test)]

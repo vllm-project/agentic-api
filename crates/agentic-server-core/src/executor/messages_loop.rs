@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tracing::Instrument as _;
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::inference::fetch_response_json_with_headers;
+use crate::executor::inference::{UpstreamHeaders, fetch_response_json};
 use crate::executor::messages_connector::mixed_mcp_continuation;
 use crate::executor::messages_context::MessagesRequestContext;
 use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
@@ -152,11 +152,11 @@ async fn run_messages_loop_traced(
         let body = ctx.upstream_body()?;
         rounds.begin_round();
         let timer = exec_ctx.metrics.stage(Stage::Inference);
-        let fetched = fetch_response_json_with_headers(
+        let fetched = fetch_response_json(
             body,
             &upstream.url,
             &exec_ctx.client,
-            &upstream.headers,
+            Some(&UpstreamHeaders::Forwarded(upstream.headers.clone())),
             exec_ctx.responses_config.max_upstream_json_bytes,
         )
         .instrument(super::telemetry::stages::inference_round(round))
@@ -164,7 +164,7 @@ async fn run_messages_loop_traced(
         timer.finish_result(&fetched);
         let (resp_text, response_headers) = fetched?;
         // A reply that is not a JSON object is refused like malformed JSON.
-        let message = Value::Object(deserialize_from_str(&resp_text).map_err(ExecutorError::JsonError)?);
+        let mut message = Value::Object(deserialize_from_str(&resp_text).map_err(ExecutorError::JsonError)?);
         record_message_usage(&exec_ctx.metrics, message.get("usage"));
         turn.fallback |= has_fallback(message.get("usage"));
 
@@ -172,6 +172,11 @@ async fn run_messages_loop_traced(
         // the Anthropic error envelope).
         if message.get("type").and_then(Value::as_str) == Some("error") {
             execution.failed_with(FailureCategory::UpstreamError);
+            // #315: the failing round ends the turn, but the usage already
+            // observed from committed tool rounds is still real cost. Report it
+            // as partial (the error envelope marks the turn incomplete) instead
+            // of dropping it. Nothing is committed, so no total is fabricated.
+            turn.usage.finish_partial(&mut message);
             return Ok(MessagesResponse {
                 body: message,
                 headers: response_headers,
@@ -233,19 +238,21 @@ async fn run_messages_loop_traced(
     // Reaching here means every round emitted a gateway tool_use; surface a
     // minimal terminal so the client isn't left hanging.
     execution.failed_with(FailureCategory::RoundBudget);
-    Ok(round_budget_error())
+    Ok(round_budget_error(turn.usage))
 }
 
-/// The stable terminal response when inference exhausts its gateway round budget.
-fn round_budget_error() -> MessagesResponse<Value> {
+/// The terminal error retains the real usage of every committed tool round.
+fn round_budget_error(mut usage: MessagesUsageTotals) -> MessagesResponse<Value> {
+    let mut body = json!({
+        "type": "error",
+        "error": {
+            "type": "api_error",
+            "message": format!("gateway tool loop exceeded {MAX_GATEWAY_TOOL_ROUNDS} rounds")
+        }
+    });
+    usage.finish_partial(&mut body);
     MessagesResponse {
-        body: json!({
-            "type": "error",
-            "error": {
-                "type": "api_error",
-                "message": format!("gateway tool loop exceeded {MAX_GATEWAY_TOOL_ROUNDS} rounds")
-            }
-        }),
+        body,
         headers: http::HeaderMap::new(),
     }
 }

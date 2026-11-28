@@ -158,8 +158,10 @@ read-only boundary review while planning or reviewing these changes.
 
 #### Storage change rules
 
-Read [Schema, migrations, and where data goes](ARCHITECTURE.md#schema-migrations-and-where-data-goes) before changing
-the schema, a migration, or what is persisted. Model SQL stays portable across SQLite and PostgreSQL; backend
+Read [What a turn persists](ARCHITECTURE.md#what-a-turn-persists) and
+[Schema, migrations, and where data goes](ARCHITECTURE.md#schema-migrations-and-where-data-goes) before changing
+the schema, a migration, or what is persisted. Stored history holds client-facing items only; model-facing shapes are
+built at the one lowering point for each request and are never stored. Model SQL stays portable across SQLite and PostgreSQL; backend
 differences belong in `storage/pool.rs` and `storage/schema.rs`. Keep `responses.metadata` to what a continuation
 needs, and give data read by another path its own column. Use
 [`.agents/skills/storage-schema-change/SKILL.md`](.agents/skills/storage-schema-change/SKILL.md) as the checklist.
@@ -196,8 +198,7 @@ needs, and give data read by another path its own column. Use
 
 ## Pull Requests
 
-- Target the `main` branch.
-- Include two sections in the PR description:
-  - **Summary** -- what the PR does and why.
-  - **Test Plan** -- how the changes were verified.
+- Target the `main` branch and follow the pull request requirements in the
+  [maintainer standards](.agents/skills/maintainer-standards/SKILL.md), including the open-PR limit and the
+  [PR description](.agents/skills/maintainer-standards/references/pr-description.md) format.
 - Ensure all pre-commit hooks pass before opening the PR.

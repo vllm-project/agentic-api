@@ -21,14 +21,13 @@ pub use retained::PreparedRetainedResponse;
 use usage::accumulate_usage;
 
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
 #[cfg(test)]
 use either::Either;
 
-use super::compaction::{CompactionCarryOver, compact_items};
-use super::gateway::{
-    compaction_event_plans, emit_gateway_completed_events, emit_gateway_start_events, emit_response_start_events,
-};
+use super::compaction::summarize_items;
+use super::gateway::emit_response_start_events;
 use crate::executor::error::ExecutorResult;
 use crate::executor::persist::{TurnOutput, persist};
 use crate::executor::pipeline::AgentPipeline;
@@ -39,12 +38,14 @@ use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::response_budget::MAX_EXECUTOR_RESPONSE_BYTES;
 use crate::executor::telemetry::Api;
 use crate::executor::telemetry::metrics::RoundCounter;
+use crate::executor::telemetry::stages::CompactionTrigger;
 use crate::tool::{ToolSearchMetadata, ToolSearchState};
-use crate::types::io::{InOutItem, InputItem, OutputItem, ResponseUsage, ResponsesInput};
+#[cfg(test)]
+use crate::types::io::ResponsesInput;
+use crate::types::io::{OutputItem, ResponseUsage};
 #[cfg(test)]
 use crate::types::request_response::RequestPayload;
 use crate::types::request_response::{IncompleteDetails, ResponsePayload};
-use crate::utils::common::utcnow_str;
 #[cfg(test)]
 use agent_turn::build_tool_registry;
 use agent_turn::{AgentTurn, RoundDecision, RoundResult};
@@ -57,25 +58,16 @@ const MAX_GATEWAY_TOOL_ROUNDS: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 async fn run_until_gateway_tools_complete(
     agent: &mut AgentPipeline,
     exec_ctx: &ExecutionContext,
-    auth: Option<&UpstreamHeaders>,
-    stream_upstream: bool,
 ) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
     if agent.request.original_request.input.has_compaction_trigger() {
         let tool_search_metadata = agent.take_tool_search_metadata();
-        let payload = run_compaction_trigger(&mut agent.request, exec_ctx, auth).await?;
+        let payload = run_compaction_trigger(agent, exec_ctx).await?;
         let relay = agent.relay_mut();
         emit_response_start_events(&payload, relay).await?;
-        let event_plans = compaction_event_plans(&payload.output, 0);
-        emit_gateway_start_events(&event_plans, relay).await?;
-        emit_gateway_completed_events(&payload.output, &event_plans, relay).await?;
+        relay.present_compaction(&payload.output[0], 0).await?;
         return Ok((payload, tool_search_metadata));
     }
-    Box::pin(
-        EngineOrchestration::new(agent, exec_ctx)
-            .await?
-            .run(auth, stream_upstream),
-    )
-    .await
+    Box::pin(EngineOrchestration::new(agent, exec_ctx).await?.run()).await
 }
 
 /// Response-level orchestration. Owns the shared retained-byte budget and
@@ -93,13 +85,7 @@ enum EngineOrchestration<'a> {
 
 impl<'a> EngineOrchestration<'a> {
     async fn new(agent: &'a mut AgentPipeline, exec_ctx: &'a ExecutionContext) -> ExecutorResult<Self> {
-        if agent
-            .request
-            .enriched_request
-            .multi_agent
-            .as_ref()
-            .is_some_and(|config| config.enabled)
-        {
+        if agent.request.enriched_request.multi_agent_enabled() {
             let coordinator = Box::new(MultiAgentRun::new(agent, exec_ctx).await?);
             Ok(Self::Multi {
                 coordinator,
@@ -111,18 +97,14 @@ impl<'a> EngineOrchestration<'a> {
         }
     }
 
-    async fn run(
-        self,
-        auth: Option<&UpstreamHeaders>,
-        stream_upstream: bool,
-    ) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
+    async fn run(self) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
         match self {
-            Self::Single(run) => run.run(auth, stream_upstream).await,
+            Self::Single(run) => run.run().await,
             Self::Multi {
                 coordinator,
                 pipeline,
                 exec_ctx,
-            } => Box::pin(coordinator.run(pipeline, exec_ctx, auth))
+            } => Box::pin(coordinator.run(pipeline, exec_ctx))
                 .await
                 .map(|payload| (payload, None)),
         }
@@ -141,7 +123,12 @@ impl<'a> SingleAgentRun<'a> {
     async fn new(agent: &'a mut AgentPipeline, exec_ctx: &'a ExecutionContext) -> ExecutorResult<Self> {
         let response_budget = ExecutorResponseBudget::with_limit(exec_ctx.responses_config.max_retained_bytes);
         let root = AgentTurn::new(agent, exec_ctx, &response_budget, MAX_GATEWAY_TOOL_ROUNDS, None).await?;
-        let output = root.discovery_output();
+        let output = root
+            .registry
+            .mcp_list_tool_items()
+            .cloned()
+            .map(OutputItem::McpListTools)
+            .collect();
         Ok(Self {
             root,
             response_budget,
@@ -151,26 +138,35 @@ impl<'a> SingleAgentRun<'a> {
         })
     }
 
-    async fn run(
-        mut self,
-        auth: Option<&UpstreamHeaders>,
-        stream_upstream: bool,
-    ) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
+    async fn run(mut self) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
         loop {
             self.rounds.begin_round();
-            let RoundResult { mut payload, decision } = self
-                .root
-                .run_round(self.output.len(), auth, stream_upstream, &self.response_budget)
-                .await?;
+            let RoundResult { mut payload, decision } =
+                self.root.run_round(self.output.len(), &self.response_budget).await?;
             accumulate_usage(&mut self.usage, payload.usage.take());
-            self.output.append(&mut payload.output);
             match decision {
-                RoundDecision::Continue => continue,
+                RoundDecision::Continue => {
+                    self.output.append(&mut payload.output);
+                    continue;
+                }
                 RoundDecision::Incomplete(reason) => {
                     "incomplete".clone_into(&mut payload.status);
                     payload.incomplete_details = Some(IncompleteDetails { reason: Some(reason) });
+                    self.output.append(&mut payload.output);
                 }
-                RoundDecision::Done | RoundDecision::RequiresClientAction | RoundDecision::UpstreamTerminal => {}
+                RoundDecision::Done if payload.status == "completed" => {
+                    let final_output = std::mem::take(&mut payload.output);
+                    let output_offset = self.output.len() + final_output.len();
+                    let compaction = self.root.compact_after_turn(&final_output, output_offset).await?;
+                    self.output.extend(final_output);
+                    if let Some((item, usage)) = compaction {
+                        self.output.push(item);
+                        accumulate_usage(&mut self.usage, Some(usage));
+                    }
+                }
+                RoundDecision::Done | RoundDecision::RequiresClientAction | RoundDecision::UpstreamTerminal => {
+                    self.output.append(&mut payload.output);
+                }
             }
             finalize_loop(&mut payload, self.output, self.usage, &self.root.pipeline.request);
             return Ok((payload, self.root.pipeline.take_tool_search_metadata()));
@@ -184,61 +180,34 @@ impl<'a> SingleAgentRun<'a> {
 /// The trigger never reaches the upstream model; the summary inference is a
 /// normal blocking call against the same backend as standalone compaction.
 async fn run_compaction_trigger(
-    ctx: &mut RequestContext,
+    agent: &mut AgentPipeline,
     exec_ctx: &ExecutionContext,
-    auth: Option<&UpstreamHeaders>,
 ) -> ExecutorResult<ResponsePayload> {
-    let model = ctx.enriched_request.model.clone();
-    let instructions = ctx.enriched_request.instructions.clone();
-    let (compaction, usage, service_tier) = if ctx
-        .enriched_request
-        .multi_agent
-        .as_ref()
-        .is_some_and(|config| config.enabled)
-    {
-        MultiAgentRun::compact_root(ctx, exec_ctx, auth).await?
+    let model = agent.request.enriched_request.model.clone();
+    let instructions = agent.request.enriched_request.instructions.clone();
+    let (compaction, usage, service_tier) = if agent.request.enriched_request.multi_agent_enabled() {
+        MultiAgentRun::compact_root(agent, exec_ctx).await?
     } else {
-        let input = std::mem::replace(&mut ctx.enriched_request.input, ResponsesInput::Items(Vec::new()));
-        // Earlier open async calls stay visible through the compaction window. The request's late
-        // outputs and its own open calls would be dropped with the items this turn replaces, so they
-        // are stored again, before the compaction output.
-        let carried = CompactionCarryOver::new(
-            input.input_items(),
-            ctx.new_input_items.iter().filter_map(InOutItem::as_input),
-            &[],
+        let auth = agent.upstream_headers().cloned();
+        let ctx = &mut agent.request;
+        // As with automatic compaction, the compaction item carries its window, and the turn keeps the items it was sent.
+        let input = std::mem::take(&mut ctx.enriched_request.input);
+        let window = summarize_items(
+            &ctx.enriched_request,
+            input,
+            exec_ctx,
+            auth,
+            CompactionTrigger::InputItem,
         )
-        .stored
-        .into_inputs();
-        let (mut compacted, usage, service_tier) = compact_items(&ctx.enriched_request, input, exec_ctx, auth).await?;
-        let Some(InputItem::Compaction(compaction)) = compacted.pop() else {
-            unreachable!("compact_items always appends a compaction item");
-        };
-        compacted.extend(carried);
-        ctx.new_input_items = compacted.into_iter().map(Into::into).collect();
-        if let Some(continuation) = &mut ctx.continuation {
-            continuation.mark_history_replaced();
-        }
-        (compaction, usage, service_tier)
+        .await?;
+        window.into_carrying_item()?
     };
-    let mut payload = ResponsePayload {
-        id: ctx.response_id.clone(),
-        object: "response".to_owned(),
-        created_at: utcnow_str(),
-        model,
-        status: "completed".to_owned(),
-        output: vec![OutputItem::Compaction(compaction)],
-        usage: Some(usage),
-        incomplete_details: None,
-        error: None,
-        previous_response_id: ctx.original_request.previous_response_id.clone(),
-        conversation: ctx.conversation_id.clone(),
-        instructions,
-        max_tool_calls: None,
-        service_tier,
-        tools: None,
-        tool_choice: None,
-        standard_fields: crate::types::request_response::StandardResponseFields::default(),
-    };
+    let ctx = &mut agent.request;
+    let mut payload = ctx.response_shell(model, "completed");
+    payload.output = vec![OutputItem::Compaction(compaction)];
+    payload.usage = Some(usage);
+    payload.instructions = instructions;
+    payload.service_tier = service_tier;
     ctx.inject_ids(&mut payload);
     Ok(payload)
 }
@@ -261,11 +230,10 @@ async fn run_blocking(
     ctx: RequestContext,
     tool_search_state: Option<ToolSearchState>,
     exec_ctx: &ExecutionContext,
-    auth: Option<&UpstreamHeaders>,
+    auth: Option<Arc<UpstreamHeaders>>,
 ) -> ExecutorResult<ResponsePayload> {
-    let mut agent = AgentPipeline::new(ctx, tool_search_state, StreamRelay::detached());
-    let (payload, tool_search_metadata) =
-        Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx, auth, false)).await?;
+    let mut agent = AgentPipeline::new(ctx, tool_search_state, StreamRelay::detached(), auth);
+    let (payload, tool_search_metadata) = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx)).await?;
     let (ctx, _) = agent.into_parts();
 
     Box::pin(persist(
@@ -281,10 +249,12 @@ async fn run_blocking(
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use crate::executor::modes::{ConversationHandler, ResponseHandler};
     use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
     use crate::tool::{GatewayExecutorRegistration, McpDiscoveredHandler, McpHandler};
+    use crate::types::io::{InOutItem, InputItem};
     use crate::types::tools::{McpDiscoveredToolParam, ResponsesTool};
     use futures::StreamExt;
     use std::sync::Arc;
@@ -468,7 +438,7 @@ mod tests {
             .consume(MAX_EXECUTOR_RESPONSE_BYTES - 512)
             .expect("reserve most of the response budget");
 
-        let mut request = AgentPipeline::new(request, None, StreamRelay::detached());
+        let mut request = AgentPipeline::new(request, None, StreamRelay::detached(), None);
         let error = build_tool_registry(&mut request, &exec_ctx, &response_budget, None)
             .await
             .expect_err("MCP discovery must share the request-wide response budget");
@@ -564,7 +534,7 @@ mod tests {
         }
 
         let plain_budget = ExecutorResponseBudget::new();
-        let mut plain_request = AgentPipeline::new(plain_request, None, StreamRelay::detached());
+        let mut plain_request = AgentPipeline::new(plain_request, None, StreamRelay::detached(), None);
         let mut plain_build = Box::pin(build_tool_registry(&mut plain_request, &exec_ctx, &plain_budget, None));
         assert!(matches!(
             futures::poll!(plain_build.as_mut()),
@@ -573,7 +543,7 @@ mod tests {
         drop(plain_build);
 
         let mcp_budget = ExecutorResponseBudget::new();
-        let mut mcp_request = AgentPipeline::new(mcp_request, None, StreamRelay::detached());
+        let mut mcp_request = AgentPipeline::new(mcp_request, None, StreamRelay::detached(), None);
         let mut mcp_build = Box::pin(build_tool_registry(&mut mcp_request, &exec_ctx, &mcp_budget, None));
         assert!(futures::poll!(mcp_build.as_mut()).is_pending());
 
@@ -631,7 +601,7 @@ mod tests {
             }],
         });
 
-        let mut agent = AgentPipeline::new(request, None, StreamRelay::detached());
+        let mut agent = AgentPipeline::new(request, None, StreamRelay::detached(), None);
         let registry = build_tool_registry(&mut agent, &exec_ctx, &ExecutorResponseBudget::new(), None)
             .await
             .expect("registry with a discovered MCP tool");
@@ -680,7 +650,12 @@ mod tests {
         let OutputItem::Compaction(item) = &response.output[0] else {
             panic!("expected exactly one compaction output item");
         };
-        assert_eq!(item.encrypted_content, "durable summary");
+        // As with automatic compaction, the item carries its window: the kept user message and the summary.
+        let window = item.carried_window().expect("the compaction carries its window");
+        assert!(matches!(window.first(), Some(InputItem::Message(message)) if message.role == "user"));
+        assert!(
+            matches!(window.last(), Some(InputItem::Compaction(summary)) if summary.encrypted_content == "durable summary")
+        );
         assert!(item.id.as_deref().is_some_and(|id| id.starts_with("cmp_")));
         assert_eq!(response.usage.as_ref().map(|usage| usage.total_tokens), Some(15));
 
@@ -997,7 +972,9 @@ mod tests {
             }
             if event_type == "response.output_item.done" && event["item"]["type"] == "compaction" {
                 compaction_done_count += 1;
-                assert_eq!(event["item"]["encrypted_content"], "durable summary");
+                let carried: serde_json::Value =
+                    serde_json::from_str(event["item"]["encrypted_content"].as_str().unwrap()).unwrap();
+                assert_eq!(carried["summary"], "durable summary");
             }
         }
 

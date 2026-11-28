@@ -6,7 +6,7 @@ use crate::executor::messages_connector::{normalize_connector, pending_mcp_calls
 use crate::executor::messages_tools::request_gateway_map;
 use crate::tool::mcp::messages::connector_tools;
 use crate::tool::{GatewayExecutors, ToolRegistry, registry_tools};
-use crate::types::messages::{GatewayToolMap, ToolParam};
+use crate::types::messages::{GatewayToolMap, ToolParam, UpstreamServerTools};
 
 impl MessagesRequestContext {
     /// Discover connector tools through the shared typed registry and normalize the upstream view.
@@ -16,9 +16,10 @@ impl MessagesRequestContext {
     pub async fn prepare_registry(
         &mut self,
         map: &GatewayToolMap,
+        upstream: &UpstreamServerTools,
         executors: &mut GatewayExecutors,
     ) -> ExecutorResult<ToolRegistry> {
-        let mut tools = registry_tools(self.tools(), map);
+        let mut tools = registry_tools(self.tools(), map, upstream);
         // A thread can carry upstream-hosted MCP configuration independently
         // of the gateway connector. Only a local toolset opts that thread in.
         if self.thread.is_some()

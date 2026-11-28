@@ -15,8 +15,8 @@ use crate::types::io::input::internal_mcp_tool_name;
 use crate::types::io::output::{
     FunctionToolCall, GatewayCallStatus, McpCall, McpCallError, McpCallStatus, McpListTool, McpListTools, OutputItem,
 };
-use crate::types::io::{FunctionTool, InOutItem, InputItem, ResponsesInput};
-use crate::types::tools::{McpDiscoveredToolParam, McpToolParam};
+use crate::types::io::{FunctionTool, ResponsesInput};
+use crate::types::tools::{McpApprovalMode, McpApprovalPolicy, McpDiscoveredToolParam, McpToolParam};
 use crate::utils::common::{deserialize_from_str, deserialize_from_str_opt, serialize_to_string, stable_name_hash};
 use crate::utils::uuid7_str;
 
@@ -63,11 +63,6 @@ pub(crate) fn started_output_item(call: &FunctionToolCall, server_label: &str, t
 }
 
 #[must_use]
-pub(crate) fn list_tools_output_item(item: &McpListTools) -> OutputItem {
-    OutputItem::McpListTools(item.clone())
-}
-
-#[must_use]
 pub(crate) fn started_list_tools_output_item(item: &McpListTools) -> OutputItem {
     OutputItem::McpListTools(McpListTools::new(item.id.clone(), item.server_label.clone(), vec![]))
 }
@@ -93,25 +88,11 @@ pub(crate) struct McpServerToolSet {
 }
 
 impl McpHandler {
-    /// Reuse a successful listing that covers an explicit allowed set.
-    /// Without a restriction, public history cannot prove catalog completeness.
+    /// Reuse successful discovery while it is in context, including an empty listing. Current authorization
+    /// filters the cached tools when building handlers; widening it does not invalidate the discovery snapshot.
     pub(crate) fn reusable_listing(history: &ResponsesInput, param: &McpToolParam) -> Option<McpListTools> {
-        let ResponsesInput::Items(items) = history else {
-            return None;
-        };
-        let allowed = param.allowed_tools.as_ref()?;
-        items.iter().rev().find_map(|item| {
-            let (InOutItem::Input(InputItem::McpListTools(listing))
-            | InOutItem::Output(OutputItem::McpListTools(listing))) = item
-            else {
-                return None;
-            };
-            (listing.server_label == param.server_label.trim()
-                && listing.error.is_none()
-                && allowed
-                    .iter()
-                    .all(|name| listing.tools.iter().any(|tool| &tool.name == name)))
-            .then(|| listing.clone())
+        history.mcp_list_tools().rev().find_map(|listing| {
+            (listing.server_label == param.server_label.trim() && listing.error.is_none()).then(|| listing.clone())
         })
     }
 
@@ -307,14 +288,15 @@ impl ToolHandler for McpHandler {
                 "MCP connector_id is not supported; configure server_url instead".to_owned(),
             ));
         }
-        if params
-            .require_approval
-            .as_deref()
-            .is_some_and(|policy| policy != "never")
-        {
-            return Err(ToolError::Config(
-                "MCP require_approval supports only 'never'; approval gating is not yet supported".to_owned(),
-            ));
+        if let Some(policy) = &params.require_approval {
+            if *policy == McpApprovalPolicy::Mode(McpApprovalMode::Always) {
+                return Err(ToolError::Config(
+                    "MCP require_approval supports only 'never'; approval gating is not yet supported".to_owned(),
+                ));
+            }
+            policy
+                .validate()
+                .map_err(|error| ToolError::Config(error.to_string()))?;
         }
         Ok(())
     }
@@ -537,6 +519,17 @@ mod tests {
                     "require_approval": "always"}),
                 "MCP require_approval supports only 'never'; approval gating is not yet supported",
             ),
+            (
+                serde_json::json!({"server_label": "counter", "server_url": "http://127.0.0.1:8000/mcp",
+                    "require_approval": {"never": {"read_only": true}}}),
+                "MCP require_approval filters match tools by tool_names only; read_only is not supported",
+            ),
+            (
+                serde_json::json!({"server_label": "counter", "server_url": "http://127.0.0.1:8000/mcp",
+                    "require_approval": {"always": {"tool_names": ["increment"]},
+                        "never": {"tool_names": ["increment"]}}}),
+                "MCP require_approval lists tool 'increment' under both always and never",
+            ),
         ] {
             let params = serde_json::from_value::<McpToolParam>(param).expect("MCP tool param");
             let error = handler.validate(&params).expect_err(message);
@@ -547,6 +540,12 @@ mod tests {
         handler
             .validate(&unset)
             .expect("whether the server is configured is the executors' check");
+        let filtered = serde_json::from_value::<McpToolParam>(serde_json::json!({"server_label": "counter",
+            "server_url": "http://127.0.0.1:8000/mcp", "require_approval": {"never": {"tool_names": ["increment"]}}}))
+        .expect("MCP tool param");
+        handler
+            .validate(&filtered)
+            .expect("whether the filter covers the server's tools is the discovery check");
     }
 
     #[test]
@@ -648,9 +647,7 @@ mod tests {
         let OutputItem::McpListTools(started) = started_list_tools_output_item(&list_tools) else {
             panic!("expected started mcp_list_tools");
         };
-        let OutputItem::McpListTools(completed) = list_tools_output_item(&list_tools) else {
-            panic!("expected completed mcp_list_tools");
-        };
+        let completed = &list_tools;
 
         assert_eq!(started.id, "mcpl_1");
         assert_eq!(started.server_label, "counter");

@@ -7,7 +7,7 @@ use crate::tool::{GatewayExecutors, ToolDeclaration, ToolError, ToolRegistry, re
 use crate::types::messages::parameters::RequestField;
 use crate::types::messages::request::MessagesToolDeclarations;
 use crate::types::messages::tools::MessagesToolFields;
-use crate::types::messages::{GatewayToolMap, ToolParam};
+use crate::types::messages::{GatewayToolMap, ToolParam, UpstreamServerTools};
 use crate::utils::common::serialize_to_value;
 pub(super) use replay::{normalize_replayed_mcp, pending_mcp_calls};
 use serde::Deserialize;
@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 pub async fn prepare_messages_count_tokens(
     body: &[u8],
     map: &GatewayToolMap,
+    upstream: &UpstreamServerTools,
     executors: &mut GatewayExecutors,
 ) -> ExecutorResult<Option<Vec<u8>>> {
     let raw: Value = match serde_json::from_slice(body) {
@@ -33,7 +34,7 @@ pub async fn prepare_messages_count_tokens(
     }
     let declarations = MessagesToolDeclarations::deserialize(&raw).map_err(ExecutorError::JsonError)?;
     let declared_tools = declarations.tools.as_deref().unwrap_or_default();
-    let mut tools = registry_tools(declarations.tools.as_ref(), map);
+    let mut tools = registry_tools(declarations.tools.as_ref(), map, upstream);
     tools.extend(connector_tools(
         declarations.mcp_servers.as_deref().unwrap_or_default(),
         declared_tools,
@@ -41,7 +42,7 @@ pub async fn prepare_messages_count_tokens(
     let registry = ToolRegistry::build_with_handlers(&mut tools, executors).await?;
     validate_connector_discovery(&registry)?;
     let mut raw = raw;
-    normalize_native_server_tools(&mut raw)?;
+    normalize_native_server_tools(&mut raw, upstream)?;
     let mut gateway_tools = map.clone();
     normalize_connector(&mut raw, &tools, &mut gateway_tools)?;
     normalize_replayed_mcp(&mut raw, &gateway_tools)?;

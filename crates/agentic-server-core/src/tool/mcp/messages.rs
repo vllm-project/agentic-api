@@ -3,7 +3,7 @@ use crate::tool::{ToolDeclaration, ToolError};
 use crate::types::messages::ToolParam;
 use crate::types::messages::mcp::McpToolsetConfig;
 use crate::types::messages::parameters::McpServer;
-use crate::types::tools::McpToolParam;
+use crate::types::tools::{McpApprovalMode, McpApprovalPolicy, McpToolParam};
 use std::collections::HashSet;
 
 /// Resolve toolsets to the same typed declarations used by Responses discovery.
@@ -55,7 +55,7 @@ pub fn connector_tools(servers: &[McpServer], tools: &[ToolParam]) -> Result<Vec
             loaded_tool_names: None,
             headers: None,
             allowed_tools: None,
-            require_approval: Some("never".to_owned()),
+            require_approval: Some(McpApprovalPolicy::Mode(McpApprovalMode::Never)),
             defer_loading: None,
             discovered_tools: Vec::new(),
             messages_config: Some(McpToolsetConfig {
