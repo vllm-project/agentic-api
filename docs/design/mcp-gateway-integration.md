@@ -246,9 +246,13 @@ automatically fail the whole Responses request.
 }
 ```
 
-Each server needs a unique name and exactly one toolset. Connector declarations become protocol-neutral
-`ToolDeclaration::Mcp` values and use the same MCP discovery,
-request-scoped registry, typed execution bindings, outbound host allowlist, and credential handling as Responses.
+An explicit `mcp_toolset` selects gateway execution. Each server needs a unique name and exactly one toolset.
+An older request that uses only `mcp_servers` is forwarded to the provider. A request that mixes an explicit
+toolset with the older server-level `tool_configuration` is rejected before discovery.
+
+Connector declarations become protocol-neutral `ToolDeclaration::Mcp` values. Messages uses the
+same MCP discovery, request-scoped registry, typed execution bindings, outbound host allowlist, and credential handling
+as Responses. Discovery runs under the shared materialization scheduler and a byte limit.
 `authorization_token` supplies the MCP Bearer token; it is removed before inference and redacted in debug output.
 Failed discovery returns an error before inference begins, without exposing remote error details.
 
@@ -270,15 +274,18 @@ with the original MCP tool name, server name, matching call ID, textual output, 
 Client-executed function tools retain their existing behavior. When a completed tool-call round
 (`tool_use` or the compatible `end_turn`) contains both kinds, the gateway returns
 `stop_reason: "tool_use"` with pending MCP calls and client function calls, without executing MCP.
-Truncated rounds retain their original stop reason and do not execute calls.
+Truncated rounds preserve their original stop reason and skip tool execution. If a truncated round contains client
+calls, the gateway omits its MCP calls so a later request cannot resume them.
 The next request must preserve the mixed assistant content and immediately supply a user message
 containing only matching `tool_result` blocks for every client call. Pending MCP tools must remain
 enabled. The gateway then executes them before inference and starts the new response with their
-`mcp_tool_result` blocks, retaining the prior call IDs without repeating the calls. Replayed MCP blocks are lowered to upstream `tool_use` / `tool_result`
-history, with MCP outputs moved into user messages. Historical calls remain replayable after their tool or server
+`mcp_tool_result` blocks with the prior call IDs. Later requests carrying those results replay the completed
+history. If a stateless continuation is retried with the same unresolved history, the call can run again.
+Replayed MCP blocks are lowered to upstream `tool_use` / `tool_result` history, with MCP outputs moved into user
+messages. Historical calls remain replayable after their tool or server
 is disabled or removed; replay does not grant execution permission. Hosted search references to removed definitions
-are dropped during replay. `/v1/messages/count_tokens` uses the same declaration discovery
-and replay normalization, without executing tool calls.
+are dropped during replay. `/v1/messages/count_tokens` shares declaration discovery and replay normalization.
+It accepts a body without `max_tokens` and never executes pending calls.
 
 For a [Messages thread](../api/index.md#messages) with an MCP toolset, the checkpoint retains the
 pending calls. Send the matching client `tool_result` blocks in the continuation without replaying

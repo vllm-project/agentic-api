@@ -3,6 +3,7 @@ use super::*;
 use crate::executor::messages_connector::pending_mcp_calls;
 use crate::executor::messages_server_tools::{ClientToolResult, NativeServerTools};
 use crate::types::messages::content::KnownContentBlock;
+use crate::types::messages::parameters::McpServer;
 
 #[tokio::test]
 async fn disabled_tools_replay_without_becoming_executable() {
@@ -181,7 +182,7 @@ fn hosted_search_optional_defer_loading_retains_null_semantics() {
             declarations.tools.as_ref(),
             &GatewayToolMap::default(),
             &UpstreamServerTools::default(),
-            declarations.mcp_servers.as_deref().unwrap(),
+            &Vec::<McpServer>::deserialize(&raw["mcp_servers"]).unwrap(),
         )
         .unwrap();
         let result = normalize_connector(&mut raw, &tools);

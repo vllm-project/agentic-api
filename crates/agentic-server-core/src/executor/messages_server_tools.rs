@@ -27,7 +27,6 @@ use crate::executor::messages_tools::is_gateway_call;
 use crate::executor::messages_usage::ServerToolUses;
 use crate::tool::ToolRegistry;
 use crate::types::messages::content::KnownContentBlock;
-use crate::types::messages::tool_call::MessagesToolInputError;
 use crate::types::messages::{
     GatewayToolMap, GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock, ToolParam, UpstreamServerTools,
 };
@@ -264,30 +263,23 @@ pub(super) fn project_pending_mcp(
     content: &[Value],
     registry: &ToolRegistry,
     map: &GatewayToolMap,
-    require_valid: bool,
+    show_mcp: bool,
 ) -> ExecutorResult<Vec<Value>> {
     let mut shown = Vec::with_capacity(content.len());
     for block in content {
         let name = block["name"].as_str().unwrap_or_default();
         if block["type"] != "tool_use" || !is_gateway_call(name, registry, map) {
             shown.push(block.clone());
-        } else if let Some(params) = registry.mcp_tool(name) {
-            let Some(input) = block["input"].as_object() else {
-                if require_valid {
-                    return Err(ExecutorError::InvalidRequest(format!(
-                        "invalid arguments in pending MCP call: {}",
-                        MessagesToolInputError::NonObject
-                    )));
-                }
-                continue;
-            };
-            if let Some(id) = block["id"].as_str() {
-                shown.push(serde_json::to_value(KnownContentBlock::mcp_tool_use(
-                    id.to_owned(),
-                    params,
-                    input.clone(),
-                ))?);
-            }
+        } else if show_mcp
+            && let Some(params) = registry.mcp_tool(name)
+            && let Some(input) = block["input"].as_object()
+            && let Some(id) = block["id"].as_str()
+        {
+            shown.push(serde_json::to_value(KnownContentBlock::mcp_tool_use(
+                id.to_owned(),
+                params,
+                input.clone(),
+            ))?);
         }
     }
     Ok(shown)

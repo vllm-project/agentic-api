@@ -148,9 +148,6 @@ pub(in crate::executor) fn pending_mcp_calls(
     registry: &ToolRegistry,
     map: &GatewayToolMap,
 ) -> ExecutorResult<Vec<MessagesToolCall>> {
-    let invalid = || {
-        ExecutorError::InvalidRequest("invalid pending MCP continuation: provide all matching client tool_result blocks immediately after the mixed assistant turn".to_owned())
-    };
     let Some(messages) = raw["messages"].as_array() else {
         return Ok(Vec::new());
     };
@@ -160,12 +157,12 @@ pub(in crate::executor) fn pending_mcp_calls(
         for block in message["content"].as_array().into_iter().flatten() {
             match block["type"].as_str() {
                 Some("mcp_tool_use") => {
-                    let call = KnownContentBlock::deserialize(block).map_err(|_| invalid())?;
+                    let call = KnownContentBlock::deserialize(block).map_err(|_| invalid_pending_continuation())?;
                     let KnownContentBlock::McpToolUse {
                         id, name, server_name, ..
                     } = &call
                     else {
-                        return Err(invalid());
+                        return Err(invalid_pending_continuation());
                     };
                     if message["role"] != "assistant"
                         || id.is_empty()
@@ -173,15 +170,15 @@ pub(in crate::executor) fn pending_mcp_calls(
                         || server_name.is_empty()
                         || !seen.insert(id.clone())
                     {
-                        return Err(invalid());
+                        return Err(invalid_pending_continuation());
                     }
                     pending.insert(id.clone(), (index, call));
                 }
                 Some("mcp_tool_result") => {
                     let KnownContentBlock::McpToolResult { tool_use_id, .. } =
-                        KnownContentBlock::deserialize(block).map_err(|_| invalid())?
+                        KnownContentBlock::deserialize(block).map_err(|_| invalid_pending_continuation())?
                     else {
-                        return Err(invalid());
+                        return Err(invalid_pending_continuation());
                     };
                     pending.remove(&tool_use_id);
                 }
@@ -192,44 +189,20 @@ pub(in crate::executor) fn pending_mcp_calls(
     if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let assistant_index = messages.len().checked_sub(2).ok_or_else(invalid)?;
+    let assistant_index = messages.len().checked_sub(2).ok_or_else(invalid_pending_continuation)?;
     if pending.values().any(|(index, _)| *index != assistant_index)
         || messages[assistant_index]["role"] != "assistant"
         || messages[assistant_index + 1]["role"] != "user"
     {
-        return Err(invalid());
+        return Err(invalid_pending_continuation());
     }
-    let assistant = messages[assistant_index]["content"].as_array().ok_or_else(invalid)?;
-    let mut clients = HashSet::new();
-    for block in assistant.iter().filter(|block| block["type"] == "tool_use") {
-        let KnownContentBlock::ToolUse { id, name, .. } =
-            KnownContentBlock::deserialize(block).map_err(|_| invalid())?
-        else {
-            return Err(invalid());
-        };
-        if name.is_empty() {
-            return Err(invalid());
-        }
-        if !is_gateway_call(&name, registry, map) && (id.is_empty() || seen.contains(&id) || !clients.insert(id)) {
-            return Err(invalid());
-        }
-    }
+    let assistant = messages[assistant_index]["content"]
+        .as_array()
+        .ok_or_else(invalid_pending_continuation)?;
     let results = messages[assistant_index + 1]["content"]
         .as_array()
-        .ok_or_else(invalid)?;
-    if clients.is_empty() || results.len() != clients.len() {
-        return Err(invalid());
-    }
-    for result in results {
-        let KnownContentBlock::ToolResult { tool_use_id, .. } =
-            KnownContentBlock::deserialize(result).map_err(|_| invalid())?
-        else {
-            return Err(invalid());
-        };
-        if !clients.remove(&tool_use_id) {
-            return Err(invalid());
-        }
-    }
+        .ok_or_else(invalid_pending_continuation)?;
+    validate_mixed_client_results(assistant, results, &seen, registry, map)?;
     // Preserve model order. Only unresolved calls are resolved against current executable bindings.
     let mut calls = Vec::with_capacity(pending.len());
     for block in assistant {
@@ -242,7 +215,7 @@ pub(in crate::executor) fn pending_mcp_calls(
                 ..
             } = call
             else {
-                return Err(invalid());
+                return Err(invalid_pending_continuation());
             };
             let params = registry.mcp_tool_by_identity(&server_name, &name).ok_or_else(|| {
                 ExecutorError::InvalidRequest(
@@ -257,6 +230,48 @@ pub(in crate::executor) fn pending_mcp_calls(
         }
     }
     Ok(calls)
+}
+
+/// A mixed turn can resume only after every client call has one matching output.
+fn validate_mixed_client_results(
+    assistant: &[Value],
+    results: &[Value],
+    mcp_ids: &HashSet<String>,
+    registry: &ToolRegistry,
+    map: &GatewayToolMap,
+) -> ExecutorResult<()> {
+    let mut clients = HashSet::new();
+    for block in assistant.iter().filter(|block| block["type"] == "tool_use") {
+        let KnownContentBlock::ToolUse { id, name, .. } =
+            KnownContentBlock::deserialize(block).map_err(|_| invalid_pending_continuation())?
+        else {
+            return Err(invalid_pending_continuation());
+        };
+        if name.is_empty() {
+            return Err(invalid_pending_continuation());
+        }
+        if !is_gateway_call(&name, registry, map) && (id.is_empty() || mcp_ids.contains(&id) || !clients.insert(id)) {
+            return Err(invalid_pending_continuation());
+        }
+    }
+    if clients.is_empty() || results.len() != clients.len() {
+        return Err(invalid_pending_continuation());
+    }
+    for result in results {
+        let KnownContentBlock::ToolResult { tool_use_id, .. } =
+            KnownContentBlock::deserialize(result).map_err(|_| invalid_pending_continuation())?
+        else {
+            return Err(invalid_pending_continuation());
+        };
+        if !clients.remove(&tool_use_id) {
+            return Err(invalid_pending_continuation());
+        }
+    }
+    Ok(())
+}
+
+fn invalid_pending_continuation() -> ExecutorError {
+    ExecutorError::InvalidRequest("invalid pending MCP continuation: provide all matching client tool_result blocks immediately after the mixed assistant turn".to_owned())
 }
 
 #[cfg(test)]

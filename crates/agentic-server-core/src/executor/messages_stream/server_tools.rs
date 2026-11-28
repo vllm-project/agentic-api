@@ -15,11 +15,13 @@ use super::ingestion::Frame;
 use super::{MessagesRoundDecision, MessagesStreamAccumulator, sse};
 use crate::executor::error::ExecutorResult;
 use crate::executor::messages_context::MessagesRequestContext;
+use crate::executor::messages_round::validate_pending_mcp_inputs;
 use crate::executor::messages_server_tools::{ClientToolUse, ServerToolView, project_pending_mcp};
 use crate::executor::messages_tools::ExecutedCall;
 use crate::executor::messages_tools::resume_pending_mcp;
 use crate::executor::request::ExecutionContext;
 use crate::types::messages::GatewayToolResult;
+use crate::types::messages::tool_call::MessagesToolInputError;
 
 impl MessagesStreamAccumulator {
     /// Resume the validated prior turn through the shared dispatcher before inference.
@@ -42,6 +44,26 @@ impl MessagesStreamAccumulator {
         )
         .await?;
         Ok(())
+    }
+
+    /// Validate the cached MCP arguments without another streamed JSON parse.
+    pub(super) fn pending_mcp_inputs(&self) -> ExecutorResult<bool> {
+        validate_pending_mcp_inputs(
+            self.blocks
+                .values()
+                .filter(|block| {
+                    block.is_gateway_tool
+                        && self
+                            .registry
+                            .mcp_tool(block.block["name"].as_str().unwrap_or_default())
+                            .is_some()
+                })
+                .map(|block| match &block.parsed_input {
+                    Some(Ok(_)) => Ok(()),
+                    Some(Err(error)) => Err(error),
+                    None => Err(&MessagesToolInputError::MissingObject),
+                }),
+        )
     }
 
     /// The pending projection kept in a mixed turn's durable checkpoint.
@@ -90,7 +112,7 @@ impl MessagesStreamAccumulator {
     /// with the native calls hidden like any unexecuted gateway call, then the
     /// message's terminal.
     pub(super) fn terminal_frames(&mut self, decision: MessagesRoundDecision) -> ExecutorResult<Vec<Frame>> {
-        let show_mcp = self.has_completed_round();
+        let show_mcp = self.has_completed_round() && decision.shows_terminal_mcp();
         let mut frames = self.release_held(false, show_mcp)?;
         frames.extend(self.finish(decision).into_iter().map(|frame| (frame, false)));
         Ok(frames)
@@ -162,14 +184,16 @@ mod tests {
     fn truncated_calls_keep_valid_arguments_public_without_empty_fallback_or_results() {
         for input in [r#"{"text":"你好"}"#, r#"{"text":"#] {
             let valid = input.ends_with('}');
-            let mut acc = MessagesStreamAccumulator::default();
-            acc.registry = Arc::new(ToolRegistry::from_mcp_tools(vec![
-                serde_json::from_value(json!({
-                    "internal_name":"mcp_echo", "server_label":"s", "tool_name":"echo",
-                    "tool":{"name":"echo", "inputSchema":{"type":"object"}}
-                }))
-                .unwrap(),
-            ]));
+            let mut acc = MessagesStreamAccumulator {
+                registry: Arc::new(ToolRegistry::from_mcp_tools(vec![
+                    serde_json::from_value(json!({
+                        "internal_name":"mcp_echo", "server_label":"s", "tool_name":"echo",
+                        "tool":{"name":"echo", "inputSchema":{"type":"object"}}
+                    }))
+                    .unwrap(),
+                ])),
+                ..MessagesStreamAccumulator::default()
+            };
             acc.push(r#"data: {"type":"message_start","message":{"id":"m"}}"#);
             acc.push(r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c","name":"mcp_echo","input":{}}}"#);
             acc.push(&format!(

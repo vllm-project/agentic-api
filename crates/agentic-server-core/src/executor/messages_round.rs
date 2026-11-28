@@ -3,21 +3,32 @@
 //! budget admission, execution, history and client delivery keep their owners.
 
 use super::messages_context::MessagesRequestContext;
+use super::{ExecutorError, ExecutorResult};
+use crate::types::messages::tool_call::MessagesToolInputError;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum MessagesRoundDecision {
     ContinueGateway,
     ReturnClient,
+    ReturnClientWithPendingMcp,
     Finish,
 }
 
 impl MessagesRoundDecision {
+    pub(super) fn has_pending_mcp(self) -> bool {
+        self == Self::ReturnClientWithPendingMcp
+    }
+
+    pub(super) fn shows_terminal_mcp(self) -> bool {
+        matches!(self, Self::ReturnClientWithPendingMcp | Self::Finish)
+    }
+
     /// Preserve unknown or truncated stops. Only vLLM's `end_turn` on a client
     /// call needs repairing to tell the client to supply a `tool_result`.
     pub(super) fn visible_stop_reason(self, original: Option<&str>) -> Option<&str> {
         match self {
-            Self::ReturnClient if original == Some("end_turn") => Some("tool_use"),
-            Self::ContinueGateway | Self::ReturnClient | Self::Finish => original,
+            Self::ReturnClient | Self::ReturnClientWithPendingMcp if original == Some("end_turn") => Some("tool_use"),
+            Self::ContinueGateway | Self::ReturnClient | Self::ReturnClientWithPendingMcp | Self::Finish => original,
         }
     }
 }
@@ -27,14 +38,34 @@ pub(super) fn decide_round<'a>(
     stop_reason: Option<&str>,
     has_client_call: bool,
     gateway_names: impl Iterator<Item = &'a str>,
-) -> MessagesRoundDecision {
+    pending_mcp: impl FnOnce() -> ExecutorResult<bool>,
+) -> ExecutorResult<MessagesRoundDecision> {
     if has_client_call {
-        return MessagesRoundDecision::ReturnClient;
+        return Ok(
+            if matches!(stop_reason, Some("tool_use" | "end_turn")) && pending_mcp()? {
+                MessagesRoundDecision::ReturnClientWithPendingMcp
+            } else {
+                MessagesRoundDecision::ReturnClient
+            },
+        );
     }
     let mut gateway_names = gateway_names.peekable();
-    if gateway_names.peek().is_some() && ctx.is_tool_call_stop(stop_reason, gateway_names) {
-        MessagesRoundDecision::ContinueGateway
-    } else {
-        MessagesRoundDecision::Finish
+    Ok(
+        if gateway_names.peek().is_some() && ctx.is_tool_call_stop(stop_reason, gateway_names) {
+            MessagesRoundDecision::ContinueGateway
+        } else {
+            MessagesRoundDecision::Finish
+        },
+    )
+}
+
+pub(super) fn validate_pending_mcp_inputs<'a>(
+    inputs: impl Iterator<Item = Result<(), &'a MessagesToolInputError>>,
+) -> ExecutorResult<bool> {
+    let mut has_pending = false;
+    for input in inputs {
+        input.map_err(|error| ExecutorError::StreamError(format!("invalid arguments in pending MCP call: {error}")))?;
+        has_pending = true;
     }
+    Ok(has_pending)
 }

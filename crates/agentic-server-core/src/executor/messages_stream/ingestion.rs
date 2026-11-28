@@ -4,7 +4,6 @@ use serde_json::Value;
 
 use super::{BufferedBlock, MessagesStreamAccumulator, RoundState, error_sse, sse};
 use crate::events::{ClassifiedSseLine, SseLine};
-use crate::executor::messages_connector::mixed_mcp_continuation;
 use crate::executor::messages_threads::MAX_CHECKPOINT_BYTES;
 use crate::executor::messages_tools::is_gateway_call;
 use crate::executor::messages_usage::has_fallback;
@@ -84,21 +83,6 @@ impl MessagesStreamAccumulator {
                 if self.blocks.values().any(|block| !block.closed) {
                     self.round_state = RoundState::Failed;
                     return vec![error_sse("upstream Messages stream ended with open content blocks")];
-                }
-                // A pending mixed-round call must retain valid arguments for replay.
-                // Never publish the history-only empty fallback as a new executable call.
-                let pending_mcp = mixed_mcp_continuation(self.has_client_tool_use, self.stop_reason());
-                if pending_mcp
-                    && self.blocks.values_mut().any(|block| {
-                        block.is_gateway_tool
-                            && self
-                                .registry
-                                .mcp_tool(block.block["name"].as_str().unwrap_or_default())
-                                .is_some()
-                            && block.input().is_err()
-                    })
-                {
-                    return self.fail("invalid arguments in pending MCP call");
                 }
                 self.round_state = RoundState::Completed;
                 // `finish` emits the single client-visible terminal at loop end.
@@ -240,6 +224,9 @@ impl MessagesStreamAccumulator {
             return self.fail("invalid content block transition in upstream Messages stream");
         }
         if let Some(block) = self.blocks.get_mut(&up_index) {
+            if matches!(block.block["type"].as_str(), Some("tool_use" | "server_tool_use")) {
+                let _ = block.input();
+            }
             block.closed = true;
         }
         if self.suppressed_indices.contains(&up_index) {
@@ -296,6 +283,7 @@ impl MessagesStreamAccumulator {
 
 #[cfg(test)]
 mod tests {
+    use super::super::MessagesRoundDecision;
     use super::*;
     use serde_json::json;
 
@@ -347,7 +335,7 @@ mod tests {
         acc.push(r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{"query":"start"}}}"#);
         acc.push(r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"delta\"}"}}"#);
         acc.push(r#"data: {"type":"content_block_stop","index":0}"#);
-        let content = acc.terminal_content().unwrap();
+        let content = acc.terminal_content(MessagesRoundDecision::Finish).unwrap();
         assert_eq!(content[0]["input"], json!({"query":"delta"}));
     }
 

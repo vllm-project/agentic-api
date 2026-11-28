@@ -488,7 +488,13 @@ async fn truncated_calls_are_public_but_never_executed() {
     );
     for stream in [false, true] {
         for mode in ["truncated", "truncated_mixed"] {
-            let body = request(&mcp.url, stream, mode);
+            let mut body = request(&mcp.url, stream, mode);
+            if mode == "truncated_mixed" {
+                body["tools"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"name":"client_echo","input_schema":{"type":"object"}}));
+            }
             let (status, response) = trusted_post(&router, "/v1/messages", &body, &mcp.certificate).await;
             assert_eq!(status, StatusCode::OK, "{response}");
             let content = if stream {
@@ -512,9 +518,30 @@ async fn truncated_calls_are_public_but_never_executed() {
                 assert_eq!(message["usage"]["output_tokens"], 3);
                 message["content"].as_array().unwrap().clone()
             };
-            let call = content.iter().find(|block| block["type"] == "mcp_tool_use").unwrap();
-            assert_eq!(call["server_name"], "counter");
-            assert_eq!(call["name"], "echo");
+            let call = content.iter().find(|block| block["type"] == "mcp_tool_use");
+            if mode == "truncated" {
+                let call = call.expect("a pure truncated MCP call remains visible");
+                assert_eq!(call["server_name"], "counter");
+                assert_eq!(call["name"], "echo");
+            } else {
+                assert!(call.is_none(), "a truncated mixed call cannot advertise pending MCP");
+                let replayed_content = response_content(&response, stream, "max_tokens");
+                for resume_stream in [false, true] {
+                    let mut continuation = body.clone();
+                    continuation["stream"] = json!(resume_stream);
+                    continuation["messages"].as_array_mut().unwrap().extend([
+                        json!({"role":"assistant","content":replayed_content}),
+                        json!({"role":"user","content":[
+                            {"type":"tool_result","tool_use_id":"client","content":"client output"}
+                        ]}),
+                    ]);
+                    let (status, response) =
+                        trusted_post(&router, "/v1/messages", &continuation, &mcp.certificate).await;
+                    assert_eq!(status, StatusCode::OK, "{response}");
+                    assert!(!response.contains("mcp_tool_result"), "{response}");
+                    assert_eq!(call_count(&mcp).await, 0);
+                }
+            }
             assert!(!content.iter().any(|block| block["type"] == "mcp_tool_result"));
             assert_eq!(
                 content.iter().any(|block| block["name"] == "client_echo"),
@@ -522,7 +549,7 @@ async fn truncated_calls_are_public_but_never_executed() {
             );
         }
     }
-    assert_eq!(requests.lock().await.len(), 4);
+    assert_eq!(requests.lock().await.len(), 8);
     assert!(
         !mcp.observations()
             .await
@@ -569,10 +596,10 @@ async fn malformed_streams_never_dispatch_mcp_calls() {
         .unwrap()
         .push(json!({"name":"client_echo","input_schema":{"type":"object"}}));
     let (status, response) = trusted_post(&router, "/v1/messages", &malformed_json, &mcp.certificate).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    assert!(status.is_server_error(), "{status}: {response}");
     let error: Value = serde_json::from_str(&response).unwrap();
     assert_eq!(error["type"], "error");
-    assert_eq!(error["error"]["type"], "invalid_request_error");
+    assert_eq!(error["error"]["type"], "api_error");
     assert!(error["error"]["message"].as_str().unwrap().contains("pending MCP"));
     assert_eq!(
         requests.lock().await.len(),

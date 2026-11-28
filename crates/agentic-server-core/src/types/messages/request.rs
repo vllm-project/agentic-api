@@ -71,8 +71,6 @@ pub struct MessagesRequest {
 #[derive(Deserialize)]
 pub(crate) struct MessagesToolDeclarations {
     #[serde(default)]
-    pub mcp_servers: Option<Vec<McpServer>>,
-    #[serde(default)]
     pub tools: Option<Vec<ToolParam>>,
     #[serde(default)]
     pub thread: Option<IgnoredAny>,

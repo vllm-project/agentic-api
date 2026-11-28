@@ -70,21 +70,28 @@ impl ParsedMessagesRequest {
         gateway_map: &GatewayToolMap,
         upstream: &UpstreamServerTools,
     ) -> ExecutorResult<Option<Self>> {
-        match Self::parse(body) {
-            Ok(parsed) => Ok((parsed.is_thread()
-                || has_gateway_tool(parsed.tools(), gateway_map, upstream)
-                || ConnectorMode::from_declarations(parsed.tools(), parsed.typed.mcp_servers.as_deref(), &parsed.raw)
-                    != ConnectorMode::Passthrough)
-                .then_some(parsed)),
+        let Ok(raw) = serde_json::from_slice::<Value>(body) else {
+            return Ok(None);
+        };
+        match MessagesRequest::deserialize(&raw) {
+            Ok(typed) => {
+                let parsed = Self { typed, raw };
+                Ok((parsed.is_thread()
+                    || has_gateway_tool(parsed.tools(), gateway_map, upstream)
+                    || ConnectorMode::from_declarations(
+                        parsed.tools(),
+                        parsed.typed.mcp_servers.as_deref(),
+                        &parsed.raw,
+                    ) != ConnectorMode::Passthrough)
+                    .then_some(parsed))
+            }
             Err(error) => {
-                let declares_connector = serde_json::from_slice::<Value>(body)
-                    .is_ok_and(|raw| ConnectorMode::from_raw(&raw) != ConnectorMode::Passthrough);
-                let declares_gateway_tool =
-                    serde_json::from_slice::<MessagesToolDeclarations>(body).is_ok_and(|request| {
-                        request.thread.is_some() || has_gateway_tool(request.tools.as_ref(), gateway_map, upstream)
-                    });
+                let declares_connector = ConnectorMode::from_raw(&raw) != ConnectorMode::Passthrough;
+                let declares_gateway_tool = MessagesToolDeclarations::deserialize(&raw).is_ok_and(|request| {
+                    request.thread.is_some() || has_gateway_tool(request.tools.as_ref(), gateway_map, upstream)
+                });
                 if declares_connector || declares_gateway_tool {
-                    Err(error)
+                    Err(ExecutorError::JsonError(error))
                 } else {
                     Ok(None)
                 }
@@ -853,6 +860,34 @@ mod thread_routing_regressions {
                 &UpstreamServerTools::default()
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn opaque_legacy_servers_do_not_hide_malformed_gateway_requests_from_routing() {
+        let mut request = json!({"model":"m", "max_tokens":"invalid", "messages":[],
+            "mcp_servers":[{"type":"future-provider-connector"}],
+            "tools":[{"type":"web_search_20250305", "name":"web_search"}]});
+        let route = |request: &Value| {
+            ParsedMessagesRequest::parse_for_gateway(
+                &serde_json::to_vec(request).unwrap(),
+                &GatewayToolMap::default(),
+                &UpstreamServerTools::default(),
+            )
+        };
+        assert!(route(&request).is_err());
+        request.as_object_mut().unwrap().remove("tools");
+        request["thread"] = json!({"type":"invalid"});
+        assert!(route(&request).is_err());
+        request.as_object_mut().unwrap().remove("thread");
+        assert!(
+            route(&request).unwrap().is_none(),
+            "provider-only legacy requests remain transparent"
+        );
+        request["tools"] = json!([{"type":"mcp_toolset"}]);
+        assert!(
+            route(&request).is_err(),
+            "malformed local toolsets cannot escape to the proxy"
         );
     }
 

@@ -21,9 +21,8 @@ use tracing::Instrument as _;
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::{UpstreamHeaders, fetch_response_json};
-use crate::executor::messages_connector::mixed_mcp_continuation;
 use crate::executor::messages_context::MessagesRequestContext;
-use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
+use crate::executor::messages_round::{MessagesRoundDecision, decide_round, validate_pending_mcp_inputs};
 use crate::executor::messages_server_tools::{
     ClientToolResult, NativeServerTools, ServerToolView, project_pending_mcp,
 };
@@ -189,31 +188,12 @@ async fn run_messages_loop_traced(
         let content = message["content"].as_array().map_or(&[][..], Vec::as_slice);
         let stop_reason = message.get("stop_reason").and_then(Value::as_str);
 
-        // Split the assistant turn into gateway-owned tool_use vs everything the
-        // client should see. A client-owned tool_use means we cannot continue
-        // the loop server-side — return the turn to the client (edge E7).
-        let mut gateway_calls: Vec<&Value> = Vec::new();
-        let mut has_client_tool_use = false;
-        for block in content {
-            if block.get("type").and_then(Value::as_str) == Some("tool_use") {
-                let name = block.get("name").and_then(Value::as_str).unwrap_or_default();
-                if is_gateway_call(name, registry, &gateway_map) {
-                    gateway_calls.push(block);
-                } else {
-                    has_client_tool_use = true;
-                }
-            }
-        }
-
-        let decision = decide_round(
-            &ctx,
-            stop_reason,
-            has_client_tool_use,
-            gateway_calls.iter().filter_map(|call| call["name"].as_str()),
-        );
+        let (decision, gateway_calls) = completed_round(&ctx, content, stop_reason, registry, &gateway_map)?;
         match decision {
             MessagesRoundDecision::ContinueGateway => {}
-            MessagesRoundDecision::ReturnClient | MessagesRoundDecision::Finish => {
+            MessagesRoundDecision::ReturnClient
+            | MessagesRoundDecision::ReturnClientWithPendingMcp
+            | MessagesRoundDecision::Finish => {
                 return deliver(
                     message,
                     turn,
@@ -251,6 +231,52 @@ async fn run_messages_loop_traced(
     // minimal terminal so the client isn't left hanging.
     execution.failed_with(FailureCategory::RoundBudget);
     Ok(round_budget_error(turn.usage))
+}
+
+/// Classify one completed JSON round and retain its gateway calls for dispatch.
+fn completed_round<'a>(
+    ctx: &MessagesRequestContext,
+    content: &'a [Value],
+    stop_reason: Option<&str>,
+    registry: &ToolRegistry,
+    gateway_map: &tool_seam::GatewayToolMap,
+) -> ExecutorResult<(MessagesRoundDecision, Vec<&'a Value>)> {
+    // Split the assistant turn into gateway-owned tool_use vs everything the
+    // client should see. A client-owned tool_use means we cannot continue
+    // the loop server-side — return the turn to the client (edge E7).
+    let mut gateway_calls: Vec<&Value> = Vec::new();
+    let mut has_client_tool_use = false;
+    for block in content {
+        if block.get("type").and_then(Value::as_str) == Some("tool_use") {
+            let name = block.get("name").and_then(Value::as_str).unwrap_or_default();
+            if is_gateway_call(name, registry, gateway_map) {
+                gateway_calls.push(block);
+            } else {
+                has_client_tool_use = true;
+            }
+        }
+    }
+
+    let decision = decide_round(
+        ctx,
+        stop_reason,
+        has_client_tool_use,
+        gateway_calls.iter().filter_map(|call| call["name"].as_str()),
+        || {
+            validate_pending_mcp_inputs(
+                gateway_calls
+                    .iter()
+                    .filter(|call| registry.mcp_tool(call["name"].as_str().unwrap_or_default()).is_some())
+                    .map(|call| {
+                        call["input"]
+                            .as_object()
+                            .map(|_| ())
+                            .ok_or(&MessagesToolInputError::NonObject)
+                    }),
+            )
+        },
+    )?;
+    Ok((decision, gateway_calls))
 }
 
 /// The terminal error retains the real usage of every committed tool round.
@@ -332,14 +358,18 @@ async fn deliver(
     ctx: &mut MessagesRequestContext,
 ) -> ExecutorResult<MessagesResponse<Value>> {
     let stop_reason = message.get("stop_reason").and_then(Value::as_str);
-    let require_valid_pending = mixed_mcp_continuation(decision == MessagesRoundDecision::ReturnClient, stop_reason);
     let ClientTurn {
         mut shown,
         mut usage,
         fallback,
     } = turn;
     let visible = match message.get("content") {
-        Some(Value::Array(content)) => Some(project_pending_mcp(content, registry, map, require_valid_pending)?),
+        Some(Value::Array(content)) => Some(project_pending_mcp(
+            content,
+            registry,
+            map,
+            decision.shows_terminal_mcp(),
+        )?),
         Some(Value::String(text)) => (!shown.is_empty()).then(|| vec![json!({"type": "text", "text": text})]),
         _ => (!shown.is_empty()).then(Vec::new),
     };
@@ -353,7 +383,7 @@ async fn deliver(
         };
         let has_tool_call = content.iter().any(|block| block["type"] == "tool_use");
         let retention = ThreadRetention::for_response((!fallback).then_some(stop), has_tool_call);
-        let retained = if require_valid_pending {
+        let retained = if decision.has_pending_mcp() {
             Value::Array(visible.clone().unwrap_or_default())
         } else {
             Value::Array(
@@ -419,27 +449,38 @@ mod terminal_tests {
                     {"type":"tool_use", "id":"m", "name":"mcp_echo", "input":input},
                     {"type":"tool_use", "id":"c", "name":"client_echo", "input":{}}
                 ]});
+                let decision = decide_round(&ctx, Some(reason), true, std::iter::once("mcp_echo"), || {
+                    validate_pending_mcp_inputs(std::iter::once(
+                        message["content"][0]["input"]
+                            .as_object()
+                            .map(|_| ())
+                            .ok_or(&MessagesToolInputError::NonObject),
+                    ))
+                });
+                if !valid && reason != "max_tokens" {
+                    assert!(matches!(decision, Err(ExecutorError::StreamError(_))));
+                    continue;
+                }
                 let result = deliver(
                     message,
                     ClientTurn::default(),
                     &registry,
                     &tool_seam::GatewayToolMap::default(),
-                    MessagesRoundDecision::ReturnClient,
+                    decision.unwrap(),
                     http::HeaderMap::new(),
                     &mut ctx,
                 )
                 .await;
-                if !valid && reason != "max_tokens" {
-                    assert!(matches!(result, Err(ExecutorError::InvalidRequest(_))));
-                    continue;
-                }
                 let result = result.unwrap().body;
                 assert_eq!(
                     result["stop_reason"],
                     if reason == "end_turn" { "tool_use" } else { reason }
                 );
                 let content = result["content"].as_array().unwrap();
-                assert_eq!(content.iter().any(|block| block["type"] == "mcp_tool_use"), valid);
+                assert_eq!(
+                    content.iter().any(|block| block["type"] == "mcp_tool_use"),
+                    valid && reason != "max_tokens"
+                );
                 assert!(!content.iter().any(|block| block["type"] == "mcp_tool_result"));
                 assert!(content.iter().any(|block| block["id"] == "c"));
             }

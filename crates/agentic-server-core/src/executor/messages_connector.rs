@@ -11,13 +11,21 @@ use crate::tool::registry::MAX_MCP_DISCOVERY_BYTES;
 use crate::tool::{ToolDeclaration, ToolError, ToolRegistry, registry_tools};
 use crate::types::messages::ToolParam;
 use crate::types::messages::parameters::{McpServer, RequestField};
-use crate::types::messages::request::MessagesToolDeclarations;
 use crate::types::messages::tools::MessagesToolFields;
 use crate::utils::common::serialize_to_value;
 pub(super) use replay::{normalize_replayed_mcp, pending_mcp_calls};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
+
+/// The local connector fields token counting needs, without generation-only fields or opaque history decoding.
+#[derive(Deserialize)]
+struct ConnectorDeclarations {
+    #[serde(default)]
+    tools: Option<Vec<ToolParam>>,
+    #[serde(default)]
+    mcp_servers: Option<Vec<McpServer>>,
+}
 
 /// Whether this request opts into local MCP execution or only replays completed local calls.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,7 +59,7 @@ impl ConnectorMode {
             .is_some_and(|tools| tools.iter().any(|tool| tool["type"] == "mcp_toolset"))
         {
             Self::Local
-        } else if raw.get("mcp_servers").is_some() {
+        } else if raw.get("mcp_servers").is_some_and(|servers| !servers.is_null()) {
             Self::Passthrough
         } else if has_mcp_history(raw) {
             Self::ReplayOnly
@@ -95,7 +103,7 @@ pub async fn prepare_messages_count_tokens(
     let declarations = if connector_mode == ConnectorMode::Passthrough {
         None
     } else {
-        Some(MessagesToolDeclarations::deserialize(&raw).map_err(ExecutorError::JsonError)?)
+        Some(ConnectorDeclarations::deserialize(&raw).map_err(ExecutorError::JsonError)?)
     };
     let upstream = &exec_ctx.messages_upstream_server_tools;
     if declares_gateway_native_web_fetch(&raw, upstream) {
@@ -163,11 +171,6 @@ pub(super) async fn prepare_registry(
     validate_connector_discovery(&registry)?;
     normalize_connector(raw, declared_tools.map_or(&[], Vec::as_slice), &tools)?;
     Ok(registry)
-}
-
-/// A completed mixed call stop can grant a continuation after client results.
-pub(super) fn mixed_mcp_continuation(has_client_call: bool, stop_reason: Option<&str>) -> bool {
-    has_client_call && matches!(stop_reason, Some("tool_use" | "end_turn"))
 }
 
 pub(super) fn validate_connector_discovery(registry: &ToolRegistry) -> ExecutorResult<()> {

@@ -1850,19 +1850,22 @@ request context accepts that stop only when the selected gateway tool appears in
 the round. Streaming additionally requires `message_stop`; client-executed
 function tools and truncated rounds remain terminal. A completed client-executed
 `tool_use` is surfaced with public `stop_reason: tool_use`, correcting vLLM's
-`end_turn` in JSON and the final SSE `message_delta`. Mixed rounds return pending
-MCP calls alongside client-executed calls without executing them; native server-tool
-calls follow their existing terminal policy. The next user message must contain only
+`end_turn` in JSON and the final SSE `message_delta`. The shared decision in
+`messages_round.rs` marks completed mixed rounds as waiting for client results.
+JSON and SSE return pending MCP calls alongside client-executed calls and defer MCP
+execution. Native server-tool calls follow their existing terminal policy. The next user message must contain only
 matching client `tool_result` blocks. Request preparation validates the pending calls
 against the current registry before execution. Their results lead the new response and
 refer to the previous call IDs; completed historical calls do not run again.
 
 Internal gateway `tool_use` blocks never reach the client directly. Native calls stay
 hidden when the stop reason does not permit execution. MCP calls use the same typed
-call/result projection in JSON and SSE. At a completed terminal, a valid MCP call can
-remain public even for `max_tokens`, with the original stop reason and no execution.
-Invalid truncated arguments stay hidden; invalid mixed-round arguments for `tool_use`
-or the compatible `end_turn` are refused before pending calls are published. Pending
+call/result projection in JSON and SSE. A truncated round retains its stop reason
+and executes no calls. A valid MCP call can be shown when the truncated round has
+no client call. With client calls present, the gateway omits truncated MCP calls
+from the response and checkpoint so the next request cannot resume them.
+Invalid truncated arguments stay hidden. Invalid mixed-round arguments for `tool_use`
+or the compatible `end_turn` fail the round before pending calls are published. Pending
 terminal calls receive no result; gateway-processed calls return success or error
 `mcp_tool_result` blocks. The internal assistant content fed back to the model retains
 the original calls.
@@ -1915,11 +1918,13 @@ the turn incomplete, so the partial total needs no extra wire field.
 
 `messages_connector.rs` normalizes connector declarations and replay within the existing
 Messages request preparation. `tool/mcp/messages.rs` maps toolsets to `ToolDeclaration::Mcp`;
-`ToolRegistry::build_with_handlers` discovers and registers enabled tools through the
-same MCP client, outbound policy, bounded transport, and typed bindings as Responses.
-The request-scoped `GatewayToolMap` retains original MCP identities for public projections.
+`ToolRegistry::build_with_handlers_guarded` discovers and registers enabled tools through the
+same MCP client, outbound policy, bounded transport, materialization scheduler, and typed
+bindings as Responses. JSON and SSE use those registered bindings for call ownership and
+original MCP identities. The dispatch path retains shared call admission, scheduling, and
+execution timeouts. Messages projects the result into its own wire blocks.
 Historical MCP blocks lower to ordinary upstream tool history without adding execution
-bindings. Token counting uses the same discovery and normalization, without dispatch.
+bindings. Token counting shares guarded declaration preparation and history normalization.
 Deferred definitions retain `defer_loading`; the explicit Messages hosted-search
 version policy recognizes the regex and BM25 `20251119` declarations. An upstream-hosted search owns
 loading and search, and the existing Messages accumulator folds its streamed arguments

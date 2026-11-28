@@ -96,7 +96,7 @@ async fn routing_and_count_tokens_keep_connector_validation_local() {
 
 #[tokio::test]
 async fn token_counting_replays_pending_history_without_execution_admission() {
-    let raw = json!({"model":"test", "tools":null, "opaque":{"provider":true}, "messages":[
+    let raw = json!({"model":"test", "tools":null, "mcp_servers":null, "opaque":{"provider":true}, "messages":[
         {"role":"assistant", "provider_message":true, "content":[
             {"type":"mcp_tool_use", "id":"pending", "server_name":"old", "name":"echo", "input":{"text":"hello"}},
             {"type":"tool_use", "id":"client", "name":"client_echo", "input":{}}
