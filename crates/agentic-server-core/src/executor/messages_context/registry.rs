@@ -12,16 +12,16 @@ impl MessagesRequestContext {
     /// # Errors
     /// Returns validation, discovery-budget, or serialization errors before inference begins.
     pub async fn prepare_registry(&mut self, exec_ctx: &ExecutionContext) -> ExecutorResult<ToolRegistry> {
-        let mode = ConnectorMode::from_declarations(self.tools(), self.typed.mcp_servers.as_deref(), &self.raw);
         let registry = prepare_registry(
+            self.connector_mode,
             &mut self.raw,
             self.typed.tools.as_ref(),
             self.typed.mcp_servers.as_deref(),
             exec_ctx,
         )
         .await?;
-        self.upstream_changed |= mode == ConnectorMode::Local;
-        if self.purpose == MessagesRequestPurpose::Generate && mode != ConnectorMode::Passthrough {
+        self.upstream_changed |= self.connector_mode == ConnectorMode::Local;
+        if self.purpose == MessagesRequestPurpose::Generate && self.connector_mode != ConnectorMode::Passthrough {
             self.pending_mcp = pending_mcp_calls(&self.raw, &registry, &exec_ctx.messages_gateway_tools)?;
         }
         Ok(registry)

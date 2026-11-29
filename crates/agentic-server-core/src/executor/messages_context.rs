@@ -85,6 +85,7 @@ pub struct MessagesRequestContext {
     /// The only typed request fields needed after routing.
     typed: MessagesTypedState,
     purpose: MessagesRequestPurpose,
+    connector_mode: ConnectorMode,
     /// Whether preparation changed the retained upstream projection.
     upstream_changed: bool,
     /// Current upstream selection policy; updated together with `raw`.
@@ -151,13 +152,18 @@ impl MessagesRequestContext {
     /// [`ExecutorError::InvalidRequest`] if it carries an unsupported or invalid
     /// native web search or web fetch declaration.
     pub fn new(parsed: ParsedMessagesRequest, upstream: &UpstreamServerTools) -> ExecutorResult<Self> {
-        let ParsedMessagesRequest { mut typed, raw } = parsed;
+        let ParsedMessagesRequest {
+            mut typed,
+            raw,
+            connector_mode,
+        } = parsed;
         let tool_choice = typed.tool_choice.take();
         Self::from_parts(
             typed.into(),
             raw,
             tool_choice,
             MessagesRequestPurpose::Generate,
+            connector_mode,
             upstream,
         )
     }
@@ -171,6 +177,7 @@ impl MessagesRequestContext {
             parsed.raw,
             None,
             MessagesRequestPurpose::CountTokens,
+            parsed.connector_mode,
             upstream,
         )
     }
@@ -188,7 +195,10 @@ impl MessagesRequestContext {
     pub fn from_value(raw: Value) -> ExecutorResult<Self> {
         // Deserializing from the parsed tree avoids re-lexing the body text.
         let typed = MessagesRequest::deserialize(&raw).map_err(ExecutorError::JsonError)?;
-        Self::new(ParsedMessagesRequest { typed, raw }, &UpstreamServerTools::default())
+        Self::new(
+            ParsedMessagesRequest::from_generation(typed, raw),
+            &UpstreamServerTools::default(),
+        )
     }
 
     fn from_parts(
@@ -196,6 +206,7 @@ impl MessagesRequestContext {
         mut raw: Value,
         tool_choice: Option<MessagesToolChoice>,
         purpose: MessagesRequestPurpose,
+        connector_mode: ConnectorMode,
         upstream: &UpstreamServerTools,
     ) -> ExecutorResult<Self> {
         let (budgets, upstream_changed) = rewrite_native_server_tools(&mut raw, upstream)?;
@@ -205,6 +216,7 @@ impl MessagesRequestContext {
             native: NativeServerTools::from_declarations(typed.tools.as_ref(), upstream),
             typed,
             purpose,
+            connector_mode,
             upstream_changed,
             raw,
             budgets,
@@ -262,9 +274,7 @@ impl MessagesRequestContext {
         registry: &ToolRegistry,
     ) -> ExecutorResult<()> {
         self.upstream_changed |= replay_server_tool_blocks(&mut self.raw, key)?;
-        if ConnectorMode::from_declarations(self.tools(), self.typed.mcp_servers.as_deref(), &self.raw)
-            != ConnectorMode::Passthrough
-        {
+        if self.connector_mode != ConnectorMode::Passthrough {
             normalize_replayed_mcp(&mut self.raw, registry)?;
             self.upstream_changed = true;
         }

@@ -1926,9 +1926,12 @@ original MCP identities. The dispatch path retains shared call admission, schedu
 execution timeouts. Messages projects the result into its own wire blocks.
 Historical MCP blocks lower to ordinary upstream tool history without adding execution
 bindings. Messages generation and token counting enter the shared preparation through
-`ParsedMessagesRequest`. The counting input validates the fields it needs for local
-preparation without requiring generation settings. Thread and pending-call admission
-belong to the generation request.
+`ParsedMessagesRequest`. The request context retains the connector mode selected from
+the admitted declarations and history, so discovery and replay share the same decision.
+For thread continuations, selection uses the history and tool declarations restored from
+the checkpoint. The counting input validates the fields it needs for local preparation
+without requiring generation settings. Thread and pending-call admission belong to the
+generation request.
 Deferred definitions retain `defer_loading`; the explicit Messages hosted-search
 version policy recognizes the regex and BM25 `20251119` declarations. An upstream-hosted search owns
 loading and search, and the existing Messages accumulator folds its streamed arguments

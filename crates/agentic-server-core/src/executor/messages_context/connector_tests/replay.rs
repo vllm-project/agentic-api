@@ -190,18 +190,20 @@ fn hosted_search_optional_defer_loading_retains_null_semantics() {
     }
 }
 
-#[test]
-fn declaration_normalization_does_not_split_combined_server_tool_history() {
+#[tokio::test]
+async fn declaration_normalization_does_not_split_combined_server_tool_history() {
     let history = json!([{"role":"assistant", "content":[
         {"type":"server_tool_use", "id":"srvtoolu_gw_search", "name":"web_search", "input":{"query":"rust"}},
         {"type":"mcp_tool_use", "id":"mcp", "name":"echo", "server_name":"s", "input":{"text":"ok"}},
         {"type":"web_search_tool_result", "tool_use_id":"srvtoolu_gw_search", "content":[]},
         {"type":"mcp_tool_result", "tool_use_id":"mcp", "is_error":false, "content":[{"type":"text","text":"ok"}]}
     ]}]);
-    let mut raw = json!({"mcp_servers":[], "tools":[], "messages":history});
-    normalize_connector(&mut raw, &[]).unwrap();
+    let mut raw = request(false);
+    raw["messages"] = history.clone();
+    let (ctx, _) = prepare_fixture(raw).await;
+    assert!(ctx.raw.get("mcp_servers").is_none());
     assert_eq!(
-        raw["messages"], history,
+        ctx.raw["messages"], history,
         "native replay must see the intact assistant call/result group"
     );
 }

@@ -207,6 +207,44 @@ async fn messages_forwards_sse_bytes_unchanged() {
 }
 
 #[tokio::test]
+async fn legacy_mcp_requests_keep_their_original_bytes_across_messages_endpoints() {
+    let (llm_url, requests, _upstream) =
+        spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"id":"msg_legacy"}"#).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let client = reqwest::Client::new();
+    for (path, stream) in [
+        ("/v1/messages", "false"),
+        ("/v1/messages", "true"),
+        ("/v1/messages/count_tokens", "false"),
+    ] {
+        let body = r#" {
+          "model": "test", "max_tokens": 128, "stream": STREAM,
+          "mcp_servers": [{"type":"url","name":"legacy","url":"https://example.invalid/mcp",
+                           "tool_configuration":{"enabled":false}}],
+          "provider_extension": {"keep": true},
+          "messages": [{"role":"assistant","content":[
+              {"type":"mcp_tool_use","id":"prior","name":"echo","server_name":"legacy","input":{}},
+              {"type":"mcp_tool_result","tool_use_id":"prior","content":"echo","is_error":false}
+          ]}, {"role":"user","content":"continue"}]
+        } "#
+        .replace("STREAM", stream);
+        let response = client
+            .post(format!("{gateway_url}{path}"))
+            .header("anthropic-beta", "mcp-client-2025-04-04")
+            .body(body.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let captured = requests.lock().await;
+        let request = captured.last().unwrap();
+        assert_eq!(request.uri, path);
+        assert_eq!(request.body, body.as_bytes());
+    }
+    assert_eq!(requests.lock().await.len(), 3);
+}
+
+#[tokio::test]
 async fn messages_count_tokens_proxies_opaque_provider_body_verbatim() {
     let (llm_url, requests, _upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"input_tokens":3}"#).await;

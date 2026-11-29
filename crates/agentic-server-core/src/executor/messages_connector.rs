@@ -5,16 +5,17 @@ use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::{ExecutionContext, MessagesRequestContext, ParsedMessagesRequest};
 use crate::tool::registry::MAX_MCP_DISCOVERY_BYTES;
 use crate::tool::{ToolDeclaration, ToolError, ToolRegistry, registry_tools};
-use crate::types::messages::ToolParam;
+use crate::types::messages::content::KnownContentBlock;
 use crate::types::messages::parameters::{McpServer, RequestField};
 use crate::types::messages::tools::MessagesToolFields;
+use crate::types::messages::{ContentBlock, MessageContent, MessageParam, ToolParam};
 use crate::utils::common::serialize_to_value;
 pub(super) use replay::{normalize_replayed_mcp, pending_mcp_calls};
 use serde_json::Value;
 use std::collections::HashSet;
 
 /// Whether this request opts into local MCP execution or only replays completed local calls.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ConnectorMode {
     Passthrough,
     ReplayOnly,
@@ -22,40 +23,47 @@ pub(super) enum ConnectorMode {
 }
 
 impl ConnectorMode {
-    pub(super) fn from_declarations(
-        tools: Option<&Vec<ToolParam>>,
-        servers: Option<&[McpServer]>,
-        raw: &Value,
-    ) -> Self {
-        if tools.is_some_and(|tools| tools.iter().any(|tool| matches!(tool, ToolParam::McpToolset(_)))) {
+    fn classify(has_toolset: bool, has_servers: bool, has_history: impl FnOnce() -> bool) -> Self {
+        if has_toolset {
             Self::Local
-        } else if servers.is_some() || raw.get("mcp_servers").is_some_and(|servers| !servers.is_null()) {
-            Self::Passthrough
-        } else if has_mcp_history(raw) {
+        } else if !has_servers && has_history() {
             Self::ReplayOnly
         } else {
             Self::Passthrough
         }
     }
 
-    /// A routing probe for malformed local declarations, before typed admission can succeed.
-    pub(super) fn from_raw(raw: &Value) -> Self {
-        if raw["tools"]
+    pub(super) fn from_typed(tools: Option<&[ToolParam]>, has_servers: bool, messages: &[MessageParam]) -> Self {
+        let has_toolset = tools
+            .into_iter()
+            .flatten()
+            .any(|tool| matches!(tool, ToolParam::McpToolset(_)));
+        Self::classify(has_toolset, has_servers, || {
+            messages.iter().any(|message| {
+                matches!(&message.content, MessageContent::Blocks(blocks) if blocks.iter().any(|block| {
+                    matches!(
+                        block,
+                        ContentBlock::Known(KnownContentBlock::McpToolUse { .. } | KnownContentBlock::McpToolResult { .. })
+                    )
+                }))
+            })
+        })
+    }
+
+    /// A pre-admission routing probe for provider-owned or malformed input.
+    pub(super) fn probe_raw(raw: &Value) -> Self {
+        let has_toolset = raw["tools"]
             .as_array()
-            .is_some_and(|tools| tools.iter().any(|tool| tool["type"] == "mcp_toolset"))
-        {
-            Self::Local
-        } else if raw.get("mcp_servers").is_some_and(|servers| !servers.is_null()) {
-            Self::Passthrough
-        } else if has_mcp_history(raw) {
-            Self::ReplayOnly
-        } else {
-            Self::Passthrough
-        }
+            .is_some_and(|tools| tools.iter().any(|tool| tool["type"] == "mcp_toolset"));
+        Self::classify(has_toolset, has_raw_mcp_servers(raw), || has_raw_mcp_history(raw))
     }
 }
 
-fn has_mcp_history(raw: &Value) -> bool {
+pub(super) fn has_raw_mcp_servers(raw: &Value) -> bool {
+    raw.get("mcp_servers").is_some_and(|servers| !servers.is_null())
+}
+
+fn has_raw_mcp_history(raw: &Value) -> bool {
     raw["messages"].as_array().is_some_and(|messages| {
         messages.iter().any(|message| {
             message["content"].as_array().is_some_and(|blocks| {
@@ -87,12 +95,12 @@ pub async fn prepare_messages_count_tokens(
 
 /// Shared registry admission for generation and token counting. Only local toolsets grant MCP execution.
 pub(super) async fn prepare_registry(
+    mode: ConnectorMode,
     raw: &mut Value,
     declared_tools: Option<&Vec<ToolParam>>,
     servers: Option<&[McpServer]>,
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<ToolRegistry> {
-    let mode = ConnectorMode::from_declarations(declared_tools, servers, raw);
     let map = &exec_ctx.messages_gateway_tools;
     let mut tools = registry_tools(
         declared_tools,
@@ -115,11 +123,10 @@ pub(super) async fn prepare_registry(
         || exec_ctx.gateway_scheduler_policy.acquire_materialization_permit(),
     )
     .await?;
-    if mode == ConnectorMode::Passthrough {
-        return Ok(registry);
+    if mode == ConnectorMode::Local {
+        validate_connector_discovery(&registry)?;
+        normalize_connector(raw, declared_tools.map_or(&[], Vec::as_slice), &tools)?;
     }
-    validate_connector_discovery(&registry)?;
-    normalize_connector(raw, declared_tools.map_or(&[], Vec::as_slice), &tools)?;
     Ok(registry)
 }
 
@@ -143,9 +150,6 @@ pub(super) fn normalize_connector(
     declared_tools: &[ToolParam],
     tools: &[ToolDeclaration],
 ) -> ExecutorResult<()> {
-    if ConnectorMode::from_raw(raw) != ConnectorMode::Local {
-        return Ok(());
-    }
     if let Some(body) = raw.as_object_mut() {
         body.remove("mcp_servers");
     }

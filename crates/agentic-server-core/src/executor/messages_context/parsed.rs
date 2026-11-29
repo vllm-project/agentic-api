@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::messages_connector::ConnectorMode;
+use crate::executor::messages_connector::{ConnectorMode, has_raw_mcp_servers};
 use crate::executor::messages_request::declares_gateway_native_server_tool;
 use crate::executor::messages_server_tools::replay::has_gateway_server_tool_blocks;
 use crate::types::messages::parameters::McpServer;
@@ -16,6 +16,7 @@ use crate::types::messages::{GatewayToolMap, MessagesRequest, ToolParam, Upstrea
 pub struct ParsedMessagesRequest<T = MessagesRequest> {
     pub(in crate::executor) typed: T,
     pub(super) raw: Value,
+    pub(super) connector_mode: ConnectorMode,
 }
 
 impl std::fmt::Debug for ParsedMessagesRequest {
@@ -35,7 +36,16 @@ impl ParsedMessagesRequest {
     pub fn parse(body: &[u8]) -> ExecutorResult<Self> {
         let raw = serde_json::from_slice(body).map_err(ExecutorError::JsonError)?;
         let typed = MessagesRequest::deserialize(&raw).map_err(ExecutorError::JsonError)?;
-        Ok(Self { typed, raw })
+        Ok(Self::from_generation(typed, raw))
+    }
+
+    pub(super) fn from_generation(typed: MessagesRequest, raw: Value) -> Self {
+        let connector_mode = generation_connector_mode(&typed);
+        Self {
+            typed,
+            raw,
+            connector_mode,
+        }
     }
 
     /// Admit generation requests handled locally, preserving upstream validation for transparent proxy requests.
@@ -52,14 +62,14 @@ impl ParsedMessagesRequest {
         };
         match MessagesRequest::deserialize(&raw) {
             Ok(typed) => {
-                let local = typed.thread.is_some()
-                    || has_gateway_tool(typed.tools.as_ref(), gateway_map, upstream)
-                    || ConnectorMode::from_declarations(typed.tools.as_ref(), typed.mcp_servers.as_deref(), &raw)
-                        != ConnectorMode::Passthrough;
-                Ok(local.then_some(Self { typed, raw }))
+                let parsed = Self::from_generation(typed, raw);
+                let local = parsed.is_thread()
+                    || has_gateway_tool(parsed.tools(), gateway_map, upstream)
+                    || parsed.connector_mode != ConnectorMode::Passthrough;
+                Ok(local.then_some(parsed))
             }
             Err(error) => {
-                let declares_connector = ConnectorMode::from_raw(&raw) != ConnectorMode::Passthrough;
+                let declares_connector = ConnectorMode::probe_raw(&raw) != ConnectorMode::Passthrough;
                 let declares_gateway_tool = MessagesToolDeclarations::deserialize(&raw).is_ok_and(|request| {
                     request.thread.is_some() || has_gateway_tool(request.tools.as_ref(), gateway_map, upstream)
                 });
@@ -96,6 +106,8 @@ impl ParsedMessagesRequest {
         } else {
             object.remove("tools");
         }
+        // A continuation recovers toolsets and MCP history from its checkpoint.
+        self.connector_mode = generation_connector_mode(typed);
         Ok(())
     }
 
@@ -108,6 +120,14 @@ impl ParsedMessagesRequest {
     pub fn stream(&self) -> bool {
         self.typed.stream
     }
+}
+
+fn generation_connector_mode(request: &MessagesRequest) -> ConnectorMode {
+    ConnectorMode::from_typed(
+        request.tools.as_ref().map(Vec::as_slice),
+        request.mcp_servers.is_some(),
+        &request.messages,
+    )
 }
 
 impl ParsedMessagesRequest<MessagesCountTokensRequest> {
@@ -124,20 +144,28 @@ impl ParsedMessagesRequest<MessagesCountTokensRequest> {
                 "token counting does not support thread; send the full conversation".to_owned(),
             ));
         }
-        let mode = ConnectorMode::from_raw(&raw);
         // A plain function keeps its wire declaration even if generation would execute it as an alias.
-        if mode == ConnectorMode::Passthrough
+        if ConnectorMode::probe_raw(&raw) == ConnectorMode::Passthrough
             && !declares_gateway_native_server_tool(&raw, upstream)
             && !has_gateway_server_tool_blocks(&raw)
         {
             return Ok(None);
         }
         let mut typed = MessagesCountTokensRequest::deserialize(&raw).map_err(ExecutorError::JsonError)?;
-        typed.mcp_servers = if mode == ConnectorMode::Local {
-            Option::<Vec<McpServer>>::deserialize(&raw["mcp_servers"]).map_err(ExecutorError::JsonError)?
-        } else {
-            None
-        };
-        Ok(Some(Self { typed, raw }))
+        // Provider-owned servers remain opaque even when native tools require local preparation.
+        let connector_mode = ConnectorMode::from_typed(
+            typed.tools.as_ref().map(Vec::as_slice),
+            has_raw_mcp_servers(&raw),
+            &typed.messages,
+        );
+        if connector_mode == ConnectorMode::Local {
+            typed.mcp_servers =
+                Option::<Vec<McpServer>>::deserialize(&raw["mcp_servers"]).map_err(ExecutorError::JsonError)?;
+        }
+        Ok(Some(Self {
+            typed,
+            raw,
+            connector_mode,
+        }))
     }
 }

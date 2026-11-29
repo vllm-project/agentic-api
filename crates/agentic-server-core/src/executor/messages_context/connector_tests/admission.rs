@@ -4,6 +4,70 @@ use crate::executor::gateway::MAX_CONCURRENT_MATERIALIZATIONS;
 use crate::tool::mcp::McpDiscoveredHandler;
 use crate::types::tools::McpDiscoveredToolParam;
 
+#[test]
+fn connector_mode_admission_preserves_provider_ownership() {
+    let server = json!([{"type":"url", "name":"counter", "url":"https://mcp.example/mcp"}]);
+    let toolset = json!([{"type":"mcp_toolset", "mcp_server_name":"counter"}]);
+    let history = json!([{"role":"assistant", "content":[
+        {"type":"mcp_tool_use", "id":"prior", "name":"echo", "server_name":"counter", "input":{}},
+        {"type":"mcp_tool_result", "tool_use_id":"prior", "content":"prior"}
+    ]}]);
+    let gateway_map = GatewayToolMap::default();
+    let upstream = UpstreamServerTools::default();
+    for (servers, tools, expected) in [
+        (Some(server.clone()), Some(toolset), Some(ConnectorMode::Local)),
+        (Some(server), None, None),
+        (Some(json!([])), None, None),
+        (Some(json!([{"type":"future-provider-connector"}])), None, None),
+        (Some(Value::Null), None, Some(ConnectorMode::ReplayOnly)),
+        (None, None, Some(ConnectorMode::ReplayOnly)),
+    ] {
+        let mut request = json!({"model":"test", "max_tokens":128, "messages":history});
+        let fields = request.as_object_mut().unwrap();
+        if let Some(servers) = servers {
+            fields.insert("mcp_servers".to_owned(), servers);
+        }
+        if let Some(tools) = tools {
+            fields.insert("tools".to_owned(), tools);
+        }
+        let generation =
+            ParsedMessagesRequest::parse_for_gateway(&serde_json::to_vec(&request).unwrap(), &gateway_map, &upstream)
+                .unwrap();
+        assert_eq!(generation.map(|parsed| parsed.connector_mode), expected, "{request}");
+        request.as_object_mut().unwrap().remove("max_tokens");
+        let count =
+            ParsedMessagesRequest::parse_count_tokens(&serde_json::to_vec(&request).unwrap(), &upstream).unwrap();
+        assert_eq!(count.map(|parsed| parsed.connector_mode), expected, "{request}");
+    }
+
+    let malformed = json!({"model":"test", "max_tokens":128, "messages":[],
+        "mcp_servers":[{"type":"future-provider-connector"}], "tools":[{"type":"mcp_toolset"}]});
+    let body = serde_json::to_vec(&malformed).unwrap();
+    assert!(ParsedMessagesRequest::parse_for_gateway(&body, &gateway_map, &upstream).is_err());
+    assert!(ParsedMessagesRequest::parse_count_tokens(&body, &upstream).is_err());
+}
+
+#[tokio::test]
+async fn count_tokens_preserves_provider_owned_mcp_when_rewriting_a_native_tool() {
+    let raw = json!({"model":"test", "mcp_servers":[{"type":"future-provider-connector"}],
+    "tools":[{"type":"web_search_20250305", "name":"web_search"}], "messages":[
+        {"role":"assistant", "content":[
+            {"type":"mcp_tool_use", "id":"prior", "name":"echo", "server_name":"counter", "input":{}},
+            {"type":"mcp_tool_result", "tool_use_id":"prior", "content":"prior"}
+        ]}
+    ]});
+    let normalized =
+        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context())
+            .await
+            .unwrap()
+            .unwrap();
+    let normalized: Value = serde_json::from_slice(&normalized).unwrap();
+    assert_eq!(normalized["mcp_servers"], raw["mcp_servers"]);
+    assert_eq!(normalized["messages"], raw["messages"]);
+    assert_eq!(normalized["tools"][0]["name"], "web_search");
+    assert!(normalized["tools"][0].get("type").is_none());
+}
+
 #[tokio::test]
 async fn upstream_native_tools_stay_opaque_when_mcp_history_needs_replay() {
     let upstream = UpstreamServerTools::parse("web_search_20250305,web_fetch_20250910").unwrap();
