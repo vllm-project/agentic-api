@@ -523,7 +523,9 @@ mod tests {
             .unwrap();
         let steps: Vec<String> = plan.iter().map(|step| step.get("detail")).collect();
         assert!(
-            steps.iter().any(|step| step.contains("idx_items_public_id")),
+            steps
+                .iter()
+                .any(|step| step.contains("idx_items_public_id (public_id=?)")),
             "{steps:?}"
         );
     }
