@@ -431,6 +431,10 @@ mod tests {
             .execute(pool.as_ref())
             .await
             .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0014_index_item_public_id.sql"))
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
         verify_persistence_ready(pool.as_ref()).await.unwrap();
         wrapper.ensure_schema_ready_with_marker(true).await.unwrap();
     }
@@ -539,6 +543,7 @@ mod tests {
             include_str!("../../migrations/0011_file_search_vec_map.sql"),
             include_str!("../../migrations/0012_message_threads.sql"),
             include_str!("../../migrations/0013_file_search_purpose.sql"),
+            include_str!("../../migrations/0014_index_item_public_id.sql"),
         ] {
             sqlx::raw_sql(migration).execute(&mut *connection).await.unwrap();
         }
@@ -591,6 +596,7 @@ mod tests {
             include_str!("../../migrations/0011_file_search_vec_map.sql"),
             include_str!("../../migrations/0012_message_threads.sql"),
             include_str!("../../migrations/0013_file_search_purpose.sql"),
+            include_str!("../../migrations/0014_index_item_public_id.sql"),
         ] {
             sqlx::raw_sql(migration)
                 .execute(&mut *connection)
