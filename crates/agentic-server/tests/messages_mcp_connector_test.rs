@@ -118,6 +118,17 @@ fn blocks(response: &str, stream: bool) -> Vec<Value> {
         .into_iter()
         .map(|start| {
             let mut block = start["content_block"].clone();
+            if block["type"] == "mcp_tool_use" {
+                assert_eq!(block["input"], json!({}), "arguments are sent only in deltas");
+            }
+            if block["type"] == "mcp_tool_result" {
+                assert!(
+                    !events
+                        .iter()
+                        .any(|event| event["type"] == "content_block_delta" && event["index"] == start["index"]),
+                    "the result is complete in its start event"
+                );
+            }
             let input = events
                 .iter()
                 .filter(|event| event["type"] == "content_block_delta" && event["index"] == start["index"])

@@ -1,12 +1,21 @@
 //! Messages SSE serialization and error forwarding.
 
-use crate::executor::error::ExecutorError;
-use crate::utils::common::{deserialize_from_str, serialize_to_string};
+use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::utils::common::{deserialize_from_str, serialize_to_string};
+
 pub(super) fn sse(event: &str, value: &Value) -> String {
-    let json = serialize_to_string(value).unwrap_or_default();
-    format!("event: {event}\ndata: {json}\n\n")
+    frame(event, &serialize_to_string(value).unwrap_or_default())
+}
+
+pub(super) fn serialize_sse(event: &str, value: &impl Serialize) -> ExecutorResult<String> {
+    Ok(frame(event, &serialize_to_string(value)?))
+}
+
+fn frame(event: &str, data: &str) -> String {
+    format!("event: {event}\ndata: {data}\n\n")
 }
 
 pub(super) fn error_sse(message: &str) -> String {
@@ -28,4 +37,25 @@ pub(super) fn executor_error_sse(error: &ExecutorError) -> String {
         return format!("event: error\ndata: {data}\n\n");
     }
     error_sse(&error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::{Serializer, ser::Error as _};
+
+    use super::*;
+
+    #[test]
+    fn typed_frame_propagates_serialization_failure() {
+        struct InvalidBlock;
+
+        impl Serialize for InvalidBlock {
+            fn serialize<S: Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
+                Err(S::Error::custom("invalid test block"))
+            }
+        }
+
+        let error = serialize_sse("content_block_start", &InvalidBlock).unwrap_err();
+        assert!(matches!(error, ExecutorError::JsonError(source) if source.to_string() == "invalid test block"));
+    }
 }

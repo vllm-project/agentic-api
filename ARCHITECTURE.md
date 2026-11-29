@@ -1923,7 +1923,9 @@ Messages request preparation. `McpServer` validates each local server's fields.
 same MCP client, outbound policy, bounded transport, materialization scheduler, and typed
 bindings as Responses. JSON and SSE use those registered bindings for call ownership and
 original MCP identities. The dispatch path retains shared call admission, scheduling, and
-execution timeouts. Messages projects the result into its own wire blocks.
+execution timeouts. Messages projects the result into its own wire blocks. The SSE
+adapter retains the typed tool-call start block until serialization and emits the
+call arguments separately in an `input_json_delta`.
 Historical MCP blocks lower to ordinary upstream tool history without adding execution
 bindings. Messages generation and token counting enter the shared preparation through
 `ParsedMessagesRequest`. The request context retains the connector mode selected from

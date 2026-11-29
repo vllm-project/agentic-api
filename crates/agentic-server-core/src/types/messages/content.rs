@@ -131,20 +131,6 @@ impl KnownContentBlock {
             extra: HashMap::new(),
         }
     }
-
-    pub(crate) fn input_json(&self) -> Result<Option<String>, serde_json::Error> {
-        match self {
-            Self::McpToolUse { input, .. } => serde_json::to_string(input).map(Some),
-            _ => Ok(None),
-        }
-    }
-
-    pub(crate) fn with_empty_input(mut self) -> Self {
-        if let Self::McpToolUse { input, .. } = &mut self {
-            input.clear();
-        }
-        self
-    }
 }
 
 /// Provider blocks whose payload is not interpreted by the gateway. Media,
@@ -362,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_projection_uses_the_replayable_content_type_and_preserves_stream_metadata() {
+    fn mcp_projection_uses_the_replayable_content_type() {
         let params: McpDiscoveredToolParam = serde_json::from_value(json!({
             "server_label":"counter", "tool_name":"echo", "internal_name":"mcp__counter__echo",
             "tool":{"name":"echo","inputSchema":{"type":"object"}}
@@ -378,14 +364,7 @@ mod tests {
                 "input":{"text":"snow 雪 \\"}
             })
         );
-        let mut replayable = wire.clone();
-        replayable["cache_control"] = Value::Null;
-        replayable["opaque"] = json!({"keep":true});
-        let call: KnownContentBlock = serde_json::from_value(replayable.clone()).unwrap();
-        let arguments = call.input_json().unwrap().unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&arguments).unwrap(), wire["input"]);
-        replayable["input"] = json!({});
-        assert_eq!(serde_json::to_value(call.with_empty_input()).unwrap(), replayable);
+        assert!(serde_json::from_value::<ContentBlock>(wire).is_ok());
 
         let output = GatewayToolResult::new("call", "fixture failure".to_owned(), true);
         let result = KnownContentBlock::mcp_tool_result(&output);

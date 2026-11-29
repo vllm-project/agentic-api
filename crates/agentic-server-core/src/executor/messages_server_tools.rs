@@ -19,6 +19,8 @@ mod projection;
 pub(crate) mod replay;
 pub(crate) mod sealing;
 
+use std::mem;
+
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -30,6 +32,7 @@ use crate::types::messages::content::KnownContentBlock;
 use crate::types::messages::{
     GatewayToolMap, GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock, ToolParam, UpstreamServerTools,
 };
+use crate::utils::common::serialize_to_string;
 pub(super) use model_text::fetch_error_message;
 pub(super) use projection::{project_native_call, replayed_tool_result};
 use sealing::MessagesResultKey;
@@ -233,18 +236,21 @@ pub(super) enum ClientToolUse {
 }
 
 impl ClientToolUse {
-    pub(super) fn streamed(self) -> ExecutorResult<(Value, String)> {
+    /// Split a call into its typed SSE start block and the JSON for its argument delta.
+    pub(super) fn split_for_stream(self) -> ExecutorResult<(Self, String)> {
         match self {
-            Self::Native(call) => {
-                let input = serde_json::to_string(&call.input)?;
-                Ok((
-                    serde_json::to_value(ServerToolUseBlock::new(call.id, call.name, json!({})))?,
-                    input,
-                ))
+            Self::Native(mut call) => {
+                let input = mem::replace(&mut call.input, json!({}));
+                Ok((Self::Native(call), serialize_to_string(&input)?))
             }
-            Self::Mcp(call) => {
-                let input = call.input_json()?.unwrap_or_else(|| "{}".to_owned());
-                Ok((serde_json::to_value(call.with_empty_input())?, input))
+            Self::Mcp(mut call) => {
+                let KnownContentBlock::McpToolUse { input, .. } = &mut call else {
+                    return Err(ExecutorError::StreamError(
+                        "invalid MCP call projection for Messages stream".to_owned(),
+                    ));
+                };
+                let input = mem::take(input);
+                Ok((Self::Mcp(call), serialize_to_string(&input)?))
             }
         }
     }

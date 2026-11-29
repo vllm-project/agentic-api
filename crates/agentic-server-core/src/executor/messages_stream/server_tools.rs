@@ -9,9 +9,11 @@
 //! round's last block, each complete in one `content_block_start`. A released
 //! block reaches the client through the same `forward` as a live one.
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::ingestion::Frame;
+use super::wire::serialize_sse;
 use super::{MessagesRoundDecision, MessagesStreamAccumulator, sse};
 use crate::executor::error::ExecutorResult;
 use crate::executor::messages_context::MessagesRequestContext;
@@ -154,14 +156,21 @@ impl MessagesStreamAccumulator {
 }
 
 fn server_tool_use_frames(index: u32, call: ClientToolUse) -> ExecutorResult<[Frame; 3]> {
-    let (skeleton, input) = call.streamed()?;
-    let start = json!({"type": "content_block_start", "index": index, "content_block": skeleton});
+    #[derive(Serialize)]
+    #[serde(tag = "type", rename = "content_block_start")]
+    struct ToolUseStart {
+        index: u32,
+        content_block: ClientToolUse,
+    }
+
+    let (content_block, input) = call.split_for_stream()?;
+    let start = serialize_sse("content_block_start", &ToolUseStart { index, content_block })?;
     let delta = json!({
         "type": "content_block_delta", "index": index,
         "delta": {"type": "input_json_delta", "partial_json": input}
     });
     Ok([
-        (sse("content_block_start", &start), false),
+        (start, false),
         (sse("content_block_delta", &delta), false),
         (stop_frame(index), false),
     ])
@@ -178,7 +187,49 @@ fn stop_frame(index: u32) -> String {
 mod tests {
     use super::*;
     use crate::tool::ToolRegistry;
+    use crate::types::messages::{ServerToolUseBlock, content::KnownContentBlock};
     use std::sync::Arc;
+
+    #[test]
+    fn tool_use_start_keeps_metadata_and_encodes_arguments_only_in_the_delta() {
+        let input = json!({"text": "snow 雪 \\", "nested": [1, true]});
+        let native = ClientToolUse::Native(ServerToolUseBlock::new(
+            "srvtoolu_gw_native".to_owned(),
+            "web_search".to_owned(),
+            input.clone(),
+        ));
+        let mcp_block = json!({
+            "type": "mcp_tool_use", "id": "call", "server_name": "counter", "name": "echo",
+            "input": input, "cache_control": null, "opaque": {"keep": true}
+        });
+        let mcp = ClientToolUse::Mcp(serde_json::from_value::<KnownContentBlock>(mcp_block.clone()).unwrap());
+        for (call, mut expected_start) in [
+            (
+                native,
+                json!({"type": "server_tool_use", "id": "srvtoolu_gw_native", "name": "web_search"}),
+            ),
+            (mcp, mcp_block),
+        ] {
+            expected_start["input"] = json!({});
+            let [start, delta, stop] = server_tool_use_frames(7, call).unwrap().map(|(frame, text)| {
+                assert!(!text);
+                let mut lines = frame.lines();
+                let event = lines.next().unwrap().strip_prefix("event: ").unwrap();
+                let data = lines.next().unwrap().strip_prefix("data: ").unwrap();
+                let data: Value = serde_json::from_str(data).unwrap();
+                assert_eq!(data["type"], event);
+                assert_eq!(data["index"], 7);
+                data
+            });
+            assert_eq!(start["type"], "content_block_start");
+            assert_eq!(start["content_block"], expected_start);
+            assert_eq!(delta["type"], "content_block_delta");
+            assert_eq!(delta["delta"]["type"], "input_json_delta");
+            let arguments: Value = serde_json::from_str(delta["delta"]["partial_json"].as_str().unwrap()).unwrap();
+            assert_eq!(arguments, input);
+            assert_eq!(stop["type"], "content_block_stop");
+        }
+    }
 
     #[test]
     fn truncated_calls_keep_valid_arguments_public_without_empty_fallback_or_results() {
