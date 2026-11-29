@@ -262,6 +262,20 @@ pub async fn get_items(pool: &DbPool, ids: &[String]) -> DbResult<Vec<Item>> {
     Ok(rows)
 }
 
+/// The statement that resolves `count` public IDs, each to its original row. `idx_items_public_id` orders an ID's
+/// rows by creation time and row ID, so that row is one index lookup.
+fn original_rows_sql(count: usize) -> String {
+    let placeholders = (1..=count)
+        .map(|index| format!("(${index})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "WITH requested (public_id) AS (VALUES {placeholders}) \
+         SELECT items.* FROM requested JOIN items ON items.id = \
+         (SELECT id FROM items WHERE public_id = requested.public_id ORDER BY created_at, id LIMIT 1)"
+    )
+}
+
 /// Resolve each public ID to its original stored row, ordered by creation time and then row ID.
 ///
 /// # Errors
@@ -269,15 +283,7 @@ pub async fn get_items(pool: &DbPool, ids: &[String]) -> DbResult<Vec<Item>> {
 pub async fn get_items_by_public_id(pool: &DbPool, ids: &[String]) -> DbResult<Vec<Item>> {
     let mut rows = Vec::with_capacity(ids.len());
     for batch in ids.chunks(MAX_BIND_PARAMETERS) {
-        let placeholders = (1..=batch.len())
-            .map(|index| format!("(${index})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "WITH requested (public_id) AS (VALUES {placeholders}) \
-             SELECT items.* FROM requested JOIN items ON items.id = \
-             (SELECT id FROM items WHERE public_id = requested.public_id ORDER BY created_at, id LIMIT 1)"
-        );
+        let sql = original_rows_sql(batch.len());
         let mut query = sqlx::query_as::<_, Item>(&sql);
         for id in batch {
             query = query.bind(id);
@@ -388,6 +394,8 @@ pub async fn detach_from_conversation_in_tx(
 
 #[cfg(test)]
 mod tests {
+    use sqlx::Row;
+
     use super::super::conversation;
     use super::*;
     use crate::storage::create_pool_with_schema;
@@ -500,6 +508,24 @@ mod tests {
         assert_eq!(original.data, r#"{"original":"a"}"#);
         assert!(get_items_by_public_id(&pool, &[]).await.unwrap().is_empty());
         pool.close().await;
+    }
+
+    /// A turn resolves every ID its input names, so the lookup must search the public ID index instead of scanning
+    /// every stored item once per ID.
+    #[tokio::test]
+    async fn public_id_lookup_searches_the_public_id_index() {
+        let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
+        let plan = sqlx::query(&format!("EXPLAIN QUERY PLAN {}", original_rows_sql(2)))
+            .bind("msg_a")
+            .bind("msg_b")
+            .fetch_all(pool.as_ref())
+            .await
+            .unwrap();
+        let steps: Vec<String> = plan.iter().map(|step| step.get("detail")).collect();
+        assert!(
+            steps.iter().any(|step| step.contains("idx_items_public_id")),
+            "{steps:?}"
+        );
     }
 
     /// A stored public ID repeated in one batch is refused and nothing is written.
