@@ -63,6 +63,21 @@ pub struct MessagesToolFields {
     pub extra: HashMap<String, Value>,
 }
 
+impl MessagesToolFields {
+    /// Interpret the flag when the gateway owns the declaration.
+    pub(crate) fn defer_loading(&self) -> serde_json::Result<Option<bool>> {
+        self.extra
+            .get("defer_loading")
+            .map(Option::<bool>::deserialize)
+            .transpose()
+            .map(Option::flatten)
+    }
+
+    pub(crate) fn defer(&mut self) {
+        self.extra.insert("defer_loading".to_owned(), Value::Bool(true));
+    }
+}
+
 impl From<FunctionTool> for MessagesToolFields {
     fn from(tool: FunctionTool) -> Self {
         Self {

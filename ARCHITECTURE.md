@@ -1917,7 +1917,8 @@ fabricated and no counter absent everywhere is invented. The error envelope itse
 the turn incomplete, so the partial total needs no extra wire field.
 
 `messages_connector.rs` normalizes connector declarations and replay within the existing
-Messages request preparation. `tool/mcp/messages.rs` maps toolsets to `ToolDeclaration::Mcp`;
+Messages request preparation. `McpServer` validates each local server's fields.
+`tool/declaration.rs` converts matched servers and toolsets into `ToolDeclaration::Mcp`.
 `ToolRegistry::build_with_handlers_guarded` discovers and registers enabled tools through the
 same MCP client, outbound policy, bounded transport, materialization scheduler, and typed
 bindings as Responses. JSON and SSE use those registered bindings for call ownership and

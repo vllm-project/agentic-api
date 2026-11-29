@@ -10,7 +10,6 @@ use crate::types::messages::parameters::{McpServer, RequestField};
 use crate::types::messages::tools::MessagesToolFields;
 use crate::utils::common::serialize_to_value;
 pub(super) use replay::{normalize_replayed_mcp, pending_mcp_calls};
-use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -155,14 +154,8 @@ pub(super) fn normalize_connector(
         .ok_or_else(|| ExecutorError::InvalidRequest("MCP connector requires tools".to_owned()))?;
     let mut has_hosted_search = false;
     for tool in declared_tools {
-        if tool.is_hosted_tool_search() {
-            let deferred = tool.fields().and_then(|fields| fields.extra.get("defer_loading"));
-            if deferred
-                .map(|value| Option::<bool>::deserialize(value).map_err(ExecutorError::JsonError))
-                .transpose()?
-                .flatten()
-                .unwrap_or(false)
-            {
+        if let Some(fields) = tool.fields().filter(|_| tool.is_hosted_tool_search()) {
+            if fields.defer_loading()? == Some(true) {
                 return Err(ExecutorError::InvalidRequest(
                     "the hosted tool search tool cannot be deferred".to_owned(),
                 ));
@@ -210,7 +203,7 @@ pub(super) fn normalize_connector(
                     "discovered MCP name conflicts with a declared Messages tool".to_owned(),
                 ));
             }
-            let deferred = declaration.effective(&discovered.tool_name).1;
+            let deferred = declaration.defer_loading(&discovered.tool_name);
             if deferred && !has_hosted_search {
                 return Err(ExecutorError::InvalidRequest(
                     "deferred MCP tools require an upstream-hosted tool search declaration".to_owned(),
@@ -222,7 +215,7 @@ pub(super) fn normalize_connector(
                 .ok_or_else(|| ToolError::Execution("MCP normalization order does not match discovery".to_owned()))?;
             let mut fields = MessagesToolFields::from(function);
             if deferred {
-                fields.extra.insert("defer_loading".to_owned(), Value::Bool(true));
+                fields.defer();
             }
             fields.cache_control = if Some(index) == last {
                 std::mem::take(&mut cache_control)

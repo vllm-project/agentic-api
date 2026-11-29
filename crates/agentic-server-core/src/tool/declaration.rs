@@ -13,7 +13,8 @@
 //! here, in [`ToolDeclaration::WebFetch`].
 
 use super::ToolError;
-use super::mcp::messages::{connector_tool, validate_connector};
+use super::mcp::messages::validate_connector;
+use crate::types::messages::mcp::MessagesMcpToolset;
 use crate::types::messages::parameters::McpServer;
 use crate::types::messages::request::ToolParam;
 use crate::types::messages::tool_seam::{
@@ -21,11 +22,10 @@ use crate::types::messages::tool_seam::{
 };
 use crate::types::tools::{
     CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam, CustomToolParam, DomainFilters,
-    FileSearchToolParam, FunctionToolParam, McpToolParam, ResponsesTool, ShellToolParam, ToolSearchToolParam,
-    WebFetchToolParam, WebSearchToolParam, WebSearchUserLocation,
+    FileSearchToolParam, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpToolFilter, McpToolParam,
+    ResponsesTool, ShellToolParam, ToolSearchToolParam, WebFetchToolParam, WebSearchToolParam, WebSearchUserLocation,
 };
 use crate::utils::common::deserialize_from_value_opt;
-use serde_json::Value;
 
 /// A declared tool as the tool layer understands it.
 ///
@@ -127,6 +127,38 @@ impl From<&ResponsesTool> for ToolDeclaration {
     }
 }
 
+/// Convert one paired Messages server and toolset into a local tool declaration.
+impl TryFrom<(&McpServer, &MessagesMcpToolset)> for ToolDeclaration {
+    type Error = ToolError;
+
+    fn try_from((server, toolset): (&McpServer, &MessagesMcpToolset)) -> Result<Self, Self::Error> {
+        server
+            .validate_connector()
+            .map_err(|error| ToolError::Config(error.to_string()))?;
+        let config = &server.configuration;
+        if config.name != toolset.mcp_server_name {
+            return Err(ToolError::Config(
+                "mcp_toolset must reference a declared MCP server".to_owned(),
+            ));
+        }
+        Ok(Self::Mcp(McpToolParam {
+            server_label: config.name.clone(),
+            server_url: Some(config.url.clone()),
+            authorization: server.authorization_token.clone(),
+            connector_id: None,
+            server_description: None,
+            unsupported_async: None,
+            loaded_tool_names: None,
+            headers: None,
+            allowed_tools: None,
+            require_approval: Some(McpApprovalPolicy::Mode(McpApprovalMode::Never)),
+            defer_loading: None,
+            discovered_tools: Vec::new(),
+            tool_filter: Some(McpToolFilter::from(toolset)),
+        }))
+    }
+}
+
 /// The Responses adapter boundary: a request's declared tools as the
 /// declarations the tool layer builds, validates, and normalizes from. The
 /// request keeps its wire tools; the tool layer never sees the wire enum.
@@ -222,7 +254,13 @@ fn map_tool(
         return Ok(None);
     }
     Ok(match tool {
-        ToolParam::McpToolset(tool) => Some(ToolDeclaration::Mcp(connector_tool(servers, tool)?)),
+        ToolParam::McpToolset(tool) => {
+            let server = servers
+                .iter()
+                .find(|server| server.configuration.name == tool.mcp_server_name)
+                .ok_or_else(|| ToolError::Config("mcp_toolset must reference a declared MCP server".to_owned()))?;
+            Some(ToolDeclaration::try_from((server, tool))?)
+        }
         ToolParam::WebFetch(_) => web_fetch_config(tool).map(ToolDeclaration::WebFetch),
         // Keep unsupported fetch versions on the validation path; they must not
         // become client tools and bypass the existing version rejection.
@@ -244,7 +282,7 @@ fn map_named_tool(tool: &ToolParam, map: &GatewayToolMap) -> Option<ToolDeclarat
         description: fields.description.clone(),
         parameters: fields.input_schema.clone(),
         strict: None,
-        defer_loading: fields.extra.get("defer_loading").and_then(Value::as_bool),
+        defer_loading: fields.defer_loading().ok().flatten(),
         async_execution: None,
         extra: std::collections::HashMap::new(),
     }))
@@ -380,6 +418,19 @@ mod tests {
                 .is_ok()
             );
         }
+    }
+
+    #[test]
+    fn messages_mcp_conversion_validates_programmatically_paired_declarations() {
+        let mut server: McpServer =
+            serde_json::from_value(json!({"type":"url","name":"s","url":"https://example.com/mcp"})).unwrap();
+        let mut toolset: MessagesMcpToolset = serde_json::from_value(json!({"mcp_server_name":"s"})).unwrap();
+        assert!(ToolDeclaration::try_from((&server, &toolset)).is_ok());
+        server.configuration.url = "http://example.com/mcp".to_owned();
+        assert!(ToolDeclaration::try_from((&server, &toolset)).is_err());
+        server.configuration.url = "https://example.com/mcp".to_owned();
+        toolset.mcp_server_name = "another".to_owned();
+        assert!(ToolDeclaration::try_from((&server, &toolset)).is_err());
     }
 
     fn wire(tools: Value) -> Vec<ResponsesTool> {

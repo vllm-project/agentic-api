@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt;
+use thiserror::Error;
 #[cfg(feature = "openapi")]
 use utoipa::{
     PartialSchema, ToSchema,
@@ -98,6 +99,38 @@ pub struct McpServer {
     pub configuration: McpServerFingerprint,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authorization_token: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Error)]
+pub(crate) enum McpServerValidationError {
+    #[error("MCP server names must be non-empty")]
+    EmptyName,
+    #[error("Messages MCP connector requires URL servers")]
+    UnsupportedType,
+    #[error("Messages MCP server URLs must use HTTPS")]
+    InsecureUrl,
+    #[error("Messages MCP connector uses mcp_toolset; move legacy tool_configuration to default_config/configs")]
+    LegacyToolConfiguration,
+}
+
+impl McpServer {
+    /// Validate local execution without narrowing upstream-only serde or fingerprints.
+    pub(crate) fn validate_connector(&self) -> Result<(), McpServerValidationError> {
+        let config = &self.configuration;
+        if config.name.is_empty() {
+            return Err(McpServerValidationError::EmptyName);
+        }
+        if config.kind != "url" {
+            return Err(McpServerValidationError::UnsupportedType);
+        }
+        if !config.url.starts_with("https://") {
+            return Err(McpServerValidationError::InsecureUrl);
+        }
+        if config.tool_configuration.is_some() {
+            return Err(McpServerValidationError::LegacyToolConfiguration);
+        }
+        Ok(())
+    }
 }
 
 impl fmt::Debug for McpServer {

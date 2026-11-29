@@ -18,18 +18,22 @@ pub struct McpToolConfig {
 }
 
 impl MessagesMcpToolset {
-    pub(crate) fn effective(&self, name: &str) -> (bool, bool) {
-        let config = self.configs.as_ref().and_then(|configs| configs.get(name));
-        (
-            config
-                .and_then(|c| c.enabled)
-                .or_else(|| self.default_config.as_ref().and_then(|config| config.enabled))
-                .unwrap_or(true),
-            config
-                .and_then(|c| c.defer_loading)
-                .or_else(|| self.default_config.as_ref().and_then(|config| config.defer_loading))
-                .unwrap_or(false),
-        )
+    pub(crate) fn enabled(&self, name: &str) -> bool {
+        self.configs
+            .as_ref()
+            .and_then(|configs| configs.get(name))
+            .and_then(|config| config.enabled)
+            .or_else(|| self.default_config.as_ref().and_then(|config| config.enabled))
+            .unwrap_or(true)
+    }
+
+    pub(crate) fn defer_loading(&self, name: &str) -> bool {
+        self.configs
+            .as_ref()
+            .and_then(|configs| configs.get(name))
+            .and_then(|config| config.defer_loading)
+            .or_else(|| self.default_config.as_ref().and_then(|config| config.defer_loading))
+            .unwrap_or(false)
     }
 }
 
@@ -44,7 +48,7 @@ impl From<&MessagesMcpToolset> for McpToolFilter {
             .configs
             .iter()
             .flat_map(|configs| configs.iter())
-            .filter(|(_, config)| config.enabled.is_some_and(|enabled| enabled != default_enabled))
+            .filter(|(name, _)| toolset.enabled(name) != default_enabled)
             .map(|(name, _)| name.clone())
             .collect();
         if default_enabled {
@@ -88,12 +92,17 @@ mod tests {
         let ToolParam::McpToolset(tool) = tool else {
             panic!("expected MCP toolset")
         };
-        assert_eq!(tool.effective("unknown"), (false, true));
-        assert_eq!(tool.effective("enabled"), (true, true));
-        assert_eq!(tool.effective("eager"), (true, false));
-        assert_eq!(tool.effective("disabled"), (false, false));
+        assert!(!tool.enabled("unknown"));
+        assert!(tool.defer_loading("unknown"));
+        assert!(tool.enabled("enabled"));
+        assert!(tool.defer_loading("enabled"));
+        assert!(tool.enabled("eager"));
+        assert!(!tool.defer_loading("eager"));
+        assert!(!tool.enabled("disabled"));
+        assert!(!tool.defer_loading("disabled"));
         let defaults: MessagesMcpToolset = serde_json::from_value(json!({"mcp_server_name":"s"})).unwrap();
-        assert_eq!(defaults.effective("any"), (true, false));
+        assert!(defaults.enabled("any"));
+        assert!(!defaults.defer_loading("any"));
     }
 
     #[test]
@@ -106,9 +115,6 @@ mod tests {
         assert!(validate_connector(std::slice::from_ref(&server), &[tool.clone(), tool.clone()]).is_err());
         assert!(validate_connector(std::slice::from_ref(&server), &[]).is_err());
         assert!(validate_connector(&[], std::slice::from_ref(&tool)).is_err());
-        let mut invalid = server;
-        invalid.configuration.url = "http://example.com/mcp".to_owned();
-        assert!(validate_connector(&[invalid], &[tool]).is_err());
     }
 
     #[test]
@@ -126,7 +132,7 @@ mod tests {
             .unwrap();
             let filter = McpToolFilter::from(&tool);
             for name in ["enabled", "disabled", "inherited", "unknown"] {
-                assert_eq!(filter.allows(name), tool.effective(name).0, "{default}: {name}");
+                assert_eq!(filter.allows(name), tool.enabled(name), "{default}: {name}");
             }
         }
     }
