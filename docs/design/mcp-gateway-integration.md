@@ -284,8 +284,9 @@ history. If a stateless continuation is retried with the same unresolved history
 Replayed MCP blocks are lowered to upstream `tool_use` / `tool_result` history, with MCP outputs moved into user
 messages. Historical calls remain replayable after their tool or server
 is disabled or removed; replay does not grant execution permission. Hosted search references to removed definitions
-are dropped during replay. `/v1/messages/count_tokens` shares declaration discovery and replay normalization.
-It accepts a body without `max_tokens` and never executes pending calls.
+are dropped during replay. `/v1/messages/count_tokens` shares request preparation, including declaration discovery
+and replay normalization. A local connector request needs `model` and `messages` before discovery can start.
+Token counting accepts a body without `max_tokens` and does not authorize or execute pending calls.
 
 For a [Messages thread](../api/index.md#messages) with an MCP toolset, the checkpoint retains the
 pending calls. Send the matching client `tool_result` blocks in the continuation without replaying

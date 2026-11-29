@@ -1924,7 +1924,10 @@ bindings as Responses. JSON and SSE use those registered bindings for call owner
 original MCP identities. The dispatch path retains shared call admission, scheduling, and
 execution timeouts. Messages projects the result into its own wire blocks.
 Historical MCP blocks lower to ordinary upstream tool history without adding execution
-bindings. Token counting shares guarded declaration preparation and history normalization.
+bindings. Messages generation and token counting enter the shared preparation through
+`ParsedMessagesRequest`. The counting input validates the fields it needs for local
+preparation without requiring generation settings. Thread and pending-call admission
+belong to the generation request.
 Deferred definitions retain `defer_loading`; the explicit Messages hosted-search
 version policy recognizes the regex and BM25 `20251119` declarations. An upstream-hosted search owns
 loading and search, and the existing Messages accumulator folds its streamed arguments

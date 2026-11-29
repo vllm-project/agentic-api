@@ -187,7 +187,7 @@ async fn https_bearer_json_sse_search_replay_and_count_tokens() {
             }
             drop(captured);
             verify_replay(&router, &mcp, &requests, &body, content, mode).await;
-            verify_count(&router, &mcp, &requests, body).await;
+            verify_count(&router, &mcp, &requests, before, body).await;
         }
     }
     let observations = mcp.observations().await;
@@ -262,7 +262,13 @@ async fn verify_replay(
     }
 }
 
-async fn verify_count(router: &Router, mcp: &fixture::HttpsMcp, requests: &fixture::Requests, mut body: Value) {
+async fn verify_count(
+    router: &Router,
+    mcp: &fixture::HttpsMcp,
+    requests: &fixture::Requests,
+    generation_index: usize,
+    mut body: Value,
+) {
     let calls_before = mcp
         .observations()
         .await
@@ -273,7 +279,14 @@ async fn verify_count(router: &Router, mcp: &fixture::HttpsMcp, requests: &fixtu
     let (status, response) = trusted_post(router, "/v1/messages/count_tokens", &body, &mcp.certificate).await;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(serde_json::from_str::<Value>(&response).unwrap()["input_tokens"], 42);
-    assert_normalized(requests.lock().await.last().unwrap());
+    {
+        let captured = requests.lock().await;
+        let counted = captured.last().unwrap();
+        assert_normalized(counted);
+        assert_eq!(counted["tools"], captured[generation_index]["tools"]);
+        assert_eq!(counted["messages"], captured[generation_index]["messages"]);
+        assert!(counted.get("max_tokens").is_none());
+    }
     assert_eq!(
         mcp.observations()
             .await
@@ -1089,6 +1102,45 @@ async fn local_mcp_rejects_mixed_legacy_configuration_before_discovery() {
     }
     assert!(requests.lock().await.is_empty());
     assert!(mcp.observations().await.is_empty());
+    task.abort();
+    let _ = task.await;
+    mcp.stop().await;
+}
+
+#[tokio::test]
+async fn local_mcp_validates_required_messages_fields_before_discovery() {
+    let mcp = fixture::HttpsMcp::start().await;
+    let (url, requests, task) = fixture::inference().await;
+    let router = build_router(
+        common::test_state(&common::test_config(&url)),
+        &ServerConfig::from_env(),
+    );
+
+    for (path, stream) in [
+        ("/v1/messages", false),
+        ("/v1/messages", true),
+        ("/v1/messages/count_tokens", false),
+    ] {
+        for field in ["model", "messages"] {
+            let mut body = request(&mcp.url, stream, "echo");
+            let object = body.as_object_mut().unwrap();
+            object.remove(field);
+            if path.ends_with("count_tokens") {
+                object.remove("max_tokens");
+            }
+            let (status, response) = trusted_post(&router, path, &body, &mcp.certificate).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path} without {field}: {response}");
+            assert!(response.contains(field), "{response}");
+        }
+    }
+    assert!(
+        requests.lock().await.is_empty(),
+        "invalid input must not reach the upstream"
+    );
+    assert!(
+        mcp.observations().await.is_empty(),
+        "invalid input must not reach the MCP server"
+    );
     task.abort();
     let _ = task.await;
     mcp.stop().await;

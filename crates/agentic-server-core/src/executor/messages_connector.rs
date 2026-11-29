@@ -1,12 +1,8 @@
 //! Messages connector discovery, upstream declaration normalization, and replay lowering.
 mod replay;
-use crate::executor::ExecutionContext;
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::messages_request::{
-    declares_gateway_native_web_fetch, normalize_native_server_tools_for_upstream,
-};
-use crate::executor::messages_server_tools::replay::replay_server_tool_blocks;
 use crate::executor::response_budget::ExecutorResponseBudget;
+use crate::executor::{ExecutionContext, MessagesRequestContext, ParsedMessagesRequest};
 use crate::tool::registry::MAX_MCP_DISCOVERY_BYTES;
 use crate::tool::{ToolDeclaration, ToolError, ToolRegistry, registry_tools};
 use crate::types::messages::ToolParam;
@@ -17,15 +13,6 @@ pub(super) use replay::{normalize_replayed_mcp, pending_mcp_calls};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
-
-/// The local connector fields token counting needs, without generation-only fields or opaque history decoding.
-#[derive(Deserialize)]
-struct ConnectorDeclarations {
-    #[serde(default)]
-    tools: Option<Vec<ToolParam>>,
-    #[serde(default)]
-    mcp_servers: Option<Vec<McpServer>>,
-}
 
 /// Whether this request opts into local MCP execution or only replays completed local calls.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -43,7 +30,7 @@ impl ConnectorMode {
     ) -> Self {
         if tools.is_some_and(|tools| tools.iter().any(|tool| matches!(tool, ToolParam::McpToolset(_)))) {
             Self::Local
-        } else if servers.is_some() {
+        } else if servers.is_some() || raw.get("mcp_servers").is_some_and(|servers| !servers.is_null()) {
             Self::Passthrough
         } else if has_mcp_history(raw) {
             Self::ReplayOnly
@@ -89,50 +76,14 @@ pub async fn prepare_messages_count_tokens(
     body: &[u8],
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<Option<Vec<u8>>> {
-    let mut raw: Value = match serde_json::from_slice(body) {
-        Ok(raw) => raw,
-        Err(_) => return Ok(None),
+    let Some(parsed) = ParsedMessagesRequest::parse_count_tokens(body, &exec_ctx.messages_upstream_server_tools)?
+    else {
+        return Ok(None);
     };
-    if raw.get("thread").is_some() {
-        return Err(ExecutorError::InvalidRequest(
-            "token counting does not support thread; send the full conversation".to_owned(),
-        ));
-    }
-    let connector_mode = ConnectorMode::from_raw(&raw);
-    // Provider-only requests need no typed local admission; opaque provider declarations remain untouched.
-    let declarations = if connector_mode == ConnectorMode::Passthrough {
-        None
-    } else {
-        Some(ConnectorDeclarations::deserialize(&raw).map_err(ExecutorError::JsonError)?)
-    };
-    let upstream = &exec_ctx.messages_upstream_server_tools;
-    if declares_gateway_native_web_fetch(&raw, upstream) {
-        exec_ctx.gateway_executors.require_web_fetch()?;
-    }
-    let normalized = normalize_native_server_tools_for_upstream(&mut raw, upstream)?;
-    let registry = if let Some(declarations) = declarations {
-        Some(
-            prepare_registry(
-                &mut raw,
-                declarations.tools.as_ref(),
-                declarations.mcp_servers.as_deref(),
-                exec_ctx,
-            )
-            .await?,
-        )
-    } else {
-        None
-    };
-    // Native replay must retain its original call/result pairs until its owner has validated them.
-    let replayed = replay_server_tool_blocks(&mut raw, exec_ctx.messages_result_key()?)?;
-    if let Some(registry) = registry {
-        normalize_replayed_mcp(&mut raw, &registry)?;
-    }
-    if normalized || replayed || connector_mode != ConnectorMode::Passthrough {
-        Ok(Some(serde_json::to_vec(&raw).map_err(ExecutorError::JsonError)?))
-    } else {
-        Ok(None)
-    }
+    let mut ctx = MessagesRequestContext::for_count_tokens(parsed, &exec_ctx.messages_upstream_server_tools)?;
+    let registry = ctx.prepare_registry(exec_ctx).await?;
+    ctx.replay_server_tool_blocks(exec_ctx.messages_result_key()?, &registry)?;
+    ctx.prepared_count_tokens_body()
 }
 
 /// Shared registry admission for generation and token counting. Only local toolsets grant MCP execution.
