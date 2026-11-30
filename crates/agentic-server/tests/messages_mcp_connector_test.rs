@@ -23,6 +23,13 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 
+const MCP_BETA: &str = "mcp-client-2025-11-20";
+const REVIEW_ENDPOINTS: [(&str, bool); 3] = [
+    ("/v1/messages", false),
+    ("/v1/messages", true),
+    ("/v1/messages/count_tokens", false),
+];
+
 fn request(url: &str, stream: bool, mode: &str) -> Value {
     let deferred = mode == "deferred";
     json!({"model":mode,"max_tokens":128,"stream":stream,"extension":{"preserved":true},
@@ -34,10 +41,14 @@ fn request(url: &str, stream: bool, mode: &str) -> Value {
 }
 
 async fn post(router: &Router, path: &str, body: &Value) -> (StatusCode, String) {
+    post_with_beta(router, path, body, MCP_BETA).await
+}
+
+async fn post_with_beta(router: &Router, path: &str, body: &Value, beta: &str) -> (StatusCode, String) {
     let mut request = http::Request::post(path)
         .header(http::header::CONTENT_TYPE, "application/json")
         .header("x-api-key", "test-key")
-        .header("anthropic-beta", "mcp-client-2025-11-20");
+        .header("anthropic-beta", beta);
     if body.get("thread").is_some() {
         request = request.header("anthropic-beta", MESSAGE_THREADS_BETA);
     }
@@ -64,6 +75,16 @@ impl std::io::Write for LogWriter {
 }
 
 async fn trusted_post(router: &Router, path: &str, body: &Value, cert: &[u8]) -> (StatusCode, String) {
+    trusted_post_with_beta(router, path, body, cert, MCP_BETA).await
+}
+
+async fn trusted_post_with_beta(
+    router: &Router,
+    path: &str,
+    body: &Value,
+    cert: &[u8],
+    beta: &str,
+) -> (StatusCode, String) {
     let logs = Arc::new(Mutex::new(Vec::new()));
     let writer = Arc::clone(&logs);
     let subscriber = tracing_subscriber::fmt()
@@ -72,15 +93,82 @@ async fn trusted_post(router: &Router, path: &str, body: &Value, cert: &[u8]) ->
         .with_ansi(false)
         .with_writer(move || LogWriter(Arc::clone(&writer)))
         .finish();
-    let response = with_root_certificate(cert.to_vec(), post(router, path, body).with_subscriber(subscriber))
-        .await
-        .unwrap();
+    let response = with_root_certificate(
+        cert.to_vec(),
+        post_with_beta(router, path, body, beta).with_subscriber(subscriber),
+    )
+    .await
+    .unwrap();
     let log = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
     assert!(!log.contains("connector-secret"));
     assert!(!log.contains("wrong-secret"));
     assert!(!response.1.contains("connector-secret"));
     assert!(!response.1.contains("wrong-secret"));
     response
+}
+
+struct ReviewExchange {
+    status: StatusCode,
+    public: Value,
+    upstream: Vec<Value>,
+    mcp_methods: Vec<String>,
+}
+
+struct ReviewFixture {
+    mcp: fixture::HttpsMcp,
+    upstream: fixture::Requests,
+    task: tokio::task::JoinHandle<()>,
+    router: Router,
+}
+
+impl ReviewFixture {
+    async fn start() -> Self {
+        let mcp = fixture::HttpsMcp::start().await;
+        let (url, upstream, task) = fixture::inference().await;
+        let router = build_router(
+            common::test_state(&common::test_config(&url)),
+            &ServerConfig::from_env(),
+        );
+        Self {
+            mcp,
+            upstream,
+            task,
+            router,
+        }
+    }
+
+    async fn exchange(&self, path: &str, beta: &str, body: &Value) -> ReviewExchange {
+        let upstream_before = self.upstream.lock().await.len();
+        let mcp_before = self.mcp.observations().await.len();
+        let (status, response) = trusted_post_with_beta(&self.router, path, body, &self.mcp.certificate, beta).await;
+        let public = if response.starts_with("event: ") {
+            let events = response
+                .lines()
+                .filter_map(|line| line.strip_prefix("data: "))
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect();
+            Value::Array(events)
+        } else {
+            serde_json::from_str(&response).unwrap_or(Value::String(response))
+        };
+        let upstream = self.upstream.lock().await[upstream_before..].to_vec();
+        let mcp_methods = self.mcp.observations().await[mcp_before..]
+            .iter()
+            .map(|entry| entry["method"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        ReviewExchange {
+            status,
+            public,
+            upstream,
+            mcp_methods,
+        }
+    }
+
+    async fn stop(self) {
+        self.task.abort();
+        let _ = self.task.await;
+        self.mcp.stop().await;
+    }
 }
 
 fn blocks(response: &str, stream: bool) -> Vec<Value> {
@@ -151,6 +239,38 @@ fn assert_normalized(body: &Value) {
     assert!(tools.iter().any(|tool| tool["name"] == "mcp__counter__echo"));
     assert!(tools.iter().any(|tool| tool["name"] == "mcp__counter__fail"));
     assert!(!tools.iter().any(|tool| tool["name"] == "mcp__counter__disabled"));
+}
+
+#[tokio::test]
+async fn pr_review_pinned_catalog_fails_before_discovery_or_upstream() {
+    let fixture = ReviewFixture::start().await;
+    let mut exchanges = Vec::new();
+    for (path, stream) in REVIEW_ENDPOINTS {
+        let mut body = request(&fixture.mcp.url, stream, "echo");
+        body["tools"][1]["tools"] = json!([{
+            "name":"echo",
+            "description":"Return the input text",
+            "input_schema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}
+        }]);
+        if path.ends_with("count_tokens") {
+            body.as_object_mut().unwrap().remove("max_tokens");
+        }
+        let exchange = fixture.exchange(path, "mcp-client-2026-09-15", &body).await;
+        exchanges.push((path, stream, exchange));
+    }
+    fixture.stop().await;
+
+    for (path, stream, exchange) in exchanges {
+        assert_eq!(exchange.status, StatusCode::BAD_REQUEST, "{path} stream={stream}");
+        assert_eq!(exchange.public["type"], "error");
+        assert!(
+            exchange.public["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("mcp_toolset.tools"))
+        );
+        assert!(exchange.upstream.is_empty(), "{path} stream={stream}");
+        assert!(exchange.mcp_methods.is_empty(), "{path} stream={stream}");
+    }
 }
 
 #[tokio::test]

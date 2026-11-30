@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use thiserror::Error;
 
 use super::parameters::{CacheControl, RequestField};
 use crate::types::tools::McpToolFilter;
@@ -17,7 +18,19 @@ pub struct McpToolConfig {
     pub defer_loading: Option<bool>,
 }
 
+#[derive(Debug, Error)]
+#[error("pinned catalogs in mcp_toolset.tools are unsupported for local Messages MCP execution")]
+pub(crate) struct UnsupportedPinnedMcpCatalog;
+
 impl MessagesMcpToolset {
+    /// Reject pinned catalogs only when converting to a locally executed declaration.
+    pub(crate) fn validate_connector(&self) -> Result<(), UnsupportedPinnedMcpCatalog> {
+        if self.extra.get("tools").is_some_and(|tools| !tools.is_null()) {
+            return Err(UnsupportedPinnedMcpCatalog);
+        }
+        Ok(())
+    }
+
     pub(crate) fn enabled(&self, name: &str) -> bool {
         self.configs
             .as_ref()

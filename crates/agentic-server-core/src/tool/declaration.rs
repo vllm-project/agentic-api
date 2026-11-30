@@ -135,6 +135,9 @@ impl TryFrom<(&McpServer, &MessagesMcpToolset)> for ToolDeclaration {
         server
             .validate_connector()
             .map_err(|error| ToolError::Config(error.to_string()))?;
+        toolset
+            .validate_connector()
+            .map_err(|error| ToolError::Config(error.to_string()))?;
         let config = &server.configuration;
         if config.name != toolset.mcp_server_name {
             return Err(ToolError::Config(
@@ -431,6 +434,29 @@ mod tests {
         server.configuration.url = "https://example.com/mcp".to_owned();
         toolset.mcp_server_name = "another".to_owned();
         assert!(ToolDeclaration::try_from((&server, &toolset)).is_err());
+    }
+
+    #[test]
+    fn messages_mcp_conversion_rejects_non_null_pinned_catalogs() {
+        let server: McpServer =
+            serde_json::from_value(json!({"type":"url","name":"s","url":"https://example.com/mcp"})).unwrap();
+        let mut toolset: MessagesMcpToolset = serde_json::from_value(json!({
+            "mcp_server_name":"s",
+            "provider_extension":{"tools":[]}
+        }))
+        .unwrap();
+        assert!(ToolDeclaration::try_from((&server, &toolset)).is_ok());
+        toolset.extra.insert("tools".to_owned(), Value::Null);
+        assert!(ToolDeclaration::try_from((&server, &toolset)).is_ok());
+        for tools in [
+            json!([{"name":"echo","description":"Echo","input_schema":{"type":"object"}}]),
+            json!([]),
+            json!("invalid"),
+        ] {
+            toolset.extra.insert("tools".to_owned(), tools);
+            let error = ToolDeclaration::try_from((&server, &toolset)).unwrap_err();
+            assert!(matches!(error, ToolError::Config(message) if message.contains("mcp_toolset.tools")));
+        }
     }
 
     fn wire(tools: Value) -> Vec<ResponsesTool> {

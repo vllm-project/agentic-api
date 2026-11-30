@@ -296,3 +296,4 @@ authorization token. The checkpoint excludes that token.
 This implements the 2025 connector shape described in the
 [Anthropic MCP connector documentation](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector).
 Pinned tool lists and `mcp_tool_listing` blocks from the newer `mcp-client-2026-09-15` beta are outside this surface.
+Locally handled `mcp_toolset` declarations reject a non-null nested `tools` field before MCP discovery.
