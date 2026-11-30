@@ -14,10 +14,6 @@
     "crates/agentic-server-core/src/tool/registry.rs": {
       "limit": 567,
       "reason": "The web_fetch executor binds through the existing registry validation and executor registration flow, like the code interpreter; async client tools record their marker on the shared catalog entry."
-    },
-    "crates/agentic-server/src/main.rs": {
-      "limit": 644,
-      "reason": "Server configuration resolves the web_fetch settings with the same file and environment precedence as the other tool settings."
     }
   },
   "generated": {}
