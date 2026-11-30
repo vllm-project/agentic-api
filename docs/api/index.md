@@ -187,10 +187,9 @@ rounds and gateway tool output.
 A client that replays a response's items (`store: false`) may send back its `tool_search_call` and
 `tool_search_output` items. They are checked as a continuation's history is, so a malformed client search history gets
 the same error with `store: false` as after a `previous_response_id`, and the model sees each pair as the function call
-and output it saw live. Replayed `mcp_call`, `web_search_call`, and `code_interpreter_call` items, sent inline or by `id`, are lowered from
-the public item into the function call and output the model sees on a `previous_response_id` continuation; OpenAI
-parity recordings per item type are tracked in
-[#492](https://github.com/vllm-project/agentic-api/issues/492).
+and output it saw live. Replayed `mcp_call`, `web_search_call`, and `code_interpreter_call` items, sent inline or by
+`id`, are lowered from the public item into the function call and output the model sees on a `previous_response_id`
+continuation.
 
 #### Hosted tool search
 
@@ -476,6 +475,7 @@ and [#330](https://github.com/vllm-project/agentic-api/issues/330).
 | Control | Forwarding and history | Local rejection / evidence |
 | --- | --- | --- |
 | `prompt_cache_key` | Current request only, including tool and summary calls; absent/null omitted. | Invalid non-string values; [#412](https://github.com/vllm-project/agentic-api/pull/412). |
+| `safety_identifier` | Current request only, including tool and summary calls; forwarded unchanged and echoed on the Responses object; absent/null omitted. | Invalid non-string values. |
 | `prompt_cache_options` | Qualified mode/TTL forwarded; Responses objects echo current options. Continuations do not inherit them. | Disabled forwarding, invalid shapes/values, unknown members; [#436](https://github.com/vllm-project/agentic-api/pull/436) and capability tests. |
 | `prompt_cache_retention` | Allowed legacy values forwarded independently of options and salt; no continuation inheritance. | Invalid values or explicit model restriction; [#413](https://github.com/vllm-project/agentic-api/pull/413) and capability tests. |
 | Content breakpoints | Supported parts retain boundaries through history and normalization, including inline text files; explicit mode stays explicit. | Unsupported message files/content; [#467](https://github.com/vllm-project/agentic-api/pull/467). |
@@ -522,6 +522,15 @@ discovery, storage, or inference.
 | Path | `background` | `prompt` | `tool_choice` of type `mcp` |
 | --- | --- | --- | --- |
 | HTTP JSON/SSE, WebSocket, and split-execution hydration | Absent, `null`, or `false` accepted and not forwarded; `true` returns `code: "unsupported_value"`, and any other value returns `code: "invalid_type"`, both with `param: "background"` | Absent or `null` accepted; any other value returns `code: "unsupported_parameter"`, `param: "prompt"` | `code: "unsupported_value"`, `param: "tool_choice"` |
+
+vLLM Agentic API also rejects the vLLM extensions `previous_input_messages`
+and `enable_response_messages` on these paths. It builds the item history from
+`input` and conversation state, and assembles the response itself, so
+forwarding them would send a second item history upstream or request messages
+the response never returns. Absent, `null`, and `[]` (`previous_input_messages`)
+or `false` (`enable_response_messages`) are accepted; any other value returns
+`code: "unsupported_parameter"` with the member as `param`. Send earlier turns
+as `input` items, or continue with `previous_response_id` or `conversation`.
 
 Background mode is tracked in
 [#357](https://github.com/vllm-project/agentic-api/issues/357). This matrix
@@ -795,6 +804,20 @@ complete, well-formed Messages stream; a truncated or malformed round ends the
 response with an Anthropic `api_error` event before any gateway tool runs.
 Messages requests are not persisted. See
 [Claude Code integration](../design/claude-code-integration.md).
+
+`x-claude-code-session-id` and the provider-neutral `X-Session-ID` name the
+same session. One non-empty value, or equal values, give one session id.
+Different values, non-ASCII values, values longer than 256 bytes, and a
+`Connection` header that lists either header return HTTP 400
+`invalid_request_error` before any upstream call. With neither header, a
+non-empty `vllm_xargs.session_id` string in the body names the session. The
+gateway forwards the session as `X-Session-ID`, set to the lowercase hex
+SHA-256 of the owning tenant and the client's id. The tenant is the verified
+OIDC principal (issuer and subject) when OIDC is enabled, otherwise the default
+tenant. A client's own `X-Session-ID` value is never forwarded;
+`x-claude-code-session-id` and the body are, unchanged. vLLM reads
+`X-Session-ID` as the request's `session_id` and prefers it to
+`vllm_xargs.session_id`. It is a routing hint, not KV-cache identity.
 
 Each native web search or web fetch call the gateway runs reaches the client as
 Anthropic returns it: a `server_tool_use` block, whose id is `srvtoolu_gw_`

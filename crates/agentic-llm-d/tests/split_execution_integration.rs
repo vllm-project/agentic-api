@@ -7,7 +7,7 @@ use std::sync::Arc;
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{
     ConversationHandler, ExecutionContext, ExecutorError, ExecutorResult, ResponseHandler, UpstreamBody, commit,
-    decode_upstream, rehydrate_conversation, upstream_request,
+    decode_upstream, rehydrate, upstream_request,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
 use agentic_core::types::model_capabilities::{ModelCapabilities, ModelOverride, SupportedReasoningLevels};
@@ -138,10 +138,11 @@ fn signing_key() -> SigningKey {
 /// What the hydrate handler composes.
 async fn hydrate(request: RequestPayload, ctx: &ExecutionContext) -> ExecutorResult<Hydration> {
     ensure_splittable(&request)?;
-    let live = rehydrate_conversation(request, ctx).await?;
+    let live = rehydrate(request, ctx, None).await?;
     ensure_splittable(&live.enriched_request)?;
     let stream = live.original_request.stream;
-    let body = RawValue::from_string(upstream_request(&live, stream, None, None)?).map_err(ExecutorError::JsonError)?;
+    let body = RawValue::from_string(upstream_request(ctx, &live, stream, None, None).await?)
+        .map_err(ExecutorError::JsonError)?;
     Ok(Hydration {
         request: body,
         context: seal(live.into(), &signing_key())?,
@@ -650,7 +651,7 @@ fn the_boundary_check_names_what_cannot_be_split() {
 #[tokio::test]
 async fn the_wire_context_round_trips_into_an_equal_context() {
     let ctx = exec_ctx().await;
-    let live = rehydrate_conversation(request("What is 2+2?", None), &ctx)
+    let live = rehydrate(request("What is 2+2?", None), &ctx, None)
         .await
         .expect("rehydrate");
     let (id, items) = (live.response_id.clone(), live.new_input_items.len());
@@ -699,7 +700,7 @@ async fn capability_parameters_survive_hydrate_seal_rebuild_and_persist() {
             let split = unseal(&hydrated.context, &signing_key()).unwrap();
             let original = serde_json::to_value(&split.original_request).unwrap();
             let rebuilt = RequestContext::from(split);
-            let rebuilt_body = upstream_request(&rebuilt, stream, None, None).unwrap();
+            let rebuilt_body = upstream_request(&ctx, &rebuilt, stream, None, None).await.unwrap();
             let rebuilt_request: Value = serde_json::from_str(&rebuilt_body).unwrap();
             for request in [&sent, &original, &rebuilt_request] {
                 for field in ["top_logprobs", "reasoning", "service_tier", "prompt_cache_options"] {

@@ -48,7 +48,7 @@ than assuming that OpenAI and the gateway accept the same requests.
 | `pagination` | 16 | Ascending, descending and default order; one-item pages; limit 100; cursors at the end; a cursor from an unrelated response. |
 | `edge-cases` | 23 | Unstored/missing IDs; missing parent; invalid, repeated and out-of-range query parameters; unknown and repeated includes; repeated deletion. |
 | `conversation` | 23 | Responses attached to a conversation, manual item insertion/deletion, snapshots before and after mutations, response deletion, conversation deletion, then turns naming the deleted conversation and a never-created one (`store: true`, `store: false`, and the `{"id": ...}` form). |
-| `replayed-items` | 14 | Generated-ID reuse, two copies of an ID with different content, wrong-prefix IDs, function call/output history without public item IDs, seed immutability after probes. |
+| `replayed-items` | 26 | Generated-ID reuse, two copies of an ID with different content, wrong-prefix IDs, function call/output history without public item IDs, seed immutability after probes; then a forced `get_weather` call resent with its output, with `conversation` and with `previous_response_id`, each `store: true` and `store: false`, listing each conversation after the resend. |
 | `call-ids` | Up to 17 | Function call history whose `call_id` repeats in one input (two calls and outputs, two calls and one output, one call and two outputs, a call repeated after its output) or is empty; `previous_response_id` continuations that repeat a stored turn's forced call or send its output twice, plus a normal control; conversations created with a repeated or empty `call_id`, or appended to with a reused one, then a turn. Each request names its case in `x-run-id`; a conversation's follow-ups run only after it is created. JSON only. |
 | `tool-items` | 48 plus additional pages | Replay existing parallel builtin/client/mixed tools, shell, code interpreter, tool search, and the multi-agent review task; inspect complete input pages after each response and a final continuation. |
 
@@ -605,7 +605,7 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 |--------|-----------|---------|
 | `record_multi_agent_cassettes.sh` | Five delegated scenarios over HTTP JSON/SSE or persistent duplex WebSocket | OpenAI and gateway |
 | `record_text_only_cassettes.sh` | 10 text-only cassettes (responses + conv modes, streaming + non-streaming) | OpenAI (`OPENAI_API_KEY`) |
-| `record_store_false_cassettes.sh` | Six HTTP scenarios per provider in JSON/SSE; `STORE_FALSE_SUITE=multi-agent` replays mixed tools against the selected provider | OpenAI and gateway |
+| `record_store_false_cassettes.sh` | Six HTTP scenarios per provider in JSON/SSE; `STORE_FALSE_SUITE=multi-agent` replays mixed tools against the selected provider; `STORE_FALSE_SUITE=hosted-calls` replays hosted call items inline and by `id` | OpenAI and gateway |
 | `record_conversations_api_cassettes.sh` | 20 Conversation Items API cassettes: four history scenarios in both transports, one non-streaming edge-case sequence, and one concurrent-writes sequence, each for both providers | OpenAI and gateway |
 | `record_reasoning_cassettes.sh` | Matching explicit-reasoning cassettes (streaming + non-streaming) | gateway and OpenAI reference; optional direct vLLM |
 | `record_tool_call_cassettes.sh` | 8 tool-call cassettes (4 tool_choice modes x streaming + non-streaming) | vLLM |
@@ -798,6 +798,18 @@ agents, web/MCP activity, and client shell outputs across both providers in JSON
 Its dependency replay normalizes the MCP initialization client's string version, which changes with the
 gateway release. It still compares the client name, protocol version, capabilities, and tool arguments;
 missing or invalid client versions remain mismatches. The captured YAML is retained unchanged.
+
+`STORE_FALSE_SUITE=hosted-calls` records the hosted call replays that the scenarios above and the hosted tool-search
+and multi-agent ones leave out, as one JSON cassette,
+`store-false-hosted-calls-PROVIDER-MODEL-nonstreaming.yaml` (`OPENAI_MODEL`, default `gpt-5.6-sol`). Turns 1-2 run
+the code-interpreter prompt with `store: false` and send its items back inline. Then, for an `mcp_call` (the gitmcp
+tiktoken server of `hosted_tool_search/inputs/`, declared directly), a `web_search_call` and a
+`code_interpreter_call`: a stored turn, then its output items sent back with `store: false`, as returned with their
+ids and as `item_reference` items, each followed by a question answered with `tool_choice: "none"`.
+`replayed_calls_characterization_test.rs` checks each request's status, `store`, declared tools, and the item types
+sent and returned, and that the by-`id` replays name the stored items. The gateway set needs MCP access to
+`gitmcp.io`, a web-search provider and the code-interpreter runtime. The gateway has no `item_reference` input type,
+so it refuses the `item_reference` replays (turns 5, 8 and 11).
 
 ### Reasoning (gateway and OpenAI)
 
@@ -1141,6 +1153,51 @@ model. Recordings are staged and replace final files only after every selected r
 requires both sets: it replays the gateway and OpenAI recordings and checks that the gateway builds the same
 model-facing file turn and summary input for both. A different model changes the file names; update
 `GATEWAY_MODEL_SLUG` or `OPENAI_MODEL_SLUG` in `text_file_input_test.rs` to match.
+
+### Files API references (gateway, and OpenAI through the same script)
+
+`files-api-*.yaml` record the Files API lifecycle behind Responses `input_file.file_id` and `input_image.file_id`.
+They use the same directory and script as the inline `input_file` scenarios; `record_cassette.py --mode files`
+records multipart uploads as `body_base64` and binary `/content` responses as base64, so a cassette keeps the exact
+bytes and boundary.
+
+| Scenario | Model | What it records |
+|---|---|---|
+| `files-text` | `Qwen/Qwen2.5-3B-Instruct` | upload `notes.txt` (`user_data`), metadata and content retrieval, an `input_file.file_id` answer, a `previous_response_id` continuation, delete, the post-delete continuation and re-reference (`404 not_found`), `notes.txt` as `input_image` (`400`), delete |
+| `files-image` | `Qwen/Qwen2.5-VL-3B-Instruct` | upload the `red-blue-64.png` fixture as `colors.png` (`vision`), retrieval, an `input_image.file_id` answer (`Red, Blue`), a continuation, delete, the post-delete continuation (`404`), `notes.txt` as `input_image` (`400`), delete |
+| `files-errors` | `Qwen/Qwen2.5-3B-Instruct` | invalid purpose, missing `file`, missing multipart body, and missing-file metadata, content, and delete (`404`) |
+| `files-api` | text model | every upload purpose with text, image, PDF (`notes.pdf`), empty, and binary content; listing with `limit`, `after`, and `purpose` plus invalid list parameters; metadata and content retrieval; repeated deletion |
+| `files-input` | text model | `input_file` by `file_id` (text, PDF, image), inline PDF `file_data`, `file_url`, `file_id` with `filename` or `file_data`, `input_image` by `file_id` (image with `detail`, PDF, with `image_url`), a missing file, `store: false`, streaming, then continuing after deleting the response, the file, or a conversation item's file |
+| `files-search` | text model | vector store creation with `file_ids`, retrieval and listing, attaching a file with `attributes`, search with filters, ranking, list queries, and invalid parameters, then the Responses `file_search` tool with `include`, streaming, `tool_choice`, filters, continuation, missing or empty `vector_store_ids`, and after detaching, deleting a file, and deleting the store |
+| `files-compact` | text model | client-facing `/v1/responses/compact` over a file by `file_id`, inline `file_data`, `previous_response_id`, and a conversation, a turn continuing each window, then the window and compaction again after the files are deleted |
+
+**Recorded configuration.** vLLM 0.33.0 (`vllm/vllm-openai:latest`) serving `Qwen/Qwen2.5-3B-Instruct` for
+`files-text`/`files-errors` and `Qwen/Qwen2.5-VL-3B-Instruct` for `files-image`, with the gateway on port 9000. On a
+6 GB GPU the VLM needs `--max-model-len 1024 --max-num-seqs 1 --max-num-batched-tokens 1024
+--gpu-memory-utilization 0.95 --enforce-eager --limit-mm-per-prompt '{"image": 1}'`; without the per-prompt image
+limit its multimodal profiling reserves the KV budget during startup.
+
+```bash
+TEXT_FILE_RECORD_SET=gateway \
+TEXT_FILE_SCENARIOS="files-text files-image files-errors files-api files-input files-search files-compact" \
+MODEL=Qwen/Qwen2.5-3B-Instruct FILES_IMAGE_MODEL=Qwen/Qwen2.5-VL-3B-Instruct \
+GATEWAY_URL=http://localhost:9000 \
+bash crates/agentic-server-core/tests/cassettes/record_text_file_input_cassettes.sh
+
+# OpenAI reference set, when OPENAI_API_KEY is available.
+TEXT_FILE_RECORD_SET=openai \
+TEXT_FILE_SCENARIOS="files-text files-image files-errors files-api files-input files-search files-compact" \
+OPENAI_API_KEY=sk-... bash crates/agentic-server-core/tests/cassettes/record_text_file_input_cassettes.sh
+```
+
+The script validates each recording before promoting it: every successful reference answer must contain `PAPAYA-7`
+(text) or `red` and `blue` (image), the text and image gateway recordings must contain both the reference answer and
+its continuation, every `files-errors` turn must be an error, and `files-input`, `files-search`, and `files-compact`
+must each contain at least one answer with `PAPAYA-7`. `file_id_reference_replay_test.rs` replays the gateway Files
+rows and compares them with the `OpenAI` reference rows: upload rules, download-by-purpose, `purpose`-filtered
+listing, unknown IDs, and the deleted object must match. Other list-parameter validation messages stay
+gateway-specific. Vector store ingestion is polled directly against the provider, outside the cassette, so the recorded turns stay fixed. Error status, code, and message are recorded verbatim as the evidence;
+only successful answers are checked against the fixture content.
 
 ### Custom tool (gateway and OpenAI)
 

@@ -163,6 +163,7 @@ async fn spawn_gateway(llm_url: &str) -> (Arc<reqwest::Client>, String) {
         tools: agentic_core::config::ToolRuntimeConfig::default(),
         responses: agentic_core::config::ResponsesConfig::default(),
         model_capabilities: ModelCapabilities::default(),
+        max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
     };
 
     let proxy_state = ProxyState::new(config.clone()).unwrap();
@@ -176,6 +177,7 @@ async fn spawn_gateway(llm_url: &str) -> (Arc<reqwest::Client>, String) {
         proxy_state,
         exec_ctx,
         llm_readiness_client: agentic_core::readiness::llm_readiness_client().expect("readiness client"),
+        direct_status: None,
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),

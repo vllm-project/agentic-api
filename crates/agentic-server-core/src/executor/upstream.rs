@@ -1,7 +1,10 @@
+use futures::StreamExt;
+
 use crate::executor::accumulator::Validation;
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::inference::UpstreamHeaders;
-use crate::executor::inference::{call_inference_with_headers_limited, fetch_response_json_limited};
+use crate::executor::inference::direct::{self, DirectInferenceBackend};
+use crate::executor::inference::http::encode_request;
+use crate::executor::inference::{fetch_response_json, response_lines, send_request};
 use crate::executor::multi_agent::collaboration;
 use crate::executor::pipeline::AgentPipeline;
 use crate::executor::relay::StreamRelay;
@@ -10,8 +13,8 @@ use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::TranslationContext;
 use crate::tool::{ToolRegistry, ToolSearchState};
 use crate::types::io::{InputItem, InputMessage, MultiAgentAction};
-use crate::types::request_response::{ResponsePayload, UpstreamTool};
-use crate::utils::common::serialize_to_string;
+use crate::types::request_response::{ResponsePayload, UpstreamRequest, UpstreamTool};
+use crate::utils::common::serialized_size_up_to;
 use std::sync::Arc;
 
 /// Snapshot tool facts at the orchestration boundary, excluding all execution bindings.
@@ -27,14 +30,7 @@ fn translation_context(registry: &ToolRegistry, agent: &AgentPipeline) -> Transl
         state.is_some_and(ToolSearchState::is_active),
     )
     .with_self_namespaced_functions(registry.hosted_deferred_functions())
-    .with_collaboration(
-        agent
-            .request
-            .enriched_request
-            .multi_agent
-            .as_ref()
-            .is_some_and(|config| config.enabled),
-    )
+    .with_collaboration(agent.request.enriched_request.multi_agent_enabled())
     .with_gateway_owned_names(
         registry
             .tool_classifications()
@@ -62,19 +58,37 @@ fn translation_context(registry: &ToolRegistry, agent: &AgentPipeline) -> Transl
 }
 
 /// Builds the JSON body sent upstream: history inlined, continuation fields removed,
-/// and `store: false` preserved when the caller disables storage. `guidance` is appended
-/// as the last input item, and `withheld` names the registry whose gateway-executed tools
-/// are left out after a `max_tool_calls` refusal; neither changes the persisted request.
+/// and `store: false` preserved when the caller disables storage. The `file_id` references
+/// in the input being lowered are resolved here, so the lookup cannot get out of step with
+/// the body. `guidance` is appended as the last input item, and `withheld` names the registry
+/// whose gateway-executed tools are left out after a `max_tool_calls` refusal; neither
+/// changes the persisted request.
+///
+/// The serialized body must fit the request body limit when it carries resolved file content;
+/// the inbound limit alone does not bound it.
 ///
 /// # Errors
-/// Unsupported message content, a tool-configuration error, or a serialization failure.
-pub fn upstream_request(
+/// A missing or unreadable referenced file, unsupported message content, a tool-configuration
+/// error, a resolved body over the size limit, or a serialization failure.
+pub async fn upstream_request(
+    exec_ctx: &ExecutionContext,
     ctx: &RequestContext,
     stream: bool,
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
 ) -> ExecutorResult<String> {
-    let mut request = ctx.enriched_request.to_upstream_request(stream)?;
+    encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld).await?)
+}
+
+async fn model_request<'a>(
+    exec_ctx: &ExecutionContext,
+    ctx: &'a RequestContext,
+    stream: bool,
+    guidance: Option<&InputMessage>,
+    withheld: Option<&ToolRegistry>,
+) -> ExecutorResult<UpstreamRequest<'a>> {
+    let files = exec_ctx.file_handler.resolve(&ctx.enriched_request.input).await?;
+    let mut request = ctx.enriched_request.to_upstream_request(stream, &files)?;
     if let Some(registry) = withheld {
         if let Some(tools) = request.tools.as_mut() {
             // Hosted search does not count toward `max_tool_calls`, so it stays available.
@@ -84,12 +98,7 @@ pub fn upstream_request(
         }
         request.tools = request.tools.filter(|tools| !tools.is_empty());
     }
-    if ctx
-        .enriched_request
-        .multi_agent
-        .as_ref()
-        .is_some_and(|config| config.enabled)
-    {
+    if ctx.enriched_request.multi_agent_enabled() {
         let tools = request.tools.get_or_insert_with(Vec::new);
         for tool in tools.iter() {
             let UpstreamTool::Function(function) = tool;
@@ -105,20 +114,46 @@ pub fn upstream_request(
     if let Some(guidance) = guidance {
         request.input.to_mut().push(InputItem::Message(guidance.clone()));
     }
-    serialize_to_string(&request).map_err(ExecutorError::JsonError)
+    if !files.is_empty() && serialized_size_up_to(&request, exec_ctx.max_request_body_size)?.is_none() {
+        return Err(ExecutorError::PayloadTooLarge(format!(
+            "resolved file_id references exceed the {}-byte request body limit",
+            exec_ctx.max_request_body_size
+        )));
+    }
+    Ok(request)
+}
+
+/// The model request for the pipeline's next round, once its request is prepared. The future borrows the request
+/// and guidance, never the pipeline, so it stays `Send`.
+fn round_model_request<'a>(
+    agent: &'a AgentPipeline,
+    exec_ctx: &'a ExecutionContext,
+    registry: &'a ToolRegistry,
+    stream: bool,
+) -> ExecutorResult<impl Future<Output = ExecutorResult<UpstreamRequest<'a>>> + 'a> {
+    agent.ensure_request_prepared()?;
+    let withheld = agent.builtin_tools_withheld().then_some(registry);
+    Ok(model_request(
+        exec_ctx,
+        &agent.request,
+        stream,
+        agent.agent_guidance(),
+        withheld,
+    ))
 }
 
 pub(super) async fn fetch_blocking_payload(
     agent: &mut AgentPipeline,
     exec_ctx: &ExecutionContext,
-    auth: Option<&UpstreamHeaders>,
     registry: &ToolRegistry,
     response_budget: Option<&ExecutorResponseBudget>,
 ) -> ExecutorResult<ResponsePayload> {
-    agent.ensure_request_prepared()?;
-    let withheld = agent.builtin_tools_withheld().then_some(registry);
-    let upstream_json = upstream_request(&agent.request, false, agent.agent_guidance(), withheld)?;
-    let body = fetch_response_json_limited(
+    if let Some(backend) = &exec_ctx.direct_inference {
+        return fetch_direct_payload(agent, exec_ctx, backend, registry, 0, response_budget).await;
+    }
+    let upstream_json = encode_request(&round_model_request(agent, exec_ctx, registry, false)?.await?)?;
+    let auth = agent.upstream_headers().map(Arc::as_ref);
+    let (body, _) = fetch_response_json(
         upstream_json,
         &exec_ctx.responses_url(),
         &exec_ctx.client,
@@ -150,7 +185,7 @@ pub async fn decode_upstream(
     ctx: RequestContext,
     body: UpstreamBody<'_>,
 ) -> ExecutorResult<(ResponsePayload, RequestContext)> {
-    let mut agent = AgentPipeline::new(ctx, None, StreamRelay::detached());
+    let mut agent = AgentPipeline::new(ctx, None, StreamRelay::detached(), None);
     let payload = match body {
         UpstreamBody::Json(body) => {
             agent.run_with_json_body(body, Validation::Strict, TranslationContext::default(), None)?
@@ -176,22 +211,30 @@ pub async fn decode_upstream(
 pub(super) async fn fetch_stream_payload(
     agent: &mut AgentPipeline,
     exec_ctx: &ExecutionContext,
-    auth: Option<&UpstreamHeaders>,
     registry: &ToolRegistry,
     output_offset: usize,
     response_budget: &ExecutorResponseBudget,
 ) -> ExecutorResult<ResponsePayload> {
-    agent.ensure_request_prepared()?;
-    let withheld = agent.builtin_tools_withheld().then_some(registry);
-    let upstream_json = upstream_request(&agent.request, true, agent.agent_guidance(), withheld)?;
-    let lines = call_inference_with_headers_limited(
-        upstream_json,
-        exec_ctx.responses_url(),
-        Arc::clone(&exec_ctx.client),
-        auth.cloned(),
-        exec_ctx.streaming_timeout,
-        exec_ctx.responses_config.max_upstream_sse_line_bytes,
-    );
+    if let Some(backend) = &exec_ctx.direct_inference {
+        return fetch_direct_payload(agent, exec_ctx, backend, registry, output_offset, Some(response_budget)).await;
+    }
+    let upstream_json = encode_request(&round_model_request(agent, exec_ctx, registry, true)?.await?)?;
+    let auth = agent.upstream_headers().cloned();
+    // Keep sending lazy so the pipeline can cancel header waits at a steering boundary.
+    let lines = async_stream::try_stream! {
+        let resp = send_request(
+            &exec_ctx.client,
+            &exec_ctx.responses_url(),
+            upstream_json,
+            auth.as_deref(),
+            exec_ctx.streaming_timeout,
+        ).await?;
+        let lines = response_lines(resp, exec_ctx.streaming_timeout, exec_ctx.responses_config.max_upstream_sse_line_bytes);
+        futures::pin_mut!(lines);
+        while let Some(line) = lines.next().await {
+            yield line?;
+        }
+    };
     agent
         .run_with_stream_body(
             lines,
@@ -204,21 +247,53 @@ pub(super) async fn fetch_stream_payload(
         .await
 }
 
+async fn fetch_direct_payload(
+    agent: &mut AgentPipeline,
+    exec_ctx: &ExecutionContext,
+    backend: &Arc<dyn DirectInferenceBackend>,
+    registry: &ToolRegistry,
+    output_offset: usize,
+    response_budget: Option<&ExecutorResponseBudget>,
+) -> ExecutorResult<ResponsePayload> {
+    let request = round_model_request(agent, exec_ctx, registry, true)?.await?;
+    let events = direct::call(
+        backend,
+        request,
+        agent.request.response_id.clone(),
+        exec_ctx.streaming_timeout,
+        exec_ctx.responses_config.max_stream_event_bytes,
+    )
+    .await?;
+    agent
+        .run_with_event_body(
+            events,
+            translation_context(registry, agent),
+            registry,
+            output_offset,
+            response_budget.cloned(),
+        )
+        .await
+}
+
 #[cfg(test)]
 pub(super) mod tests {
+
     use super::*;
     use crate::events::SseLine;
     use crate::executor::error::ResourceLimit;
-    use crate::executor::modes::{ConversationHandler, ResponseHandler};
+    use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
     use crate::executor::pipeline::RoundIngestion;
     use crate::executor::relay::RelayLimits;
-    use crate::storage::{ConversationStore, ResponseStore};
+    use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+    use crate::tool::file_search::FileSearchService;
+    use crate::types::file_search::FileSearchConfig;
     use crate::types::io::ResponsesInput;
     use crate::types::request_response::RequestPayload;
     use serde_json::Value;
 
-    #[test]
-    fn agent_guidance_is_last_and_never_mutates_canonical_history() {
+    #[tokio::test]
+    async fn agent_guidance_is_last_and_never_mutates_canonical_history() {
+        let exec_ctx = execution_context();
         let mut ctx = request_context();
         ctx.enriched_request.instructions = Some("caller instructions".into());
         ctx.enriched_request.input = serde_json::from_value(serde_json::json!([
@@ -231,10 +306,15 @@ pub(super) mod tests {
             "role":"developer","content":"current child ownership"
         }))
         .unwrap();
-        let baseline: Value = serde_json::from_str(&upstream_request(&ctx, false, None, None).unwrap()).unwrap();
+        let baseline: Value =
+            serde_json::from_str(&upstream_request(&exec_ctx, &ctx, false, None, None).await.unwrap()).unwrap();
         for stream in [false, true] {
-            let body: Value =
-                serde_json::from_str(&upstream_request(&ctx, stream, Some(&guidance), None).unwrap()).unwrap();
+            let body: Value = serde_json::from_str(
+                &upstream_request(&exec_ctx, &ctx, stream, Some(&guidance), None)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
             assert_eq!(body["instructions"], "caller instructions");
             let items = body["input"].as_array().unwrap();
             assert_eq!(&items[..3], baseline["input"].as_array().unwrap());
@@ -242,7 +322,8 @@ pub(super) mod tests {
             assert_eq!(items[3]["role"], "developer");
             assert_eq!(items[3]["content"], "current child ownership");
         }
-        let after: Value = serde_json::from_str(&upstream_request(&ctx, false, None, None).unwrap()).unwrap();
+        let after: Value =
+            serde_json::from_str(&upstream_request(&exec_ctx, &ctx, false, None, None).await.unwrap()).unwrap();
         assert_eq!(after, baseline);
         assert!(ctx.new_input_items.is_empty());
     }
@@ -267,7 +348,7 @@ pub(super) mod tests {
         // The registry takes the prepared catalog, as `build_tool_registry` does.
         let catalog = state.take_catalog().expect("prepared catalog");
         registry.attach_tool_search(catalog, state.synthetic_tool_search().cloned(), false, &[]);
-        let agent = AgentPipeline::new(request_context(), Some(state), StreamRelay::detached());
+        let agent = AgentPipeline::new(request_context(), Some(state), StreamRelay::detached(), None);
         let context = translation_context(&registry, &agent);
         drop(registry);
         assert_eq!(context.tool_type("raw_echo"), ToolType::Custom);
@@ -305,7 +386,7 @@ pub(super) mod tests {
         let registry = ToolRegistry::build_with_handlers(&mut declarations, &mut GatewayExecutors::default())
             .await
             .unwrap();
-        let mut agent = AgentPipeline::new(request, state, StreamRelay::detached());
+        let mut agent = AgentPipeline::new(request, state, StreamRelay::detached(), None);
         let stream_context = translation_context(&registry, &agent);
         let json_context = translation_context(&registry, &agent);
         drop(registry);
@@ -376,7 +457,7 @@ pub(super) mod tests {
         request.enriched_request.tool_choice = Some(ToolChoice::Required);
         let public_tools = serde_json::to_value(&request.enriched_request.tools).unwrap();
         let registry = ToolRegistry::from_tool_types(std::collections::HashMap::new());
-        let mut agent = AgentPipeline::new(request, None, StreamRelay::detached());
+        let mut agent = AgentPipeline::new(request, None, StreamRelay::detached(), None);
         // Preserve an inherited selector before relaxing the inference request.
         assert!(agent.request.original_request.tool_choice.is_none());
         agent.request.relax_tool_choice();
@@ -474,12 +555,17 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn code_interpreter_and_mcp_declarations_stay_public_without_internal_fields() {
+        let exec_ctx = execution_context();
         let (request, public_tools) = code_interpreter_and_mcp_request();
 
         // Inference keeps the lowered function schemas, and never carries request-scoped
         // credentials or the discovered `tools/list` result.
-        let upstream: Value =
-            serde_json::from_str(&upstream_request(&request, false, None, None).expect("upstream body")).unwrap();
+        let upstream: Value = serde_json::from_str(
+            &upstream_request(&exec_ctx, &request, false, None, None)
+                .await
+                .expect("upstream body"),
+        )
+        .unwrap();
         let upstream_names: Vec<&str> = upstream["tools"]
             .as_array()
             .expect("lowered function schemas")
@@ -495,7 +581,7 @@ pub(super) mod tests {
         }
 
         let registry = ToolRegistry::from_tool_types(std::collections::HashMap::new());
-        let mut agent = AgentPipeline::new(request, None, StreamRelay::detached());
+        let mut agent = AgentPipeline::new(request, None, StreamRelay::detached(), None);
         let stream_context = translation_context(&registry, &agent);
         let json_context = translation_context(&registry, &agent);
         drop(registry);
@@ -546,6 +632,15 @@ pub(super) mod tests {
             serde_json::to_value(&json_payload.tool_choice).unwrap(),
             serde_json::json!("required")
         );
+    }
+
+    fn execution_context() -> ExecutionContext {
+        ExecutionContext::new(
+            ConversationHandler::new(ConversationStore::disabled()),
+            ResponseHandler::new(ResponseStore::disabled()),
+            Arc::new(reqwest::Client::new()),
+            "http://localhost:8000".to_owned(),
+        )
     }
 
     pub(in crate::executor) fn request_context() -> RequestContext {
@@ -634,28 +729,15 @@ pub(super) mod tests {
             request_context(),
             None,
             StreamRelay::client(sender, RelayLimits::default()),
+            None,
         );
-        let live = fetch_stream_payload(
-            &mut live_agent,
-            &exec_ctx,
-            None,
-            &registry,
-            0,
-            &ExecutorResponseBudget::new(),
-        )
-        .await
-        .unwrap();
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let collected = fetch_stream_payload(
-            &mut agent,
-            &exec_ctx,
-            None,
-            &registry,
-            0,
-            &ExecutorResponseBudget::new(),
-        )
-        .await
-        .unwrap();
+        let live = fetch_stream_payload(&mut live_agent, &exec_ctx, &registry, 0, &ExecutorResponseBudget::new())
+            .await
+            .unwrap();
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let collected = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &ExecutorResponseBudget::new())
+            .await
+            .unwrap();
         server.abort();
         let mut live_payload = serde_json::to_value(live).unwrap();
         let mut collected_payload = serde_json::to_value(collected).unwrap();
@@ -708,17 +790,10 @@ pub(super) mod tests {
                 } else {
                     StreamRelay::detached()
                 };
-                let mut agent = AgentPipeline::new(request_context(), None, relay);
-                let error = fetch_stream_payload(
-                    &mut agent,
-                    &exec_ctx,
-                    None,
-                    &registry,
-                    0,
-                    &ExecutorResponseBudget::new(),
-                )
-                .await
-                .expect_err("translation must reject the stream");
+                let mut agent = AgentPipeline::new(request_context(), None, relay, None);
+                let error = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &ExecutorResponseBudget::new())
+                    .await
+                    .expect_err("translation must reject the stream");
                 assert!(error.to_string().contains(expected_error), "{error}");
                 errors.push(error.to_string());
             }
@@ -794,8 +869,8 @@ pub(super) mod tests {
         );
         let budget = ExecutorResponseBudget::with_limit(500 * 1024);
 
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let error = fetch_stream_payload(&mut agent, &exec_ctx, None, &ToolRegistry::default(), 0, &budget)
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let error = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &budget)
             .await
             .expect_err("cumulative streamed response must be bounded");
         assert!(matches!(
@@ -907,32 +982,25 @@ pub(super) mod tests {
         // because wire bytes charged 1,048,582 bytes. Now it succeeds!
         let budget_1byte = ExecutorResponseBudget::with_limit(1024 * 1024);
         let (exec_ctx, server) = streaming_test_upstream(&events_1byte).await;
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let result_1byte =
-            fetch_stream_payload(&mut agent, &exec_ctx, None, &ToolRegistry::default(), 0, &budget_1byte)
-                .await
-                .expect("1-byte chunks must succeed under 1 MiB budget");
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let result_1byte = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &budget_1byte)
+            .await
+            .expect("1-byte chunks must succeed under 1 MiB budget");
         server.abort();
 
         // 2. Stream with 1024-byte chunks
         let budget_1024byte = ExecutorResponseBudget::with_limit(1024 * 1024);
         let (exec_ctx, server) = streaming_test_upstream(&events_1024byte).await;
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let result_1024byte = fetch_stream_payload(
-            &mut agent,
-            &exec_ctx,
-            None,
-            &ToolRegistry::default(),
-            0,
-            &budget_1024byte,
-        )
-        .await
-        .expect("1024-byte chunks must succeed");
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let result_1024byte =
+            fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &budget_1024byte)
+                .await
+                .expect("1024-byte chunks must succeed");
         server.abort();
 
         // 3. JSON body
         let budget_json = ExecutorResponseBudget::with_limit(1024 * 1024);
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
         let result_json = agent
             .run_with_json_body(
                 &json_response.to_string(),
@@ -961,14 +1029,14 @@ pub(super) mod tests {
         let (json_response, events) = synthetic_events(1000, 100);
         let budget = ExecutorResponseBudget::with_limit(1024 * 1024);
         let (exec_ctx, server) = streaming_test_upstream(&events).await;
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let result = fetch_stream_payload(&mut agent, &exec_ctx, None, &ToolRegistry::default(), 0, &budget)
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let result = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &budget)
             .await
             .unwrap();
         server.abort();
 
         let budget_json = ExecutorResponseBudget::with_limit(1024 * 1024);
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
         let _ = agent
             .run_with_json_body(
                 &json_response.to_string(),
@@ -988,11 +1056,10 @@ pub(super) mod tests {
         let (exec_ctx, server) = streaming_test_upstream(&events).await;
         let (sender, mut receiver) = tokio::sync::mpsc::channel(128);
         let limits = RelayLimits::with_event_bytes(exec_ctx.responses_config.max_stream_event_bytes);
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::client(sender, limits));
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::client(sender, limits), None);
         let result = fetch_stream_payload(
             &mut agent,
             &exec_ctx,
-            None,
             &ToolRegistry::default(),
             0,
             &ExecutorResponseBudget::new(),
@@ -1049,8 +1116,8 @@ pub(super) mod tests {
         ];
         let (exec_ctx, server) = streaming_test_upstream(&events).await;
         let budget = ExecutorResponseBudget::with_limit(1024 * 1024);
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let result = fetch_stream_payload(&mut agent, &exec_ctx, None, &ToolRegistry::default(), 0, &budget)
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let result = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &budget)
             .await
             .expect("lenient stream with done-only text should reconcile and succeed");
         server.abort();
@@ -1091,8 +1158,8 @@ pub(super) mod tests {
         ];
         let (exec_ctx, server) = streaming_test_upstream(&events).await;
         let budget = ExecutorResponseBudget::with_limit(4000);
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let error = fetch_stream_payload(&mut agent, &exec_ctx, None, &ToolRegistry::default(), 0, &budget)
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let error = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &budget)
             .await
             .expect_err("stream exceeding budget on done payload must fail promptly");
         server.abort();
@@ -1160,8 +1227,8 @@ pub(super) mod tests {
         let events = two_part_stream_events(false);
         let (exec_ctx, server) = streaming_test_upstream(&events).await;
         let budget = ExecutorResponseBudget::with_limit(1024 * 1024);
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let result = fetch_stream_payload(&mut agent, &exec_ctx, None, &ToolRegistry::default(), 0, &budget)
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let result = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &budget)
             .await
             .expect("two-part done-only stream must succeed");
         server.abort();
@@ -1178,11 +1245,10 @@ pub(super) mod tests {
         let delta_events = two_part_stream_events(true);
         let (exec_ctx_delta, server_delta) = streaming_test_upstream(&delta_events).await;
         let delta_budget = ExecutorResponseBudget::with_limit(1024 * 1024);
-        let mut agent_delta = AgentPipeline::new(request_context(), None, StreamRelay::detached());
+        let mut agent_delta = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
         let result_delta = fetch_stream_payload(
             &mut agent_delta,
             &exec_ctx_delta,
-            None,
             &ToolRegistry::default(),
             0,
             &delta_budget,
@@ -1205,16 +1271,16 @@ pub(super) mod tests {
 
         // Round 1 consumes ~400 KiB
         let (exec_ctx, server) = streaming_test_upstream(&events).await;
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let _ = fetch_stream_payload(&mut agent, &exec_ctx, None, &ToolRegistry::default(), 0, &budget)
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let _ = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &budget)
             .await
             .expect("round 1 must fit within budget");
         server.abort();
 
         // Round 2 tries to consume another ~400 KiB and must exceed the 500 KiB budget
         let (exec_ctx, server) = streaming_test_upstream(&events).await;
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let error = fetch_stream_payload(&mut agent, &exec_ctx, None, &ToolRegistry::default(), 0, &budget)
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let error = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &budget)
             .await
             .expect_err("round 2 must exceed shared budget");
         assert!(matches!(
@@ -1258,11 +1324,10 @@ pub(super) mod tests {
         );
         exec_ctx.responses_config.max_upstream_sse_line_bytes = 500;
 
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
         let error = fetch_stream_payload(
             &mut agent,
             &exec_ctx,
-            None,
             &ToolRegistry::default(),
             0,
             &ExecutorResponseBudget::new(),
@@ -1303,8 +1368,8 @@ pub(super) mod tests {
         );
         exec_ctx.responses_config.max_upstream_json_bytes = 1000;
 
-        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached());
-        let error = fetch_blocking_payload(&mut agent, &exec_ctx, None, &ToolRegistry::default(), None)
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let error = fetch_blocking_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), None)
             .await
             .expect_err("body exceeding max_upstream_json_bytes must fail");
         assert!(matches!(
@@ -1315,5 +1380,41 @@ pub(super) mod tests {
             }
         ));
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn resolved_file_content_counts_against_the_serialized_body_limit() {
+        let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
+        let files = tempfile::tempdir().unwrap();
+        let config = FileSearchConfig {
+            files_storage_dir: Some(files.path().to_owned()),
+            ..FileSearchConfig::default()
+        };
+        let service =
+            FileSearchService::new(pool, Arc::new(reqwest::Client::new()), config).expect("file search service");
+        let uploaded = service
+            .upload_file("notes.txt", "text/plain", "assistants", b"hello".to_vec())
+            .await
+            .unwrap();
+
+        let mut exec_ctx = execution_context();
+        exec_ctx.file_handler = FileHandler::new(service);
+        let mut ctx = request_context();
+        ctx.enriched_request.input = serde_json::from_value(serde_json::json!([
+            {"role": "user", "content": [{"type": "input_file", "file_id": uploaded.id}]}
+        ]))
+        .unwrap();
+
+        exec_ctx.max_request_body_size = usize::MAX;
+        upstream_request(&exec_ctx, &ctx, false, None, None)
+            .await
+            .expect("a body within the limit builds despite resolved content");
+
+        exec_ctx.max_request_body_size = 64;
+        let error = upstream_request(&exec_ctx, &ctx, false, None, None)
+            .await
+            .expect_err("resolved content over the limit must fail");
+        assert!(matches!(error, ExecutorError::PayloadTooLarge(_)), "{error:?}");
+        assert!(error.to_string().contains("request body limit"), "{error}");
     }
 }

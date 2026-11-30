@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json, value::RawValue};
 
 use super::{RequestPayload, ResponseTextConfig, UnsupportedParameterError, UpstreamRequestError};
+use crate::types::io::input::ResolvedFiles;
 use crate::types::model_capabilities::{ModelCapabilities, ModelOverride, SupportedReasoningLevels};
 use crate::types::{ReasoningEffortLevel, RequestField};
 
@@ -27,7 +28,8 @@ fn typed_top_logprobs_survives_mapping_round_trip_and_upstream_serialization() {
         let restored: RequestPayload = serde_json::from_str(&serde_json::to_string(&request).unwrap()).unwrap();
         assert_eq!(request.top_logprobs, restored.top_logprobs);
         for stream in [false, true] {
-            let body = serde_json::to_string(&restored.to_upstream_request(stream).unwrap()).unwrap();
+            let body = serde_json::to_string(&restored.to_upstream_request(stream, &ResolvedFiles::default()).unwrap())
+                .unwrap();
             assert_eq!(body.matches("\"top_logprobs\":").count(), usize::from(value.is_some()));
             let upstream: Value = serde_json::from_str(&body).unwrap();
             assert_eq!(upstream.get("top_logprobs"), value.as_ref());
@@ -49,13 +51,47 @@ fn programmatic_extension_cannot_bypass_admission_or_duplicate_a_typed_upstream_
                 Err(UnsupportedParameterError::TopLogprobsExtension)
             );
             assert!(matches!(
-                request.to_upstream_request(false),
+                request.to_upstream_request(false, &ResolvedFiles::default()),
                 Err(UpstreamRequestError::Parameter(
                     UnsupportedParameterError::TopLogprobsExtension
                 ))
             ));
         }
     }
+}
+
+#[test]
+fn programmatic_tool_calling_is_rejected_before_inference_for_every_transport() {
+    // A declared PTC request carries the capability in the wire body, which lands in `extra`.
+    // The gateway must reject it rather than forwarding it to an upstream whose PTC contract
+    // has not been established. `null` is the surrounding Option and stays allowed.
+    let parse = |value: Value| -> RequestPayload {
+        serde_json::from_value(json!({
+            "model": "test", "input": "hello", "programmatic_tool_calling": value
+        }))
+        .unwrap()
+    };
+    for value in [json!(true), json!({}), json!([]), json!("auto")] {
+        let request = parse(value);
+        assert_eq!(
+            request.ensure_supported_parameters(None, true),
+            Err(UnsupportedParameterError::ProgrammaticToolCalling)
+        );
+        for stream in [false, true] {
+            assert!(matches!(
+                request.to_upstream_request(stream, &ResolvedFiles::default()),
+                Err(UpstreamRequestError::Parameter(
+                    UnsupportedParameterError::ProgrammaticToolCalling
+                ))
+            ));
+        }
+        let error = request.ensure_supported_parameters(None, true).unwrap_err();
+        assert_eq!(
+            (error.param(), error.code()),
+            ("programmatic_tool_calling", "unsupported_parameter")
+        );
+    }
+    assert_eq!(parse(Value::Null).ensure_supported_parameters(None, true), Ok(()));
 }
 
 #[test]

@@ -5,7 +5,7 @@ mod prompt_cache_breakpoints;
 #[path = "responses_websocket/prompt_cache_options.rs"]
 mod prompt_cache_options;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -761,7 +761,8 @@ mod steering {
                 "model":"test-model", "input":steering_input}))
             .unwrap();
             steering.input = ResponsesInput::from(steering.input.into_canonical_items());
-            let expected = serialize_to_value(&steering.to_upstream_request(true).unwrap().input).unwrap();
+            let expected =
+                serialize_to_value(&steering.to_upstream_request(true, &HashMap::default()).unwrap().input).unwrap();
             let expected = expected.as_array().unwrap();
             assert!(
                 requests[1]["input"].as_array().unwrap().ends_with(expected),
@@ -1345,6 +1346,7 @@ fn persistence_disabled_state(llm_url: &str) -> AppState {
         proxy_state,
         exec_ctx,
         llm_readiness_client: agentic_core::readiness::llm_readiness_client().expect("readiness client"),
+        direct_status: None,
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
@@ -1392,6 +1394,7 @@ async fn storage_backed_state_with(
         proxy_state,
         exec_ctx,
         llm_readiness_client: agentic_core::readiness::llm_readiness_client().expect("readiness client"),
+        direct_status: None,
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
@@ -1743,6 +1746,18 @@ async fn websocket_rejects_unsupported_parameters_and_keeps_the_connection() {
             json!({"id": "pmpt_1"}),
             "unsupported_parameter",
             "reusable prompt templates are not supported; send `instructions` and `input` instead of `prompt`",
+        ),
+        (
+            "previous_input_messages",
+            json!([{"role": "user", "content": "My name is Zedoriah."}]),
+            "unsupported_parameter",
+            "previous_input_messages is not supported; send earlier turns as `input` items, or continue with `previous_response_id` or `conversation`",
+        ),
+        (
+            "enable_response_messages",
+            json!(true),
+            "unsupported_parameter",
+            "enable_response_messages is not supported; the gateway does not return upstream input or output messages",
         ),
     ] {
         let mut request = json!({"type": "response.create", "model": "test-model", "input": "bad"});
@@ -7445,7 +7460,7 @@ mod duplex_replay {
         request.input = ResponsesInput::from(input.into_canonical_items());
         // to_upstream_request invokes the existing crate-private
         // ResponsesInput::normalized_model_input, including image defaults.
-        let upstream = request.to_upstream_request(true).unwrap();
+        let upstream = request.to_upstream_request(true, &HashMap::default()).unwrap();
         user_messages(&serialize_to_value(&upstream.input).unwrap())
     }
 
@@ -7657,8 +7672,12 @@ mod duplex_replay {
                             if search.is_active() {
                                 search.prepare_inference_request(&mut inference_settings).unwrap();
                             }
-                            let normalized =
-                                serialize_to_value(&inference_settings.to_upstream_request(true).unwrap()).unwrap();
+                            let normalized = serialize_to_value(
+                                &inference_settings
+                                    .to_upstream_request(true, &HashMap::default())
+                                    .unwrap(),
+                            )
+                            .unwrap();
                             loaded_tool_profiles.insert(source.to_owned(), loaded_tools);
                             settings_spies.push((next_model, normalized));
                             profiles.insert(source.to_owned(), profile);

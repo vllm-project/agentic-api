@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use tracing::Instrument as _;
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::inference::{BoxStream, response_lines, send_request};
+use crate::executor::inference::{BoxStream, UpstreamHeaders, response_lines, send_request};
 use crate::executor::messages_context::MessagesRequestContext;
 use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
 use crate::executor::messages_server_tools::{NativeServerTools, ServerToolView};
@@ -125,8 +125,7 @@ async fn open_round(
             &exec_ctx.client,
             upstream.url(),
             body,
-            None,
-            Some(upstream.headers()),
+            Some(&UpstreamHeaders::Forwarded(upstream.headers().clone())),
             exec_ctx.streaming_timeout,
         )
         .await
@@ -139,6 +138,15 @@ async fn open_round(
             stage.finish(Some(FailureCategory::from(&error)));
             Err(error)
         }
+    }
+}
+
+/// A clean EOF without `message_stop` is a failure, not a completed turn.
+fn record_terminal_outcome(acc: &MessagesStreamAccumulator, execution: &mut ExecutionSpan) {
+    if acc.has_completed_round() {
+        execution.completed_with_stop_reason(acc.stop_reason());
+    } else {
+        execution.failed_with(FailureCategory::Stream);
     }
 }
 
@@ -212,10 +220,10 @@ fn messages_stream_body(
                     break;
                 }
             }
-            // Release an upstream body that can remain open after its terminal,
-            // including before awaiting gateway tool execution for the next round.
+            // Release a body still open after its terminal before the next round.
             drop(response_stream);
-            stage.finish(None);
+            // Clean EOF without `message_stop` fails the stage like the execution.
+            stage.finish((!acc.has_completed_round()).then_some(FailureCategory::Stream));
             let (input_tokens, output_tokens) = acc.usage.round_tokens();
             exec_ctx.metrics.record_token_usage(Api::Messages, input_tokens, output_tokens);
 
@@ -231,7 +239,7 @@ fn messages_stream_body(
                         yield executor_error_sse(&error);
                         return;
                     }
-                    execution.completed_with_stop_reason(acc.stop_reason());
+                    record_terminal_outcome(&acc, &mut execution);
                     execution.delivered();
                     for (out, text) in acc.terminal_frames(decision) {
                         clock.client_event(text);

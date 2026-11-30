@@ -45,6 +45,16 @@ The dependency direction is one-way: `agentic-server` and `agentic-llm-d` depend
 client-facing HTTP/WS transport belongs to the adapter crates, while upstream HTTP/SSE
 I/O lives in core inference transport.
 
+Core reuses `events::EventFrame` for HTTP and direct inference. The injected
+`executor::inference::direct::DirectInferenceBackend` consumes the existing
+`UpstreamRequest` projection and returns normalized events. `agentic-vllm` implements
+that boundary using shared vLLM model preparation and EngineCore communication;
+core and the existing server do not depend on this unpublished integration crate.
+The unpublished `agentic-server-native` composes both libraries and owns a managed headless engine.
+The CLI selects it without `--upstream`, loading startup model settings from `model.config`.
+Distributed contracts remain proposed in the
+[shared inference and session contracts](docs/design/shared-responses-library.md).
+
 ## Request flow at a glance
 
 ```
@@ -122,7 +132,7 @@ The crate produces a library plus two independent binaries. `src/lib.rs` exports
 
 | Binary | Entry point | Uses |
 |---|---|---|
-| `agentic-server` (the gateway) | `src/main.rs` | `app`, `auth`, `handler`, `model_capabilities`, `rate_limit`, plus binary-private `server.rs`, `config_file.rs`, and `server_settings.rs` |
+| `agentic-server` (the gateway) | `src/main.rs` | `app`, `auth`, `handler`, `model_capabilities`, `rate_limit`, plus shared `server.rs` and `startup/` configuration |
 | `agentic` (the CLI launcher) | `src/bin/agentic.rs` | `agentic_cli`, `agentic_harness`, `agentic_output`, `agentic_process`, `model_capabilities` |
 
 These are two unrelated concerns bundled in one crate. If you're working on request
@@ -147,22 +157,23 @@ Catalog display defaults do not become admission limits.
   route and layers [request admission](#request-admission-authentication-then-rate-limits)
   onto the protected ones: optional OIDC auth (`auth::require_oidc`), then optional rate
   limiting (`rate_limit::enforce_rate_limit`).
-- **`server.rs`** (binary-private) owns process lifecycle: `build_state` (constructs
+- **`server.rs`** (library) owns process lifecycle: `build_state` (constructs
   `ExecutionContext::from_config`, i.e. where the DB pool actually gets created),
   `serve_gateway`/`serve_gateway_until_signal` (bind, serve, graceful shutdown with a
   bounded drain), and `run`/`run_with_llm` (standalone mode, optionally spawning a vLLM
   subprocess). It serves with `into_make_service_with_connect_info::<SocketAddr>()`, so
   middleware can read each connection's peer address.
-- **`main.rs`** (binary-private) is the `clap` CLI front end: parses config from
-  flags/env/`config.toml`, then calls `server::run` or `server::run_with_llm`.
-- **`server_settings.rs`** (binary-private) resolves the gateway admission settings from
+- **`main.rs`** calls the shared `startup::main` entry point. `startup/` owns the `clap` CLI and
+  flags/env/`config.toml` resolution. The native composition binary supplies its startup runner;
+  the published server does not depend on the native integration crate.
+- **`startup/server_settings.rs`** resolves the gateway admission settings from
   the `[server]` table: the request body size ceiling (`resolve_max_request_body_size`)
   and the per-caller rate limit (`resolve_rate_limit`, which returns `None` when no rate
   is set and rejects a burst without a rate). Each setting resolves as CLI argument >
   environment variable > configuration file > default, and an explicit CLI argument
   skips the lower sources, so a malformed inherited environment value cannot block
   startup. `generated_server_file_config` records the same environment variables when
-  `main.rs` generates a configuration file.
+  `startup/` generates a configuration file.
 
 ### HTTP handlers (`handler/http/`)
 
@@ -192,6 +203,9 @@ Unmodeled top-level provider parameters, such as `chat_template_kwargs` and `top
 are retained in `RequestPayload::extra` and borrowed by `UpstreamRequest` for forwarding
 on each inference round. Known fields keep their typed validation and conversion;
 gateway state controls and WebSocket event metadata are not provider extensions.
+Extensions that conflict with rehydration or response assembly (vLLM's
+`previous_input_messages` and `enable_response_messages`) are rejected from
+`extra` by `validate_modeled_extensions()` instead of being forwarded.
 `RequestPayload::ensure_supported_parameters()` checks explicit `[models]`
 capabilities for the current request's exact model ID before history lookup or
 inference, returning typed `UnsupportedParameterError` variants. The same check
@@ -452,8 +466,8 @@ not attempt to write a response.
 `session/steering.rs` owns accepted input, successor reservations, and publication.
 The public types remain re-exported through `executor::session`.
 
-Core callers can use `ExecuteRequest::with_session(session, pin)` or `rehydrate_in_session` to
-retain response state without durable storage. The WebSocket multiplexer owns one
+Core callers can use `ExecuteRequest::with_session(session, pin)`, or pass `rehydrate` the session, to retain
+response state without durable storage. The WebSocket multiplexer owns one
 `ResponseSessionGroup` per connection and keeps one session per lane, including idle
 lanes. No-session HTTP and split execution keep their existing behavior.
 
@@ -589,7 +603,7 @@ the retry hints. Executor errors keep going through `handler/common.rs`.
 **Nothing in `agentic-server`'s request-handling code (`handler/*`, `app.rs`,
 `server.rs`) imports `agentic_core::storage` directly.** All persistence goes through
 `AppState.exec_ctx: Arc<ExecutionContext>` — e.g. `ExecuteRequest::run()`,
-`ConversationHandler::create()`, `persist_turn()`, `rehydrate_conversation()`,
+`ConversationHandler::create()`, `persist_turn()`, `rehydrate()`,
 `ExecutionContext::storage_ready()`. `ExecutionContext::from_config` is the only place
 that constructs the storage handlers, and it does so precisely so callers don't need
 to depend on the storage layer:
@@ -693,9 +707,9 @@ goes through it, so it lowers the public records the model never read (search it
   state), and `usage.rs` (token accounting structs). `ResponsesInput::model_input()` (through
   `normalized_model_input`) is the final model-visibility boundary used by `RequestPayload::to_upstream_request`.
   `input/search_history.rs` pairs search items (a client item by its `call_id`, a hosted output with the oldest open
-  hosted call, whose item id is the model's call id) and lowers them. A replayed `mcp_call` or `web_search_call` is
-  not lowered yet and reaches the model as the public record. It removes orchestration-only `McpListTools`,
-  `CompactionTrigger`, and public collaboration input items. A persisted
+  hosted call, whose item id is the model's call id) and lowers them. Replayed `mcp_call`, `web_search_call` and
+  `code_interpreter_call` records are lowered by `normalized_model_input`, as stored ones are. It removes
+  orchestration-only `McpListTools`, `CompactionTrigger`, and public collaboration input items. A persisted
   `Compaction` item is different: the latest checkpoint supersedes earlier model
   context and is converted into an assistant `output_text` summary, while canonical
   retained user messages and items after the checkpoint remain. This keeps rich
@@ -704,7 +718,12 @@ goes through it, so it lowers the public records the model never read (search it
   Message-file conversion belongs to `input/file_text.rs`: supported inline UTF-8
   text files become model-facing text with their `prompt_cache_breakpoint` retained.
   Canonical history keeps the original file; unrelated file extensions are not copied
-  onto the text part.
+  onto the text part. `input/content.rs` holds the per-request lookup behind a
+  `file_id` reference: `InputFileContent::to_text`, `InputImageContent::inline_file`
+  and `ToolCallOutput::inline_files` replace an `input_file` with text or an
+  `input_image` with a data URL, choosing the type from the stored filename's
+  extension, while the client-facing part keeps its reference. The lookup starts
+  from `executor/modes/files.rs` and is never stored.
 
 - **`types/io/item.rs`** — `InOutItem` is the shared input/output union used by
   `ResponsesInput::Items`, conversation requests/resources, and retained history.
@@ -850,7 +869,7 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   what `AppState` holds; it exposes `conv_handler`/`resp_handler` (the `modes/`
   handlers below), never the raw stores. See [original and enriched requests](#original-and-enriched-requests)
   for the two request copies' responsibilities.
-- **`rehydrate.rs`** — `rehydrate_conversation()` loads prior history from either the
+- **`rehydrate.rs`** — `rehydrate()` loads prior history from either the
   conversation store or the response store depending on which ID the request carries,
   and builds the enriched `RequestContext`. Every source (a stored response, a session parent, or a
   conversation turn) leaves its `ResponseCheckpoint` on the context (`checkpoint`): the continued turn's
@@ -903,11 +922,22 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
 - **`upstream.rs`** — the narrow adapter between inference transport and the pipeline.
   It builds `UpstreamRequest`s, snapshots registry classification facts into an owned
   `TranslationContext`, passes the shared retained-data budget into ingestion, and
-  passes each live JSON or SSE body to `AgentPipeline`. It does not charge SSE wire bytes.
-- **`inference.rs`** — `call_inference()`: the raw HTTP/SSE transport to vLLM. No
-  parsing beyond splitting `data: ...` lines and stopping at `[DONE]`.
+  chooses HTTP or the injected direct backend, passing JSON, SSE, or normalized
+  events to `AgentPipeline`. Request preparation remains shared in `prepare.rs`.
+- **`inference/http/`** — HTTP request encoding, transport, and SSE framing. `send_request`,
+  `fetch_response_json`, and `response_lines` remain available to shared orchestration.
+  Transport splits `data: ...` lines and stops at `[DONE]`; events own semantic parsing.
+  The shared client built by `ExecutionContext::from_config` has a 10-second connect
+  timeout. Streaming header waits and body reads use the existing progress window;
+  JSON uses zero (no timeout), and there is no total inference deadline. Progress means
+  wire bytes, not semantic tokens. Body byte ceilings remain enforced. See the
+  [configuration guide](docs/guides/configuration.md#typed-upstream-timeouts) for the security tradeoff.
+- **`inference/direct/`** — the injected runtime boundary, attempt identity,
+  cancellation, idle/admission timeouts, and event-size enforcement. `agentic-vllm`
+  loads tokenizer/template/parser resources once; its shared frontend renders and
+  tokenizes each prepared request before direct EngineCore submission.
 - **`pipeline.rs`, `pipeline/`** — `AgentPipeline`, the request-owned entry point for
-  both response body formats. `RoundIngestion` owns the synchronous per-round semantic
+  JSON, SSE, and normalized events. `RoundIngestion` owns the synchronous per-round semantic
   core; its `StreamRelay` (`relay.rs`, `relay/`) owns awaited, ordered client delivery
   across rounds.
 - **`engine.rs`** — the top-level orchestrator: `ExecuteRequest`/`execute()`
@@ -1005,6 +1035,13 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   Lookups and retrieval are separate methods (`get`, `create`, `retrieve`, `validate_exists`);
   **any new CRUD operation
   beyond persist/rehydrate belongs here**, added as a new method that delegates to the corresponding store.
+- **`modes/files.rs`** — `FileHandler`, the access seam to the gateway file store, next to the conversation and
+  response handlers. It owns the executor's one file service. One `resolve` returns the lookup for the input the
+  model-facing request will lower; `upstream_request` calls it while building that body, and `execute.rs::prepare`
+  builds the same body before tool preparation so a bad reference fails early. The lookup is used only by
+  `normalized_model_input` and is never stored, checkpointed, or snapshotted. It reports a missing reference with
+  `OpenAI`'s `Files [<id>...] were not found` envelope, and `upstream_request` checks the serialized body against
+  the request body limit when it carries resolved file content.
 - **`error.rs`** — `ExecutorError`, with the mapping methods (`http_status()`,
   `error_type()`, `into_response_body()`, ...) handlers use to render errors.
 
@@ -1285,12 +1322,12 @@ capture remains in the Python recorder and scenario shell script.
 
 RFC [#241](https://github.com/vllm-project/agentic-api/issues/241) and issue
 [#243](https://github.com/vllm-project/agentic-api/issues/243) established one path for
-JSON and live SSE response bodies:
+JSON, live SSE response bodies, and normalized direct events:
 
 ```text
-inference.rs
-  ├─complete JSON───────────────────────┐
-  └─framed SSE lines─▶ SseLine::parse───┤
+inference/http/ ─complete JSON───────────┐
+               └framed SSE─▶ SseLine────┤
+inference/direct/ ─EventFrame───────────┤
                                         ▼
                                   AgentPipeline
                          │
@@ -1320,9 +1357,10 @@ inference rounds → gateway execution → terminal policy → persistence
 
 | Stage | Responsibility |
 | --- | --- |
-| Inference transport (`inference.rs`) | HTTP I/O, byte chunks, SSE framing, timeouts, and `[DONE]` detection. |
+| HTTP inference (`inference/http/`) | HTTP I/O, request encoding, byte chunks, SSE framing, timeouts, and `[DONE]` detection. |
+| Direct inference (`inference/direct/`, `agentic-vllm`) | Model/runtime preparation, per-round rendering/tokenization, engine submission, and conversion to existing events. |
 | Event parsing (`events/`) | Classify one SSE line and normalize one data payload into an `EventFrame`. |
-| Request pipeline (`pipeline.rs`) | Hold one request context, tool-search state, the response's stream relay, and the JSON/SSE body entry points. |
+| Request pipeline (`pipeline.rs`) | Hold one request context, tool-search state, the response's stream relay, and the JSON/SSE/normalized-event entry points. |
 | Round ingestion (`pipeline/ingest.rs`) | Process one body with one `ResponseAccumulator`, one `TranslationDispatcher`, and final response normalization. |
 | Stream relay (`relay.rs`) | Own the client sink, presentation state, round offset, deferred buffer, and their limits; present local and upstream frames through one send path. |
 | Agent execution (`engine/agent_turn.rs`) | Own the per-agent registry and round progress; perform inference/tool work and return typed round outcomes. |
@@ -1331,7 +1369,7 @@ inference rounds → gateway execution → terminal policy → persistence
 `AgentPipeline` currently lives for the complete public response. `EngineOrchestration`
 creates the shared response budget and an `AgentTurn` that retains its own registry
 and exclusively borrows the pipeline. Each turn step asks `upstream.rs` to run the
-inference body through `run_with_json_body` or live `run_with_stream_body`. A new
+inference body through `run_with_json_body`, live `run_with_stream_body`, or `run_with_event_body`. A new
 `RoundIngestion` is created for every body and consumed by finalization, while
 `StreamRelay` and its `GatewayStreamAccumulator` survive across inference rounds.
 
@@ -1408,12 +1446,19 @@ Steering therefore extends the existing completion transitions and consuming
 finalizer; it has no second parser, completion classifier or output-item hierarchy.
 Only received usage is retained; a cut round may lack terminal usage accounting.
 
-The pipeline's streaming entry is `process_line(ClassifiedSseLine)`. It normalizes and
-validates a data line, applies the event to the slot keyed by its validated output
-index, and returns at most one validated `EventFrame` for translation. For function
-events, `accumulated_function_call(output_index)` exposes a borrowed typed call and its
-folded arguments. `finish` applies SSE end-of-stream policy; `finalize` preserves the
-status loaded from a complete JSON body.
+The pipeline's HTTP/SSE streaming entry is `RoundIngestion::push(ClassifiedSseLine)`.
+It normalizes the data using the accumulator's fixed validation policy, then calls
+`RoundIngestion::push_frame(EventFrame)`. Already normalized events enter at that
+same method. Both paths use `ResponseAccumulator::process_event_frame` for validation
+and assembly, followed by the existing tool translator. `GatewayStreamAccumulator`
+continues to own client sequence numbers and output offsets. Native adapters should
+produce the existing `EventFrame`/`EventPayload`/`SSEEventType` representations; a second
+inference-event enum or output-item assembler is unnecessary. `ExecutionContext::with_direct_inference`
+selects the native backend for inference rounds and compaction. `decode_upstream` uses the same pipeline for buffered bodies.
+For function events,
+`accumulated_function_call(output_index)` exposes a borrowed typed call and its folded
+arguments. `finish` applies SSE end-of-stream policy; `finalize` preserves the status
+loaded from a complete JSON body.
 
 When adding an output-item kind, extend its typed construction and completion logic in
 `types/io/output.rs`, the variants and exhaustive dispatch in `accumulator/active.rs`,
@@ -1519,7 +1564,8 @@ still holds deferred frames. Every method reaches the client through one private
 sink: `StreamRelay::client` for the bounded SSE channel, `response` for a retained
 WebSocket response's `ResponseEventSink`, `agent` for a multi-agent round's
 `AgentFrameSink`, and `detached` for collect-only and JSON execution. `AgentPipeline::new`
-takes the configured relay, so the pipeline never handles a sender.
+takes the configured relay, so the pipeline never handles a sender, and the request's upstream headers, which every
+upstream call of the pipeline and of the round and compaction tasks it spawns sends.
 Sequence and response-start deduplication state is committed after the sink accepts
 the event, so a failed serialization, closed receiver, or cancelled send cannot consume
 it. Enqueueing is not client receipt or playback acknowledgement, and this does not
@@ -1855,7 +1901,11 @@ final round alone. A streamed round counts its `message_start.usage` overlaid by
 pass through from the final round, a single-round turn is returned unchanged, and a final
 round that omits `usage` still reports the hidden rounds' counters. `usage.server_tool_use`
 adds the gateway's successful native searches (one per query) and fetches to the counters
-the upstream reported.
+the upstream reported. When a JSON turn ends in an upstream error or round-budget
+exhaustion, the error body's `usage` carries the counters observed up to that point
+(committed rounds plus the failing round) as a partial total; no terminal round is
+fabricated and no counter absent everywhere is invented. The error envelope itself marks
+the turn incomplete, so the partial total needs no extra wire field.
 
 `modes/messages_threads.rs` owns local Anthropic message-thread admission, rehydration,
 exclusive continuation reservations, and bounded durable checkpoints.
@@ -1968,7 +2018,8 @@ for the five-minute lifetime, serialized-size budget, and crash recovery rules.
   typed function per operation, taking and returning `InOutItem` and storage types rather
   than rows (`create`, `get`, `rehydrate`, `persist`, and the item CRUD).
   `ResponseStore::get` decodes `ResponseData` at the store boundary; handlers and executor callers receive the
-  typed value. Split commit reuses a checkpoint or loads only this parent row when its wire context omitted it.
+  typed value. Split commit reuses a checkpoint or, when its wire context omitted it, rehydrates the parent and
+  resolves the turn's input against it.
   Conversation `rehydrate` is one query; response `rehydrate` reads the response row and then its
   history items. Conversation `persist` locks the conversation and appends the turn after whatever it holds
   then, as OpenAI does. A turn that answers the history's pending call fails with `conversation_locked` when another
@@ -2023,7 +2074,9 @@ What a continuation sees, and therefore what each turn's list holds, follows Ope
   stored, except the user messages its window keeps. A stored compaction sent back stays history, and the stored
   window starts at it.
 - **Items sent back by ID.** A client item that names a stored item takes the stored item's content, not what the
-  client sent, and each occurrence gets its own history row, so a repeated public ID keeps every position.
+  client sent, and each occurrence gets its own history row, so a repeated public ID keeps every position. A stored
+  turn may not resend an item the conversation or response chain it continues already holds: it gets the error for an
+  ID repeated in its input, before inference. An unstored turn is not checked.
 - **Deletion.** Deleting a response removes its rows from every descendant's `history_item_ids`, and a turn that
   was running at the time does not restore them.
 - **Conversations.** A conversation turn stores the history it started from plus its own items, appended at commit
@@ -2356,7 +2409,7 @@ router, reusing the same core logic in-process.
 | Task | Where |
 |---|---|
 | Add a new HTTP or WebSocket route | `agentic-server/src/handler/{http,websocket}/`, wire it in `app.rs`'s `build_router_with_auth` |
-| Change request admission (authentication, rate limits, or gateway-raised errors) | The layer order in `app.rs`'s `build_router_with_auth`, then `auth.rs`, `rate_limit.rs`, or `error_response.rs`; startup settings in `server_settings.rs` |
+| Change request admission (authentication, rate limits, or gateway-raised errors) | The layer order in `app.rs`'s `build_router_with_auth`, then `auth.rs`, `rate_limit.rs`, or `error_response.rs`; startup settings in `startup/server_settings.rs` |
 | Support a new upstream SSE event | `events/types.rs` → `events/normalize.rs` → `executor/accumulator/` → `executor/translate/` when the event needs public tool-shape translation |
 | Add a new tool type | `tool/handler.rs` impl(s) → `tool/declaration.rs` (a `ToolDeclaration` kind and its view) → `tool/normalize.rs` → `tool/registry.rs` → `executor/translate/client.rs` for client-executed function shapes → `tool/executors.rs` for lazy gateway setup |
 | Change gateway-round concurrency or lifecycle ordering | `executor/gateway.rs` (`GatewayScheduler`/event plans) + `executor/engine.rs` (round decision/ordered streaming) + `tool/ownership.rs` (typed binding and same-tool safety) |

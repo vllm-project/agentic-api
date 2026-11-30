@@ -380,7 +380,7 @@ impl ExecuteRequest {
             ctx,
             tool_search_state,
             &self.exec_ctx,
-            self.client_auth.as_ref(),
+            self.client_auth.map(Arc::new),
         ))
         .await;
         match result {
@@ -432,19 +432,17 @@ async fn prepare(
     let ctx = rehydrate_with_continuation(payload, exec, continuation).await?;
     if controlled
         && (!ctx.original_request.stream
-            || !ctx
-                .enriched_request
-                .multi_agent
-                .as_ref()
-                .is_some_and(|config| config.enabled)
+            || !ctx.enriched_request.multi_agent_enabled()
             || ctx.original_request.input.has_compaction_trigger())
     {
         return Err(ExecutorError::InvalidRequest(
             "run control requires streaming multi-agent inference".into(),
         ));
     }
-    // Fail before any tool preparation or response event if the model can't be given this input.
-    ctx.enriched_request.input.normalized_model_input(&[])?;
+    // Fail before any tool preparation or response event if the model can't be given this input:
+    // a missing referenced file returns its JSON 404 and a mismatched file type its 400 first.
+    let files = exec.file_handler.resolve(&ctx.enriched_request.input).await?;
+    ctx.enriched_request.input.normalized_model_input(&[], &files)?;
     prepare_request_tools(ctx)
 }
 
@@ -456,7 +454,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::executor::{ConversationHandler, ResponseHandler, commit, rehydrate_in_session};
+    use crate::executor::{ConversationHandler, ResponseHandler, commit, rehydrate};
     use crate::storage::{ConversationStore, ResponseStore, StorageError};
     use crate::tool::ToolError;
     use crate::types::io::{InputItem, InputMessageContent, ResponsesInput};
@@ -501,7 +499,7 @@ mod tests {
         session: &ResponseSession,
         output: Value,
     ) -> ResponseCheckpointPin {
-        let ctx = rehydrate_in_session(request(None, json!("parent prompt")), exec, session)
+        let ctx = rehydrate(request(None, json!("parent prompt")), exec, Some(session))
             .await
             .unwrap();
         let parent_id = ctx.response_id.clone();

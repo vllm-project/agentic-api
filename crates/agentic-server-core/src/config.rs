@@ -518,6 +518,10 @@ pub struct ToolRuntimeConfig {
     pub mcp_servers: HashMap<String, McpServerEntry>,
     pub mcp_allowed_hosts: Vec<String>,
     pub messages_gateway_tool_aliases: Option<String>,
+    /// Native server-tool `type`s the upstream endpoint runs itself, as a
+    /// comma-separated list (e.g. `web_search_20250305`); `None` runs every
+    /// supported native server tool in the gateway.
+    pub messages_upstream_server_tools: Option<String>,
     /// Operator-only limits for the opt-in code interpreter. A default config
     /// is disabled and does not make the tool available.
     pub code_interpreter: CodeInterpreterRuntimeConfig,
@@ -539,6 +543,7 @@ impl Default for ToolRuntimeConfig {
             mcp_servers: HashMap::default(),
             mcp_allowed_hosts: Vec::default(),
             messages_gateway_tool_aliases: None,
+            messages_upstream_server_tools: None,
             code_interpreter: CodeInterpreterRuntimeConfig::default(),
             max_concurrent_gateway_calls: DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
         }
@@ -557,6 +562,9 @@ pub struct Config {
     pub db_url: Option<String>,
     pub postgres: PostgresConfig,
     pub sqlite: SqliteConfig,
+    /// Ceiling on serialized inbound request bytes. Resolved `file_id` content counts
+    /// against it, so the executor and the transport use the same limit.
+    pub max_request_body_size: usize,
     pub tools: ToolRuntimeConfig,
     pub responses: ResponsesConfig,
     /// Explicit model capabilities shared by request admission and model catalogs.
@@ -649,6 +657,8 @@ fn default_database_url_in(home: &Path) -> Result<String, Error> {
         .ok_or_else(|| Error::Config(format!("default database path is not valid UTF-8: {}", path.display())))?;
     #[cfg(windows)]
     let path = path.replace('\\', "/");
+    #[cfg(windows)]
+    let path = path.as_str();
     let encoded = percent_encoding::utf8_percent_encode(path, SQLITE_PATH_ENCODE_SET);
     Ok(format!("sqlite://{encoded}"))
 }

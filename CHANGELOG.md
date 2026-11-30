@@ -4,7 +4,45 @@ All notable changes to Agentic API are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Added normalized `EventFrame` ingestion through the existing response accumulator
+  and tool translation path, and an inference/session contract proposal (#359, #360).
+- Split executor inference into HTTP and injected direct backends. Added unpublished
+  `agentic-vllm` integration using shared vLLM model preparation, parsing, and EngineCore
+  communication, while reusing request preparation, tool orchestration, sessions, and compaction.
+- Resolve Responses message `input_image` and `input_file` `file_id` references from the Files API when the
+  gateway builds the model-facing request, so stateless backends receive the referenced media inline. Stored
+  history, compaction windows, and multi-agent tree snapshots keep the client's reference and resolve it again
+  on each request; a reference part must not also carry its inline field (`image_url`, `file_data`, or
+  `file_url`), an `input_image` must reference a stored file with an accepted image filename, a missing file
+  returns `OpenAI`'s `Files [<id>] were not found` 404, and resolved content counts toward the request body
+  limit. A `file_id` in a structured function/custom tool call output is resolved the same way, while other
+  tool-output parts pass through unchanged. Upload purpose `vision` is now accepted (#356).
+- Added one tenant-scoped session id on `/v1/messages` and `/v1/messages/count_tokens` (#159).
+  `x-claude-code-session-id` and `X-Session-ID` must agree or the request fails with HTTP 400 before any upstream
+  call. The gateway forwards `X-Session-ID`, which vLLM reads as the request's `session_id`, set to a SHA-256 of the
+  verified OIDC principal (or the default tenant) and the client's id, so a client's own `X-Session-ID` no longer
+  reaches the upstream unchanged. With neither header, `vllm_xargs.session_id` in the body is scoped the same way.
+
 ### Changed
+
+- `RequestPayload::to_upstream_request` now takes the per-request resolved-file lookup
+  (`&ResolvedFiles`) built with `FileHandler::resolve`. Embedders calling it directly must resolve the
+  payload's `file_id` references first, or pass an empty map when the payload has none.
+- `executor::upstream_request` is now async: it resolves the `file_id` references in the input it lowers
+  from its `ExecutionContext`. Callers await it, and the lookup no longer lives on `RequestContext`.
+- Files API rows now follow the recorded `OpenAI` behavior: only `vision` uploads can be downloaded
+  (`400 Not allowed to download files of purpose: <purpose>` otherwise), any unusable file ID is reported as
+  `404` `No such File object: <id>` naming `id`, `after`, or `before`, and upload rule failures use
+  `invalid_request_error` with `code: null`. These failures are `FileSearchError` row variants rendered by
+  `ExecutorError`; `ExecutionContext.file_search` is replaced by the `FileHandler` that owns the one service
+  (`FileHandler::new`, `FileHandler::service`).
+- Typed streaming inference uses `STREAMING_CHUNK_TIMEOUT_S` for response headers as well as body progress.
+  The configured shared HTTP client has a fixed 10-second connect timeout; JSON waits remain unbounded and
+  streaming has no total deadline. See [the timeout tradeoff](docs/guides/configuration.md#typed-upstream-timeouts).
+  The Rust `executor::call_inference` re-export and `inference::call_inference`/`call_inference_limited` helpers
+  are removed; transport is internal to the typed executor and receives explicit headers and configured limits.
 
 - An MCP declaration's `require_approval` is now typed (`McpApprovalPolicy`) and parses the Responses API filter
   object as well as `"always"` and `"never"` (part of #145). There is still no approval step, so a request is
@@ -16,6 +54,28 @@ All notable changes to Agentic API are documented here.
   and `tool_names` (`[]` when absent). Recordings of every form against OpenAI and the gateway are in
   `tests/cassettes/mcp/mcp-approval-*`.
   `agentic_core`: `McpToolParam::require_approval` is `Option<McpApprovalPolicy>` instead of `Option<String>`.
+- `agentic_core`: one `executor::rehydrate(request, exec_ctx, session)` replaces `rehydrate_conversation` and
+  `rehydrate_in_session` (#549). Pass `None` for a turn outside a session, or `Some(&session)` for a session turn,
+  which begins there for the request's `previous_response_id`. `RequestPayload::multi_agent_enabled` is added.
+- `agentic_core`: `ResponseAccumulator::new`, `from_sse_lines`, `from_stream`, and `mark_incomplete`, and
+  `GatewayStreamAccumulator::process_sse_line` are removed (#549); no request path called them. Decode a complete
+  upstream body with `executor::decode_upstream(ctx, UpstreamBody::Sse(..))` (or `UpstreamBody::Json`), which validates
+  the stream strictly where the removed helpers skipped malformed frames. To stamp a relayed line, normalize it with
+  `events::normalize_sse_line` and pass the frame to `GatewayStreamAccumulator::process_event`.
+
+### Fixed
+
+- A streamed `compaction_trigger` turn's `response.created` and `response.in_progress` events no longer carry a
+  `completed_at` time; it is `null` until the response completes, as on every other response (#549).
+- Multi-agent automatic compaction counts a compaction item that carries its window as that window, as
+  single-agent compaction does, so an agent that continues a compacted history compacts at the same threshold (#549).
+
+### Testing
+
+- Recorded OpenAI's handling of the `store: false` replays of hosted call items that the existing scenarios do not
+  cover: an inline `code_interpreter_call`, and the `mcp_call`, `web_search_call` and `code_interpreter_call` items
+  of a stored response sent back by `id`, as returned and as `item_reference` (`STORE_FALSE_SUITE=hosted-calls`,
+  with a characterization test; follow-up to #492).
 
 ## [0.10.0] - 2026-11-09
 
