@@ -269,6 +269,7 @@ pub async fn compact_response(
         prompt_cache_key: request.prompt_cache_key,
         prompt_cache_retention: request.prompt_cache_retention,
         prompt_cache_options: request.prompt_cache_options,
+        cache_salt: request.cache_salt,
         ..RequestPayload::default()
     };
     let ctx = rehydrate(payload, exec_ctx, None).await?;
@@ -1036,10 +1037,12 @@ mod tests {
         let options = serde_json::from_value(serde_json::json!({"mode":"explicit","ttl":"30m"})).unwrap();
         let mut ctx = context_with_threshold(ResponsesInput::from(vec![user_message(&"context ".repeat(100))]), 1);
         ctx.enriched_request.prompt_cache_options = Some(options);
+        ctx.enriched_request.cache_salt = Some("tenant-a".to_owned());
         let mut agent = AgentPipeline::new(ctx, None, StreamRelay::detached(), None);
         assert!(maybe_compact_context(&mut agent, &exec).await.unwrap().is_some());
         let mut ctx = agent.request;
         assert_eq!(ctx.enriched_request.prompt_cache_options, Some(options));
+        assert_eq!(ctx.enriched_request.cache_salt.as_deref(), Some("tenant-a"));
         let plan = CompactionPlan::prepare_explicit(
             &AgentIdentity::root(),
             0,
@@ -1050,10 +1053,12 @@ mod tests {
         .unwrap();
         ctx.enriched_request.prompt_cache_options =
             Some(serde_json::from_value(serde_json::json!({"mode":"implicit"})).unwrap());
+        ctx.enriched_request.cache_salt = Some("tenant-b".to_owned());
         plan.execute(&exec, None).await.unwrap();
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
         for request in requests.iter() {
+            assert_eq!(request["cache_salt"], "tenant-a");
             assert_eq!(
                 request["prompt_cache_options"],
                 serde_json::json!({"mode":"explicit","ttl":"30m"})
