@@ -283,38 +283,20 @@ fn sentinel_sequence_stream_preserves_terminal_usage_and_text() {
 /// rules; a client search is held to them on both.
 #[test]
 fn json_and_stream_classify_a_search_call_the_same_way() {
-    let search = |call_id: &str, status: &str| {
-        json!({
-            "type": "function_call",
-            "id": format!("fc_{call_id}"),
-            "call_id": call_id,
-            "name": "tool_search",
-            "arguments": "{}",
-            "status": status
-        })
-    };
     let outputs = [
-        ("unfinished call", vec![search("call_1", "in_progress")]),
+        ("unfinished call", vec![search_call("fc_1", "call_1", "in_progress")]),
         (
             "repeated call_id",
-            vec![search("call_1", "completed"), search("call_1", "completed")],
+            vec![
+                search_call("fc_1", "call_1", "completed"),
+                search_call("fc_2", "call_1", "completed"),
+            ],
         ),
     ];
     for (case, output) in outputs {
         let response = json!({"id": "resp_1", "object": "response", "status": "completed", "output": output});
         for hosted in [true, false] {
-            let context = || {
-                let context = TranslationContext::new(
-                    HashMap::from([("tool_search".to_owned(), ToolType::ToolSearch)]),
-                    HashSet::new(),
-                    true,
-                );
-                if hosted {
-                    context.with_gateway_owned_names(HashSet::from(["tool_search".to_owned()]))
-                } else {
-                    context
-                }
-            };
+            let context = || search_context(hosted);
 
             let json_body =
                 RoundIngestion::new(Validation::Lenient, context(), None).load_json_body(&response.to_string());
@@ -336,6 +318,67 @@ fn json_and_stream_classify_a_search_call_the_same_way() {
                     );
                 }
             }
+        }
+    }
+}
+
+fn search_call(id: &str, call_id: &str, status: &str) -> Value {
+    json!({
+        "type": "function_call",
+        "id": id,
+        "call_id": call_id,
+        "name": "tool_search",
+        "arguments": "{}",
+        "status": status
+    })
+}
+
+/// A round where `tool_search` is the client's search, or a hosted search the gateway runs.
+fn search_context(hosted: bool) -> TranslationContext {
+    let context = TranslationContext::new(
+        HashMap::from([("tool_search".to_owned(), ToolType::ToolSearch)]),
+        HashSet::new(),
+        true,
+    );
+    if hosted {
+        context.with_gateway_owned_names(HashSet::from(["tool_search".to_owned()]))
+    } else {
+        context
+    }
+}
+
+/// The public search items derive their ids from the upstream item id, so a repeated id would publish two
+/// items with one id. Both transports reject it before the round's calls are planned, hosted or client.
+#[test]
+fn a_repeated_search_item_id_is_rejected_on_both_transports() {
+    let output = [
+        search_call("fc_1", "call_1", "completed"),
+        search_call("fc_1", "call_2", "completed"),
+    ];
+    let response = json!({"id": "resp_1", "object": "response", "status": "completed", "output": output});
+    let mut events = vec![json!({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress"}})];
+    for (index, item) in output.iter().enumerate() {
+        let mut added = item.clone();
+        added["status"] = json!("in_progress");
+        added["arguments"] = json!("");
+        events.push(json!({"type": "response.output_item.added", "output_index": index, "item": added}));
+        events.push(
+            json!({"type": "response.function_call_arguments.delta", "output_index": index,
+            "item_id": item["id"], "delta": item["arguments"]}),
+        );
+        events.push(json!({"type": "response.output_item.done", "output_index": index, "item": item}));
+    }
+    events.push(json!({"type": "response.completed", "response": response}));
+
+    for hosted in [true, false] {
+        let json_body = RoundIngestion::new(Validation::Lenient, search_context(hosted), None)
+            .load_json_body(&response.to_string());
+        let mut stream = RoundIngestion::new(Validation::Lenient, search_context(hosted), None);
+        let streamed = events
+            .iter()
+            .try_for_each(|event| stream.push(SseLine::parse(&format!("data: {event}"))).map(|_| ()));
+        for (transport, result) in [("JSON body", json_body), ("stream", streamed)] {
+            assert!(result.is_err(), "{transport}, hosted {hosted}: {result:?}");
         }
     }
 }

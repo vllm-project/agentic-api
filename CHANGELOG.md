@@ -78,7 +78,9 @@ All notable changes to Agentic API are documented here.
   from the same rules as the final output, decided on the model-visible name before the namespace is restored (#549).
 - A non-streaming upstream response that holds a hosted `tool_search` call is no longer rejected for that call's
   shape, `call_id`, or unfinished status. A hosted search is the gateway's own call, as it already was for a
-  streamed response; a client-executed search's shape, `call_id`, and status are checked on both (#549).
+  streamed response; a client-executed search's shape, `call_id`, and status are checked on both (#549). A
+  non-streaming response whose search calls repeat an item id is now rejected, as a streamed one already was, so
+  the gateway no longer publishes two hosted `tool_search_call`/`tool_search_output` pairs with one id.
 
 ### Testing
 

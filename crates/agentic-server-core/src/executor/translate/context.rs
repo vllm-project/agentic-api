@@ -274,6 +274,11 @@ impl TranslationContext {
         self.tool_type(name) == ToolType::ToolSearch && self.is_client_call(name)
     }
 
+    /// Whether `name` is a search the gateway runs itself.
+    pub(super) fn is_hosted_tool_search(&self, name: &str) -> bool {
+        self.tool_type(name) == ToolType::ToolSearch && !self.is_client_call(name)
+    }
+
     pub(super) fn is_withheld_function(&self, name: &str) -> bool {
         self.withheld_function_names.contains(name)
     }

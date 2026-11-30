@@ -153,6 +153,7 @@ impl TranslationDispatcher {
         tool_search::validate_blocking_response(
             body,
             |name| self.context.is_client_tool_search(name),
+            |name| self.context.is_hosted_tool_search(name),
             self.context.withheld_function_names(),
         )?;
         Ok(())
