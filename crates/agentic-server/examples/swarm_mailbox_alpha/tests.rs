@@ -1,0 +1,231 @@
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode},
+};
+use serde::de::DeserializeOwned;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use agentic_core::types::swarm_alpha::{Completed, Delivery, EventPage, Message};
+
+use crate::{AgentConfiguration, Configuration, Service, router};
+
+const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const C: &str = "cccccccccccccccccccccccccccccccc";
+const READER: &str = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr";
+
+fn config(generation: i64) -> Configuration {
+    Configuration {
+        swarm: "test".into(),
+        reviewer_token: READER.into(),
+        agents: vec![
+            AgentConfiguration {
+                id: "a".into(),
+                generation: 1,
+                attempt_id: "a1".into(),
+                token: A.into(),
+            },
+            AgentConfiguration {
+                id: "b".into(),
+                generation,
+                attempt_id: format!("b{generation}"),
+                token: if generation == 1 { B } else { C }.into(),
+            },
+        ],
+    }
+}
+
+struct Database(std::path::PathBuf);
+
+impl Database {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!("swarm-alpha-{}.sqlite", Uuid::now_v7())))
+    }
+
+    fn url(&self) -> String {
+        format!("sqlite://{}", self.0.display())
+    }
+}
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", self.0.display()));
+        }
+    }
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    path: &str,
+    token: &str,
+    key: Option<&str>,
+    body: &str,
+) -> (StatusCode, Vec<u8>) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(format!("/v1alpha1/swarms/test/{path}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json");
+    if let Some(key) = key {
+        request = request.header("Idempotency-Key", key);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    (
+        status,
+        to_bytes(response.into_body(), 64 * 1024).await.unwrap().to_vec(),
+    )
+}
+
+fn parse<T: DeserializeOwned>((status, body): (StatusCode, Vec<u8>), expected: StatusCode) -> T {
+    assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
+    serde_json::from_slice(&body).unwrap()
+}
+
+async fn send(app: &Router, expected: StatusCode) -> Message {
+    parse(
+        call(
+            app,
+            "POST",
+            "messages",
+            A,
+            Some("send-1"),
+            r#"{"recipient":"b","content":"hello"}"#,
+        )
+        .await,
+        expected,
+    )
+}
+
+async fn claim(app: &Router, token: &str) -> Delivery {
+    parse(
+        call(app, "POST", "deliveries/claim", token, None, "").await,
+        StatusCode::OK,
+    )
+}
+
+async fn get_events(app: &Router, after: i64) -> EventPage {
+    parse(
+        call(app, "GET", &format!("events?after={after}"), READER, None, "").await,
+        StatusCode::OK,
+    )
+}
+
+#[tokio::test]
+async fn round_trip_without_observer_side_effect_and_lost_response_retry() {
+    let database = Database::new();
+    let app = router(Service::new(config(1), &database.url()).await.unwrap());
+    let message = send(&app, StatusCode::CREATED).await;
+    let replay = send(&app, StatusCode::OK).await;
+    assert_eq!(message.id, replay.id);
+    assert_eq!(message.author, "a");
+    let detail = format!("messages/{}", message.id);
+    assert_eq!(call(&app, "GET", &detail, A, None, "").await.0, StatusCode::FORBIDDEN);
+    let copied: Message = parse(call(&app, "GET", &detail, READER, None, "").await, StatusCode::OK);
+    assert_eq!(copied.content, "hello");
+    let before = get_events(&app, 0).await;
+    assert_eq!(before.data.len(), 1);
+    let delivery = claim(&app, B).await;
+    assert_eq!(delivery.message.id, message.id);
+    assert_eq!(claim(&app, B).await.receipt, delivery.receipt);
+
+    let path = format!("messages/{}/complete", message.id);
+    let body = format!(r#"{{"receipt":"{}","reply":"ack hello"}}"#, delivery.receipt);
+    let settled: Completed = parse(
+        call(&app, "POST", &path, B, Some("complete-1"), &body).await,
+        StatusCode::OK,
+    );
+    let retried: Completed = parse(
+        call(&app, "POST", &path, B, Some("complete-1"), &body).await,
+        StatusCode::OK,
+    );
+    assert_eq!(settled.reply_message_id, retried.reply_message_id);
+    assert_eq!(
+        call(&app, "POST", "deliveries/claim", B, None, "").await.0,
+        StatusCode::NO_CONTENT
+    );
+    let reply = claim(&app, A).await;
+    assert_eq!(reply.message.id, settled.reply_message_id.unwrap());
+    assert_eq!(reply.message.reply_to_message_id, Some(message.id));
+    assert_eq!(reply.message.content, "ack hello");
+    let after = get_events(&app, before.next_cursor).await;
+    assert_eq!(after.data.len(), 4);
+    assert!(after.data.windows(2).all(|pair| pair[0].id < pair[1].id));
+    assert!(get_events(&app, after.next_cursor).await.data.is_empty());
+}
+
+#[tokio::test]
+async fn durable_generation_fences_old_broker_and_old_delivery() {
+    let database = Database::new();
+    let initial = router(Service::new(config(1), &database.url()).await.unwrap());
+    let message = send(&initial, StatusCode::CREATED).await;
+    let old = claim(&initial, B).await;
+    let replaced = router(Service::new(config(2), &database.url()).await.unwrap());
+    let path = format!("messages/{}/complete", message.id);
+    let stale = format!(r#"{{"receipt":"{}","reply":"stale"}}"#, old.receipt);
+    assert_eq!(
+        call(&initial, "POST", &path, B, Some("done"), &stale).await.0,
+        StatusCode::CONFLICT
+    );
+    assert!(Service::new(config(1), &database.url()).await.is_err());
+    assert_eq!(
+        call(&replaced, "POST", "deliveries/claim", B, None, "").await.0,
+        StatusCode::FORBIDDEN
+    );
+    let new = claim(&replaced, C).await;
+    assert_eq!(new.message.id, message.id);
+    assert_ne!(new.receipt, old.receipt);
+    assert_eq!(
+        call(&replaced, "POST", &path, C, Some("done"), &stale).await.0,
+        StatusCode::CONFLICT
+    );
+    let body = format!(r#"{{"receipt":"{}"}}"#, new.receipt);
+    assert_eq!(
+        call(&replaced, "POST", &path, C, Some("done"), &body).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn unsuccessful_completion_rolls_back_reply_and_events() {
+    let database = Database::new();
+    let app = router(Service::new(config(1), &database.url()).await.unwrap());
+    let message = send(&app, StatusCode::CREATED).await;
+    let delivery = claim(&app, B).await;
+    let pool = sqlx::SqlitePool::connect(&database.url()).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER fail_completion BEFORE UPDATE OF settled ON mailbox_messages
+                 BEGIN SELECT RAISE(ABORT, 'test rollback'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let path = format!("messages/{}/complete", message.id);
+    let body = format!(r#"{{"receipt":"{}","reply":"ack"}}"#, delivery.receipt);
+    assert_eq!(
+        call(&app, "POST", &path, B, Some("done"), &body).await.0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        call(&app, "POST", "deliveries/claim", A, None, "").await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(get_events(&app, 0).await.data.len(), 2);
+    sqlx::query("DROP TRIGGER fail_completion")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        call(&app, "POST", &path, B, Some("done"), &body).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(claim(&app, A).await.message.content, "ack");
+}
