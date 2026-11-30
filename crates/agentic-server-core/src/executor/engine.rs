@@ -678,7 +678,7 @@ mod tests {
             exec.responses_config.prompt_cache_options_supported = true;
             let options = serde_json::json!({"mode":"explicit","ttl":"30m"});
             let request = serde_json::from_value(serde_json::json!({
-                "model":"test-model", "store":false, "stream":stream, "prompt_cache_options":options,
+                "model":"test-model", "store":false, "stream":stream, "prompt_cache_options":options, "cache_salt":"tenant-a",
                 "input":[{"role":"user","content":"remember context"},{"type":"compaction_trigger"}]
             }))
             .unwrap();
@@ -689,7 +689,10 @@ mod tests {
                     assert!(events.iter().any(|event| event.contains("response.completed")));
                 }
             }
-            assert_eq!(captured.lock().await.as_ref().unwrap()["prompt_cache_options"], options);
+            let captured = captured.lock().await;
+            let upstream = captured.as_ref().unwrap();
+            assert_eq!(upstream["prompt_cache_options"], options);
+            assert_eq!(upstream["cache_salt"], "tenant-a");
             server.abort();
         }
     }
