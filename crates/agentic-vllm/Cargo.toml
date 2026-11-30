@@ -27,6 +27,7 @@ vllm-managed-engine.workspace = true
 vllm-text.workspace = true
 
 [dev-dependencies]
+agentic-core = { workspace = true, features = ["test-support"] }
 reqwest.workspace = true
 tempfile = "3"
 

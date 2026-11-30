@@ -72,6 +72,12 @@ All notable changes to Agentic API are documented here.
   conversation id or `previous_response_id`, and the payload they produce carries neither: the executor stamps
   the response's public identity. Embedders that passed them set `conversation` and `previous_response_id` on the
   returned `ResponsePayload` (#549).
+- `agentic_core`: `ExecutionContext::new` and its `with_metrics`, `with_responses_config`, `with_model_capabilities`,
+  `with_gateway_executor`, `with_messages_result_key` and `with_messages_upstream_server_tools` builders are removed,
+  with `GatewayExecutors::from_env` and `WebSearchHandler::from_env` (#549); only tests called them. Build a context
+  with `ExecutionContext::from_config`, then set its public fields (`context.metrics = ..`) or register an executor
+  with `context.gateway_executors.insert(..)`; the Messages result key comes from `AGENTIC_MESSAGES_RESULT_KEY`.
+  Tests build one with `agentic_core::test_support::TestContext`, behind the new off-by-default `test-support` feature.
 
 ### Fixed
 

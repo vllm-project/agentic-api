@@ -28,9 +28,10 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tokio_util::sync::CancellationToken;
 
 use agentic_core::config::ResponsesConfig;
-use agentic_core::executor::{ConversationHandler, ExecutionContext, RequestContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, RequestContext, ResponseHandler};
 use agentic_core::proxy::ProxyState;
 use agentic_core::storage::{ConversationStore, DbPool, ResponseMetadata, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::{WebSearchHandler, model_visible_namespace_member_name};
 use agentic_core::types::RequestPayload;
 use agentic_core::types::io::InOutItem;
@@ -949,7 +950,7 @@ mod steering {
             sse_response("upstream_next", "msg_next", "CONTINUED"),
         ])
         .await;
-        let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url)).await;
+        let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url).await).await;
         let mut ws = connect_responses_ws(&gateway_url).await;
         send_json(
             &mut ws,
@@ -1332,15 +1333,15 @@ async fn storage_backed_state_with_responses_config(llm_url: &str, responses: Re
     storage_backed_state_with(llm_url, None, Some(responses)).await
 }
 
-fn persistence_disabled_state(llm_url: &str) -> AppState {
+async fn persistence_disabled_state(llm_url: &str) -> AppState {
     let config = test_config(llm_url);
     let client = Arc::new(reqwest::Client::new());
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        client,
-        config.llm_api_base.clone(),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(config.llm_api_base.clone())
+            .client(client)
+            .build()
+            .await,
+    );
     let proxy_state = ProxyState::new(config.clone()).expect("proxy state");
     AppState {
         proxy_state,
@@ -1371,21 +1372,25 @@ async fn storage_backed_state_with(
     let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
     let config = test_config(llm_url);
     let client = Arc::new(reqwest::Client::new());
-    let mut exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
-        Arc::clone(&client),
-        config.llm_api_base.clone(),
-    );
+    let mut exec_ctx = TestContext::new(config.llm_api_base.clone())
+        .handlers(
+            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+            ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
+        )
+        .client(Arc::clone(&client))
+        .build()
+        .await;
     if let Some(base_url) = web_search_base_url {
-        exec_ctx = exec_ctx.with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
-            client,
-            "test-you-key".to_owned(),
-            base_url,
-        )));
+        exec_ctx
+            .gateway_executors
+            .insert(Arc::new(WebSearchHandler::with_api_key(
+                client,
+                "test-you-key".to_owned(),
+                base_url,
+            )));
     }
     if let Some(responses) = responses {
-        exec_ctx = exec_ctx.with_responses_config(responses);
+        exec_ctx.responses_config = responses;
     }
     let exec_ctx = Arc::new(exec_ctx);
     let proxy_state = ProxyState::new(config.clone()).expect("proxy state");
@@ -3473,7 +3478,7 @@ async fn websocket_generate_false_turn_appends_after_a_turn_stored_while_it_ran(
 #[tokio::test]
 async fn test_websocket_streaming_persistence_error_uses_standard_envelope() {
     let mock = MockResponsesServer::start(vec![sse_response("resp_upstream_1", "msg_upstream_1", "HELLO")]).await;
-    let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url)).await;
+    let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url).await).await;
     let mut ws = connect_responses_ws(&gateway_url).await;
 
     send_json(
@@ -4588,7 +4593,7 @@ async fn websocket_unstored_continuation_is_connection_local() {
 #[tokio::test]
 async fn websocket_unstored_prewarm_and_generation_work_without_storage() {
     let mock = MockResponsesServer::start(vec![sse_response("resp_answer", "msg_answer", "READY")]).await;
-    let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url)).await;
+    let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url).await).await;
     let mut ws = connect_responses_ws(&gateway_url).await;
     send_json(
         &mut ws,
@@ -4640,7 +4645,7 @@ async fn websocket_validation_failure_evicts_only_its_valid_lane_parent() {
     ] {
         for (routing, should_evict) in [(json!("source"), true), (json!("fork"), false), (Value::Null, false)] {
             let mock = MockResponsesServer::start(vec![]).await;
-            let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url)).await;
+            let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url).await).await;
             let mut ws = connect_responses_ws(&gateway_url).await;
             // Null routing must never be interpreted as the default lane for eviction.
             let lane = if routing.is_null() { None } else { Some("source") };
@@ -4718,7 +4723,7 @@ async fn websocket_unstored_custom_tool_round_trip() {
         sse_response("resp_after_custom", "msg_after_custom", "DONE"),
     ])
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url)).await;
+    let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url).await).await;
     let mut ws = connect_responses_ws(&gateway_url).await;
     send_json(
         &mut ws,
@@ -4756,7 +4761,7 @@ async fn websocket_overload_preserves_parent_for_accepted_queued_continuation() 
     for byte_limit in [false, true] {
         for lane in [None, Some("source")] {
             let (mock, arrived, release) = MockResponsesServer::start_gated(sse_failed_response()).await;
-            let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url)).await;
+            let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url).await).await;
             let mut ws = connect_responses_ws(&gateway_url).await;
             let parent = prewarm_private(&mut ws, lane, "private parent").await;
             let mut active =
@@ -4813,7 +4818,7 @@ async fn websocket_overload_preserves_parent_for_accepted_queued_continuation() 
 #[tokio::test]
 async fn websocket_bounds_idle_lane_retention_and_preserves_existing_lanes() {
     let mock = MockResponsesServer::start(vec![]).await;
-    let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url)).await;
+    let (gateway_url, _gateway) = spawn_gateway(persistence_disabled_state(&mock.url).await).await;
     let mut ws = connect_responses_ws(&gateway_url).await;
     let parent = prewarm_private(&mut ws, None, "default parent").await;
     for lane in 1..128 {

@@ -2318,7 +2318,7 @@ the operator enables it, and Eryx runtime readiness succeeds.
   completed/failed client-visible item. Every handler implements `started_output()` and
   `public_output()` itself, so every gateway call has a public item for the client and
   history; `plan_gateway_events()` defaults to `started_output()`. A web search executor
-  registered with `with_gateway_executor` builds its items with the public
+  registered with `GatewayExecutors::insert` builds its items with the public
   `web_search::started_output_item` and `web_search::output_item`. No hook builds model input: the gateway records
   the result's items, and the upstream projection lowers them.
   - **Client-owned** tools implement `ToolHandler` and have a translator association:

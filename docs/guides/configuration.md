@@ -286,9 +286,8 @@ and web fetch tools for Claude Code in [Gateway server tools on `/v1/messages`](
 ### Typed upstream timeouts
 
 The shared HTTP client constructed by `ExecutionContext::from_config` has a fixed
-10-second connect timeout. `ExecutionContext::new` accepts an existing client unchanged;
-embedders must set its connection policy themselves. This shared client is also used by
-configured gateway tools. Transparent HTTP proxying has its own transport policy.
+10-second connect timeout. This shared client is also used by configured gateway tools.
+Transparent HTTP proxying has its own transport policy.
 
 `STREAMING_CHUNK_TIMEOUT_S` (default 600 seconds; zero disables it) bounds the complete
 request-send/response-header wait for typed streaming inference and each subsequent wait

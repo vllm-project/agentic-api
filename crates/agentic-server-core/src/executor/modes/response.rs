@@ -239,6 +239,7 @@ impl ResponseHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestContext;
     use crate::types::io::ResponsesInput;
     use crate::types::request_response::RequestPayload;
 
@@ -354,8 +355,10 @@ mod tests {
         assert_eq!(ctx.enriched_request.tool_choice, Some(ToolChoice::Auto));
 
         let conversations = crate::executor::ConversationHandler::new(crate::storage::ConversationStore::disabled());
-        let exec =
-            crate::executor::ExecutionContext::new(conversations, handler, std::sync::Arc::default(), String::new());
+        let exec = TestContext::new(String::new())
+            .handlers(conversations, handler)
+            .build()
+            .await;
         let input_only = crate::executor::persist::TurnOutput::Empty;
         crate::executor::persist::persist(ctx, input_only, None, &exec)
             .await

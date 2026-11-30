@@ -984,7 +984,11 @@ mod tests {
 
     #[tokio::test]
     async fn build_with_handlers_registers_mixed_tools_and_runtime_metadata() {
-        let mut executors = GatewayExecutors::from_env(Arc::new(reqwest::Client::new()));
+        let mut executors = GatewayExecutors::from_config(
+            Arc::new(reqwest::Client::new()),
+            &crate::config::ToolRuntimeConfig::default(),
+        )
+        .expect("default tool configuration");
         executors.insert(GatewayExecutorRegistration::Mcp {
             server_label: "counter".to_owned(),
             handlers: vec![
@@ -1080,7 +1084,11 @@ mod tests {
     #[tokio::test]
     async fn web_fetch_registers_only_with_an_enabled_executor() {
         let declaration = ToolDeclaration::WebFetch(crate::types::tools::WebFetchToolParam::default());
-        let mut executors = GatewayExecutors::from_env(Arc::new(reqwest::Client::new()));
+        let mut executors = GatewayExecutors::from_config(
+            Arc::new(reqwest::Client::new()),
+            &crate::config::ToolRuntimeConfig::default(),
+        )
+        .expect("default tool configuration");
         let registry = ToolRegistry::build_with_handlers(&mut [declaration.clone()], &mut executors)
             .await
             .expect("web_fetch registry");

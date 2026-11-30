@@ -96,7 +96,7 @@ async fn spawn_upstream(seen: Seen) -> (String, tokio::task::JoinHandle<()>) {
 async fn spawn_pair() -> (String, Seen, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>) {
     let seen = Seen::default();
     let (upstream_url, upstream) = spawn_upstream(seen.clone()).await;
-    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&upstream_url))).await;
+    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&upstream_url)).await).await;
     (gateway_url, seen, upstream, gateway)
 }
 
@@ -189,7 +189,7 @@ async fn oversized_body_is_rejected_before_the_upstream_is_called() {
     let seen = Seen::default();
     let (upstream_url, _upstream) = spawn_upstream(seen.clone()).await;
     let config = test_config(&upstream_url);
-    let state = common::test_state_with_max_request_body_size(&config, std::num::NonZeroUsize::new(64).unwrap());
+    let state = common::test_state_with_max_request_body_size(&config, std::num::NonZeroUsize::new(64).unwrap()).await;
     let (gateway_url, _gateway) = spawn_gateway(state).await;
 
     let response = reqwest::Client::new()

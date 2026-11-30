@@ -70,7 +70,7 @@ impl Drop for TestGateway {
 async fn spawn_gateway(authenticator: OidcAuthenticator, upstream_url: &str) -> TestGateway {
     let config = test_config(upstream_url);
     let router = build_router_with_auth(
-        test_state(&config),
+        test_state(&config).await,
         &ServerConfig {
             cors_allowed_origins: Vec::new(),
             #[cfg(feature = "openapi")]
@@ -89,7 +89,7 @@ async fn spawn_rate_limited_gateway(
 ) -> TestGateway {
     let config = test_config(upstream_url);
     let router = build_router_with_auth(
-        test_state(&config),
+        test_state(&config).await,
         &ServerConfig {
             cors_allowed_origins: Vec::new(),
             #[cfg(feature = "openapi")]
@@ -1402,7 +1402,7 @@ async fn retrieval_uses_oidc_instead_of_the_configured_upstream_key() {
         )
         .await
         .unwrap();
-    let mut state = test_state(&config);
+    let mut state = test_state(&config).await;
     state.exec_ctx = std::sync::Arc::clone(&exec);
     let gateway = spawn_router(build_router_with_auth(
         state,

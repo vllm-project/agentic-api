@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use agentic_core::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
 use agentic_core::storage::{ConversationStore, DbPool, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use axum::Router;
 use axum::body::Bytes;
@@ -64,12 +65,15 @@ async fn durable_context(llm_url: String) -> (Arc<ExecutionContext>, ResponseSto
     );
     let pool = create_pool_with_schema(Some(&url)).await.expect("storage pool");
     let responses = ResponseStore::new(Arc::clone(&pool));
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(responses.clone()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ));
+    let context = Arc::new(
+        TestContext::new(llm_url)
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(responses.clone()),
+            )
+            .build()
+            .await,
+    );
     (context, responses, pool)
 }
 

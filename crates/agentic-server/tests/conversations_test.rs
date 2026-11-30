@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use http::StatusCode;
 use serde_json::json;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ReadinessTracker, WebSocketTracker};
 use common::{spawn_gateway, spawn_mock_llm, test_config};
 
@@ -27,12 +28,10 @@ async fn test_state_with_storage(llm_url: &str) -> AppState {
 
     let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
-    let exec_ctx = ExecutionContext::new(
-        conv_handler,
-        resp_handler,
-        Arc::new(reqwest::Client::new()),
-        config.llm_api_base.clone(),
-    );
+    let exec_ctx = TestContext::new(config.llm_api_base.clone())
+        .handlers(conv_handler, resp_handler)
+        .build()
+        .await;
 
     let proxy_state = agentic_core::proxy::ProxyState::new(config.clone()).expect("proxy state");
 

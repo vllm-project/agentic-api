@@ -18,6 +18,7 @@ use agentic_core::executor::{
     run_messages_loop,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{ToolRegistry, WebSearchHandler};
 use agentic_core::types::messages::tool_seam::NATIVE_WEB_SEARCH_VERSIONS;
@@ -245,9 +246,16 @@ async fn build_exec_ctx(vllm_url: &str, search_url: &str) -> ExecutionContext {
     let conv = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
     let resp = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
-    ExecutionContext::new(conv, resp, Arc::clone(&client), vllm_url.to_owned()).with_gateway_executor(Arc::new(
-        WebSearchHandler::with_api_key(client, "test-key".to_owned(), search_url),
-    ))
+    TestContext::new(vllm_url.to_owned())
+        .handlers(conv, resp)
+        .client(Arc::clone(&client))
+        .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+            client,
+            "test-key".to_owned(),
+            search_url,
+        )))
+        .build()
+        .await
 }
 
 async fn build_tool_registry(tools: &Vec<ToolParam>, exec_ctx: &ExecutionContext) -> ToolRegistry {

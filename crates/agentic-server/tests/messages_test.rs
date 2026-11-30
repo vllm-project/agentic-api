@@ -107,7 +107,7 @@ async fn spawn_recording_upstream_with_headers(
 async fn messages_forwards_raw_body_query_headers_and_open_beta_list() {
     let (llm_url, requests, _upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"id":"msg_1"}"#).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let body = br#"{"model":"test","tools":[{"name":"WebSearch","description":"Search the web","input_schema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},{"name":"WebFetch","description":"Fetch a web page","input_schema":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}],"stream":false,"new_field":{"keep":true}}"#;
 
     let response = reqwest::Client::new()
@@ -153,7 +153,7 @@ async fn messages_forwards_raw_body_query_headers_and_open_beta_list() {
 async fn messages_forwards_system_attribution_blocks_verbatim() {
     let (llm_url, requests, _upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"id":"msg_system"}"#).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let body = br#"{"model":"test","system":[{"type":"text","text":"<attribution>session-1</attribution>"},{"type":"text","text":"You are helpful."}],"messages":[{"role":"user","content":"hello"}],"stream":false}"#;
 
     let response = reqwest::Client::new()
@@ -173,7 +173,7 @@ async fn messages_forwards_system_attribution_blocks_verbatim() {
 async fn messages_proxy_preserves_claude_code_cache_control_body_verbatim() {
     let (llm_url, requests, _upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"id":"msg_cache"}"#).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/messages"))
@@ -192,7 +192,7 @@ async fn messages_proxy_preserves_claude_code_cache_control_body_verbatim() {
 async fn messages_forwards_sse_bytes_unchanged() {
     let sse = "event: message_start\ndata: {\"type\":\"message_start\"}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
     let (llm_url, _requests, _upstream) = spawn_recording_upstream(StatusCode::OK, "text/event-stream", sse).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/messages"))
@@ -210,7 +210,7 @@ async fn messages_forwards_sse_bytes_unchanged() {
 async fn legacy_mcp_requests_keep_their_original_bytes_across_messages_endpoints() {
     let (llm_url, requests, _upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"id":"msg_legacy"}"#).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let client = reqwest::Client::new();
     for (path, stream) in [
         ("/v1/messages", "false"),
@@ -248,7 +248,7 @@ async fn legacy_mcp_requests_keep_their_original_bytes_across_messages_endpoints
 async fn messages_count_tokens_proxies_opaque_provider_body_verbatim() {
     let (llm_url, requests, _upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"input_tokens":3}"#).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     // Count forwards a plain function unchanged, including a gateway-owned name used in generation.
     let body = r#" { "model": "test", "tools": [{"name":"web_search","input_schema":{"type":"object"}}],
         "mcp_servers": [{"type":"provider_defined","custom":true}] } "#;
@@ -275,7 +275,7 @@ async fn messages_preserves_upstream_error_status_and_body() {
         r#"{"type":"error","error":{"type":"invalid_request_error","message":"bad"}}"#,
     )
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/messages"))
@@ -304,7 +304,7 @@ async fn messages_gateway_loop_preserves_upstream_error_status_and_body() {
         upstream_headers,
     )
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let body = br#"{"model":"qwen3","max_tokens":256,"stream":false,"messages":[{"role":"user","content":"search"}],"tools":[{"name":"web_search","input_schema":{"type":"object"}}]}"#;
 
     let response = reqwest::Client::new()
@@ -326,7 +326,7 @@ async fn messages_gateway_stream_preserves_initial_upstream_error_status_and_bod
         r#"{"type":"error","error":{"type":"invalid_request_error","message":"unsupported adaptive thinking"}}"#;
     let (llm_url, _requests, _upstream) =
         spawn_recording_upstream(StatusCode::BAD_REQUEST, "application/json", upstream_error).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let body = br#"{"model":"qwen3","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"search"}],"tools":[{"name":"web_search","input_schema":{"type":"object"}}]}"#;
 
     let response = reqwest::Client::new()
@@ -352,7 +352,7 @@ fn refused_upstream() -> (TcpSocket, String) {
 #[tokio::test]
 async fn messages_returns_anthropic_error_for_unreachable_upstream() {
     let (_reserved, dead_url) = refused_upstream();
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&dead_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&dead_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/messages"))
@@ -378,7 +378,7 @@ async fn messages_returns_anthropic_error_for_unreachable_upstream() {
 #[tokio::test]
 async fn messages_gateway_loop_returns_anthropic_error_for_unreachable_upstream() {
     let (_reserved, dead_url) = refused_upstream();
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&dead_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&dead_url)).await).await;
     let body = br#"{"model":"qwen3","max_tokens":256,"stream":false,"messages":[{"role":"user","content":"search"}],"tools":[{"name":"web_search","input_schema":{"type":"object"}}]}"#;
 
     let response = reqwest::Client::new()
@@ -434,7 +434,7 @@ async fn spawn_mock_vllm_messages(body: &'static str) -> (String, Arc<Mutex<usiz
 async fn messages_with_web_search_tool_routes_to_native_loop() {
     let final_msg = r#"{"id":"m","type":"message","role":"assistant","model":"qwen3","content":[{"type":"text","text":"Rust 1.89.0."}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":3}}"#;
     let (llm_url, calls, _upstream) = spawn_mock_vllm_messages(final_msg).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let body = br#"{"model":"qwen3","max_tokens":256,"stream":false,"messages":[{"role":"user","content":"latest rust?"}],"tools":[{"name":"web_search","description":"s","input_schema":{"type":"object","properties":{"query":{"type":"string"}}}}]}"#;
 
     let response = reqwest::Client::new()
@@ -462,7 +462,7 @@ async fn messages_gateway_loop_forwards_query_and_open_headers() {
     upstream_headers.insert("anthropic-ratelimit-requests-remaining", "41".parse().unwrap());
     let (llm_url, requests, _upstream) =
         spawn_recording_upstream_with_headers(StatusCode::OK, "application/json", final_msg, upstream_headers).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let body = br#"{"model":"qwen3","max_tokens":256,"stream":false,"messages":[{"role":"user","content":"search"}],"tools":[{"name":"web_search","input_schema":{"type":"object"}}]}"#;
 
     let response = reqwest::Client::new()
@@ -521,7 +521,7 @@ async fn messages_gateway_stream_forwards_query_and_open_headers() {
     upstream_headers.insert("anthropic-ratelimit-tokens-remaining", "900".parse().unwrap());
     let (llm_url, requests, _upstream) =
         spawn_recording_upstream_with_headers(StatusCode::OK, "text/event-stream", final_sse, upstream_headers).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let body = br#"{"model":"qwen3","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"search"}],"tools":[{"name":"web_search","input_schema":{"type":"object"}}]}"#;
 
     let response = reqwest::Client::new()
@@ -558,7 +558,7 @@ async fn messages_gateway_stream_forwards_query_and_open_headers() {
 async fn messages_without_gateway_tool_uses_proxy() {
     let (llm_url, requests, _upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"id":"proxied"}"#).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     // A custom (client-owned) tool only — not gateway-owned.
     let body = br#"{"model":"qwen3","max_tokens":64,"stream":false,"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"get_weather","input_schema":{"type":"object"}}]}"#;
 
@@ -591,7 +591,7 @@ async fn messages_provider_tools_preserve_proxy_body_and_stream_events() {
             )
         };
         let (llm_url, requests, upstream) = spawn_recording_upstream(StatusCode::OK, content_type, upstream_body).await;
-        let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+        let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
         let body = serde_json::to_vec(&serde_json::json!({
             "model":"qwen3","max_tokens":64,"stream":stream,
             "messages":[{"role":"user","content":"hi"}],
@@ -632,7 +632,7 @@ async fn messages_provider_tools_preserve_proxy_body_and_stream_events() {
 async fn gateway_messages_reject_invalid_selectors_before_inference() {
     let (llm_url, requests, upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"id":"unexpected"}"#).await;
-    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     for stream in [false, true] {
         for choice in [
             serde_json::json!([]),
@@ -676,7 +676,7 @@ async fn gateway_messages_reject_invalid_selectors_before_inference() {
 async fn messages_forward_one_tenant_scoped_session_id() {
     let (llm_url, requests, upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"id":"msg_1"}"#).await;
-    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let messages_body = |session_id: Option<&str>| {
         let mut body =
             serde_json::json!({"model": "test", "max_tokens": 8, "messages": [{"role": "user", "content": "hi"}]});
@@ -775,7 +775,7 @@ async fn messages_forward_one_tenant_scoped_session_id() {
 async fn messages_reject_conflicting_or_invalid_session_ids_before_upstream() {
     let (llm_url, requests, upstream) =
         spawn_recording_upstream(StatusCode::OK, "application/json", r#"{"id":"unexpected"}"#).await;
-    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let proxy = serde_json::json!({"model":"test", "max_tokens":8, "messages":[{"role":"user", "content":"hi"}]});
     let gateway_loop = serde_json::json!({"model":"test", "max_tokens":8, "stream":false,
         "messages":[{"role":"user", "content":"hi"}],

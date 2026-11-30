@@ -251,8 +251,9 @@ async fn run_blocking(
 mod tests {
 
     use super::*;
-    use crate::executor::modes::{ConversationHandler, ResponseHandler};
-    use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+    use crate::executor::modes::ResponseHandler;
+    use crate::storage::{ResponseStore, create_pool_with_schema};
+    use crate::test_support::TestContext;
     use crate::tool::{GatewayExecutorRegistration, McpDiscoveredHandler, McpHandler};
     use crate::types::io::{InOutItem, InputItem};
     use crate::types::tools::{McpDiscoveredToolParam, ResponsesTool};
@@ -347,12 +348,7 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            format!("http://{address}"),
-        );
+        let exec_ctx = TestContext::new(format!("http://{address}")).build().await;
         (exec_ctx, server)
     }
 
@@ -382,12 +378,7 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            format!("http://{address}"),
-        );
+        let exec_ctx = TestContext::new(format!("http://{address}")).build().await;
         (exec_ctx, server)
     }
 
@@ -410,12 +401,7 @@ mod tests {
             checkpoint: None,
             continuation: None,
         };
-        let mut exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://127.0.0.1:1".to_owned(),
-        );
+        let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
             server_label: "large-server".to_owned(),
             handlers: vec![McpDiscoveredHandler {
@@ -490,12 +476,7 @@ mod tests {
             checkpoint: None,
             continuation: None,
         };
-        let mut exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://127.0.0.1:1".to_owned(),
-        );
+        let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
             server_label: "counter".to_owned(),
             handlers: vec![McpDiscoveredHandler {
@@ -578,12 +559,7 @@ mod tests {
             checkpoint: None,
             continuation: None,
         };
-        let mut exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://127.0.0.1:1".to_owned(),
-        );
+        let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
             server_label: "counter".to_owned(),
             handlers: vec![McpDiscoveredHandler {

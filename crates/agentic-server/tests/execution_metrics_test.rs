@@ -16,8 +16,9 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_server::app::{AppState, ServerConfig, WebSocketTracker, build_router};
 use agentic_server::telemetry::websocket::WebSocketMetrics;
 
@@ -128,15 +129,16 @@ async fn gateway_state(upstream: &str, metrics: &Metrics) -> AppState {
     let pool = create_pool_with_schema(Some(&format!("sqlite:file:metrics_{id}?mode=memory&cache=shared")))
         .await
         .unwrap();
-    let mut state = common::test_state(&common::test_config(upstream));
+    let mut state = common::test_state(&common::test_config(upstream)).await;
     state.exec_ctx = Arc::new(
-        ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(pool.clone())),
-            ResponseHandler::new(ResponseStore::new(pool)),
-            Arc::new(reqwest::Client::new()),
-            upstream.to_owned(),
-        )
-        .with_metrics(metrics.executor()),
+        TestContext::new(upstream.to_owned())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(pool.clone())),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .metrics(metrics.executor())
+            .build()
+            .await,
     );
     state.websocket_tracker = WebSocketTracker::with_metrics(WebSocketMetrics::new(&metrics.meter("agentic_server")));
     state

@@ -336,6 +336,7 @@ mod tests {
     use crate::executor::relay::StreamRelay;
     use crate::executor::request::{ExecutionContext, RequestContext};
     use crate::storage::{ConversationStore, ResponseMetadata, ResponseStore, create_pool_with_schema};
+    use crate::test_support::TestContext;
     use crate::types::ServiceTier;
     use crate::types::event::MessageStatus;
     use crate::types::io::InOutItem;
@@ -490,12 +491,13 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(response_store),
-            Arc::new(reqwest::Client::new()),
-            format!("http://{address}"),
-        );
+        let exec_ctx = TestContext::new(format!("http://{address}"))
+            .handlers(
+                ConversationHandler::new(ConversationStore::disabled()),
+                ResponseHandler::new(response_store),
+            )
+            .build()
+            .await;
         (exec_ctx, requests, server)
     }
 

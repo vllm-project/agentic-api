@@ -1,4 +1,7 @@
 use super::*;
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
+use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -15,17 +18,16 @@ async fn breakpoints_follow_retained_parts_through_all_compaction_paths() {
             .unwrap();
         let mut config = test_config(&model_url);
         config.responses.prompt_cache_options_supported = true;
-        let mut state = test_state(&config);
+        let mut state = test_state(&config).await;
         state.exec_ctx = Arc::new(
-            agentic_core::executor::ExecutionContext::new(
-                agentic_core::executor::ConversationHandler::new(agentic_core::storage::ConversationStore::new(
-                    pool.clone(),
-                )),
-                agentic_core::executor::ResponseHandler::new(agentic_core::storage::ResponseStore::new(pool)),
-                Arc::new(reqwest::Client::new()),
-                model_url,
-            )
-            .with_responses_config(config.responses),
+            TestContext::new(model_url)
+                .handlers(
+                    ConversationHandler::new(ConversationStore::new(pool.clone())),
+                    ResponseHandler::new(ResponseStore::new(pool)),
+                )
+                .responses_config(config.responses)
+                .build()
+                .await,
         );
         let (url, gateway) = spawn_gateway(state).await;
         let client = reqwest::Client::new();

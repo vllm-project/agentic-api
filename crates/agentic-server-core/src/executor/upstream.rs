@@ -281,10 +281,11 @@ pub(super) mod tests {
     use super::*;
     use crate::events::SseLine;
     use crate::executor::error::ResourceLimit;
-    use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
+    use crate::executor::modes::FileHandler;
     use crate::executor::pipeline::RoundIngestion;
     use crate::executor::relay::RelayLimits;
-    use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+    use crate::storage::create_pool_with_schema;
+    use crate::test_support::TestContext;
     use crate::tool::file_search::FileSearchService;
     use crate::types::file_search::FileSearchConfig;
     use crate::types::io::ResponsesInput;
@@ -293,7 +294,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn agent_guidance_is_last_and_never_mutates_canonical_history() {
-        let exec_ctx = execution_context();
+        let exec_ctx = execution_context().await;
         let mut ctx = request_context();
         ctx.enriched_request.instructions = Some("caller instructions".into());
         ctx.enriched_request.input = serde_json::from_value(serde_json::json!([
@@ -555,7 +556,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn code_interpreter_and_mcp_declarations_stay_public_without_internal_fields() {
-        let exec_ctx = execution_context();
+        let exec_ctx = execution_context().await;
         let (request, public_tools) = code_interpreter_and_mcp_request();
 
         // Inference keeps the lowered function schemas, and never carries request-scoped
@@ -634,13 +635,8 @@ pub(super) mod tests {
         );
     }
 
-    fn execution_context() -> ExecutionContext {
-        ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        )
+    async fn execution_context() -> ExecutionContext {
+        TestContext::new("http://localhost:8000").build().await
     }
 
     pub(in crate::executor) fn request_context() -> RequestContext {
@@ -701,12 +697,10 @@ pub(super) mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        let context = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()),
-            format!("http://{address}"),
-        );
+        let context = TestContext::new(format!("http://{address}"))
+            .client(Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()))
+            .build()
+            .await;
         (context, server)
     }
 
@@ -861,12 +855,10 @@ pub(super) mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()),
-            format!("http://{address}"),
-        );
+        let exec_ctx = TestContext::new(format!("http://{address}"))
+            .client(Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()))
+            .build()
+            .await;
         let budget = ExecutorResponseBudget::with_limit(500 * 1024);
 
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
@@ -1316,12 +1308,10 @@ pub(super) mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let mut exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()),
-            format!("http://{address}"),
-        );
+        let mut exec_ctx = TestContext::new(format!("http://{address}"))
+            .client(Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()))
+            .build()
+            .await;
         exec_ctx.responses_config.max_upstream_sse_line_bytes = 500;
 
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
@@ -1360,12 +1350,10 @@ pub(super) mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let mut exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()),
-            format!("http://{address}"),
-        );
+        let mut exec_ctx = TestContext::new(format!("http://{address}"))
+            .client(Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()))
+            .build()
+            .await;
         exec_ctx.responses_config.max_upstream_json_bytes = 1000;
 
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
@@ -1397,7 +1385,7 @@ pub(super) mod tests {
             .await
             .unwrap();
 
-        let mut exec_ctx = execution_context();
+        let mut exec_ctx = execution_context().await;
         exec_ctx.file_handler = FileHandler::new(service);
         let mut ctx = request_context();
         ctx.enriched_request.input = serde_json::from_value(serde_json::json!([

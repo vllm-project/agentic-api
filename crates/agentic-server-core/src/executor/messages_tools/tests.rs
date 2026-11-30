@@ -20,10 +20,11 @@ use tokio::task::JoinHandle;
 use crate::executor::gateway::{GatewaySchedulerPolicy, MAX_CONCURRENT_MATERIALIZATIONS};
 use crate::executor::messages_server_tools::NativeServerTools;
 use crate::executor::{
-    ConversationHandler, ExecutionContext, MessagesRequestContext, MessagesUpstream, ResponseHandler,
-    run_messages_loop, run_messages_stream,
+    ConversationHandler, MessagesRequestContext, MessagesUpstream, ResponseHandler, run_messages_loop,
+    run_messages_stream,
 };
 use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use crate::test_support::TestContext;
 use crate::tool::web_search;
 use crate::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput, ToolRegistry, ToolType, registry_tools};
 use crate::types::io::FunctionTool;
@@ -235,17 +236,18 @@ impl Harness {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-        let mut exec = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(pool)),
-            Arc::new(reqwest::Client::new()),
-            url.clone(),
-        );
+        let mut exec = TestContext::new(url.clone())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .build()
+            .await;
         exec.gateway_scheduler_policy = policy;
         exec.messages_gateway_tools = GatewayToolMap::from_env_str("WebSearch=web_search");
         let (started_tx, started) = mpsc::channel(64);
         let active = Arc::new(AtomicUsize::new(0));
-        exec = exec.with_gateway_executor(Arc::new(Probe {
+        exec.gateway_executors.insert(Arc::new(Probe {
             started: started_tx,
             active: Arc::clone(&active),
             parallel,

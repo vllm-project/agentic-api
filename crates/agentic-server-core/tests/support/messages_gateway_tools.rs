@@ -107,11 +107,14 @@ pub async fn with_web_search(
     search_url: &str,
     offer: Offer,
 ) -> (Arc<ExecutionContext>, Arc<ToolRegistry>) {
-    let mut exec_ctx = exec_ctx.with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
-        Arc::new(reqwest::Client::new()),
-        "private-search-key".into(),
-        search_url,
-    )));
+    let mut exec_ctx = exec_ctx;
+    exec_ctx
+        .gateway_executors
+        .insert(Arc::new(WebSearchHandler::with_api_key(
+            Arc::new(reqwest::Client::new()),
+            "private-search-key".into(),
+            search_url,
+        )));
     exec_ctx.messages_gateway_tools = match offer {
         Offer::Native => GatewayToolMap::default(),
         Offer::Alias => GatewayToolMap::from_pairs([("WebSearch", "web_search")]),

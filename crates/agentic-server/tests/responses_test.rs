@@ -35,9 +35,10 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::proxy::ProxyState;
 use agentic_core::storage::{ConversationStore, DbPool, ResponseMetadata, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::io::{InputItem, ResponsesInput};
 use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, WebSocketTracker};
@@ -214,12 +215,16 @@ async fn storage_backed_state(llm_url: &str) -> StorageBackedState {
     let pool = create_pool_with_schema(Some(&db.url())).await.unwrap();
     let config = test_config(llm_url);
     let client = Arc::new(reqwest::Client::new());
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
-        client,
-        config.llm_api_base.clone(),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(config.llm_api_base.clone())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
+            )
+            .client(client)
+            .build()
+            .await,
+    );
     let proxy_state = ProxyState::new(config.clone()).expect("proxy state");
     let state = AppState {
         proxy_state,
@@ -646,7 +651,7 @@ async fn test_http_sse_tool_search_three_request_continuation_stays_public() {
         final_message_sse(),
     ])
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let client = reqwest::Client::new();
     let deferred_weather = serde_json::json!({
         "type":"function","name":"get_weather","description":"Get weather",
@@ -734,7 +739,7 @@ async fn test_http_sse_tool_search_three_request_continuation_stays_public() {
 async fn test_store_false_executes_json_without_storage() {
     // Arrange
     let (llm_url, _h1) = spawn_mock_vllm_json().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -755,7 +760,7 @@ async fn test_store_false_executes_json_without_storage() {
 #[tokio::test]
 async fn code_interpreter_disabled_rejects_before_http_upstream_inference() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -788,7 +793,7 @@ async fn code_interpreter_disabled_rejects_before_http_upstream_inference() {
 #[tokio::test]
 async fn unsupported_mcp_options_reject_before_the_stream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     for (server, message) in [
         (
@@ -831,7 +836,7 @@ async fn unsupported_mcp_options_reject_before_the_stream() {
 #[tokio::test]
 async fn lone_client_code_interpreter_function_reaches_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -855,7 +860,7 @@ async fn lone_client_code_interpreter_function_reaches_upstream() {
 #[tokio::test]
 async fn code_interpreter_name_collision_fails_before_inference() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -893,7 +898,7 @@ async fn code_interpreter_name_collision_fails_before_inference() {
 async fn test_structured_input_without_message_type_is_accepted() {
     // Arrange
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act — the exact payload reported in #150: a message item with structured
     // `content` parts but no top-level `"type"` field.
@@ -943,7 +948,7 @@ async fn test_store_false_manual_tool_search_replay_loads_returned_function() {
         }]
     }))
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -1016,7 +1021,7 @@ async fn test_store_false_fresh_tool_search_lowers_and_translates_blocking_call(
         }]
     }))
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -1100,7 +1105,7 @@ async fn test_blocking_tool_search_rejects_invalid_upstream_arguments_as_bad_gat
         }]
     }))
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -1128,7 +1133,7 @@ async fn test_blocking_tool_search_rejects_invalid_upstream_arguments_as_bad_gat
 #[tokio::test]
 async fn test_store_false_rejects_unknown_text_format_before_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let request_body = r#"{"model":"test","input":"hi","store":false,"stream":false,"text":{"format":{"type":"provider_format","provider_option":true}}}"#;
 
     let response = reqwest::Client::new()
@@ -1146,7 +1151,7 @@ async fn test_store_false_rejects_unknown_text_format_before_upstream() {
 #[tokio::test]
 async fn test_duplicate_routing_field_is_rejected_before_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let request_body = r#"{"model":"test","input":"hi","store":true,"store":false}"#;
 
     let response = reqwest::Client::new()
@@ -1167,7 +1172,7 @@ async fn test_duplicate_routing_field_is_rejected_before_upstream() {
 #[tokio::test]
 async fn test_invalid_json_is_rejected_before_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -1187,7 +1192,7 @@ async fn test_invalid_json_is_rejected_before_upstream() {
 #[tokio::test]
 async fn test_unsupported_input_item_is_rejected_before_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let client = reqwest::Client::new();
 
     for store in [false, true] {
@@ -1223,7 +1228,7 @@ async fn test_unsupported_input_item_is_rejected_before_upstream() {
 async fn test_store_false_with_web_search_reaches_executor() {
     // Arrange
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -1855,7 +1860,7 @@ async fn test_executor_route_rejects_malformed_text_configuration_before_upstrea
 #[tokio::test]
 async fn test_gateway_normalization_preserves_ignore_eos() {
     let (llm_url, requests, llm_handle) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, gateway_handle) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, gateway_handle) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let client = reqwest::Client::new();
 
     for ignore_eos in [None, Some(false), Some(true)] {
@@ -1896,7 +1901,7 @@ async fn test_gateway_normalization_preserves_ignore_eos() {
 async fn test_gateway_normalization_preserves_parallel_tool_calls() {
     // Arrange
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -1924,7 +1929,7 @@ async fn test_gateway_normalization_preserves_parallel_tool_calls() {
 async fn test_gateway_normalization_allows_parallel_tool_calls_true() {
     // Arrange
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -1952,7 +1957,7 @@ async fn test_gateway_normalization_allows_parallel_tool_calls_true() {
 async fn test_store_false_executes_large_json_body() {
     // Arrange
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let prompt = "x".repeat(100 * 1024);
 
     // Act
@@ -1981,7 +1986,7 @@ async fn test_store_false_executes_large_json_body() {
 async fn test_store_false_executes_sse_without_storage() {
     // Arrange
     let (llm_url, _requests, _h1) = spawn_tool_search_sse_sequence(vec![final_message_sse()]).await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -2010,7 +2015,7 @@ async fn test_store_false_executes_sse_without_storage() {
 async fn test_store_true_hides_internal_persistence_error_details() {
     // Arrange — mock vLLM returns 200, but the executor cannot persist into the disabled test store.
     let (llm_url, _h1) = spawn_mock_vllm_json().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -2030,7 +2035,7 @@ async fn test_store_true_hides_internal_persistence_error_details() {
 #[tokio::test]
 async fn test_streaming_store_true_hides_persistence_details_without_sequence_gap() {
     let (llm_url, _requests, _h1) = spawn_tool_search_sse_sequence(vec![final_message_sse()]).await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::Client::new()
         .post(format!("{gw_url}/v1/responses"))
@@ -2171,7 +2176,7 @@ async fn http_sse_conversation_turn_appends_after_a_turn_stored_while_it_streame
 async fn test_oversized_body_returns_413() {
     // Arrange — LLM is never reached (gateway rejects the body first)
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act — 11 MB body
     let resp = reqwest::Client::new()
@@ -2192,7 +2197,7 @@ async fn test_oversized_body_returns_413() {
 async fn test_configured_request_size_limit_rejects_oversized_body() {
     // Arrange — a 500-byte ceiling; the LLM is never reached.
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_max_request_body_size(&test_config(&llm_url), SMALL_REQUEST_SIZE_LIMIT);
+    let state = test_state_with_max_request_body_size(&test_config(&llm_url), SMALL_REQUEST_SIZE_LIMIT).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     // Act
@@ -2216,7 +2221,7 @@ async fn test_configured_request_size_limit_rejects_oversized_body() {
 async fn test_configured_request_size_limit_rejects_oversized_compaction_body() {
     // Arrange — `/v1/responses/compact` reads through the same configured ceiling.
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_max_request_body_size(&test_config(&llm_url), SMALL_REQUEST_SIZE_LIMIT);
+    let state = test_state_with_max_request_body_size(&test_config(&llm_url), SMALL_REQUEST_SIZE_LIMIT).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     // Act
@@ -2237,7 +2242,8 @@ async fn test_raised_request_size_limit_admits_larger_body() {
     // Arrange — the same payload shape that a 500-byte ceiling would reject.
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
     let state =
-        test_state_with_max_request_body_size(&test_config(&llm_url), NonZeroUsize::new(64 * 1024).expect("nonzero"));
+        test_state_with_max_request_body_size(&test_config(&llm_url), NonZeroUsize::new(64 * 1024).expect("nonzero"))
+            .await;
     let (gw_url, _h2) = spawn_gateway(state).await;
     let prompt = "x".repeat(4 * 1024);
 
@@ -2714,7 +2720,7 @@ async fn test_http_stored_tool_image_output_survives_continuation() {
 #[tokio::test]
 async fn test_store_false_preserves_image_content_extensions() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     // Typed normalization preserves extension fields on image content parts.
     let request_body = format!(
         r#"{{"model":"test","store":false,"stream":false,"input":[{{"type":"message","role":"user","content":[{{"type":"input_image","image_url":"{RED_PIXEL_PNG}","detail":"low","x_future_field":"kept"}},{{"type":"input_text","text":"stateless execution"}}]}}]}}"#

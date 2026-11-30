@@ -362,9 +362,9 @@ this page together.
 #### Embedding applications
 
 `agentic-server-core` records through `ExecutorMetrics`, built from a `Meter`.
-`ExecutionContext::new` and `ExecutionContext::from_config` bind it to the
-global meter provider when they run, so register a provider first or pass
-your own with `ExecutionContext::with_metrics(ExecutorMetrics::new(&meter))`.
+`ExecutionContext::from_config` binds it to the global meter provider when it
+runs, so register a provider first or set your own on the built context:
+`context.metrics = ExecutorMetrics::new(&meter)`.
 Without a provider every instrument is a no-op.
 
 ## Sampling

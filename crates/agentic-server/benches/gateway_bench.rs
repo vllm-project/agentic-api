@@ -40,9 +40,10 @@ use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use agentic_core::config::Config;
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::proxy::ProxyState;
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::model_capabilities::ModelCapabilities;
 use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ServerConfig, WebSocketTracker, build_router};
 
@@ -167,12 +168,15 @@ async fn spawn_gateway(llm_url: &str) -> (Arc<reqwest::Client>, String) {
     };
 
     let proxy_state = ProxyState::new(config.clone()).unwrap();
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(pool.clone())),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        config.llm_api_base.clone(),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(config.llm_api_base.clone())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(pool.clone())),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .build()
+            .await,
+    );
     let state = AppState {
         proxy_state,
         exec_ctx,

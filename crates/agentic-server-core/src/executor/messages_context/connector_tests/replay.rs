@@ -47,7 +47,7 @@ async fn disabled_tools_replay_without_becoming_executable() {
         .unwrap()
         .unwrap();
     let mut ctx = MessagesRequestContext::new(parsed, &UpstreamServerTools::default()).unwrap();
-    let registry = ctx.prepare_registry(&execution_context()).await.unwrap();
+    let registry = ctx.prepare_registry(&execution_context().await).await.unwrap();
     ctx.replay_server_tool_blocks(&key, &registry).unwrap();
     assert!(registry.is_empty());
     assert_eq!(ctx.raw["messages"][0]["content"][2]["type"], "tool_use");
@@ -57,7 +57,7 @@ async fn disabled_tools_replay_without_becoming_executable() {
     );
     raw.as_object_mut().unwrap().remove("max_tokens");
     let count =
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context())
+        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
             .await
             .unwrap()
             .unwrap();

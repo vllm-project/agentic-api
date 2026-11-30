@@ -22,7 +22,7 @@ async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinH
 
 async fn fetch_spec() -> serde_json::Value {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/openapi.json")).await.unwrap();
     assert_eq!(resp.status(), 200);
@@ -308,7 +308,7 @@ async fn tagged_enum_discriminators_present() {
 #[tokio::test]
 async fn swagger_ui_returns_html() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/swagger-ui/")).await.unwrap();
     assert_eq!(resp.status(), 200);

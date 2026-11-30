@@ -12,8 +12,8 @@ use crate::executor::relay::StreamRelay;
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::response_events::ResponseEventSink;
 use crate::executor::upstream::{fetch_stream_payload, tests::request_context};
-use crate::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler, ResponseSession};
-use crate::storage::{ConversationStore, ResponseStore};
+use crate::executor::{ExecuteRequest, ResponseSession};
+use crate::test_support::TestContext;
 use crate::tool::ToolRegistry;
 use crate::types::request_response::RequestPayload;
 
@@ -212,13 +212,10 @@ async fn direct_inference_reuses_custom_tool_translation_and_session_continuatio
         ..ConversationBackend::default()
     });
     let context = Arc::new(
-        ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "invalid-http-url".to_owned(),
-        )
-        .with_direct_inference(backend.clone()),
+        TestContext::new("invalid-http-url")
+            .build()
+            .await
+            .with_direct_inference(backend.clone()),
     );
     let session = ResponseSession::new(NonZeroUsize::new(100).unwrap(), NonZeroUsize::new(1024 * 1024).unwrap());
     let first: RequestPayload = serde_json::from_value(json!({
@@ -281,13 +278,10 @@ async fn direct_inference_reuses_custom_tool_translation_and_session_continuatio
 #[tokio::test]
 async fn compaction_uses_the_injected_backend_and_existing_summary_processing() {
     let backend = Arc::new(ConversationBackend::default());
-    let context = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        "invalid-http-url".to_owned(),
-    )
-    .with_direct_inference(backend.clone());
+    let context = TestContext::new("invalid-http-url")
+        .build()
+        .await
+        .with_direct_inference(backend.clone());
     let request = serde_json::from_value(json!({
         "model":"test", "input":[{"role":"user","content":"remember this"}],
     }))
@@ -310,13 +304,10 @@ async fn compaction_uses_the_injected_backend_and_existing_summary_processing() 
 #[tokio::test]
 async fn native_steering_waits_for_a_completed_item_and_cancels_the_generation() {
     let backend = Arc::new(ConversationBackend::default());
-    let context = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        "invalid-http-url".to_owned(),
-    )
-    .with_direct_inference(backend.clone());
+    let context = TestContext::new("invalid-http-url")
+        .build()
+        .await
+        .with_direct_inference(backend.clone());
     let (steering, _stream) = ResponseEventSink::channel(4096);
     steering.request_steering_boundary();
     let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
