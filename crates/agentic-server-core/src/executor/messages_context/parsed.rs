@@ -125,7 +125,7 @@ impl ParsedMessagesRequest {
 fn generation_connector_mode(request: &MessagesRequest) -> ConnectorMode {
     ConnectorMode::from_typed(
         request.tools.as_ref().map(Vec::as_slice),
-        request.mcp_servers.is_some(),
+        request.mcp_servers.as_ref().is_some_and(|servers| !servers.is_empty()),
         &request.messages,
     )
 }

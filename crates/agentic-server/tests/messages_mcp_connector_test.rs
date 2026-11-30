@@ -310,6 +310,61 @@ async fn pr_review_pure_malformed_mcp_round_never_projects_or_reinfers() {
 }
 
 #[tokio::test]
+async fn pr_review_empty_server_list_replays_completed_calls_without_discovery() {
+    let fixture = ReviewFixture::start().await;
+    let mut exchanges = Vec::new();
+    for (path, stream) in REVIEW_ENDPOINTS {
+        for (case, servers) in [
+            ("replay_omitted_servers", None),
+            ("replay_null_servers", Some(Value::Null)),
+            ("replay_empty_servers", Some(json!([]))),
+        ] {
+            let mut body = json!({
+                "model":"review_replay", "max_tokens":128,"stream":stream, "tools":[],
+                "messages":[
+                    {"role":"user","content":"use echo"},
+                    {"role":"assistant","content":[
+                        {"type":"mcp_tool_use","id":"prior","server_name":"counter","name":"echo","input":{"text":"hello"}},
+                        {"type":"mcp_tool_result","tool_use_id":"prior","content":"fixture output: hello","is_error":false},
+                        {"type":"text","text":"done"}
+                    ]},
+                    {"role":"user","content":"continue"}
+                ]
+            });
+            if let Some(servers) = servers {
+                body["mcp_servers"] = servers;
+            }
+            if path.ends_with("count_tokens") {
+                body.as_object_mut().unwrap().remove("max_tokens");
+            }
+            let exchange = fixture.exchange(path, MCP_BETA, &body).await;
+            exchanges.push((path, stream, case, exchange));
+        }
+    }
+    fixture.stop().await;
+
+    for (path, stream, case, exchange) in exchanges {
+        assert_eq!(exchange.status, StatusCode::OK, "{path} stream={stream}: {case}");
+        assert_eq!(exchange.upstream.len(), 1, "{path} stream={stream}: {case}");
+        assert!(exchange.mcp_methods.is_empty(), "{path} stream={stream}: {case}");
+        let messages = &exchange.upstream[0]["messages"];
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(
+            messages[1]["content"][0],
+            json!({"type":"tool_use","id":"prior","name":"mcp__counter__echo","input":{"text":"hello"}}),
+            "{path} stream={stream}: {case}"
+        );
+        assert_eq!(messages[2]["role"], "user");
+        assert_eq!(
+            messages[2]["content"][0],
+            json!({"type":"tool_result","tool_use_id":"prior","content":"fixture output: hello","is_error":false}),
+            "{path} stream={stream}: {case}"
+        );
+        assert_eq!(messages[3]["content"][0], json!({"type":"text","text":"done"}));
+    }
+}
+
+#[tokio::test]
 async fn https_bearer_json_sse_search_replay_and_count_tokens() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;

@@ -235,11 +235,13 @@ pub async fn inference() -> (String, Requests, tokio::task::JoinHandle<()>) {
 }
 
 fn content(body: &Value) -> Vec<Value> {
-    if body["messages"].as_array().unwrap().iter().any(|message| {
-        message["content"]
-            .as_array()
-            .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result"))
-    }) {
+    if body["model"] == "review_replay"
+        || body["messages"].as_array().unwrap().iter().any(|message| {
+            message["content"]
+                .as_array()
+                .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result"))
+        })
+    {
         if body["model"] == "mixed" {
             let results = body["messages"]
                 .as_array()

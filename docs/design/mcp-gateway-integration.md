@@ -285,7 +285,9 @@ enabled. The gateway then executes them before inference and starts the new resp
 history. If a stateless continuation is retried with the same unresolved history, the call can run again.
 Replayed MCP blocks are lowered to upstream `tool_use` / `tool_result` history, with MCP outputs moved into user
 messages. Historical calls remain replayable after their tool or server
-is disabled or removed; replay does not grant execution permission. Hosted search references to removed definitions
+is disabled or removed; replay does not grant execution permission. With no toolset, an empty
+`mcp_servers` array selects the same MCP replay behavior as omitting that field. Hosted search references
+to removed definitions
 are dropped during replay. `/v1/messages/count_tokens` shares request preparation, including declaration discovery
 and replay normalization. A local connector request needs `model` and `messages` before discovery can start.
 Token counting accepts a body without `max_tokens` and does not authorize or execute pending calls.

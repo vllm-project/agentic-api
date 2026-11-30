@@ -15,9 +15,10 @@ fn connector_mode_admission_preserves_provider_ownership() {
     let gateway_map = GatewayToolMap::default();
     let upstream = UpstreamServerTools::default();
     for (servers, tools, expected) in [
-        (Some(server.clone()), Some(toolset), Some(ConnectorMode::Local)),
+        (Some(server.clone()), Some(toolset.clone()), Some(ConnectorMode::Local)),
+        (Some(json!([])), Some(toolset), Some(ConnectorMode::Local)),
         (Some(server), None, None),
-        (Some(json!([])), None, None),
+        (Some(json!([])), None, Some(ConnectorMode::ReplayOnly)),
         (Some(json!([{"type":"future-provider-connector"}])), None, None),
         (Some(Value::Null), None, Some(ConnectorMode::ReplayOnly)),
         (None, None, Some(ConnectorMode::ReplayOnly)),

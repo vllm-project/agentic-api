@@ -60,7 +60,11 @@ impl ConnectorMode {
 }
 
 pub(super) fn has_raw_mcp_servers(raw: &Value) -> bool {
-    raw.get("mcp_servers").is_some_and(|servers| !servers.is_null())
+    match raw.get("mcp_servers") {
+        None | Some(Value::Null) => false,
+        Some(Value::Array(servers)) => !servers.is_empty(),
+        Some(_) => true,
+    }
 }
 
 fn has_raw_mcp_history(raw: &Value) -> bool {
