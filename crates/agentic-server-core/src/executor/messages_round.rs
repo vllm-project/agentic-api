@@ -33,16 +33,16 @@ impl MessagesRoundDecision {
     }
 }
 
-pub(super) fn decide_round<'a>(
+pub(super) fn decide_round<'a, 'input>(
     ctx: &MessagesRequestContext,
     stop_reason: Option<&str>,
     has_client_call: bool,
     gateway_names: impl Iterator<Item = &'a str>,
-    pending_mcp: impl FnOnce() -> ExecutorResult<bool>,
+    mcp_inputs: impl Iterator<Item = Result<(), &'input MessagesToolInputError>>,
 ) -> ExecutorResult<MessagesRoundDecision> {
     if has_client_call {
         return Ok(
-            if matches!(stop_reason, Some("tool_use" | "end_turn")) && pending_mcp()? {
+            if matches!(stop_reason, Some("tool_use" | "end_turn")) && validate_mcp_inputs(mcp_inputs, "pending")? {
                 MessagesRoundDecision::ReturnClientWithPendingMcp
             } else {
                 MessagesRoundDecision::ReturnClient
@@ -50,22 +50,23 @@ pub(super) fn decide_round<'a>(
         );
     }
     let mut gateway_names = gateway_names.peekable();
-    Ok(
-        if gateway_names.peek().is_some() && ctx.is_tool_call_stop(stop_reason, gateway_names) {
-            MessagesRoundDecision::ContinueGateway
-        } else {
-            MessagesRoundDecision::Finish
-        },
-    )
+    if gateway_names.peek().is_some() && ctx.is_tool_call_stop(stop_reason, gateway_names) {
+        validate_mcp_inputs(mcp_inputs, "upstream")?;
+        Ok(MessagesRoundDecision::ContinueGateway)
+    } else {
+        Ok(MessagesRoundDecision::Finish)
+    }
 }
 
-pub(super) fn validate_pending_mcp_inputs<'a>(
+fn validate_mcp_inputs<'a>(
     inputs: impl Iterator<Item = Result<(), &'a MessagesToolInputError>>,
+    context: &str,
 ) -> ExecutorResult<bool> {
-    let mut has_pending = false;
+    let mut has_mcp = false;
     for input in inputs {
-        input.map_err(|error| ExecutorError::StreamError(format!("invalid arguments in pending MCP call: {error}")))?;
-        has_pending = true;
+        input
+            .map_err(|error| ExecutorError::StreamError(format!("invalid arguments in {context} MCP call: {error}")))?;
+        has_mcp = true;
     }
-    Ok(has_pending)
+    Ok(has_mcp)
 }

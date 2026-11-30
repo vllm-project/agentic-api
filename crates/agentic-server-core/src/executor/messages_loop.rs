@@ -22,7 +22,7 @@ use tracing::Instrument as _;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::{UpstreamHeaders, fetch_response_json};
 use crate::executor::messages_context::MessagesRequestContext;
-use crate::executor::messages_round::{MessagesRoundDecision, decide_round, validate_pending_mcp_inputs};
+use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
 use crate::executor::messages_server_tools::{
     ClientToolResult, NativeServerTools, ServerToolView, project_pending_mcp,
 };
@@ -262,19 +262,15 @@ fn completed_round<'a>(
         stop_reason,
         has_client_tool_use,
         gateway_calls.iter().filter_map(|call| call["name"].as_str()),
-        || {
-            validate_pending_mcp_inputs(
-                gateway_calls
-                    .iter()
-                    .filter(|call| registry.mcp_tool(call["name"].as_str().unwrap_or_default()).is_some())
-                    .map(|call| {
-                        call["input"]
-                            .as_object()
-                            .map(|_| ())
-                            .ok_or(&MessagesToolInputError::NonObject)
-                    }),
-            )
-        },
+        gateway_calls
+            .iter()
+            .filter(|call| registry.mcp_tool(call["name"].as_str().unwrap_or_default()).is_some())
+            .map(|call| {
+                call["input"]
+                    .as_object()
+                    .map(|_| ())
+                    .ok_or(&MessagesToolInputError::NonObject)
+            }),
     )?;
     Ok((decision, gateway_calls))
 }
@@ -449,14 +445,14 @@ mod terminal_tests {
                     {"type":"tool_use", "id":"m", "name":"mcp_echo", "input":input},
                     {"type":"tool_use", "id":"c", "name":"client_echo", "input":{}}
                 ]});
-                let decision = decide_round(&ctx, Some(reason), true, std::iter::once("mcp_echo"), || {
-                    validate_pending_mcp_inputs(std::iter::once(
-                        message["content"][0]["input"]
-                            .as_object()
-                            .map(|_| ())
-                            .ok_or(&MessagesToolInputError::NonObject),
-                    ))
-                });
+                let decision = completed_round(
+                    &ctx,
+                    message["content"].as_array().unwrap(),
+                    Some(reason),
+                    &registry,
+                    &tool_seam::GatewayToolMap::default(),
+                )
+                .map(|(decision, _)| decision);
                 if !valid && reason != "max_tokens" {
                     assert!(matches!(decision, Err(ExecutorError::StreamError(_))));
                     continue;

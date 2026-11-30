@@ -17,7 +17,6 @@ use super::wire::serialize_sse;
 use super::{MessagesRoundDecision, MessagesStreamAccumulator, sse};
 use crate::executor::error::ExecutorResult;
 use crate::executor::messages_context::MessagesRequestContext;
-use crate::executor::messages_round::validate_pending_mcp_inputs;
 use crate::executor::messages_server_tools::{ClientToolUse, ServerToolView, project_pending_mcp};
 use crate::executor::messages_tools::ExecutedCall;
 use crate::executor::messages_tools::resume_pending_mcp;
@@ -48,24 +47,22 @@ impl MessagesStreamAccumulator {
         Ok(())
     }
 
-    /// Validate the cached MCP arguments without another streamed JSON parse.
-    pub(super) fn pending_mcp_inputs(&self) -> ExecutorResult<bool> {
-        validate_pending_mcp_inputs(
-            self.blocks
-                .values()
-                .filter(|block| {
-                    block.is_gateway_tool
-                        && self
-                            .registry
-                            .mcp_tool(block.block["name"].as_str().unwrap_or_default())
-                            .is_some()
-                })
-                .map(|block| match &block.parsed_input {
-                    Some(Ok(_)) => Ok(()),
-                    Some(Err(error)) => Err(error),
-                    None => Err(&MessagesToolInputError::MissingObject),
-                }),
-        )
+    /// Pass cached MCP argument validity to the round policy without parsing again.
+    pub(super) fn mcp_inputs(&self) -> impl Iterator<Item = Result<(), &MessagesToolInputError>> {
+        self.blocks
+            .values()
+            .filter(move |block| {
+                block.is_gateway_tool
+                    && self
+                        .registry
+                        .mcp_tool(block.block["name"].as_str().unwrap_or_default())
+                        .is_some()
+            })
+            .map(|block| match &block.parsed_input {
+                Some(Ok(_)) => Ok(()),
+                Some(Err(error)) => Err(error),
+                None => Err(&MessagesToolInputError::MissingObject),
+            })
     }
 
     /// The pending projection kept in a mixed turn's durable checkpoint.

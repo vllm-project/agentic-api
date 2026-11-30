@@ -274,7 +274,9 @@ with the original MCP tool name, server name, matching call ID, textual output, 
 Client-executed function tools retain their existing behavior. When a completed tool-call round
 (`tool_use` or the compatible `end_turn`) contains both kinds, the gateway returns
 `stop_reason: "tool_use"` with pending MCP calls and client function calls, without executing MCP.
-Truncated rounds preserve their original stop reason and skip tool execution. If a truncated round contains client
+A tool-call round with non-object or malformed MCP arguments fails as an upstream protocol error before any
+calls from that round are dispatched. Truncated rounds preserve their original stop reason and skip tool
+execution. If a truncated round contains client
 calls, the gateway omits its MCP calls so a later request cannot resume them.
 The next request must preserve the mixed assistant content and immediately supply a user message
 containing only matching `tool_result` blocks for every client call. Pending MCP tools must remain

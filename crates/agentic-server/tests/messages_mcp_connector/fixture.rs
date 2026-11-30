@@ -296,7 +296,7 @@ fn content(body: &Value) -> Vec<Value> {
         ]);
     }
     let text = if body["model"] == "mixed" { MIXED_TEXT } else { "hello" };
-    let input = if body["model"] == "mixed_bad_input" {
+    let input = if matches!(body["model"].as_str(), Some("mixed_bad_input" | "pure_bad_input")) {
         Value::Null
     } else {
         json!({"text":text})

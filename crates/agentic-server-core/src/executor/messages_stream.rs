@@ -448,7 +448,7 @@ impl MessagesStreamAccumulator {
                 .values()
                 .filter(|block| block.is_gateway_tool)
                 .filter_map(|block| block.block["name"].as_str()),
-            || self.pending_mcp_inputs(),
+            self.mcp_inputs(),
         )
     }
 

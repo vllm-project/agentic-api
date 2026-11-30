@@ -274,6 +274,42 @@ async fn pr_review_pinned_catalog_fails_before_discovery_or_upstream() {
 }
 
 #[tokio::test]
+async fn pr_review_pure_malformed_mcp_round_never_projects_or_reinfers() {
+    let fixture = ReviewFixture::start().await;
+    let mut exchanges = Vec::new();
+    for stream in [false, true] {
+        // The fixture emits null in JSON and serializes the same null value as an SSE argument delta.
+        let body = request(&fixture.mcp.url, stream, "pure_bad_input");
+        let exchange = fixture.exchange("/v1/messages", MCP_BETA, &body).await;
+        exchanges.push((stream, exchange));
+    }
+    fixture.stop().await;
+
+    for (stream, exchange) in exchanges {
+        if stream {
+            assert_eq!(exchange.status, StatusCode::OK);
+            let events = exchange.public.as_array().unwrap();
+            assert_eq!(events.last().unwrap()["type"], "error");
+            assert_eq!(events.last().unwrap()["error"]["type"], "api_error");
+            assert!(events.iter().all(|event| !matches!(
+                event["type"].as_str(),
+                Some("content_block_start" | "content_block_delta" | "message_stop")
+            )));
+        } else {
+            assert!(exchange.status.is_server_error());
+            assert_eq!(exchange.public["type"], "error");
+            assert_eq!(exchange.public["error"]["type"], "api_error");
+            assert!(exchange.public.get("content").is_none());
+        }
+        assert_eq!(exchange.upstream.len(), 1, "stream={stream}");
+        assert!(
+            !exchange.mcp_methods.iter().any(|method| method == "tools/call"),
+            "stream={stream}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn https_bearer_json_sse_search_replay_and_count_tokens() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
