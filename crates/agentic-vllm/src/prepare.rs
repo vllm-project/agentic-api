@@ -157,6 +157,7 @@ fn tool_choice(choice: &ToolChoice) -> Result<ChatToolChoice> {
         | ToolChoice::Custom { .. }
         | ToolChoice::Shell
         | ToolChoice::FileSearch
+        | ToolChoice::WebSearch
         | ToolChoice::Mcp { .. } => Err(unsupported("unresolved tool choice").into()),
     }
 }
