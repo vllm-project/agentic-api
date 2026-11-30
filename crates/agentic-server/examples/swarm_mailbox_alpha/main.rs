@@ -3,7 +3,7 @@ mod store;
 
 use std::{collections::HashMap, env, net::SocketAddr, sync::Arc};
 
-use agentic_core::types::swarm_alpha::{Complete, EventQuery, Send};
+use agentic_core::types::swarm_alpha::{Broadcast, Complete, EventQuery, Send};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -185,6 +185,33 @@ async fn send(
     Ok((status, Json(message)).into_response())
 }
 
+async fn broadcast(
+    State(service): State<Arc<Service>>,
+    Path(swarm): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<Broadcast>,
+) -> Result<Response, Error> {
+    let worker = service.worker(&swarm, &headers)?;
+    if !content_valid(&input.content) {
+        return Err(Error::Invalid);
+    }
+    let (receipt, created) = service
+        .store
+        .broadcast(worker, idempotency_key(&headers)?, &input)
+        .await?;
+    let status = if created { StatusCode::CREATED } else { StatusCode::OK };
+    Ok((status, Json(receipt)).into_response())
+}
+
+async fn inspect_broadcast(
+    State(service): State<Arc<Service>>,
+    Path((swarm, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, Error> {
+    service.reviewer(&swarm, &headers)?;
+    Ok(Json(service.store.inspect_broadcast(&id).await?).into_response())
+}
+
 async fn claim(
     State(service): State<Arc<Service>>,
     Path(swarm): Path<String>,
@@ -241,6 +268,8 @@ async fn message(
 fn router(service: Service) -> Router {
     Router::new()
         .route(&format!("{BASE}/messages"), post(send))
+        .route(&format!("{BASE}/broadcasts"), post(broadcast))
+        .route(&format!("{BASE}/broadcasts/{{id}}"), get(inspect_broadcast))
         .route(&format!("{BASE}/deliveries/claim"), post(claim))
         .route(&format!("{BASE}/messages/{{id}}/complete"), post(complete))
         .route(&format!("{BASE}/messages/{{id}}"), get(message))

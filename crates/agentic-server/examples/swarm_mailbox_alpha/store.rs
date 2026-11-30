@@ -1,5 +1,7 @@
 //! SQLite serializes writers. An IMMEDIATE transaction ensures increasing
 //! event positions reflect commit visibility, never just ID allocation order.
+mod broadcast;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use agentic_core::types::swarm_alpha::{Complete, Completed, Delivery, Event, EventKind, EventPage, Message, Send};
@@ -9,9 +11,10 @@ use uuid::Uuid;
 use crate::{Error, Identity};
 
 const LEASE_SECONDS: i64 = 30;
-const MAX_MESSAGES: i64 = 4096;
+pub(crate) const MAX_PENDING_MESSAGES: i64 = 4096;
 const PAGE_SIZE: i64 = 100;
-const MESSAGE: &str = "id, author, recipient, content, reply_to AS reply_to_message_id";
+const MESSAGE: &str = "id, author, recipient, content, reply_to AS reply_to_message_id,
+    (SELECT broadcast_id FROM mailbox_broadcast_recipients WHERE message_id = mailbox_messages.id) AS broadcast_id";
 
 pub struct Store(SqlitePool);
 
@@ -22,6 +25,7 @@ struct MailRow {
     recipient: String,
     content: String,
     reply_to_message_id: Option<String>,
+    broadcast_id: Option<String>,
 }
 
 impl From<MailRow> for Message {
@@ -32,6 +36,7 @@ impl From<MailRow> for Message {
             recipient: row.recipient,
             content: row.content,
             reply_to_message_id: row.reply_to_message_id,
+            broadcast_id: row.broadcast_id,
         }
     }
 }
@@ -57,6 +62,7 @@ struct EventRow {
     message_id: String,
     agent_id: String,
     attempt_id: String,
+    broadcast_id: Option<String>,
 }
 
 fn timestamp() -> Result<i64, Error> {
@@ -109,6 +115,16 @@ async fn event(tx: &mut Transaction<'_, Sqlite>, worker: &Identity, kind: EventK
     Ok(())
 }
 
+async fn check_capacity(tx: &mut Transaction<'_, Sqlite>, added: i64) -> Result<(), Error> {
+    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mailbox_messages WHERE settled = 0")
+        .fetch_one(&mut **tx)
+        .await?;
+    if added > MAX_PENDING_MESSAGES.saturating_sub(pending) {
+        return Err(Error::Full);
+    }
+    Ok(())
+}
+
 async fn enqueue(
     tx: &mut Transaction<'_, Sqlite>,
     worker: &Identity,
@@ -117,12 +133,6 @@ async fn enqueue(
     reply_to: Option<&str>,
     key: Option<&str>,
 ) -> Result<Message, Error> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mailbox_messages")
-        .fetch_one(&mut **tx)
-        .await?;
-    if count >= MAX_MESSAGES {
-        return Err(Error::Full);
-    }
     let id = Uuid::now_v7().to_string();
     sqlx::query(
         "INSERT INTO mailbox_messages (id, author, recipient, content, reply_to, send_key) VALUES (?, ?, ?, ?, ?, ?)",
@@ -142,6 +152,7 @@ async fn enqueue(
         recipient: recipient.to_owned(),
         content: content.to_owned(),
         reply_to_message_id: reply_to.map(str::to_owned),
+        broadcast_id: None,
     })
 }
 
@@ -223,6 +234,7 @@ impl Store {
             tx.commit().await?;
             return Ok((row.into(), false));
         }
+        check_capacity(&mut tx, 1).await?;
         let message = enqueue(&mut tx, worker, &input.recipient, &input.content, None, Some(key)).await?;
         tx.commit().await?;
         Ok((message, true))
@@ -304,6 +316,11 @@ impl Store {
         if row.lease_until.is_none_or(|until| until <= now) {
             return Err(Error::Conflict);
         }
+        // The replacement reply is net-zero for the pending limit; do both in this transaction.
+        sqlx::query("UPDATE mailbox_messages SET settled = 1 WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         let reply_id = match input.reply.as_deref() {
             Some(content) => Some(
                 enqueue(&mut tx, worker, &row.message.author, content, Some(id), None)
@@ -312,8 +329,13 @@ impl Store {
             ),
             None => None,
         };
-        sqlx::query("UPDATE mailbox_messages SET settled = 1, complete_key = ?, completion_reply = ?, reply_id = ? WHERE id = ?")
-            .bind(key).bind(&input.reply).bind(&reply_id).bind(id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE mailbox_messages SET complete_key = ?, completion_reply = ?, reply_id = ? WHERE id = ?")
+            .bind(key)
+            .bind(&input.reply)
+            .bind(&reply_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         event(&mut tx, worker, EventKind::DeliveryCompleted, id).await?;
         tx.commit().await?;
         Ok(Completed {
@@ -324,7 +346,9 @@ impl Store {
 
     pub async fn events(&self, after: i64) -> Result<EventPage, Error> {
         let rows = sqlx::query_as::<_, EventRow>(
-            "SELECT id, kind, message_id, agent_id, attempt_id FROM mailbox_events WHERE id > ? ORDER BY id LIMIT ?",
+            "SELECT id, kind, message_id, agent_id, attempt_id,
+                (SELECT broadcast_id FROM mailbox_broadcast_recipients WHERE message_id = mailbox_events.message_id) AS broadcast_id
+             FROM mailbox_events WHERE id > ? ORDER BY id LIMIT ?",
         )
         .bind(after)
         .bind(PAGE_SIZE)
@@ -340,6 +364,7 @@ impl Store {
                     message_id: row.message_id,
                     agent_id: row.agent_id,
                     attempt_id: row.attempt_id,
+                    broadcast_id: row.broadcast_id,
                 })
             })
             .collect::<Result<_, Error>>()?;

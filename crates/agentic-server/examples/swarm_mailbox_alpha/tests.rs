@@ -202,7 +202,7 @@ async fn unsuccessful_completion_rolls_back_reply_and_events() {
     let delivery = claim(&app, B).await;
     let pool = sqlx::SqlitePool::connect(&database.url()).await.unwrap();
     sqlx::query(
-        "CREATE TRIGGER fail_completion BEFORE UPDATE OF settled ON mailbox_messages
+        "CREATE TRIGGER fail_completion BEFORE UPDATE OF reply_id ON mailbox_messages
                  BEGIN SELECT RAISE(ABORT, 'test rollback'); END",
     )
     .execute(&pool)
@@ -229,3 +229,6 @@ async fn unsuccessful_completion_rolls_back_reply_and_events() {
     );
     assert_eq!(claim(&app, A).await.message.content, "ack");
 }
+
+#[path = "tests/broadcast.rs"]
+mod broadcast;

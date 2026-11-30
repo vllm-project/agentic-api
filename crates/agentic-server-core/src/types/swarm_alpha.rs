@@ -24,6 +24,8 @@ pub struct Message {
     pub recipient: String,
     pub content: String,
     pub reply_to_message_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -54,6 +56,8 @@ pub struct Event {
     pub message_id: String,
     pub agent_id: String,
     pub attempt_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,4 +70,24 @@ pub struct EventQuery {
 pub struct EventPage {
     pub data: Vec<Event>,
     pub next_cursor: i64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Broadcast {
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct BroadcastRecipient {
+    pub recipient: String,
+    pub message_id: String,
+}
+
+/// Immutable membership snapshot for a committed broadcast. No message body.
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct BroadcastReceipt {
+    pub id: String,
+    pub author: String,
+    pub recipients: Vec<BroadcastRecipient>,
 }

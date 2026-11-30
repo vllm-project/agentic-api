@@ -32,3 +32,17 @@ CREATE TABLE IF NOT EXISTS mailbox_agents (
     attempt_id TEXT NOT NULL,
     generation INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS mailbox_pending ON mailbox_messages(sequence) WHERE settled = 0;
+CREATE TABLE IF NOT EXISTS mailbox_broadcasts (
+    id TEXT PRIMARY KEY,
+    author TEXT NOT NULL,
+    send_key TEXT NOT NULL,
+    content TEXT NOT NULL,
+    UNIQUE(author, send_key)
+);
+CREATE TABLE IF NOT EXISTS mailbox_broadcast_recipients (
+    broadcast_id TEXT NOT NULL REFERENCES mailbox_broadcasts(id),
+    recipient TEXT NOT NULL REFERENCES mailbox_agents(id),
+    message_id TEXT NOT NULL UNIQUE REFERENCES mailbox_messages(id),
+    PRIMARY KEY(broadcast_id, recipient)
+);
