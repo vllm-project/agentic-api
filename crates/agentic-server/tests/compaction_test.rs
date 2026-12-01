@@ -859,19 +859,23 @@ async fn compact_endpoint_forwards_only_explicit_prompt_cache_keys() {
 async fn compact_endpoint_rejects_invalid_prompt_cache_keys_before_inference() {
     let (model_url, requests, model) = spawn_compaction_model().await;
     let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
-    for key in [
-        serde_json::json!(42),
-        serde_json::json!(true),
-        serde_json::json!([]),
-        serde_json::json!({}),
-    ] {
-        let response = reqwest::Client::new()
-            .post(format!("{gateway_url}/v1/responses/compact"))
-            .json(&serde_json::json!({"model":"test-model","input":"retain context","prompt_cache_key":key}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    for field in ["prompt_cache_key", "cache_salt"] {
+        for value in [
+            serde_json::json!(42),
+            serde_json::json!(true),
+            serde_json::json!([]),
+            serde_json::json!({}),
+        ] {
+            let mut body = serde_json::json!({"model":"test-model","input":"retain context"});
+            body[field] = value;
+            let response = reqwest::Client::new()
+                .post(format!("{gateway_url}/v1/responses/compact"))
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST, "{field}");
+        }
     }
     assert!(requests.lock().await.is_empty());
     model.abort();
@@ -898,7 +902,7 @@ async fn compact_endpoint_cache_key_is_request_scoped_with_previous_response() {
     let (gateway_url, gateway) = spawn_gateway(state).await;
     let client = reqwest::Client::new();
     let response = client.post(format!("{gateway_url}/v1/responses"))
-        .json(&serde_json::json!({"model":"test-model","input":"previous context","store":true,"prompt_cache_key":"parent-key"}))
+        .json(&serde_json::json!({"model":"test-model","input":"previous context","store":true,"prompt_cache_key":"parent-key","cache_salt":"tenant-a"}))
         .send().await.unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let parent: serde_json::Value = response.json().await.unwrap();
@@ -910,6 +914,11 @@ async fn compact_endpoint_cache_key_is_request_scoped_with_previous_response() {
         let mut request = serde_json::json!({"model":"test-model","previous_response_id":parent["id"]});
         if let Some(key) = &key {
             request["prompt_cache_key"] = key.clone();
+            request["cache_salt"] = if key.is_null() {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!("compact-salt")
+            };
         }
         let response = client
             .post(format!("{gateway_url}/v1/responses/compact"))
@@ -922,6 +931,10 @@ async fn compact_endpoint_cache_key_is_request_scoped_with_previous_response() {
     let requests = requests.lock().await;
     assert_eq!(requests.len(), 4);
     assert_eq!(requests[0]["prompt_cache_key"], "parent-key");
+    assert_eq!(requests[0]["cache_salt"], "tenant-a");
+    assert!(requests[1].get("cache_salt").is_none());
+    assert!(requests[2].get("cache_salt").is_none());
+    assert_eq!(requests[3]["cache_salt"], "compact-salt");
     assert!(requests[1].get("prompt_cache_key").is_none());
     assert!(requests[2].get("prompt_cache_key").is_none());
     assert_eq!(requests[3]["prompt_cache_key"], "compact-key");

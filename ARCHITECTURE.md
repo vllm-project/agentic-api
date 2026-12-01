@@ -1307,7 +1307,11 @@ second response assembler. An item that agent frames already presented needs onl
 presented, gets its whole public lifecycle from `item_lifecycle.rs`. That module builds
 each frame lazily from the completed item and decides per item kind, through an
 exhaustive match, what streams between `output_item.added` and `output_item.done`.
-The relay attributes and presents those frames.
+The relay attributes and presents those frames. Gateway-call lifecycles
+(`gateway/lifecycle.rs`) and the failed-listing stream (`engine/streaming.rs`) build their
+`output_item.done` and in-progress status frames with the same builders (`item_done_frame`,
+`item_status_frame`), and `list_tools_finished_event` picks a listing's final event on every path, so a
+listing that carries an error ends with `response.mcp_list_tools.failed`.
 
 **Recorded contract checks.** `tests/multi_agent_contract_test.rs` loads independently
 recorded OpenAI and gateway YAML for review, proposals, mixed tools and client-executed
@@ -1495,7 +1499,7 @@ translation state, classifies each validated function call from an owned
 - `FunctionHandler` → `FunctionTranslator`
 - `CustomHandler` → `CustomTranslator`
 - `ShellHandler` → `ShellTranslator`
-- `CodexNamespaceHandler` → `CodexNamespaceTranslator`
+- `CodexNamespaceHandler` → `FunctionTranslator` (a member call streams as a function call)
 - `ToolSearchHandler` → `ToolSearchTranslator`
 
 This is the reverse side of upstream canonicalization. The model emits the canonical
@@ -1510,9 +1514,24 @@ depend on SSE or executor types. `TranslationContext` is an owned snapshot of th
 registry facts and request metadata needed for classification and restoration. It
 provides each round's tool classification and owns final restoration of public tool
 declarations, custom/namespace shapes, tool choice, and tool-search metadata.
+`TranslationContext::is_client_call` is the one client-or-gateway decision the dispatcher and
+the classification predicates read; the dispatcher then routes a client call by its `ToolType`.
+A function call's public form (its `fc_` ID, `async` marker, namespace member name, and a
+deferred function's self-namespace) is decided once,
+on the model-visible name, by `function_call_rewrite`; `normalize_output_item` applies it
+to typed output and `normalize_wire_item` to provider JSON (`item` frames and snapshot
+`output`), so the stream and the final response cannot disagree. Upstream tool-search
+output is checked by one `SearchOutputRules`: the JSON and SSE entry points use its strict
+parse, unique `call_id`, and finished-call rule, and the typed output uses its `call_id` check
+before projecting calls by the round's status. All three apply it to the calls
+`is_client_tool_search` classifies as the client's search; a hosted search is the gateway's
+own call.
 Nonempty provider message IDs without the public `msg` prefix receive `msg_` during
 translation. Message events and final JSON/SSE snapshots use the same public ID;
-ingestion retains the provider's original identity for lifecycle validation. Client
+ingestion retains the provider's original identity for lifecycle validation, and
+`RoundIngestion::finish` returns the round with it: `RequestContext::inject_ids` stamps the
+response ID, conversation, and parent once on the payload, as `inject_wire_identity` does on
+provider events that carry a `response`. Client
 item-ID validation (`InOutItem::admit`) remains strict, so returned history can be submitted unchanged.
 Output-text `logprobs` use the existing nullable-vector deserializer: missing and
 null values become an empty vector and serialize as `[]`. Wire normalization uses
@@ -1523,8 +1542,8 @@ Async client tools are marked from the same snapshot: the registry's async tool 
 (`ToolRegistry::async_tool_names`) are copied into the context. The dispatcher creates each
 call's translator with its `CallExecution`; for an async call, the function and custom
 translators build the public `output_item.added`/`done` items from the typed accumulated call
-and mark them with `mark_async_call`, which final output normalization also uses on the
-round's call items, before namespace restoration renames them.
+and mark them with `mark_async_call`; final output and snapshot normalization take the marker
+from the call rewrite, decided before namespace restoration renames the call.
 Later stages read the marker from the call item itself.
 
 Gateway-executed types (`Mcp`, `WebSearch`, `FileSearch`, and `CodeInterpreter`) are
@@ -1532,7 +1551,7 @@ classified as gateway calls by the dispatcher, which suppresses their canonical
 upstream function-call lifecycle. `gateway.rs` owns their execution result mapping and
 synthesizes their public item lifecycle because the gateway knows when execution
 starts, completes, or fails. `GatewayStreamAccumulator` then assigns cross-round
-sequence numbers, rebases output indexes, and deduplicates response start events.
+sequence numbers and deduplicates response start events.
 Events that arrive before a function name is known are buffered with a 256 KiB total
 byte limit and replayed when the call resolves.
 
@@ -1554,13 +1573,15 @@ method they call; none of them passes a sender, accumulator, or offset:
 | Method | Frames | Transforms |
 | --- | --- | --- |
 | `accept` | One translation from ingestion | Withhold terminal response events for the engine, defer or present each frame, then release what a moved defer window no longer hides. |
-| `emit_upstream` | One translated provider frame | Restore the public response IDs and rebase the output index onto the round. |
+| `emit_upstream` | One translated provider frame | Restore the public response IDs (`RequestContext::inject_wire_identity`) and rebase the output index onto the round. |
 | `emit_local` | Gateway-synthesized and multi-agent frames | None: they already carry public IDs and absolute indexes. |
 | `release_deferred` | Deferred provider frames that a `Release` admits | As `emit_upstream`. |
 
 `begin_round` sets the round's offset and rejects a new round while the previous round
-still holds deferred frames. Every method reaches the client through one private
-`send`, the only place an output offset is applied. The relay's constructor fixes its
+still holds deferred frames. `emit_upstream` is the only place an output offset is applied.
+Every method reaches the sink through one private `send`, which presents client SSE and
+WebSocket response frames with `GatewayStreamAccumulator::present`: stamp and serialize on a
+copy of the presentation state, which the sink commits once it accepts the frame. The relay's constructor fixes its
 sink: `StreamRelay::client` for the bounded SSE channel, `response` for a retained
 WebSocket response's `ResponseEventSink`, `agent` for a multi-agent round's
 `AgentFrameSink`, and `detached` for collect-only and JSON execution. `AgentPipeline::new`
@@ -1618,8 +1639,7 @@ and only `ResponseRunOwner::join()` marks the producer joined. The adapter uses
 both facts to resolve a successor's accepted input exactly once.
 
 `GatewayStreamAccumulator` carries only cross-round presentation state: monotonic
-`sequence_number`s, public `output_index` rebasing, and deduplication of response start
-events. It holds no `OutputItem` assembly state and no sink. Sending is awaited before
+`sequence_number`s and deduplication of response start events. It holds no `OutputItem` assembly state and no sink. Sending is awaited before
 ingestion continues, so sender closure or delivery failure propagates through the live
 pipeline. After the producer finishes, `engine/streaming.rs` takes the state back from
 the relay and renders the terminal event on a clone, which it discards if persistence
@@ -1820,7 +1840,7 @@ whether to forward the rewritten body.
 
 Both loops take a `MessagesRequestContext` (`messages_context.rs`), the per-request
 type that replaced a bare `serde_json::Value` at that boundary. It holds two views of
-one request: typed fields for reading `tools`/`stream`/`model`, the current
+one request: typed fields for reading `tools`/`mcp_servers`/`stream`/`model`, the current
 `MessagesToolChoice`, and the raw JSON body that is actually forwarded upstream. The raw body is deliberately *not*
 re-serialized from the typed view — `ContentBlock` catches unmodeled block types in
 `#[serde(other)] Unknown` and models only the fields the gateway reads, so a typed
@@ -1850,16 +1870,25 @@ request context accepts that stop only when the selected gateway tool appears in
 the round. Streaming additionally requires `message_stop`; client-executed
 function tools and truncated rounds remain terminal. A completed client-executed
 `tool_use` is surfaced with public `stop_reason: tool_use`, correcting vLLM's
-`end_turn` in JSON and the final SSE `message_delta`. Mixed rounds hide gateway
-calls and await the client's output. Token limits, other stop reasons and streams
-without a completed round keep their original terminal semantics.
+`end_turn` in JSON and the final SSE `message_delta`. The shared decision in
+`messages_round.rs` marks completed mixed rounds as waiting for client results.
+JSON and SSE return pending MCP calls alongside client-executed calls and defer MCP
+execution. Native server-tool calls follow their existing terminal policy. The next user message must contain only
+matching client `tool_result` blocks. Request preparation validates the pending calls
+against the current registry before execution. Their results lead the new response and
+refer to the previous call IDs; completed historical calls do not run again.
 
-Hide-the-call covers every terminal round, not only a mixed one. A round can end while a
-gateway `tool_use` is present whenever the stop reason is not a tool-call stop — a
-`max_tokens` truncation mid-call, or an `end_turn` the context does not accept — and that
-call is never executed. `messages_loop.rs`'s `deliver` strips gateway-owned `tool_use`
-blocks from the returned message, matching the streaming accumulator, which suppresses them
-on every round. The assistant turn fed back to the model still carries the call.
+Internal gateway `tool_use` blocks never reach the client directly. Native calls stay
+hidden when the stop reason does not permit execution. MCP calls use the same typed
+call/result projection in JSON and SSE. A truncated round retains its stop reason
+and executes no calls. A valid MCP call can be shown when the truncated round has
+no client call. With client calls present, the gateway omits truncated MCP calls
+from the response and checkpoint so the next request cannot resume them.
+Invalid truncated arguments stay hidden. Invalid mixed-round arguments for `tool_use`
+or the compatible `end_turn` fail the round before pending calls are published. Pending
+terminal calls receive no result; gateway-processed calls return success or error
+`mcp_tool_result` blocks. The internal assistant content fed back to the model retains
+the original calls.
 
 A call to a native server tool is shown rather than hidden (`messages_server_tools.rs`,
 #409). When the client declared Anthropic's native `web_search` or `web_fetch`, each
@@ -1906,6 +1935,30 @@ exhaustion, the error body's `usage` carries the counters observed up to that po
 (committed rounds plus the failing round) as a partial total; no terminal round is
 fabricated and no counter absent everywhere is invented. The error envelope itself marks
 the turn incomplete, so the partial total needs no extra wire field.
+
+`messages_connector.rs` normalizes connector declarations and replay within the existing
+Messages request preparation. `McpServer` validates each local server's fields.
+`tool/declaration.rs` converts matched servers and toolsets into `ToolDeclaration::Mcp`.
+`ToolRegistry::build_with_handlers_guarded` discovers and registers enabled tools through the
+same MCP client, outbound policy, bounded transport, materialization scheduler, and typed
+bindings as Responses. JSON and SSE use those registered bindings for call ownership and
+original MCP identities. The dispatch path retains shared call admission, scheduling, and
+execution timeouts. Messages projects the result into its own wire blocks. The SSE
+adapter retains the typed tool-call start block until serialization and emits the
+call arguments separately in an `input_json_delta`.
+Historical MCP blocks lower to ordinary upstream tool history without adding execution
+bindings. Messages generation and token counting enter the shared preparation through
+`ParsedMessagesRequest`. The request context retains the connector mode selected from
+the admitted declarations and history, so discovery and replay share the same decision.
+For thread continuations, selection uses the history and tool declarations restored from
+the checkpoint. The counting input validates the fields it needs for local preparation
+without requiring generation settings. Thread and pending-call admission belong to the
+generation request.
+Deferred definitions retain `defer_loading`; the explicit Messages hosted-search
+version policy recognizes the regex and BM25 `20251119` declarations. An upstream-hosted search owns
+loading and search, and the existing Messages accumulator folds its streamed arguments
+for replay. See [MCP gateway integration](docs/design/mcp-gateway-integration.md) for the
+connector contract and upstream support requirement.
 
 `modes/messages_threads.rs` owns local Anthropic message-thread admission, rehydration,
 exclusive continuation reservations, and bounded durable checkpoints.

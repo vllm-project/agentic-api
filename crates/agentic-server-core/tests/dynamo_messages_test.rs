@@ -86,7 +86,9 @@ async fn registry_for(expected: &Value, ctx: &ExecutionContext) -> ToolRegistry 
         Some(&params),
         &ctx.messages_gateway_tools,
         &ctx.messages_upstream_server_tools,
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = ctx.gateway_executors.clone();
     ToolRegistry::build_with_handlers(&mut tools, &mut executors)
         .await

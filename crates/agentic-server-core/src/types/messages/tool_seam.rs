@@ -202,7 +202,9 @@ pub fn has_gateway_tool(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap, up
             if upstream.contains(tool.tool_type()) {
                 return false;
             }
-            map.is_gateway_owned(tool.name()) || is_native_web_fetch_type(tool.tool_type())
+            matches!(tool, ToolParam::McpToolset(_))
+                || tool.name().is_some_and(|name| map.is_gateway_owned(name))
+                || is_native_web_fetch_type(tool.tool_type())
         })
     })
 }
@@ -497,6 +499,15 @@ mod tests {
             ]
         }));
         assert!(super::has_gateway_tool(aliased.as_ref(), &alias_map(), &upstream));
+
+        let connector = tools_of(json!({
+            "model": "m", "max_tokens": 10, "messages": [],
+            "tools": [
+                {"type": "web_search_20250305", "name": "web_search"},
+                {"type": "mcp_toolset", "mcp_server_name": "counter"}
+            ]
+        }));
+        assert!(super::has_gateway_tool(connector.as_ref(), &default_map(), &upstream));
     }
 
     // M1 + M3: tool_use object args -> stringified; id seeds id + call_id.

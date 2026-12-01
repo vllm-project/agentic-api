@@ -7,11 +7,14 @@ use std::sync::Arc;
 use super::handler::{GatewayExecutor, GatewayToolEventPlan, ToolError, ToolOutput};
 use crate::types::io::OutputItem;
 use crate::types::io::output::{FunctionToolCall, GatewayCallStatus};
+use crate::types::tools::McpDiscoveredToolParam;
 
 /// Object-safe execution surface for a handler that has already been paired
 /// with the exact parameter type declared by its [`GatewayExecutor`]
 /// implementation.
 trait ErasedGatewayExecutor: Send + Sync {
+    fn mcp_tool(&self) -> Option<&McpDiscoveredToolParam>;
+
     fn execute(
         &self,
         call_id: &str,
@@ -41,6 +44,10 @@ impl<E> ErasedGatewayExecutor for TypedGatewayExecutor<E>
 where
     E: GatewayExecutor + ?Sized,
 {
+    fn mcp_tool(&self) -> Option<&McpDiscoveredToolParam> {
+        self.executor.mcp_tool(&self.params)
+    }
+
     fn execute(
         &self,
         call_id: &str,
@@ -104,6 +111,12 @@ impl GatewayBinding {
         arguments: &str,
     ) -> Pin<Box<dyn Future<Output = Result<ToolOutput, ToolError>> + Send + '_>> {
         self.executor.execute(call_id, tool_name, arguments)
+    }
+
+    /// Borrow the MCP identity from the same parameters used by dispatch.
+    #[must_use]
+    pub(crate) fn mcp_tool(&self) -> Option<&McpDiscoveredToolParam> {
+        self.executor.mcp_tool()
     }
 
     #[must_use]
