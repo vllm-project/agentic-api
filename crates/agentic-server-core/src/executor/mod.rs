@@ -35,7 +35,7 @@ mod relay;
 mod response_budget;
 mod upstream;
 
-pub use background::{BackgroundError, BackgroundJobs};
+pub use background::{BACKGROUND_FOLLOW_UP, BackgroundError, BackgroundJobs};
 pub use compaction::compact_response;
 pub use engine::{BoxStream, ExecuteRequest, execute, prepare_non_generating_turn};
 pub use error::{ExecutorError, ExecutorResult, ResourceLimit};

@@ -19,7 +19,7 @@ mod jobs;
 use std::str::FromStr;
 use std::sync::Arc;
 
-pub use error::BackgroundError;
+pub use error::{BACKGROUND_FOLLOW_UP, BackgroundError};
 pub use jobs::BackgroundJobs;
 #[cfg(test)]
 pub(crate) use jobs::LeaseTiming;

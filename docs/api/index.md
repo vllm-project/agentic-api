@@ -548,11 +548,19 @@ holds. `created_at` keeps the admission time.
 | Running and queued jobs already at the limits below | `503`, `type: "server_error"`, `code: "background_capacity_exceeded"` |
 | The gateway is shutting down | `503`, `type: "server_error"`, `code: "server_shutting_down"` |
 
-OpenAI also accepts `store: false` background responses (the `background`
-recording shows `200` with `status: "queued"`) and keeps them for about ten
-minutes, and it can stream a background response. The gateway does not yet; both
-are follow-up work tracked from
-[#357](https://github.com/vllm-project/agentic-api/issues/357).
+OpenAI also runs `store: false` background responses: the `background` recording
+shows `200` with `status: "queued"`, and OpenAI's background guide says it stores
+such a response temporarily, without saying for how long. It also streams a
+background response created with `stream: true`, and replays or resumes that
+stream from `starting_after` while the response runs (the `background-stream`
+recording). The gateway does not do either yet; both are tracked in
+[the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608),
+which the `store` and `stream` errors above link.
+
+`background_options` (`completion_window`, `continuation_id`) is not supported:
+any value other than `null` returns `400` with `code: "unsupported_parameter"` and
+`param: "background_options"`, and the member is never forwarded upstream. A
+background response runs at once, as with OpenAI's default `soonest` window.
 
 Limits apply per gateway instance and are set in the `[responses]` table or the
 environment (the environment wins):
@@ -575,11 +583,12 @@ drain. Jobs are not resumed after a restart.
 
 #### Unsupported request parameters
 
-Typed execution cannot honour a reusable `prompt` reference, or `background: true`
-outside HTTP `POST /v1/responses`, so it rejects them with `400` and
-`type: "invalid_request_error"` instead of silently dropping them. The check runs
-before history lookup, tool discovery, storage, or inference. Neither member is
-forwarded to the upstream.
+Typed execution cannot honour a reusable `prompt` reference, `background_options`,
+or `background: true` outside HTTP `POST /v1/responses`, so it rejects them with
+`400` and `type: "invalid_request_error"` instead of silently dropping them. The
+check runs before history lookup, tool discovery, storage, or inference. None of
+these members is forwarded to the upstream. `background_options` is rejected on
+every path when it is not `null`, with `code: "unsupported_parameter"`.
 
 | Path | `background` | `prompt` | `tool_choice` of type `mcp` |
 | --- | --- | --- | --- |
@@ -651,9 +660,15 @@ history-only APIs, return `409`. Request-scoped MCP credentials are stripped
 before storage. When OIDC is disabled and `OPENAI_API_KEY` is nonempty, callers
 must send that key as a bearer token.
 
-Streaming retrieval is not supported yet: `stream=true` or any `starting_after`
-returns `400` with `code: "unsupported_parameter"` and that `param`, instead of a
-JSON body the client did not ask for. `stream=false` is accepted.
+`stream=true` returns `400` with `param: "stream"` instead of a JSON body the
+client did not ask for. For a response created without `background: true`, the
+error is OpenAI's from the `background-stream` recording: `code:
+"invalid_request_error"`, message `This response cannot be streamed because it was
+not created with background=true.` For a background response, it is `code:
+"unsupported_value"`: streaming one is tracked in
+[the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608).
+`starting_after` without `stream=true` is ignored, as OpenAI ignores it, and
+`stream=false` is accepted.
 
 ### `POST /v1/responses/{response_id}/cancel`
 

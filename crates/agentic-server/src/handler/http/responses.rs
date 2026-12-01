@@ -92,22 +92,10 @@ pub async fn compact_response(State(state): State<AppState>, req: Request) -> Re
     }
 }
 
-/// Streaming retrieval and resume are not served yet: reject them rather than answer with JSON.
-fn reject_streaming_retrieval(query: Option<&str>) -> Result<(), BackgroundError> {
-    for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-        match key.as_ref() {
-            "stream" if !matches!(value.as_ref(), "false" | "0") => {
-                return Err(BackgroundError::StreamingRetrieval { param: "stream" });
-            }
-            "starting_after" => {
-                return Err(BackgroundError::StreamingRetrieval {
-                    param: "starting_after",
-                });
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+/// Whether a retrieval asks for an event stream. `starting_after` without it is ignored, as `OpenAI` ignores it.
+fn streamed_retrieval(query: Option<&str>) -> bool {
+    url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .any(|(key, value)| key == "stream" && !matches!(value.as_ref(), "false" | "0"))
 }
 
 /// Return a locally persisted Responses payload without invoking inference.
@@ -119,7 +107,7 @@ fn reject_streaming_retrieval(query: Option<&str>) -> Result<(), BackgroundError
     params(("response_id" = String, Path, description = "Stored response ID")),
     responses(
         (status = 200, description = "Stored response", body = agentic_core::types::request_response::ResponsePayload),
-        (status = 400, description = "Streaming retrieval (`stream=true` or `starting_after`) is not supported", body = crate::openapi::ApiErrorResponse),
+        (status = 400, description = "`stream=true`: a foreground response cannot be streamed, and streaming a background response is not supported yet", body = crate::openapi::ApiErrorResponse),
         (status = 401, description = "Missing or invalid bearer token", body = crate::openapi::ApiErrorResponse),
         (status = 404, description = "Response not found", body = crate::openapi::ApiErrorResponse),
         (status = 409, description = "Legacy response has no retrievable payload", body = crate::openapi::ApiErrorResponse),
@@ -132,10 +120,10 @@ pub async fn retrieve_response(
     Path(response_id): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Response {
-    if let Err(error) = reject_streaming_retrieval(query.as_deref()) {
-        return executor_error_response(error.into());
-    }
     match state.exec_ctx.resp_handler.get_snapshot(&response_id).await {
+        Ok(payload) if streamed_retrieval(query.as_deref()) => {
+            executor_error_response(BackgroundError::streamed_retrieval(&payload).into())
+        }
         Ok(payload) => axum::Json(payload).into_response(),
         Err(error) => executor_error_response(error),
     }

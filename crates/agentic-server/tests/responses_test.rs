@@ -1626,6 +1626,12 @@ async fn test_unsupported_parameters_are_rejected_for_both_store_values() {
             "unsupported_parameter",
             "enable_response_messages is not supported; the gateway does not return upstream input or output messages",
         ),
+        (
+            "background_options",
+            serde_json::json!({"completion_window": "2h"}),
+            "unsupported_parameter",
+            "background_options is not supported; omit it, and a background response runs at once, as with the default `soonest` completion window",
+        ),
     ];
 
     // All HTTP Responses requests validate before inference.

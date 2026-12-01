@@ -1764,6 +1764,12 @@ async fn websocket_rejects_unsupported_parameters_and_keeps_the_connection() {
             "unsupported_parameter",
             "enable_response_messages is not supported; the gateway does not return upstream input or output messages",
         ),
+        (
+            "background_options",
+            json!({"completion_window": "2h"}),
+            "unsupported_parameter",
+            "background_options is not supported; omit it, and a background response runs at once, as with the default `soonest` completion window",
+        ),
     ] {
         let mut request = json!({"type": "response.create", "model": "test-model", "input": "bad"});
         request[param] = value;

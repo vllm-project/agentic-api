@@ -6,6 +6,7 @@ mod background_support;
 #[allow(dead_code)]
 mod common;
 
+use agentic_core::executor::{BACKGROUND_FOLLOW_UP, BackgroundError};
 use background_support::{Gateway, HeldSearch, Model, TestDb, Turn, id, mcp_server, texts};
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -72,28 +73,26 @@ async fn background_rejects_unstored_streaming_and_multi_agent_requests() {
     let db = TestDb::new().await;
     let gateway = Gateway::start(&Gateway::config(&model.url, &db)).await;
 
-    for (extra, param, message) in [
-        (
-            json!({"store": false}),
-            "store",
-            "background mode requires store: true; store: false background responses are not supported yet",
-        ),
+    // `OpenAI` runs `store: false` and streamed background responses (the `background` and `background-stream`
+    // recordings), so those errors name the issue that tracks them.
+    for error in [BackgroundError::RequiresStore, BackgroundError::Streaming] {
+        assert!(error.to_string().contains(BACKGROUND_FOLLOW_UP), "{error}");
+    }
+    for (extra, param, error) in [
+        (json!({"store": false}), "store", BackgroundError::RequiresStore),
         (
             json!({"store": false, "stream": true}),
             "store",
-            "background mode requires store: true; store: false background responses are not supported yet",
+            BackgroundError::RequiresStore,
         ),
-        (
-            json!({"stream": true}),
-            "stream",
-            "background mode does not support stream: true yet; poll GET /v1/responses/{response_id} instead",
-        ),
+        (json!({"stream": true}), "stream", BackgroundError::Streaming),
         (
             json!({"multi_agent": {"enabled": true}}),
             "multi_agent",
-            "background mode does not support multi_agent yet",
+            BackgroundError::MultiAgent,
         ),
     ] {
+        let message = error.to_string();
         let mut request = json!({"model": "test-model", "input": "hi", "background": true});
         request
             .as_object_mut()
@@ -134,27 +133,53 @@ async fn background_requests_are_validated_before_they_are_queued() {
 }
 
 #[tokio::test]
-async fn retrieval_rejects_streaming_and_resume_parameters() {
-    let model = Model::start(vec![Turn::Answer("answer")]).await;
+async fn retrieval_streams_no_response_and_ignores_starting_after() {
+    let model = Model::start(vec![
+        Turn::Answer("background answer"),
+        Turn::Answer("foreground answer"),
+    ])
+    .await;
     let db = TestDb::new().await;
     let gateway = Gateway::start(&Gateway::config(&model.url, &db)).await;
-    let queued = gateway.create_background(json!({})).await;
-    gateway.wait_for_status(id(&queued), "completed").await;
+    let background = gateway.create_background(json!({})).await;
+    gateway.wait_for_status(id(&background), "completed").await;
+    let (status, foreground) = gateway.create(json!({"model": "test-model", "input": "hi"})).await;
+    assert_eq!(status, StatusCode::OK, "{foreground}");
 
-    for (query, param) in [
-        ("stream=true", "stream"),
-        ("stream=1", "stream"),
-        ("starting_after=3", "starting_after"),
-        ("stream=false&starting_after=0", "starting_after"),
-    ] {
-        let (status, body) = gateway.get_with_query(id(&queued), query).await;
+    // As in the `background-stream` recording, a response created without `background: true` is never streamed.
+    for query in ["stream=true", "stream=1", "stream=true&starting_after=0"] {
+        let (status, body) = gateway.get_with_query(id(&foreground), query).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
-        assert_eq!(body["error"]["param"], param, "{query}");
-        assert_eq!(body["error"]["code"], "unsupported_parameter", "{query}");
+        assert_eq!(
+            body["error"],
+            json!({
+                "message": "This response cannot be streamed because it was not created with background=true.",
+                "type": "invalid_request_error", "code": "invalid_request_error", "param": "stream"
+            }),
+            "{query}"
+        );
     }
-    let (status, body) = gateway.get_with_query(id(&queued), "stream=false").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["status"], "completed");
+    // Streaming a background response is not served yet.
+    for query in ["stream=true", "stream=true&starting_after=3"] {
+        let (status, body) = gateway.get_with_query(id(&background), query).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+        assert_eq!(
+            (&body["error"]["code"], &body["error"]["param"]),
+            (&json!("unsupported_value"), &json!("stream")),
+            "{query}"
+        );
+    }
+    // Without `stream=true`, `starting_after` is ignored, as `OpenAI` ignores it.
+    for (response, query) in [
+        (&background, "starting_after=3"),
+        (&background, "stream=false&starting_after=0"),
+        (&foreground, "starting_after=0"),
+        (&foreground, "stream=false"),
+    ] {
+        let (status, body) = gateway.get_with_query(id(response), query).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {body}");
+        assert_eq!(body["status"], "completed", "{query}");
+    }
 }
 
 #[tokio::test]

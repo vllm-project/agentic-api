@@ -32,8 +32,11 @@ All notable changes to Agentic API are documented here.
   share a database own their jobs through a renewable lease, so cancellation and deletion work from any instance and a
   stopped instance's rows become `failed`. Graceful shutdown records running and queued jobs `failed`. Migration
   `0014_background_responses.sql` adds three nullable columns to `responses`. `background` with `store: false`,
-  `stream: true`, or `multi_agent`, and `GET` with `stream=true` or `starting_after`, return `400` for now; WebSocket
-  and split-execution hydration still reject `background: true`.
+  `stream: true`, or `multi_agent`, and `GET` of a background response with `stream=true`, return `400` for now
+  (`store: false` and streaming are tracked in #608); WebSocket and split-execution hydration still
+  reject `background: true`. `GET` with `stream=true` of any other response returns OpenAI's `400`, and
+  `starting_after` without it is ignored. `background_options` is rejected with `400 unsupported_parameter` instead
+  of being forwarded upstream.
 - Added one tenant-scoped session id on `/v1/messages` and `/v1/messages/count_tokens` (#159).
   `x-claude-code-session-id` and `X-Session-ID` must agree or the request fails with HTTP 400 before any upstream
   call. The gateway forwards `X-Session-ID`, which vLLM reads as the request's `session_id`, set to a SHA-256 of the
