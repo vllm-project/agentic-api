@@ -20,13 +20,13 @@ cargo build
 cargo test
 ```
 
-Tests build an `ExecutionContext` with `agentic_core::test_support::TestContext`, which goes through
-`ExecutionContext::from_config`. By default the context has disabled storage, no file store, and default Messages
-settings and streaming timeout: the builder overwrites the values `from_config` read from the environment, though a
-malformed `MESSAGES_UPSTREAM_SERVER_TOOLS` or a too-short `AGENTIC_MESSAGES_RESULT_KEY` still fails the build. Its
-methods supply the conversation and response handlers, an HTTP client, gateway executors, metrics, and the Messages
-result key a test needs. The module is compiled for the core crate's unit tests and behind the off-by-default
-`test-support` feature, which the workspace's integration tests and benches enable as a dev-dependency feature.
+Tests build an `ExecutionContext` with `agentic_core::test_support::TestContext`, which goes through the constructor
+`ExecutionContext::from_config` uses. By default the context has disabled storage, no file store, and default Messages
+settings and streaming timeout; the builder passes those settings itself, so it never reads the Messages or streaming
+timeout environment variables (the MCP allowed hosts still come from `AGENTIC_MCP_ALLOWED_HOSTS`). Its methods supply
+the conversation and response handlers, an HTTP client, gateway executors, metrics, and the Messages result key a test
+needs. The module is compiled for the core crate's unit tests and behind the off-by-default `test-support` feature,
+which the workspace's integration tests and benches enable as a dev-dependency feature.
 
 ## Running a harness session
 

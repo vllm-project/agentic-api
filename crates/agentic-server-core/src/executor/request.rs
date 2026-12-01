@@ -208,9 +208,12 @@ impl ExecutionContext {
         self.storage_pool = None;
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_messages_result_key(&mut self, key: Option<MessagesResultKey>) {
-        self.messages_result_key = key.map(Arc::new);
+    /// Seal the search results returned to Messages clients with `key`, so they
+    /// stay readable across restarts and by every replica holding the same key.
+    #[must_use]
+    pub fn with_messages_result_key(mut self, key: MessagesResultKey) -> Self {
+        self.messages_result_key = Some(Arc::new(key));
+        self
     }
 
     /// Build an `ExecutionContext` directly from [`Config`](crate::config::Config).
@@ -218,11 +221,20 @@ impl ExecutionContext {
     /// Creates the database pool, both storage handlers, and an HTTP client
     /// internally so callers don't need to depend on the storage layer.
     ///
+    /// First reads `MESSAGES_GATEWAY_TOOL_ALIASES` and `MESSAGES_UPSTREAM_SERVER_TOOLS` (each before its value in
+    /// `cfg`), `AGENTIC_MESSAGES_RESULT_KEY` and `STREAMING_CHUNK_TIMEOUT_S`.
+    ///
     /// # Errors
     ///
-    /// Returns an error if the database pool cannot be opened or the schema
-    /// migration fails.
+    /// Returns an error if an environment setting is malformed, the database pool
+    /// cannot be opened, or the schema migration fails.
     pub async fn from_config(cfg: &Config) -> Result<Self, Error> {
+        Self::from_config_and_settings(cfg, EnvironmentSettings::from_env(cfg)?).await
+    }
+
+    /// Builds the context from `cfg` and `settings` already resolved, reading none of those settings from the
+    /// environment.
+    pub(crate) async fn from_config_and_settings(cfg: &Config, settings: EnvironmentSettings) -> Result<Self, Error> {
         let default_db_url = cfg.db_url.is_none().then(default_database_url).transpose()?;
         let db_url = cfg
             .db_url
@@ -279,34 +291,52 @@ impl ExecutionContext {
             resp_handler,
             client,
             gateway_executors,
-            messages_gateway_tools: std::env::var(GATEWAY_TOOL_ALIASES_ENV)
-                .ok()
-                .as_deref()
-                .or(cfg.tools.messages_gateway_tool_aliases.as_deref())
-                .map(GatewayToolMap::from_env_str)
-                .unwrap_or_default(),
-            messages_upstream_server_tools: {
-                let env_value = std::env::var(UPSTREAM_SERVER_TOOLS_ENV).ok();
-                let raw = env_value
-                    .as_deref()
-                    .or(cfg.tools.messages_upstream_server_tools.as_deref());
-                match raw {
-                    Some(raw) => UpstreamServerTools::parse(raw).map_err(Error::Config)?,
-                    None => UpstreamServerTools::default(),
-                }
-            },
-            messages_result_key: MessagesResultKey::from_env()
-                .map_err(|error| Error::Config(error.to_string()))?
-                .map(Arc::new),
+            messages_gateway_tools: settings.messages_gateway_tools,
+            messages_upstream_server_tools: settings.messages_upstream_server_tools,
+            messages_result_key: settings.messages_result_key.map(Arc::new),
             llm_base_url: cfg.llm_api_base.clone(),
             messages_threads,
-            streaming_timeout: streaming_timeout_from_env(),
+            streaming_timeout: settings.streaming_timeout,
             gateway_scheduler_policy: GatewaySchedulerPolicy::new(cfg.tools.max_concurrent_gateway_calls),
             responses_config: cfg.responses,
             direct_inference: None,
             model_capabilities: cfg.model_capabilities.clone(),
             metrics: ExecutorMetrics::from_global(),
             storage_pool: Some(pool),
+        })
+    }
+}
+
+/// The execution settings a deployment's environment can set, resolved before [`ExecutionContext`] is built.
+#[derive(Debug)]
+pub(crate) struct EnvironmentSettings {
+    pub(crate) messages_gateway_tools: GatewayToolMap,
+    pub(crate) messages_upstream_server_tools: UpstreamServerTools,
+    pub(crate) messages_result_key: Option<MessagesResultKey>,
+    pub(crate) streaming_timeout: Duration,
+}
+
+impl EnvironmentSettings {
+    /// Reads `MESSAGES_GATEWAY_TOOL_ALIASES` and `MESSAGES_UPSTREAM_SERVER_TOOLS`, each before its value in `cfg`,
+    /// then `AGENTIC_MESSAGES_RESULT_KEY` and `STREAMING_CHUNK_TIMEOUT_S`.
+    fn from_env(cfg: &Config) -> Result<Self, Error> {
+        let upstream_server_tools = std::env::var(UPSTREAM_SERVER_TOOLS_ENV).ok();
+        Ok(Self {
+            messages_gateway_tools: std::env::var(GATEWAY_TOOL_ALIASES_ENV)
+                .ok()
+                .as_deref()
+                .or(cfg.tools.messages_gateway_tool_aliases.as_deref())
+                .map(GatewayToolMap::from_env_str)
+                .unwrap_or_default(),
+            messages_upstream_server_tools: match upstream_server_tools
+                .as_deref()
+                .or(cfg.tools.messages_upstream_server_tools.as_deref())
+            {
+                Some(raw) => UpstreamServerTools::parse(raw).map_err(Error::Config)?,
+                None => UpstreamServerTools::default(),
+            },
+            messages_result_key: MessagesResultKey::from_env().map_err(|error| Error::Config(error.to_string()))?,
+            streaming_timeout: streaming_timeout_from_env(),
         })
     }
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::config::{Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig};
 use crate::executor::messages_threads::MessagesThreadStore;
-use crate::executor::request::DEFAULT_STREAMING_TIMEOUT;
+use crate::executor::request::{DEFAULT_STREAMING_TIMEOUT, EnvironmentSettings};
 use crate::executor::telemetry::ExecutorMetrics;
 use crate::executor::{
     ConversationHandler, DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES, ExecutionContext, FileHandler, MessagesResultKey,
@@ -19,13 +19,12 @@ use crate::types::file_search::FileSearchConfig;
 use crate::types::messages::{GatewayToolMap, UpstreamServerTools};
 use crate::types::model_capabilities::ModelCapabilities;
 
-/// Builds an [`ExecutionContext`] for a test through [`ExecutionContext::from_config`].
+/// Builds an [`ExecutionContext`] for a test through the constructor [`ExecutionContext::from_config`] uses.
 ///
 /// Unless a test asks otherwise, the context has disabled conversation and response stores, no storage pool, a
 /// disabled Messages thread store, no file store, the default gateway executors, and default Messages settings and
-/// streaming timeout. `build` overwrites the Messages settings, the result key and the streaming timeout that
-/// `from_config` read from the environment, so their values never reach a test; `from_config` still validates them,
-/// and the MCP allowed hosts still come from `AGENTIC_MCP_ALLOWED_HOSTS`.
+/// streaming timeout. `build` passes those settings itself, so the environment variables `from_config` reads for them
+/// are neither read nor validated; the MCP allowed hosts still come from `AGENTIC_MCP_ALLOWED_HOSTS`.
 #[must_use = "call `build` to construct the execution context"]
 pub struct TestContext {
     config: Config,
@@ -115,10 +114,15 @@ impl TestContext {
     ///
     /// # Panics
     ///
-    /// Panics when [`ExecutionContext::from_config`] fails, for example when `MESSAGES_UPSTREAM_SERVER_TOOLS` is
-    /// exported with a malformed value or `AGENTIC_MESSAGES_RESULT_KEY` with a secret that is too short.
+    /// Panics when the in-memory database cannot be opened.
     pub async fn build(self) -> ExecutionContext {
-        let mut context = ExecutionContext::from_config(&self.config)
+        let settings = EnvironmentSettings {
+            messages_gateway_tools: GatewayToolMap::default(),
+            messages_upstream_server_tools: UpstreamServerTools::default(),
+            messages_result_key: self.messages_result_key,
+            streaming_timeout: DEFAULT_STREAMING_TIMEOUT,
+        };
+        let mut context = ExecutionContext::from_config_and_settings(&self.config, settings)
             .await
             .expect("test execution context");
         if let Some(client) = self.client {
@@ -135,13 +139,12 @@ impl TestContext {
         context.resp_handler = self.resp_handler;
         context.messages_threads = MessagesThreadStore::default();
         context.detach_storage_pool();
-        context.messages_gateway_tools = GatewayToolMap::default();
-        context.messages_upstream_server_tools = UpstreamServerTools::default();
-        context.set_messages_result_key(self.messages_result_key);
-        context.streaming_timeout = DEFAULT_STREAMING_TIMEOUT;
         if let Some(metrics) = self.metrics {
             context.metrics = metrics;
         }
         context
     }
 }
+
+#[cfg(test)]
+mod tests;
