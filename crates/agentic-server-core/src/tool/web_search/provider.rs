@@ -1,5 +1,6 @@
-//! Shared search-provider contract, normalized result types, and the
-//! response helpers every provider module reads through.
+//! Shared search-provider contract, normalized result types, the credential
+//! and endpoint cleanup every provider is built with, and the response helpers
+//! every provider module reads through.
 
 use std::fmt;
 use std::future::Future;
@@ -7,6 +8,7 @@ use std::num::NonZeroUsize;
 use std::pin::Pin;
 
 use futures::StreamExt;
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::args::WebSearchArguments;
@@ -28,6 +30,104 @@ impl fmt::Debug for ApiKey {
 pub(crate) fn clean_base_url(value: &str) -> Option<String> {
     let trimmed = value.trim().trim_end_matches('/');
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// A provider's credential and endpoint, cleaned from environment-style values.
+#[derive(Debug, Clone)]
+pub(crate) struct ProviderSettings {
+    pub(crate) api_key: Option<ApiKey>,
+    pub(crate) base_url: Option<String>,
+}
+
+impl ProviderSettings {
+    /// A blank key counts as unset, so a provider that needs one fails at
+    /// execution time. A blank base URL falls back to the provider's public
+    /// endpoint, and stays unset for a provider without one.
+    pub(crate) fn from_values(kind: WebSearchProviderKind, api_key: Option<String>, base_url: Option<String>) -> Self {
+        let api_key = api_key
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .map(ApiKey);
+        let base_url = base_url
+            .and_then(|value| clean_base_url(&value))
+            .or_else(|| kind.default_base_url().map(str::to_owned));
+        Self { api_key, base_url }
+    }
+}
+
+/// A status a provider answers when the account's balance or plan is used up.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BillingStatus {
+    pub(crate) code: u16,
+    /// What the status means, read as "<provider> reported <meaning>".
+    pub(crate) meaning: &'static str,
+}
+
+/// What a provider adds to the shared status mapping in [`failure_from_status`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProviderErrors {
+    /// Statuses meaning the account's balance or plan is used up.
+    pub(crate) billing_statuses: &'static [BillingStatus],
+    /// Headers read after `Retry-After` for a `429`'s retry hint.
+    pub(crate) retry_after_headers: &'static [&'static str],
+}
+
+impl ProviderErrors {
+    /// A provider that adds nothing to the shared mapping.
+    pub(crate) const NONE: Self = Self {
+        billing_statuses: &[],
+        retry_after_headers: &[],
+    };
+}
+
+/// Maps a non-2xx provider response to an actionable, credential-free error.
+///
+/// `401`/`403` name the key variable without echoing the upstream body; `429`
+/// is reported without retrying (a retry loop would blur the gateway tool
+/// timeout) and carries the upstream `Retry-After`, or the provider's own
+/// retry header, so the caller can back off; the provider's billing statuses
+/// are reported without retrying. Any other status carries the upstream body.
+pub(super) async fn failure_from_status(
+    resp: reqwest::Response,
+    kind: WebSearchProviderKind,
+    errors: &ProviderErrors,
+) -> ToolError {
+    let status = resp.status();
+    let name = kind.display_name();
+    if let Some(billing) = errors
+        .billing_statuses
+        .iter()
+        .find(|billing| billing.code == status.as_u16())
+    {
+        return ToolError::Execution(format!(
+            "{name} reported {} ({}); the gateway does not retry",
+            billing.meaning, billing.code
+        ));
+    }
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ToolError::Execution(format!(
+            "{name} rejected the API key ({status}); check {}",
+            kind.default_api_key_env()
+        )),
+        StatusCode::TOO_MANY_REQUESTS => {
+            let retry_after = std::iter::once("retry-after")
+                .chain(errors.retry_after_headers.iter().copied())
+                .find_map(|header| resp.headers().get(header).and_then(|value| value.to_str().ok()))
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            let hint = retry_after.map_or_else(
+                || "; no Retry-After header was provided".to_owned(),
+                |value| format!("; retry after {value}"),
+            );
+            ToolError::Execution(format!(
+                "{name} rate limited the request ({status}); the gateway does not retry{hint}"
+            ))
+        }
+        _ => {
+            let body = read_response_limited(resp, kind).await.unwrap_or_default();
+            ToolError::Execution(format!("{name} returned {status}: {body}"))
+        }
+    }
 }
 
 /// A search backend behind `web_search`.
