@@ -1,5 +1,6 @@
 //! Replay the native JSON/SSE captures through the shared gateway, including stored continuations.
 mod gateway;
+mod lifecycle;
 mod reference;
 
 use std::collections::{HashMap, VecDeque};
@@ -13,6 +14,10 @@ const JSON: &str =
     include_str!("../../../agentic-server-core/tests/cassettes/responses/response-structured-output-native-json.yaml");
 const SSE: &str =
     include_str!("../../../agentic-server-core/tests/cassettes/responses/response-structured-output-native-sse.yaml");
+
+fn client() -> Client {
+    Client::builder().timeout(Duration::from_secs(45)).build().unwrap()
+}
 
 fn array(value: &Value) -> &[Value] {
     value.as_array().unwrap()
@@ -37,13 +42,17 @@ fn output(response: &Value) -> &Value {
     item
 }
 
-fn streamed<'a>(lines: impl Iterator<Item = &'a str>) -> Value {
-    let events: Vec<Value> = lines
+fn events<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Value> {
+    lines
         .filter_map(|line| match SseLine::parse(line) {
             ClassifiedSseLine::Data(data) => Some(serde_json::from_str(data.as_str()).unwrap()),
             ClassifiedSseLine::Done | ClassifiedSseLine::Ignore => None,
         })
-        .collect();
+        .collect()
+}
+
+fn streamed<'a>(lines: impl Iterator<Item = &'a str>) -> Value {
+    let events = events(lines);
     let first = events.first().unwrap();
     let last = events.last().unwrap();
     assert_eq!(first["type"], "response.created");
@@ -97,6 +106,7 @@ fn generations(turns: &[Value]) -> VecDeque<gateway::Generation> {
             .and_then(|id| previous.get(id))
             .cloned();
         steps.push_back(gateway::Generation {
+            ending: gateway::Ending::Complete,
             format: body["text"]["format"].clone(),
             previous_message,
             tool: array(&response["tools"]).first().cloned(),
@@ -111,7 +121,7 @@ fn generations(turns: &[Value]) -> VecDeque<gateway::Generation> {
 }
 
 async fn replay(url: &str, turns: &[Value]) {
-    let client = Client::builder().timeout(Duration::from_secs(45)).build().unwrap();
+    let client = client();
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut responses = Vec::new();
     for turn in turns {
@@ -180,7 +190,7 @@ async fn offline(capture: &str) {
     let cassette: Value = serde_yaml::from_str(capture).unwrap();
     let turns = array(&cassette["turns"]);
     let model = value_str(&turns[0]["request"]["body"]["model"]);
-    let (url, queue, server) = gateway::start(generations(turns), model).await;
+    let (url, queue, _, server) = gateway::start(generations(turns), model, |_| {}).await;
     replay(&url, turns).await;
     assert!(queue.lock().unwrap().is_empty());
     server.abort();

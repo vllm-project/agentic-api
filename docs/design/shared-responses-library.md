@@ -7,19 +7,25 @@ This is the contract proposal for [#360](https://github.com/vllm-project/agentic
 [core-owned interface and dependency-injection proposal](https://github.com/vllm-project/agentic-api/issues/361#issuecomment-6163200816).
 Cross-project agreement is pending; the review record below lists the decisions still needed.
 
-**Implemented in this branch:** `RoundIngestion::push_frame` accepts the existing `EventFrame`, also used by the HTTP
+**Shipped in [#382](https://github.com/vllm-project/agentic-api/pull/382):** `RoundIngestion::push_frame` accepts the existing `EventFrame`, also used by the HTTP
 path after normalization. Both paths use `ResponseAccumulator` for lifecycle validation and output assembly, then
 the existing tool translator. Client sequencing remains with `GatewayStreamAccumulator`. Reuse `EventPayload`,
 `SSEEventType`, `ResponseUsage`, and the existing output-item conversions; no separate inference-event enum or
 published Responses crate is needed.
 
-The branch also implements `executor/inference/http/` and `executor/inference/direct/`, with direct runtime injection
+That change also implements `executor/inference/http/` and `executor/inference/direct/`, with direct runtime injection
 through `ExecutionContext::with_direct_inference`. The unpublished `agentic-vllm` crate loads shared vLLM model
 resources, prepares each model request, and converts native output into existing events. This starts implementation
 work from #361/#362 alongside the #360 design. Its integration guide is in `crates/agentic-vllm/README.md`.
 
-**Proposed below:** capability discovery, richer deadlines/cleanup contracts, session/lifecycle metadata, exact input
-identity, and distributed compatibility. gRPC and session-aware routing are not implemented. A live engine smoke test and model-profile qualification remain required before claiming serving parity.
+**Shipped in [#592](https://github.com/vllm-project/agentic-api/pull/592):** structured output and native JSON/SSE
+gateway replays, including stored continuation and a client-owned tool call. This follow-up extends that shared fixture.
+The native runtime now supplies the existing typed model capabilities to shared admission and catalog code. Additional
+gateway regressions cover a built-in tool round, cumulative usage, downstream disconnect, and failure after output.
+
+**Proposed below:** distributed capability negotiation, optional turn deadlines, session/lifecycle metadata, exact
+input identity, and protocol compatibility. gRPC and session-aware routing are not implemented. The upstream output
+queue dependency and remaining live qualification are recorded below; passing local replays does not resolve them.
 
 ## Owners and existing extension points
 
@@ -83,20 +89,39 @@ awaits client delivery before polling another event. However, the pinned vLLM en
 output queue. Event-size and retained-response limits do **not** bound that queue; an upstream queue budget and live
 slow-consumer/cancellation qualification are still required for an end-to-end memory bound.
 
+### Current control semantics
+
+| Boundary | Implemented contract |
+| --- | --- |
+| Request and history | `UpstreamRequest` carries the existing model-visible `ResponsesInput`/item projection. Shared preparation, tool lowering, rehydration and compaction remain in core. |
+| Capabilities | Native startup intersects configured `ModelCapabilities` with the adapter's text-only profile before building gateway state. Sampling/reasoning restrictions are preserved; unsupported logprobs, cache controls/retention and service tiers cannot be enabled by configuration. |
+| Admission and idle timeout | Direct mode times out admission and each event poll using the existing streaming timeout; zero disables it. HTTP retains its existing transport/idle policy. Neither path introduces a total turn deadline, and progressing streams may outlive the idle timeout. |
+| Cancellation and cleanup | Dropping an unfinished generation drops its engine stream and cancels its attempt token. The vLLM runtime owns abort delivery and task shutdown; the composition binary owns engine-process shutdown. The gateway disconnect test observes release of the native frontend stream, not acknowledgement from a real engine. |
+| Retry and persistence | The gateway does not automatically retry native inference, before or after output. A backend stream error uses the shared error-event path, does not emit successful completion, and does not persist a successful response. Tool calls are executed only after shared ingestion assembles a complete call. |
+| Usage | Native counters are converted into `ResponseUsage`; the existing executor aggregates inference rounds. A gateway-owned tool test checks prompt/output totals across both rounds and public tool-result persistence. |
+| Buffering | Core bounds event size, retained response data and client delivery. The pinned vLLM per-request output channel remains unbounded; those core limits do not cover output accumulated there while downstream delivery is blocked. |
+
+The upstream dependency belongs in vLLM's `engine-core-client`, which owns the per-request output channel and
+stream-interval buffer. It needs an entry limit and a byte budget or maximum delivery size, an overflow error that
+cannot be lost behind a full queue, and cancellation of the affected engine request without blocking unrelated
+requests. Validation must include oversized/terminal outputs, interval batching, slow consumers and engine-side
+abort observation. Land that change upstream, update the workspace pin, and rerun the native gateway and live-engine
+checks before claiming bounded native buffering. This change does not vendor or replace the engine client.
+
 ## Proposed distributed request and control extensions
 
-The broader backend contract extends the implemented direct boundary with session metadata, capability discovery,
-and cleanup registration. `capabilities()` would report the selected backend/model profile. The names in this section
-describe future requirements; reuse existing request, event, usage, and executor-error types when extending them.
+The broader backend contract extends the implemented direct boundary with session metadata, negotiated capabilities,
+and cleanup acknowledgement. Extend the existing request, control, event, usage and error types when implementing
+these requirements; the table does not introduce parallel inference types.
 
 | Contract | Required content and invariant |
 | --- | --- |
-| `InferenceRequest` | A unique inference-attempt ID, selected model, resolved model-visible input, normalized function tools and tool choice, generation settings, optional session coordinates, and explicitly supported extensions. |
+| `UpstreamRequest` and `GenerationControl` | A unique inference-attempt ID, selected model, resolved model-visible input, normalized function tools and tool choice, generation settings, optional session coordinates, and explicitly supported extensions. |
 | Model-visible input | Ordered messages, reasoning, calls and call outputs after history resolution and current compaction. No unresolved `previous_response_id`, storage handle, or gateway-only projection is sent to the model. |
 | Generation settings | Preserve presence and supported values for sampling, output limits, stop behavior, reasoning, structured output, and parallel calls. An omitted value is not automatically the same as zero or false. |
-| `InferenceControl` | Cancellation, an optional monotonic deadline, and limits for input/preparation, queued events, individual events, retained output, and cleanup. |
-| `Generation` | One ordered stream of `Result<EventFrame, InferenceError>`, cancellation on unfinished drop, and runtime-owned cleanup that can be awaited during shutdown. |
-| `InferenceError` | Matchable unsupported-capability, invalid-input, cancellation, deadline, resource-limit, protocol, and backend-failure categories, preserving underlying sources for diagnostics. |
+| `GenerationControl` extensions | Cancellation, an optional monotonic deadline, and limits for input/preparation, queued events, individual events, retained output, and cleanup. |
+| `EventStream` | One ordered stream of `ExecutorResult<EventFrame>`, cancellation on unfinished drop, and runtime-owned cleanup that can be awaited during shutdown. |
+| `ExecutorError` | Matchable unsupported-capability, invalid-input, cancellation, deadline, resource-limit, protocol, and backend-failure categories, preserving underlying sources for diagnostics. |
 
 Extend the existing `RequestPayload::to_upstream_request` and its owning types when an owned request is needed.
 That is already the lowering point for `ResponsesInput::model_input`, namespace/custom/shell forms, tool declaration
@@ -128,10 +153,11 @@ shared-vLLM output -> native EventFrame conversion ---------+       -> ResponseA
 
 `TryFrom<&EventPayload>` on the existing output types constructs items; `ApplyDone` and the accumulator's `MergeDone`
 implementations reconcile completion with retained deltas. `ResponseAccumulator` owns lifecycle, identity, conflict
-checks, and retained-byte accounting. `GatewayStreamAccumulator` owns public sequence numbers, output offsets, and
-client lifecycle emission. Native conversion supplies events to these owners; it does not duplicate their rules.
+checks, and retained-byte accounting. `GatewayStreamAccumulator` owns public sequence numbers and client lifecycle
+emission; `StreamRelay` rebases upstream output indexes for each round. Native conversion supplies events to these
+owners; it does not duplicate their rules.
 
-The proposed native profile selects strict validation and follows this order:
+The native profile selects strict validation and follows this order:
 
 1. `ResponseCreated`, then `ResponseInProgress`.
 2. Zero or more output-item lifecycles: `OutputItemAdded`, optional content/argument events, then `OutputItemDone`.
@@ -204,12 +230,13 @@ signals cancellation; the runtime owns aborting the submitted attempt and joinin
 cannot await cleanup. The generation guard therefore needs a supervised cleanup owner with a bounded shutdown wait
 and reported cleanup errors. Cancellation must not leave an orphan producer blocked on a full channel.
 
-The deadline includes preparation and queueing. Convert the remaining budget to a transport deadline at each hop;
+If a future distributed request supplies a turn deadline, it includes preparation and queueing. Convert the remaining budget to a transport deadline at each hop;
 do not send a process-local `Instant` over the network. Retries and tool rounds consume the enclosing turn's remaining
 budget rather than resetting it. An expired deadline prevents another submission.
 
 Keep synchronous ingestion inline. Prefer a pull-driven stream; every actual queue must declare both an entry limit
-and a byte budget or maximum event size. A full queue applies awaited backpressure, subject to cancellation/deadline.
+and a byte budget or maximum event size. A full queue applies awaited backpressure, subject to cancellation/deadline,
+or fails the affected attempt when waiting would block a shared dispatcher.
 An oversized event fails with a resource-limit error. Bounds include parser buffers, media, authoritative completion
 payloads, and terminal events, not only small deltas. Reuse `ExecutorResponseBudget` for retained output and the
 existing delivery limits; a queue limit is not a total-memory limit. All spawned tasks need a cancellation and join
@@ -413,6 +440,19 @@ admission/drop cancellation, idle timeouts, event limits, and custom-tool sessio
 executor. Native conversion tests cover request preparation, unsupported options, independent block/tool indexes,
 reasoning, terminal status, and exact usage conversion through shared assembly without a running engine.
 
+The native gateway suite from #592 runs shared frontend preparation/parsing, JSON/SSE handlers and SQLite with a
+token-level model double. The follow-up lifecycle cases exercise built-in web search through the existing tool
+dispatcher and second inference round, compare total usage across both rounds, and retrieve the persisted public
+tool result. Disconnect and injected engine-error cases observe frontend-stream cleanup and reject successful
+persistence or automatic retry. Capability cases check rejection before missing-history lookup and engine submission.
+These tests extend the same fixture; they add no second event parser, tool loop or cassette format.
+
+For live evidence, #592 records Qwen2.5-0.5B-Instruct revision `7ae557604adf67be50417f59c2c2f167def9a775`,
+vLLM Metal 0.34.0 and XGrammar 0.2.8, with `qwen3_json` tools and the `none` reasoning parser. The
+[cassette guide](https://github.com/vllm-project/agentic-api/blob/72d7ee821dd52dac9dfa89a5b280920e82c6d936/crates/agentic-server-core/tests/cassettes/README.md#native-responses-structured-output)
+records commands and the reference scenarios. This does not qualify a reasoning parser, real built-in-tool round,
+slow consumer or engine-side cancellation/failure. Those require the corresponding live profile runs.
+
 Implementation tests should extend the owning suite and compare observable results, not mirror constructors:
 
 | Boundary | Necessary evidence before enabling it |
@@ -435,12 +475,19 @@ implemented. A unit test of a proposed capability is not evidence that a backend
 | Canonical keys, extra keys, event incarnation/gap recovery | llm-d router/KV-cache + vLLM engine | Pending agreement and conformance evidence. |
 | Typed lifecycle/control actions, acknowledgements and idle-generation support | Agentic API + llm-d + vLLM | Pending agreement; hints envelope alone is insufficient. |
 | gRPC schema owner, supported adapter, version negotiation | vLLM frontend + llm-d | Pending agreement; source differences recorded above. |
-| Usage availability, numeric ranges, error/cleanup and retry policy | Agentic API + adapter owners | Proposed; implement and test under #361–#363. |
+| Usage availability, numeric ranges, error/cleanup and retry policy | Agentic API + adapter owners | Native conversion, cumulative usage, failure and frontend-drop behavior tested; upstream queue limits and distributed acknowledgement/negotiation remain. |
 
-Issue #360 remains open until the participating projects review these decisions and the agreement is linked here.
-The branch implements the contract/HTTP boundary (#360/#361), native inference (#362), and initial route/runtime
-composition and unified launch (#365/#366). Distributed policy work can proceed independently; no launch command or
-migration recommendation is established by this document.
+### Closure conditions for the first three issues
+
+| Issue | Implemented and covered here | Still required before claiming the full issue complete |
+| --- | --- | --- |
+| #360 | Existing typed request/event/error/usage contracts, explicit current control semantics, native capability reporting, and the distributed contract proposal below those boundaries. | Linked review from vLLM and llm-d resolving session identity, exact-input metadata, locality/control semantics, frontend placement and protocol ownership. Local implementation cannot establish that agreement. |
+| #361 | HTTP/direct dispatch through shared ingestion, accumulators, tools and persistence; typed native capability restrictions and existing timeout/cancellation limits. | Accept the documented control profile and resolve or explicitly track the upstream native queue dependency; do not describe the pinned native stack as memory-bounded. |
+| #362 | Shared vLLM preparation/parsing/engine integration; native JSON/SSE continuation, client and gateway tools, usage and failure/cleanup regressions. | Record the remaining live model/parser and engine-cleanup qualification, including a real gateway-owned tool round. |
+
+The earlier implementation also supplies initial route/runtime composition and unified launch (#365/#366).
+Distributed routing/session implementation remains in #363/#364; cross-adapter load and cache qualification belongs
+to #367. Those milestones do not require another inference event model or a second orchestration path.
 
 [vllm-inference]: https://github.com/vllm-project/vllm/blob/f2f9edcac30d128bc090a3c032e4ba125716a641/rust/proto/inference.proto
 [vllm-control]: https://github.com/vllm-project/vllm/blob/f2f9edcac30d128bc090a3c032e4ba125716a641/rust/proto/control.proto

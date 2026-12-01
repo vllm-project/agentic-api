@@ -63,6 +63,11 @@ A permanent engine/frontend health failure drains the gateway and stops the owne
 Messages, return 501; use `--upstream` for Claude Code. If `OPENAI_API_KEY` is configured without OIDC, direct
 mode validates it locally on protected routes. A live GPU/model test remains required before serving qualification.
 
+In direct mode, `[models."<served-model-id>"]` settings are restricted by the native adapter's supported profile.
+The catalog advertises text input only; configuration cannot enable logprobs, prompt-cache options/retention or
+service tiers other than `auto` and `default`. Sampling and reasoning restrictions still apply. Unsupported settings
+are rejected by shared admission before history lookup or inference, including `prompt_cache_retention`.
+
 For structured Responses output, set `text.format` to `{"type":"json_object"}` or supply a
 `json_schema` format with a `name` and `schema`. The managed Rust frontend uses XGrammar.
 Each request selects its own format, including turns continued with `previous_response_id`.

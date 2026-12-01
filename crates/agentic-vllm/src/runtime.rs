@@ -1,10 +1,13 @@
 //! Model preparation and lifetime, separate from per-request tool preparation.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use agentic_core::executor::error::{ExecutorError, ExecutorResult};
 use agentic_core::executor::inference::direct::{DirectInferenceBackend, EventStream, GenerationControl};
+use agentic_core::types::ServiceTier;
+use agentic_core::types::model_capabilities::{InputModalities, ModelCapabilities};
 use agentic_core::types::request_response::UpstreamRequest;
 use futures::future::BoxFuture;
 use http::StatusCode;
@@ -61,6 +64,24 @@ impl VllmBackend {
     #[must_use]
     pub fn max_model_len(&self) -> u32 {
         self.chat.text().llm().info().max_model_len
+    }
+
+    /// Intersect the configured model settings with this adapter's supported profile.
+    /// The same result governs request admission and the gateway's model catalog.
+    /// Operator restrictions on sampling and reasoning remain in force.
+    #[must_use]
+    pub fn model_capabilities(&self, configured: &ModelCapabilities) -> ModelCapabilities {
+        let model = self.model_name();
+        let mut supported = configured.for_model(model).cloned().unwrap_or_default();
+        supported.input_modalities = Some(InputModalities::Text);
+        supported.logprobs_supported = Some(false);
+        supported.prompt_cache_options_supported = Some(false);
+        supported.prompt_cache_retention_supported = Some(false);
+        supported
+            .service_tiers
+            .get_or_insert_with(|| vec![ServiceTier::Auto, ServiceTier::Default])
+            .retain(|tier| matches!(tier, ServiceTier::Auto | ServiceTier::Default));
+        ModelCapabilities::new(BTreeMap::from([(model.to_owned(), supported)]))
     }
 
     /// Observe permanent frontend/engine failure through the shared vLLM lifecycle signal.

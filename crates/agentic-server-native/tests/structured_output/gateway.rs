@@ -1,6 +1,7 @@
 //! Replay model samples through the native frontend, Responses routes and SQLite with a local test tokenizer.
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agentic_core::config::{Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig};
@@ -16,7 +17,7 @@ use agentic_server::server::DirectInferenceStatus;
 use agentic_vllm::VllmBackend;
 use futures::StreamExt;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use vllm_chat::{ChatLlm, LoadModelBackendsOptions, load_model_backends};
 use vllm_llm::{BoxGenerateOutputStream, FinishReason, GenerateOutput, GenerateRequest, Llm, LlmInfo};
@@ -25,6 +26,7 @@ use vllm_text::TextLlm;
 use super::{array, text, value_str};
 
 pub struct Generation {
+    pub ending: Ending,
     pub format: Value,
     pub previous_message: Option<String>,
     pub tool_output: Option<Value>,
@@ -32,7 +34,49 @@ pub struct Generation {
     pub item: Value,
 }
 
+pub enum Ending {
+    Complete,
+    Pending,
+    Failure,
+}
+
+#[derive(Default)]
+pub struct Observations {
+    pub admitted: AtomicUsize,
+    pub active: AtomicUsize,
+    pub cancelled: AtomicUsize,
+    pub usage: Mutex<(usize, usize)>,
+    pub prompts: Mutex<Vec<Value>>,
+    pub changed: Notify,
+}
+
+struct ActiveGeneration {
+    observations: Arc<Observations>,
+    completed: bool,
+}
+
+impl Drop for ActiveGeneration {
+    fn drop(&mut self) {
+        self.observations.active.fetch_sub(1, Ordering::SeqCst);
+        if !self.completed {
+            self.observations.cancelled.fetch_add(1, Ordering::SeqCst);
+        }
+        self.observations.changed.notify_one();
+    }
+}
+
 impl Generation {
+    pub fn text(text: &str) -> Self {
+        Self {
+            ending: Ending::Complete,
+            format: json!({"type":"text"}),
+            previous_message: None,
+            tool_output: None,
+            tool: None,
+            item: json!({"type":"message", "role":"assistant", "content":[{"type":"output_text", "text":text}]}),
+        }
+    }
+
     // Auto tool choice allows either the tool grammar or an answer in the active format.
     fn tool_sample(&self, tool: &Value, structural_tag: &str) -> String {
         let tag: Value = serde_json::from_str(structural_tag).unwrap();
@@ -57,7 +101,13 @@ impl Generation {
         };
         let begin = value_str(&call["begin"]);
         assert!(begin.contains(&tool["name"].to_string()));
-        assert_eq!(call["content"]["json_schema"], tool["parameters"]);
+        // Non-strict tools constrain the call envelope, but allow arbitrary JSON arguments.
+        let arguments = if tool["strict"] == true {
+            &tool["parameters"]
+        } else {
+            &json!(true)
+        };
+        assert_eq!(&call["content"]["json_schema"], arguments);
         if self.item["type"] == "function_call" {
             assert_eq!(self.item["name"], tool["name"]);
             format!(
@@ -77,6 +127,7 @@ struct RecordedModel {
     info: LlmInfo,
     ready: watch::Sender<bool>,
     queue: Queue,
+    observations: Arc<Observations>,
 }
 
 #[async_trait::async_trait]
@@ -105,6 +156,12 @@ impl Llm for RecordedModel {
             .unwrap()
             .pop_front()
             .expect("unexpected native generation");
+        self.observations.admitted.fetch_add(1, Ordering::SeqCst);
+        self.observations.active.fetch_add(1, Ordering::SeqCst);
+        let mut active = ActiveGeneration {
+            observations: Arc::clone(&self.observations),
+            completed: false,
+        };
         let constraint = req.sampling_params.structured_outputs.map(|p| p.params.constraint);
         let output = if let Some(tool) = &step.tool {
             let constraint = constraint.expect("auto tool choice must reach the model");
@@ -137,22 +194,50 @@ impl Llm for RecordedModel {
         }
         if let Some(tool) = step.tool_output {
             let messages = array(&messages);
-            assert!(messages.iter().any(|m| m["role"] == "assistant" && m["tool_calls"][0]["function"]["name"] == "get_project_status"));
+            let call = messages.iter().rev().find_map(|m| m["tool_calls"].as_array()).unwrap();
+            let call = &call[0];
+            if let Some(declaration) = &step.tool {
+                assert_eq!(call["function"]["name"], declaration["name"]);
+            }
             assert!(
                 messages
                     .iter()
-                    .any(|m| m["role"] == "tool" && m["content"] == tool["output"])
+                    .any(|m| m["role"] == "tool" && m["tool_call_id"] == call["id"] && m["content"] == tool["output"])
             );
         }
+        self.observations.prompts.lock().unwrap().push(messages);
         // Split the sample before the terminal EOS token, as the real engine does.
         assert!(output.is_ascii(), "the fixture tokenizer encodes ASCII");
         let tokens: Vec<u32> = output.bytes().map(u32::from).chain([0]).collect();
+        {
+            let mut usage = self.observations.usage.lock().unwrap();
+            usage.0 += req.prompt_token_ids.len();
+            usage.1 += tokens.len();
+        }
         let (first, last) = tokens.split_at(tokens.len() / 2);
-        let chunks = [
+        let [first, last] = [
             GenerateOutput::for_test(Some(req.prompt_token_ids.into()), first.to_vec(), None),
             GenerateOutput::for_test(None, last.to_vec(), Some(FinishReason::Stop(None))),
         ];
-        Ok(vec![futures::stream::iter(chunks.map(Ok)).boxed()])
+        Ok(vec![
+            async_stream::stream! {
+                yield Ok(first);
+                match step.ending {
+                    Ending::Complete => {
+                        active.completed = true;
+                        yield Ok(last);
+                    }
+                    Ending::Pending => futures::future::pending::<()>().await,
+                    Ending::Failure => {
+                        // The engine-side request has ended, but did not complete successfully.
+                        active.completed = true;
+                        yield Err(vllm_llm::Error::Unavailable { message: "scripted engine failure".into() });
+                    }
+                }
+                drop(active);
+            }
+            .boxed(),
+        ])
     }
 
     async fn abort(&self, _: &[String]) -> vllm_llm::Result<()> {
@@ -163,7 +248,11 @@ impl Llm for RecordedModel {
     }
 }
 
-pub async fn start(steps: VecDeque<Generation>, model: &str) -> (String, Queue, tokio::task::JoinHandle<()>) {
+pub async fn start(
+    steps: VecDeque<Generation>,
+    model: &str,
+    configure: impl FnOnce(&mut Config),
+) -> (String, Queue, Arc<Observations>, tokio::task::JoinHandle<()>) {
     let home = tempfile::tempdir().unwrap();
     // One token per ASCII byte makes the real renderer's complete prompt inspectable without model downloads.
     let vocab: serde_json::Map<_, _> = (0..=127u8).map(|b| (char::from(b).to_string(), json!(b))).collect();
@@ -188,8 +277,10 @@ pub async fn start(steps: VecDeque<Generation>, model: &str) -> (String, Queue, 
         .await
         .unwrap();
     let queue = Arc::new(Mutex::new(steps));
+    let observations = Arc::new(Observations::default());
     let llm = RecordedModel {
         queue: Arc::clone(&queue),
+        observations: Arc::clone(&observations),
         ready: watch::Sender::new(true),
         info: LlmInfo {
             max_model_len: 8192,
@@ -206,7 +297,7 @@ pub async fn start(steps: VecDeque<Generation>, model: &str) -> (String, Queue, 
     .with_tool_call_parser("qwen3_json".parse().unwrap())
     .with_reasoning_parser("none".parse().unwrap());
     let backend = Arc::new(VllmBackend::from_chat(chat));
-    let config = Config {
+    let mut config = Config {
         llm_api_base: String::new(),
         openai_api_key: None,
         llm_ready_timeout_s: 1.0,
@@ -226,6 +317,8 @@ pub async fn start(steps: VecDeque<Generation>, model: &str) -> (String, Queue, 
         model_capabilities: ModelCapabilities::default(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE.get(),
     };
+    configure(&mut config);
+    config.model_capabilities = backend.model_capabilities(&config.model_capabilities);
     let status = DirectInferenceStatus::new(
         ServedModel::new(model.into(), backend.max_model_len()),
         backend.subscribe_readiness(),
@@ -255,5 +348,5 @@ pub async fn start(steps: VecDeque<Generation>, model: &str) -> (String, Queue, 
         let _home = home;
         axum::serve(listener, router).await.unwrap();
     });
-    (format!("http://{address}"), queue, handle)
+    (format!("http://{address}"), queue, observations, handle)
 }

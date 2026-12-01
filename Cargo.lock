@@ -169,6 +169,7 @@ dependencies = [
  "agentic-server",
  "agentic-server-core",
  "agentic-vllm",
+ "async-stream",
  "async-trait",
  "axum",
  "futures",
