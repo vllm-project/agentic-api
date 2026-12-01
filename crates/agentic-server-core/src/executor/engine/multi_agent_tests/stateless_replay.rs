@@ -1,5 +1,6 @@
 //! Client-supplied history is used directly; stateless requests carry no tree snapshot.
 use super::*;
+use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
 use crate::executor::rehydrate::rehydrate;
 use crate::types::conversations::ConversationMetadata;
 use crate::types::io::InOutItem;
@@ -43,7 +44,7 @@ async fn attributed_continuation_preserves_resolved_single_agent_history() {
             .unwrap();
             let mut ctx = rehydrate(continuation.clone(), &exec, None).await.unwrap();
             assert!(ctx.multi_agent_tree.is_none());
-            let restored = restore_agents(&mut ctx, &exec, &ExecutorResponseBudget::new()).unwrap();
+            let restored = restore_agents(&mut ctx, &exec, &default_budget()).unwrap();
             let root = restored.agents.iter().find(|agent| agent.identity.is_root()).unwrap();
             let history = serde_json::to_value(&root.history).unwrap();
             let items = history.as_array().unwrap();
@@ -291,7 +292,7 @@ async fn stateless_partial_namespace_discovery_reaches_forked_children() {
         history.push(serde_json::from_value(json!({"role":"user", "content":"Start a new task"})).unwrap());
         request.input = ResponsesInput::Items(history);
         let mut ctx = rehydrate(request, &exec, None).await.unwrap();
-        let restored = restore_agents(&mut ctx, &exec, &ExecutorResponseBudget::new()).unwrap();
+        let restored = restore_agents(&mut ctx, &exec, &default_budget()).unwrap();
         assert_eq!(
             restored.registry.active_subagents(),
             0,
@@ -299,4 +300,8 @@ async fn stateless_partial_namespace_discovery_reaches_forked_children() {
         );
         server.abort();
     }
+}
+
+fn default_budget() -> ExecutorResponseBudget {
+    ExecutorResponseBudget::with_limit(DEFAULT_MAX_RETAINED_RESPONSE_BYTES)
 }

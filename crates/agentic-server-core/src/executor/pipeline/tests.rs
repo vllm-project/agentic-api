@@ -78,7 +78,8 @@ fn normalized_frames_preserve_assembly_translation_and_gateway_ordering() {
     let mut results = Vec::new();
     for direct in [false, true] {
         let mut pipeline = pipeline(Validation::Strict, &[("raw_echo", ToolType::Custom)]);
-        let mut gateway = GatewayStreamAccumulator::new();
+        let mut gateway =
+            GatewayStreamAccumulator::with_max_stream_event_bytes(crate::config::DEFAULT_MAX_STREAM_EVENT_BYTES);
         let mut delivered = Vec::new();
         for event in &events {
             let translation = if direct {

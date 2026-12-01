@@ -41,15 +41,8 @@ impl StreamEvent {
 /// Executor streams keep only a small number of bounded-size events ahead of
 /// their consumer so downstream backpressure also pauses upstream reads.
 pub(super) const STREAM_EVENT_BUFFER: usize = 1;
-#[cfg(test)]
-pub(super) const MAX_STREAM_EVENT_BYTES: usize = DEFAULT_MAX_STREAM_EVENT_BYTES;
 
 impl GatewayStreamAccumulator {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_max_stream_event_bytes(DEFAULT_MAX_STREAM_EVENT_BYTES)
-    }
-
     #[must_use]
     pub fn with_max_stream_event_bytes(max_stream_event_bytes: usize) -> Self {
         Self {
@@ -146,12 +139,6 @@ impl GatewayStreamAccumulator {
         let sequence_number = self.next_sequence_number;
         self.next_sequence_number = self.next_sequence_number.saturating_add(1);
         sequence_number
-    }
-}
-
-impl Default for GatewayStreamAccumulator {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -282,7 +269,7 @@ mod tests {
 
     #[test]
     fn process_event_numbers_without_rebasing() {
-        let mut accumulator = GatewayStreamAccumulator::new();
+        let mut accumulator = GatewayStreamAccumulator::with_max_stream_event_bytes(DEFAULT_MAX_STREAM_EVENT_BYTES);
         let mut frame =
             normalize_sse_line(r#"data: {"type":"response.output_text.delta","output_index":2,"delta":"hi"}"#)
                 .expect("line should normalize");
@@ -363,7 +350,7 @@ mod tests {
 
     #[test]
     fn emits_in_progress_terminal_event_after_lifecycle_event() {
-        let mut accumulator = GatewayStreamAccumulator::new();
+        let mut accumulator = GatewayStreamAccumulator::with_max_stream_event_bytes(DEFAULT_MAX_STREAM_EVENT_BYTES);
         let mut frame = normalize_sse_line(r#"data: {"type":"response.in_progress"}"#).expect("line should normalize");
         assert!(
             accumulator.process_event(&mut frame),

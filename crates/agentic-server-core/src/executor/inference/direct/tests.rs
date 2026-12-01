@@ -6,6 +6,7 @@ use futures::stream;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
 use crate::events::WireEvent;
 use crate::executor::pipeline::AgentPipeline;
 use crate::executor::relay::StreamRelay;
@@ -317,7 +318,7 @@ async fn native_steering_waits_for_a_completed_item_and_cancels_the_generation()
         &context,
         &ToolRegistry::default(),
         0,
-        &ExecutorResponseBudget::new(),
+        &ExecutorResponseBudget::with_limit(DEFAULT_MAX_RETAINED_RESPONSE_BYTES),
     )
     .await
     .unwrap();

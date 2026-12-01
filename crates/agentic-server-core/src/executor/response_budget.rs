@@ -33,11 +33,6 @@ use crate::types::request_response::IncompleteDetails;
 use crate::types::request_response::ResponsePayload;
 use crate::utils::common::try_add_within;
 
-#[cfg(test)]
-pub use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
-#[cfg(test)]
-pub(super) const MAX_EXECUTOR_RESPONSE_BYTES: usize = DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
-
 /// Fixed charge for every retained container: an input message, output item, content part,
 /// a shell command, a JSON array or object. It bounds structural growth that
 /// carries no text, such as an empty content part.
@@ -50,11 +45,6 @@ pub(super) struct ExecutorResponseBudget {
 }
 
 impl ExecutorResponseBudget {
-    #[cfg(test)]
-    pub(super) fn new() -> Self {
-        Self::with_limit(MAX_EXECUTOR_RESPONSE_BYTES)
-    }
-
     pub(super) fn with_limit(limit: usize) -> Self {
         Self {
             limit,

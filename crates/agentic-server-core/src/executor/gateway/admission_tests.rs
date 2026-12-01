@@ -1,6 +1,7 @@
 //! `max_tool_calls` admission through the gateway scheduler and its public lifecycle.
 
 use super::*;
+use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -117,9 +118,12 @@ async fn plan_and_run(
     budget: &mut BuiltInToolCallBudget,
 ) -> (GatewayScheduler, Vec<GatewayCallResult>) {
     let scheduler = GatewayScheduler::plan_with_budget(items, registry, 0, GatewaySchedulerPolicy::default(), budget);
-    let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-        .await
-        .expect("round executes");
+    let results = run_round(
+        &scheduler,
+        &ExecutorResponseBudget::with_limit(DEFAULT_MAX_RETAINED_RESPONSE_BYTES),
+    )
+    .await
+    .expect("round executes");
     (scheduler, results)
 }
 
@@ -239,9 +243,12 @@ async fn omitted_refusals_keep_later_public_indexes_contiguous() {
     assert_eq!(scheduler.public_item_index(0), Some(0));
     assert_eq!(scheduler.public_item_index(1), None);
     assert_eq!(scheduler.public_item_index(2), Some(1));
-    let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-        .await
-        .expect("round executes");
+    let results = run_round(
+        &scheduler,
+        &ExecutorResponseBudget::with_limit(DEFAULT_MAX_RETAINED_RESPONSE_BYTES),
+    )
+    .await
+    .expect("round executes");
     assert!(results[1].omitted);
     let public = public_output_items(&items, &registry, &results).expect("public projection");
     assert_eq!(public.len(), 2);

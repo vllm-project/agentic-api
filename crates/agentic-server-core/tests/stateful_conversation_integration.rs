@@ -6,7 +6,7 @@
 
 mod support;
 
-use agentic_core::executor::{ExecutionContext, execute};
+use agentic_core::executor::{ExecuteRequest, ExecutionContext};
 use agentic_core::storage::ConversationStore;
 use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::io::InOutItem;
@@ -162,18 +162,20 @@ async fn test_two_turn_nonstreaming_conversation() {
 
     // Act
     let p1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t1.request.body.input, true, false, None, Some(conv_id.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t1"),
     );
     let p2 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t2.request.body.input, true, false, None, Some(conv_id.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t2"),
     );
@@ -200,7 +202,7 @@ async fn tool_search_conversation_continuation_rebuilds_loaded_tools_from_histor
     let declarations = tool_search_function_declarations("get_weather", "Get weather");
 
     let first = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(
                 "find weather",
                 Some(declarations),
@@ -210,6 +212,7 @@ async fn tool_search_conversation_continuation_rebuilds_loaded_tools_from_histor
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("conversation search turn"),
     );
@@ -219,7 +222,7 @@ async fn tool_search_conversation_continuation_rebuilds_loaded_tools_from_histor
     );
 
     let second = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(
                 json!([tool_search_output("call_search", "get_weather", "Get weather")]),
                 None,
@@ -229,13 +232,14 @@ async fn tool_search_conversation_continuation_rebuilds_loaded_tools_from_histor
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("conversation search output"),
     );
     assert_eq!(serde_json::to_value(&second.output[0]).unwrap()["name"], "get_weather");
 
     let third = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(
                 json!([{
                     "type": "function_call_output",
@@ -249,6 +253,7 @@ async fn tool_search_conversation_continuation_rebuilds_loaded_tools_from_histor
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("conversation loaded-function output"),
     );
@@ -288,18 +293,16 @@ async fn tool_search_previous_response_branch_cannot_replace_conversation_histor
     ])
     .await;
     let conversation_id = create_conversation(&fixture.exec_ctx).await;
+    let run = |request| ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx)).run();
 
     let winner_search = unwrap_blocking(
-        execute(
-            tool_search_request(
-                "find winner",
-                Some(tool_search_function_declarations("winner_tool", "Winner tool")),
-                true,
-                None,
-                Some(conversation_id.clone()),
-            ),
-            Arc::clone(&fixture.exec_ctx),
-        )
+        run(tool_search_request(
+            "find winner",
+            Some(tool_search_function_declarations("winner_tool", "Winner tool")),
+            true,
+            None,
+            Some(conversation_id.clone()),
+        ))
         .await
         .expect("conversation search call"),
     );
@@ -308,66 +311,63 @@ async fn tool_search_previous_response_branch_cannot_replace_conversation_histor
         "tool_search_call"
     );
     let winner = unwrap_blocking(
-        execute(
-            tool_search_request(
-                json!([tool_search_output("call_winner", "winner_tool", "Winner tool")]),
-                None,
-                true,
-                None,
-                Some(conversation_id.clone()),
-            ),
-            Arc::clone(&fixture.exec_ctx),
-        )
+        run(tool_search_request(
+            json!([tool_search_output("call_winner", "winner_tool", "Winner tool")]),
+            None,
+            true,
+            None,
+            Some(conversation_id.clone()),
+        ))
         .await
         .expect("conversation loaded state"),
     );
     assert_eq!(output_text(&winner), "winner loaded");
 
     let checkpoint = unwrap_blocking(
-        execute(
-            tool_search_request("checkpoint winner", None, true, None, Some(conversation_id.clone())),
-            Arc::clone(&fixture.exec_ctx),
-        )
+        run(tool_search_request(
+            "checkpoint winner",
+            None,
+            true,
+            None,
+            Some(conversation_id.clone()),
+        ))
         .await
         .expect("conversation checkpoint"),
     );
     assert_eq!(output_text(&checkpoint), "winner checkpoint");
 
     let branch_search = unwrap_blocking(
-        execute(
-            tool_search_request(
-                "find branch",
-                Some(tool_search_function_declarations("branch_tool", "Branch tool")),
-                true,
-                Some(checkpoint.id),
-                None,
-            ),
-            Arc::clone(&fixture.exec_ctx),
-        )
+        run(tool_search_request(
+            "find branch",
+            Some(tool_search_function_declarations("branch_tool", "Branch tool")),
+            true,
+            Some(checkpoint.id),
+            None,
+        ))
         .await
         .expect("response branch search call"),
     );
     let branch = unwrap_blocking(
-        execute(
-            tool_search_request(
-                json!([tool_search_output("call_branch", "branch_tool", "Branch tool")]),
-                None,
-                true,
-                Some(branch_search.id),
-                None,
-            ),
-            Arc::clone(&fixture.exec_ctx),
-        )
+        run(tool_search_request(
+            json!([tool_search_output("call_branch", "branch_tool", "Branch tool")]),
+            None,
+            true,
+            Some(branch_search.id),
+            None,
+        ))
         .await
         .expect("response branch loaded state"),
     );
     assert_eq!(output_text(&branch), "branch loaded");
 
     let resumed = unwrap_blocking(
-        execute(
-            tool_search_request("resume conversation", None, true, None, Some(conversation_id)),
-            Arc::clone(&fixture.exec_ctx),
-        )
+        run(tool_search_request(
+            "resume conversation",
+            None,
+            true,
+            None,
+            Some(conversation_id),
+        ))
         .await
         .expect("conversation continuation"),
     );
@@ -395,19 +395,21 @@ async fn test_two_turn_streaming_conversation() {
 
     // Act
     let p1 = collect_stream(
-        execute(
+        ExecuteRequest::new(
             make_request(&t1.request.body.input, true, true, None, Some(conv_id.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t1"),
     )
     .await;
     let p2 = collect_stream(
-        execute(
+        ExecuteRequest::new(
             make_request(&t2.request.body.input, true, true, None, Some(conv_id.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t2"),
     )
@@ -437,28 +439,31 @@ async fn test_conversation_isolation() {
     // Conv A
     let conv_a = create_conversation(ctx).await;
     let pa1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&ta1.request.body.input, true, false, None, Some(conv_a.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("a1"),
     );
     assert_eq!(output_text(&pa1), expected_text(ta1));
     let pa2 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&ta2.request.body.input, true, false, None, Some(conv_a.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("a2"),
     );
     assert_eq!(output_text(&pa2), expected_text(ta2));
     let pa3 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&ta3.request.body.input, true, false, None, Some(conv_a.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("a3"),
     );
@@ -467,28 +472,31 @@ async fn test_conversation_isolation() {
     // Conv B
     let conv_b = create_conversation(ctx).await;
     let pb1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&tb1.request.body.input, true, false, None, Some(conv_b.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("b1"),
     );
     assert_eq!(output_text(&pb1), expected_text(tb1));
     let pb2 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&tb2.request.body.input, true, false, None, Some(conv_b.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("b2"),
     );
     assert_eq!(output_text(&pb2), expected_text(tb2));
     let pb3 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&tb3.request.body.input, true, false, None, Some(conv_b.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("b3"),
     );
@@ -513,10 +521,11 @@ async fn test_branch_off_turn_1() {
 
     // Main chain
     let p1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t1.request.body.input, true, false, None, Some(conv_id.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t1"),
     );
@@ -524,20 +533,22 @@ async fn test_branch_off_turn_1() {
     let r1_id = p1.id.clone();
 
     let p2 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t2.request.body.input, true, false, None, Some(conv_id.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t2"),
     );
     assert_eq!(output_text(&p2), expected_text(t2));
 
     let p3 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t3.request.body.input, true, false, None, Some(conv_id)),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t3"),
     );
@@ -545,10 +556,11 @@ async fn test_branch_off_turn_1() {
 
     // Branch off turn 1 — only turn 1 context visible
     let p4 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t4.request.body.input, true, false, Some(r1_id), None),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t4"),
     );
@@ -571,10 +583,11 @@ async fn test_multi_branch() {
 
     // Turn 1
     let p1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t1.request.body.input, true, false, None, Some(conv_id.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t1"),
     );
@@ -583,10 +596,11 @@ async fn test_multi_branch() {
 
     // Turn 2 (main branch)
     let p2 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t2.request.body.input, true, false, None, Some(conv_id.clone())),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t2"),
     );
@@ -595,10 +609,11 @@ async fn test_multi_branch() {
 
     // Branch 1 — off turn 1
     let p3 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t3.request.body.input, true, false, Some(r1_id), None),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t3"),
     );
@@ -607,10 +622,11 @@ async fn test_multi_branch() {
     assert!(p3.conversation.is_none());
 
     let p4 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t4.request.body.input, true, false, Some(p3.id.clone()), None),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t4"),
     );
@@ -620,10 +636,11 @@ async fn test_multi_branch() {
 
     // Branch 2 — off turn 2
     let p5 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t5.request.body.input, true, false, Some(r2_id), None),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t5"),
     );
@@ -645,7 +662,7 @@ async fn test_store_false_with_conversation_id_hydrates_without_persisting() {
 
     // Turn 1: store=true
     let p1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(
                 &t1.request.body.input,
                 t1.request.body.store,
@@ -655,6 +672,7 @@ async fn test_store_false_with_conversation_id_hydrates_without_persisting() {
             ),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t1"),
     );
@@ -665,7 +683,7 @@ async fn test_store_false_with_conversation_id_hydrates_without_persisting() {
     let store = ConversationStore::new(Arc::clone(&fixture.pool));
     let before = store.rehydrate(&conv_id).await.unwrap().items;
     let p2 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(
                 &t2.request.body.input,
                 t2.request.body.store,
@@ -675,6 +693,7 @@ async fn test_store_false_with_conversation_id_hydrates_without_persisting() {
             ),
             Arc::clone(ctx),
         )
+        .run()
         .await
         .expect("t2"),
     );
@@ -708,7 +727,7 @@ fn weather_output() -> Value {
 async fn weather_turn(fixture: &TestFixture, mut request: RequestPayload) -> (Value, usize) {
     request.tools = Some(serde_json::from_value(weather_tools()).expect("function tool"));
     let before = fixture.request_bodies().await.len();
-    let outcome = match execute(request, Arc::clone(&fixture.exec_ctx)).await {
+    let outcome = match ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx)).run().await {
         Err(error) => {
             let status = error.http_status().as_u16();
             let body: Value = serde_json::from_slice(&error.into_response_body()).expect("error body");
