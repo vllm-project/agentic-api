@@ -255,7 +255,9 @@ async fn build_tool_registry(tools: &Vec<ToolParam>, exec_ctx: &ExecutionContext
         Some(tools),
         &exec_ctx.messages_gateway_tools,
         &exec_ctx.messages_upstream_server_tools,
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
         .await

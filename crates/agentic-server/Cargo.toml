@@ -53,6 +53,7 @@ url.workspace = true
 nix = { version = "0.31.3", default-features = false, features = ["signal"] }
 
 [dev-dependencies]
+agentic-core = { workspace = true, features = ["mcp-test-support"] }
 base64 = "0.22"
 bytes.workspace = true
 flate2 = "1"
