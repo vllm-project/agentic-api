@@ -184,7 +184,9 @@ Catalog display defaults do not become admission limits.
 |---|---|---|
 | `POST /v1/responses` | `responses` | `handler/http/responses.rs` |
 | `GET /v1/responses/{response_id}` | `retrieve_response` | `handler/http/responses.rs` |
+| `DELETE /v1/responses/{response_id}` | `delete_response` | `handler/http/responses.rs` |
 | `POST /v1/responses/{response_id}/cancel` | `cancel_response` | `handler/http/responses.rs` |
+| `GET /v1/responses/{response_id}/input_items` | `list_input_items` | `handler/http/responses.rs` |
 | `POST /v1/responses/compact` | `compact_response` | `handler/http/responses.rs` |
 | `POST /v1/conversations` | `create_conversation` | `handler/http/conversations.rs` |
 | `GET/POST/DELETE /v1/conversations/{id}` | Conversation CRUD | `handler/http/conversations.rs` |
@@ -197,6 +199,7 @@ Catalog display defaults do not become admission limits.
 | `POST /v1/chat/completions` · `POST /v1/completions` | `chat_completions` · `completions` | `handler/http/chat_completions.rs` |
 | `POST /v1/embeddings` | `embeddings` | `handler/http/embeddings.rs` |
 | `POST /v1/audio/transcriptions` · `POST /v1/audio/translations` | `transcriptions` · `translations` | `handler/http/audio.rs` |
+| `/v1/files*` · `/v1/vector_stores*` | File and vector-store CRUD | `handler/http/file_search.rs` |
 | `GET /health` | `health` | `handler/http/models.rs` |
 | `GET /ready` | `ready` | `handler/http/models.rs` |
 
@@ -545,9 +548,10 @@ OIDC bearer-token authentication: discovery, JWKS fetch/cache/refresh, and the
 `require_oidc` axum middleware layered onto protected routes in `app.rs`. The
 WebSocket handler also reads the resulting `AuthenticatedPrincipal` extension directly,
 to detect token expiry mid-session. `auth/api_key.rs` holds `require_api_key`, which
-guards the stored-response routes (retrieval, deletion, input items, and cancellation)
-when OIDC is off and `OPENAI_API_KEY` is set, because those routes act on local storage
-and never reach an upstream that would check the key.
+guards the stored-response routes when OIDC is off and `OPENAI_API_KEY` is set: stored-response
+retrieval and deletion, response input-item listing, and cancellation. The file and
+vector-store routes and the conversations routes use the same guard. These routes read local
+storage and never reach an upstream that would check the key.
 
 ### Request admission: authentication, then rate limits
 
