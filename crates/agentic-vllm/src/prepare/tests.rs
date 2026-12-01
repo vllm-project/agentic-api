@@ -155,6 +155,12 @@ fn json_object_uses_the_configured_decoder_capabilities() {
 }
 
 #[test]
+fn web_search_selector_normalizes_to_function_choice() {
+    let choice = tool_choice(&ToolChoice::WebSearch).unwrap();
+    assert!(matches!(choice, ChatToolChoice::Function { ref name } if name == "web_search"));
+}
+
+#[test]
 fn unsupported_requests_fail_before_engine_submission() {
     for fields in [
         json!({"top_logprobs":1}),
