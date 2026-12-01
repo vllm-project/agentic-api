@@ -169,3 +169,46 @@ pub struct RoutedClientOutput {
     pub owner: ClientCallOwner,
     pub output: ClientToolOutput,
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn client_call_id_rejects_empty_and_accepts_repeated_ids() {
+        assert_eq!(ClientCallId::validate(""), Err(EmptyClientCallId));
+        assert!(ClientCallId::validate("call_1").is_ok());
+        assert_eq!(
+            ClientCallId::try_from(String::new()).unwrap_err().to_string(),
+            "client call_id must not be empty"
+        );
+        let id = ClientCallId::try_from("call_a".to_owned()).expect("nonempty id");
+        assert_eq!(id.as_str(), "call_a");
+        assert_eq!(String::from(id.clone()), "call_a");
+        assert!(ClientCallId::try_from("call_a".to_owned()).is_ok());
+    }
+
+    #[test]
+    fn client_call_id_serializes_as_a_plain_string() {
+        let id = ClientCallId::try_from("call_1".to_owned()).expect("nonempty id");
+        assert_eq!(serde_json::to_value(&id).expect("serialize"), json!("call_1"));
+        let back: ClientCallId = serde_json::from_value(json!("call_1")).expect("deserialize");
+        assert_eq!(back, id);
+        assert!(serde_json::from_value::<ClientCallId>(json!("")).is_err());
+    }
+
+    #[test]
+    fn client_call_kind_names_map_to_and_from_item_types() {
+        for (kind, call, output) in [
+            (ClientCallKind::Function, "function_call", "function_call_output"),
+            (ClientCallKind::Shell, "shell_call", "shell_call_output"),
+            (ClientCallKind::Custom, "custom_tool_call", "custom_tool_call_output"),
+            (ClientCallKind::ToolSearch, "tool_search_call", "tool_search_output"),
+        ] {
+            assert_eq!(kind.call_item_name(), call);
+            assert_eq!(kind.output_item_name(), output);
+        }
+    }
+}

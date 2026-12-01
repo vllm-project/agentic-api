@@ -240,3 +240,68 @@ pub(crate) fn try_add_within(used: &AtomicUsize, bytes: usize, limit: usize) -> 
     })
     .is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn lowercase_hex_encodes_each_byte_with_two_digits() {
+        assert_eq!(lowercase_hex(&[]), "");
+        assert_eq!(lowercase_hex(&[0x00, 0x0f, 0x10, 0xff]), "000f10ff");
+    }
+
+    #[test]
+    fn stable_name_hash_is_deterministic_and_distinguishes_names() {
+        let first = stable_name_hash("weather");
+        assert_eq!(first, stable_name_hash("weather"));
+        assert_ne!(first, stable_name_hash("forecast"));
+    }
+
+    #[test]
+    fn serialized_size_up_to_counts_exact_and_rejects_over_limit() {
+        let value = json!({"a": 1});
+        let exact = serde_json::to_string(&value).expect("serialize").len();
+        assert_eq!(serialized_size_up_to(&value, exact).expect("serialize"), Some(exact));
+        assert_eq!(serialized_size_up_to(&value, exact - 1).expect("serialize"), None);
+        assert_eq!(
+            serialized_size_up_to(&value, usize::MAX).expect("serialize"),
+            Some(exact)
+        );
+    }
+
+    #[test]
+    fn serialize_helpers_round_trip_typed_values() {
+        let value = json!({"n": 7});
+        let text = serialize_to_string(&value).expect("serialize");
+        let back: serde_json::Value = deserialize_from_str(&text).expect("deserialize");
+        assert_eq!(back, value);
+        assert_eq!(serialize_to_value(&value).expect("serialize"), value);
+        assert_eq!(deserialize_from_value_opt::<i64>(json!(5)).expect("typed value"), 5);
+        assert_eq!(deserialize_from_value_opt::<i64>(json!("x")), None);
+        assert_eq!(deserialize_from_str_or_default::<i64>("not-json"), 0);
+    }
+
+    #[test]
+    fn nullable_vec_and_null_as_default_accept_null_and_absent() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        struct Example {
+            #[serde(default, deserialize_with = "deserialize_nullable_vec")]
+            values: Vec<i64>,
+            #[serde(default, deserialize_with = "null_as_default")]
+            count: i64,
+        }
+        let from_null: Example = serde_json::from_str(r#"{"values":null,"count":null}"#).expect("null fields");
+        assert_eq!(from_null.values, Vec::<i64>::new());
+        assert_eq!(from_null.count, 0);
+        let absent: Example = serde_json::from_str("{}").expect("absent fields");
+        assert_eq!(absent.values, Vec::<i64>::new());
+        assert_eq!(absent.count, 0);
+        let present: Example = serde_json::from_str(r#"{"values":[1,2],"count":3}"#).expect("present fields");
+        assert_eq!(present.values, vec![1, 2]);
+        assert_eq!(present.count, 3);
+    }
+}
