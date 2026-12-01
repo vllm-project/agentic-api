@@ -353,7 +353,13 @@ fn normalized(value: &Value, live_origin: &str) -> Value {
 }
 
 async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegistry {
-    let mut tools = registry_tools(ctx.tools(), &GatewayToolMap::default(), &UpstreamServerTools::default());
+    let mut tools = registry_tools(
+        ctx.tools(),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = harness.exec_ctx.gateway_executors.clone();
     ToolRegistry::build_with_handlers(&mut tools, &mut executors)
         .await

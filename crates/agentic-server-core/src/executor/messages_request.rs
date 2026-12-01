@@ -276,20 +276,9 @@ fn normalize_web_search_declaration(
     max_uses: &mut Option<usize>,
     upstream: &UpstreamServerTools,
 ) -> ExecutorResult<Option<FunctionTool>> {
-    let Some(tool_type) = tool
-        .get("type")
-        .and_then(Value::as_str)
-        .filter(|tool_type| tool_type.starts_with("web_search_"))
-    else {
+    let Some(tool_type) = gateway_native_web_search_type(tool, upstream) else {
         return Ok(None);
     };
-    if tool.get("name").and_then(Value::as_str) != Some(WEB_SEARCH_EXECUTOR) {
-        return Ok(None);
-    }
-    // The upstream runs this version itself: forward the declaration unchanged.
-    if upstream.contains(Some(tool_type)) {
-        return Ok(None);
-    }
     let version = declared_version(WEB_SEARCH_EXECUTOR, NATIVE_WEB_SEARCH_VERSIONS, tool_type)?;
     validate_domain_list_shape(tool, WEB_SEARCH_EXECUTOR)?;
     validate_user_location(tool)?;
@@ -348,6 +337,25 @@ fn normalize_web_fetch_declaration(
     let params = WebFetchToolParam::from_declaration(|field| tool.get(field))
         .map_err(|reason| invalid(format!("web_fetch {reason}")))?;
     handler_function_tool(&WebFetchHandler::spec_only(), WEB_FETCH_EXECUTOR, &params).map(Some)
+}
+
+fn gateway_native_web_search_type<'a>(tool: &'a Value, upstream: &UpstreamServerTools) -> Option<&'a str> {
+    let tool_type = tool.get("type").and_then(Value::as_str)?;
+    (tool.get("name").and_then(Value::as_str) == Some(WEB_SEARCH_EXECUTOR)
+        && tool_type.starts_with("web_search_")
+        && !upstream.contains(Some(tool_type)))
+    .then_some(tool_type)
+}
+
+/// Whether a native declaration needs gateway validation or rewriting.
+/// Search ownership follows the canonical name; fetch also validates malformed names.
+pub(super) fn declares_gateway_native_server_tool(request: &Value, upstream: &UpstreamServerTools) -> bool {
+    declares_gateway_native_web_fetch(request, upstream)
+        || request.get("tools").and_then(Value::as_array).is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|tool| gateway_native_web_search_type(tool, upstream).is_some())
+        })
 }
 
 /// Whether the request declares a native web-fetch server tool the gateway
@@ -418,21 +426,9 @@ fn anthropic_function_tool(function: &FunctionTool) -> Value {
     })
 }
 
-/// Translate Claude's native server-tool declarations into the ordinary
-/// Anthropic function-tool shape accepted by vLLM. The gateway executes the
-/// resulting `tool_use` internally, so this is an upstream-only representation
-/// change; the client request itself remains Anthropic-native.
-pub(super) fn normalize_native_server_tools(
-    request: &mut Value,
-    upstream: &UpstreamServerTools,
-) -> ExecutorResult<ServerToolBudgets> {
-    rewrite_native_server_tools(request, upstream).map(|(budgets, _)| budgets)
-}
-
-/// The rewrite behind both entry points: the request-wide budgets, and whether
-/// any declaration was rewritten, decided by the rewrite itself so the two can
-/// never disagree about which declarations are native.
-fn rewrite_native_server_tools(
+/// Translate gateway-owned native declarations into upstream function tools.
+/// Both endpoints use the rewrite's budgets and change flag.
+pub(super) fn rewrite_native_server_tools(
     request: &mut Value,
     upstream: &UpstreamServerTools,
 ) -> ExecutorResult<(ServerToolBudgets, bool)> {
@@ -467,7 +463,7 @@ mod tests {
     // Tests exercise the gateway-run default; the upstream-run policy has its
     // own cases that call the two-argument functions directly.
     fn normalize_native_server_tools(request: &mut Value) -> ExecutorResult<ServerToolBudgets> {
-        super::normalize_native_server_tools(request, &UpstreamServerTools::default())
+        rewrite_native_server_tools(request, &UpstreamServerTools::default()).map(|(budgets, _)| budgets)
     }
 
     fn normalize_native_server_tools_for_upstream(request: &mut Value) -> ExecutorResult<bool> {
@@ -545,6 +541,28 @@ mod tests {
     }
 
     #[test]
+    fn native_routing_matches_rewrite_ownership_and_keeps_fetch_validation() {
+        let policy = upstream(&["web_search_20250305", "web_fetch_20250910"]);
+        let cases = [
+            (json!({"type": "web_search_20260318", "name": "web_search"}), true),
+            (json!({"type": "web_search_20260318", "name": "opaque_search"}), false),
+            (json!({"type": "web_search_20260318"}), false),
+            (json!({"type": "web_search_20250305", "name": "web_search"}), false),
+            (json!({"type": "web_search_20990101", "name": "web_search"}), true),
+            (json!({"type": "web_fetch_20260318"}), true),
+            (json!({"type": "web_fetch_20250910"}), false),
+        ];
+        for (tool, expected) in cases {
+            let request = json!({"tools": [tool]});
+            assert_eq!(
+                declares_gateway_native_server_tool(&request, &policy),
+                expected,
+                "{request}"
+            );
+        }
+    }
+
+    #[test]
     fn an_upstream_run_version_is_forwarded_unchanged_without_a_budget() {
         let mut request = json!({"model": "m", "max_tokens": 8, "messages": [], "tools": [
             {"type": "web_search_20250305", "name": "web_search", "max_uses": 1,
@@ -552,7 +570,7 @@ mod tests {
         ]});
         let policy = upstream(&["web_search_20250305"]);
         let before = request.clone();
-        let mut budgets = super::normalize_native_server_tools(&mut request, &policy).unwrap();
+        let (mut budgets, _) = rewrite_native_server_tools(&mut request, &policy).unwrap();
         assert_eq!(request, before, "the upstream keeps the native declaration");
         assert!(budgets.searches.admit(1000), "no gateway budget is enforced");
         assert!(
@@ -569,7 +587,7 @@ mod tests {
             {"type": "web_fetch_20250910", "name": "web_fetch"}
         ]});
         let policy = upstream(&["web_search_20250305"]);
-        let mut budgets = super::normalize_native_server_tools(&mut request, &policy).unwrap();
+        let (mut budgets, _) = rewrite_native_server_tools(&mut request, &policy).unwrap();
         assert_eq!(request["tools"][0]["type"], "web_search_20250305", "upstream tool kept");
         assert!(request["tools"][1].get("type").is_none(), "gateway tool rewritten");
         assert_eq!(request["tools"][1]["name"], "web_fetch");

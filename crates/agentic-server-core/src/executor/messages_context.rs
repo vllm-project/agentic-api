@@ -5,138 +5,89 @@
 //! normalization; the typed view owns admission, fingerprints, and durable history.
 //! After admission, only immutable routing fields remain in the typed loop view.
 
+mod continuation;
+mod parsed;
+mod registry;
+
+pub use parsed::ParsedMessagesRequest;
+
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::messages_connector::{ConnectorMode, normalize_replayed_mcp};
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::messages_request::{ServerToolBudgets, normalize_native_server_tools};
+use crate::executor::messages_request::{ServerToolBudgets, rewrite_native_server_tools};
 use crate::executor::messages_server_tools::NativeServerTools;
 use crate::executor::messages_server_tools::replay::replay_server_tool_blocks;
 use crate::executor::messages_server_tools::sealing::MessagesResultKey;
 use crate::executor::messages_threads::{MessagesThreadTurn, ThreadRetention};
+use crate::tool::ToolRegistry;
+#[cfg(test)]
+use crate::types::messages::GatewayToolMap;
+use crate::types::messages::parameters::McpServer;
+use crate::types::messages::request::MessagesCountTokensRequest;
+#[cfg(test)]
 use crate::types::messages::request::MessagesToolDeclarations;
-use crate::types::messages::{
-    GatewayToolMap, GatewayToolResult, MessagesRequest, MessagesToolChoice, ToolParam, UpstreamServerTools,
-    has_gateway_tool,
-};
+use crate::types::messages::tool_call::MessagesToolCall;
+use crate::types::messages::{GatewayToolResult, MessagesRequest, MessagesToolChoice, ToolParam, UpstreamServerTools};
 use crate::utils::common::serialize_to_string;
-
-/// A typed Messages request paired with its lossless raw projection.
-///
-/// Private fields make independently pairing typed data and raw data
-/// impossible through the public API. The handler uses the typed view for
-/// routing, then consumes this value to build a [`MessagesRequestContext`] only
-/// when the request needs the gateway tool loop.
-#[derive(Debug)]
-pub struct ParsedMessagesRequest {
-    pub(super) typed: MessagesRequest,
-    pub(super) raw: Value,
-}
-
-impl ParsedMessagesRequest {
-    /// Decode the body once, deriving the typed view from the retained tree.
-    ///
-    /// # Errors
-    /// Returns [`ExecutorError::JsonError`] if `body` is not a well-formed
-    /// Messages request.
-    pub fn parse(body: &[u8]) -> ExecutorResult<Self> {
-        let raw = serde_json::from_slice(body).map_err(ExecutorError::JsonError)?;
-        let typed = MessagesRequest::deserialize(&raw).map_err(ExecutorError::JsonError)?;
-        Ok(Self { typed, raw })
-    }
-
-    /// Parse requests handled by the gateway; preserve the transparent proxy
-    /// contract for requests without threads or gateway-executed tools.
-    ///
-    /// # Errors
-    /// Returns the parse error if a thread or gateway-tool request fails validation.
-    pub fn parse_for_gateway(
-        body: &[u8],
-        gateway_map: &GatewayToolMap,
-        upstream: &UpstreamServerTools,
-    ) -> ExecutorResult<Option<Self>> {
-        match Self::parse(body) {
-            Ok(parsed) => {
-                Ok((parsed.is_thread() || has_gateway_tool(parsed.tools(), gateway_map, upstream)).then_some(parsed))
-            }
-            Err(error) => {
-                let declares_gateway_tool =
-                    serde_json::from_slice::<MessagesToolDeclarations>(body).is_ok_and(|request| {
-                        request.thread.is_some() || has_gateway_tool(request.tools.as_ref(), gateway_map, upstream)
-                    });
-                if declares_gateway_tool { Err(error) } else { Ok(None) }
-            }
-        }
-    }
-
-    /// Whether this request uses the locally implemented thread protocol.
-    #[must_use]
-    pub fn is_thread(&self) -> bool {
-        self.typed.thread.is_some()
-    }
-
-    /// Refresh only the fields changed by typed thread admission. Other provider
-    /// parameters keep their original raw representation for upstream forwarding.
-    pub(super) fn project_thread_history(&mut self) -> ExecutorResult<()> {
-        let object = self
-            .raw
-            .as_object_mut()
-            .ok_or_else(|| ExecutorError::InvalidRequest("expected Messages object".to_owned()))?;
-        object.remove("thread");
-        object.insert("messages".to_owned(), serde_json::to_value(&self.typed.messages)?);
-        if let Some(system) = self.typed.system.as_ref() {
-            object.insert("system".to_owned(), serde_json::to_value(system)?);
-        } else {
-            object.remove("system");
-        }
-        if let Some(tools) = self.typed.tools.as_ref() {
-            object.insert("tools".to_owned(), serde_json::to_value(tools)?);
-        } else {
-            object.remove("tools");
-        }
-        Ok(())
-    }
-
-    /// The tools declared by the client, before upstream normalization.
-    #[must_use]
-    pub fn tools(&self) -> Option<&Vec<ToolParam>> {
-        self.typed.tools.as_ref()
-    }
-
-    /// Whether the client requested a streaming response.
-    #[must_use]
-    pub fn stream(&self) -> bool {
-        self.typed.stream
-    }
-}
 
 #[derive(Debug)]
 struct MessagesTypedState {
     model: String,
     tools: Option<Vec<ToolParam>>,
     stream: bool,
+    mcp_servers: Option<Vec<McpServer>>,
 }
 
 impl From<MessagesRequest> for MessagesTypedState {
     fn from(request: MessagesRequest) -> Self {
         let MessagesRequest {
-            model, tools, stream, ..
+            model,
+            tools,
+            stream,
+            mcp_servers,
+            ..
         } = request;
         Self {
             model,
             tools: tools.into_option(),
             stream,
+            mcp_servers,
         }
     }
 }
 
+impl From<MessagesCountTokensRequest> for MessagesTypedState {
+    fn from(request: MessagesCountTokensRequest) -> Self {
+        // Admission has validated the shared history. The retained raw projection owns it from here.
+        drop(request.messages);
+        drop(request.system);
+        Self {
+            model: request.model,
+            tools: request.tools.into_option(),
+            stream: false,
+            mcp_servers: request.mcp_servers,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MessagesRequestPurpose {
+    Generate,
+    CountTokens,
+}
+
 /// One `/v1/messages` request, in both the typed and raw views the gateway tool
 /// loops need. See the module docs for why both exist.
-#[derive(Debug)]
 pub struct MessagesRequestContext {
     pub(super) thread: Option<MessagesThreadTurn>,
     /// The only typed request fields needed after routing.
     typed: MessagesTypedState,
+    purpose: MessagesRequestPurpose,
+    connector_mode: ConnectorMode,
+    /// Whether preparation changed the retained upstream projection.
+    upstream_changed: bool,
     /// Current upstream selection policy; updated together with `raw`.
     tool_choice: Option<MessagesToolChoice>,
     /// The upstream body. Mutated by the loops; the source of truth for
@@ -146,6 +97,7 @@ pub struct MessagesRequestContext {
     budgets: ServerToolBudgets,
     /// The native server tools the client declared, whose calls it is shown.
     native: NativeServerTools,
+    pending_mcp: Vec<MessagesToolCall>,
 }
 
 /// Whether `text` mentions `url` as a whole URL rather than as the prefix of a
@@ -200,7 +152,34 @@ impl MessagesRequestContext {
     /// [`ExecutorError::InvalidRequest`] if it carries an unsupported or invalid
     /// native web search or web fetch declaration.
     pub fn new(parsed: ParsedMessagesRequest, upstream: &UpstreamServerTools) -> ExecutorResult<Self> {
-        Self::from_parts(parsed.typed, parsed.raw, upstream)
+        let ParsedMessagesRequest {
+            mut typed,
+            raw,
+            connector_mode,
+        } = parsed;
+        let tool_choice = typed.tool_choice.take();
+        Self::from_parts(
+            typed.into(),
+            raw,
+            tool_choice,
+            MessagesRequestPurpose::Generate,
+            connector_mode,
+            upstream,
+        )
+    }
+
+    pub(super) fn for_count_tokens(
+        parsed: ParsedMessagesRequest<MessagesCountTokensRequest>,
+        upstream: &UpstreamServerTools,
+    ) -> ExecutorResult<Self> {
+        Self::from_parts(
+            parsed.typed.into(),
+            parsed.raw,
+            None,
+            MessagesRequestPurpose::CountTokens,
+            parsed.connector_mode,
+            upstream,
+        )
     }
 
     /// Build the context from a raw JSON body alone, deriving the typed view
@@ -216,19 +195,44 @@ impl MessagesRequestContext {
     pub fn from_value(raw: Value) -> ExecutorResult<Self> {
         // Deserializing from the parsed tree avoids re-lexing the body text.
         let typed = MessagesRequest::deserialize(&raw).map_err(ExecutorError::JsonError)?;
-        Self::from_parts(typed, raw, &UpstreamServerTools::default())
+        Self::new(
+            ParsedMessagesRequest::from_generation(typed, raw),
+            &UpstreamServerTools::default(),
+        )
     }
 
-    fn from_parts(mut typed: MessagesRequest, mut raw: Value, upstream: &UpstreamServerTools) -> ExecutorResult<Self> {
-        let budgets = normalize_native_server_tools(&mut raw, upstream)?;
+    fn from_parts(
+        typed: MessagesTypedState,
+        mut raw: Value,
+        tool_choice: Option<MessagesToolChoice>,
+        purpose: MessagesRequestPurpose,
+        connector_mode: ConnectorMode,
+        upstream: &UpstreamServerTools,
+    ) -> ExecutorResult<Self> {
+        let (budgets, upstream_changed) = rewrite_native_server_tools(&mut raw, upstream)?;
         Ok(Self {
             thread: None,
-            tool_choice: typed.tool_choice.take(),
+            tool_choice,
             native: NativeServerTools::from_declarations(typed.tools.as_ref(), upstream),
-            typed: typed.into(),
+            typed,
+            purpose,
+            connector_mode,
+            upstream_changed,
             raw,
             budgets,
+            pending_mcp: Vec::new(),
         })
+    }
+
+    /// Return rewritten input only when preparation changed it, preserving exact bytes on the proxy path.
+    pub(super) fn prepared_count_tokens_body(self) -> ExecutorResult<Option<Vec<u8>>> {
+        if self.upstream_changed {
+            serde_json::to_vec(&self.raw)
+                .map(Some)
+                .map_err(ExecutorError::JsonError)
+        } else {
+            Ok(None)
+        }
     }
 
     /// The tools the client declared, for routing and registry construction.
@@ -264,8 +268,17 @@ impl MessagesRequestContext {
     /// # Errors
     /// Returns [`ExecutorError::InvalidRequest`] when such a block is
     /// malformed, unpaired, or was modified.
-    pub(super) fn replay_server_tool_blocks(&mut self, key: &MessagesResultKey) -> ExecutorResult<()> {
-        replay_server_tool_blocks(&mut self.raw, key).map(drop)
+    pub(super) fn replay_server_tool_blocks(
+        &mut self,
+        key: &MessagesResultKey,
+        registry: &ToolRegistry,
+    ) -> ExecutorResult<()> {
+        self.upstream_changed |= replay_server_tool_blocks(&mut self.raw, key)?;
+        if self.connector_mode != ConnectorMode::Passthrough {
+            normalize_replayed_mcp(&mut self.raw, registry)?;
+            self.upstream_changed = true;
+        }
+        Ok(())
     }
 
     pub(super) fn thread_message_id(&self) -> Option<&str> {
@@ -365,7 +378,8 @@ impl MessagesRequestContext {
     /// Append the model's assistant turn (preserving its `thinking`/`text`/
     /// `tool_use` blocks in order — F3) and a following user turn of
     /// `tool_result`s, so the next upstream round sees the full conversation
-    /// state. These stay internal — the client never sees them (hide-the-call).
+    /// state. MCP calls and results have separate public Messages projections;
+    /// web-search calls stay internal.
     /// A fulfilled forced `tool_choice` becomes `auto` for subsequent rounds;
     /// parallel-use settings and extension fields remain unchanged.
     ///
@@ -410,16 +424,16 @@ impl MessagesRequestContext {
             serde_json::to_value(tool_results).map_err(ExecutorError::JsonError)?,
         );
         messages.push(Value::Object(user));
-        if fulfilled_choice && let Some(choice) = &mut self.tool_choice {
-            match choice {
-                MessagesToolChoice::Any(options) | MessagesToolChoice::Tool { options, .. } => {
-                    *choice = MessagesToolChoice::Auto(std::mem::take(options));
-                }
-                MessagesToolChoice::Auto(_) | MessagesToolChoice::None { .. } => {}
-            }
-            self.raw["tool_choice"] = serde_json::to_value(choice).map_err(ExecutorError::JsonError)?;
-        }
+        self.relax_fulfilled_choice(fulfilled_choice)?;
         Ok(())
+    }
+}
+
+impl std::fmt::Debug for MessagesRequestContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MessagesRequestContext")
+            .field("model", &self.typed.model)
+            .finish_non_exhaustive()
     }
 }
 
@@ -475,7 +489,7 @@ mod tests {
         // The typed view keeps the client's native declaration, which is what
         // the tool seam classifies on...
         let tools = ctx.tools().expect("tools");
-        assert_eq!(tools[0].name(), "web_search");
+        assert_eq!(tools[0].name(), Some("web_search"));
         assert_eq!(tools[0].tool_type(), Some("web_search_20250305"));
         // ...while the raw body carries the function-tool shape vLLM accepts.
         assert_eq!(ctx.raw["tools"][0]["name"], "web_search");
@@ -785,6 +799,9 @@ mod tests {
 }
 
 #[cfg(test)]
+mod connector_tests;
+
+#[cfg(test)]
 mod thread_routing_regressions {
     use super::*;
 
@@ -809,6 +826,34 @@ mod thread_routing_regressions {
                 &UpstreamServerTools::default()
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn opaque_legacy_servers_do_not_hide_malformed_gateway_requests_from_routing() {
+        let mut request = json!({"model":"m", "max_tokens":"invalid", "messages":[],
+            "mcp_servers":[{"type":"future-provider-connector"}],
+            "tools":[{"type":"web_search_20250305", "name":"web_search"}]});
+        let route = |request: &Value| {
+            ParsedMessagesRequest::parse_for_gateway(
+                &serde_json::to_vec(request).unwrap(),
+                &GatewayToolMap::default(),
+                &UpstreamServerTools::default(),
+            )
+        };
+        assert!(route(&request).is_err());
+        request.as_object_mut().unwrap().remove("tools");
+        request["thread"] = json!({"type":"invalid"});
+        assert!(route(&request).is_err());
+        request.as_object_mut().unwrap().remove("thread");
+        assert!(
+            route(&request).unwrap().is_none(),
+            "provider-only legacy requests remain transparent"
+        );
+        request["tools"] = json!([{"type":"mcp_toolset"}]);
+        assert!(
+            route(&request).is_err(),
+            "malformed local toolsets cannot escape to the proxy"
         );
     }
 

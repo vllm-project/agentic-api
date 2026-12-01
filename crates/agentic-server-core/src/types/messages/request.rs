@@ -8,6 +8,9 @@
 
 pub use crate::types::ReasoningEffortLevel;
 
+mod count_tokens;
+pub(crate) use count_tokens::MessagesCountTokensRequest;
+
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize, de::IgnoredAny};

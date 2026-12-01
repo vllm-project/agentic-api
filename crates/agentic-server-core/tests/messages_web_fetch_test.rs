@@ -235,7 +235,13 @@ fn native_fetch(extra: &Value) -> Value {
 }
 
 async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegistry {
-    let mut tools = registry_tools(ctx.tools(), &GatewayToolMap::default(), &UpstreamServerTools::default());
+    let mut tools = registry_tools(
+        ctx.tools(),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = harness.exec_ctx.gateway_executors.clone();
     ToolRegistry::build_with_handlers(&mut tools, &mut executors)
         .await
@@ -801,7 +807,13 @@ async fn a_client_function_named_web_fetch_stays_client_owned() {
 #[tokio::test]
 async fn a_disabled_executor_fails_registry_construction() {
     let ctx = MessagesRequestContext::from_value(request("x", &native_fetch(&json!({})), false)).unwrap();
-    let mut tools = registry_tools(ctx.tools(), &GatewayToolMap::default(), &UpstreamServerTools::default());
+    let mut tools = registry_tools(
+        ctx.tools(),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let error = ToolRegistry::build_with_handlers(&mut tools, &mut GatewayExecutors::default())
         .await
         .expect_err("a disabled executor must not register a placeholder");
