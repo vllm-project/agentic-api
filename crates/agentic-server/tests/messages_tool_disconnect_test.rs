@@ -86,7 +86,7 @@ async fn assert_disconnect(phase: DisconnectPhase) {
     let mut context = ExecutionContext::from_config(&config).await.unwrap();
     context.streaming_timeout = Duration::ZERO;
     let context = Arc::new(context);
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&context);
     let (url, gateway) = common::spawn_gateway(state).await;
     let gateway = Server(gateway);
