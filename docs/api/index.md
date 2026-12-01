@@ -540,6 +540,26 @@ finished first; a cancelled or failed response leaves the conversation unchanged
 `input_items` lists the input meanwhile, under the IDs the conversation later
 holds. `created_at` keeps the admission time.
 
+The `background-edges` recordings show the same on OpenAI and the gateway when
+other requests meet a background response:
+
+- Deleting it, queued or running, returns `200` and stops it; retrieval,
+  `input_items`, and cancel then return `404`.
+- A foreground turn in the same conversation completes at once. The background
+  turn's items follow it when the background turn finishes, and each turn's
+  `input_items` lists the history it started from.
+- When a background turn and a foreground turn answer the same pending call and
+  the foreground turn finishes first, the conversation keeps both answers, the
+  background turn's last.
+
+One ordering differs. When the background turn finishes first while the
+foreground turn still runs, OpenAI leaves the background turn's items out of the
+conversation and keeps the foreground turn's answer. The gateway adds the
+background turn's items when it finishes and refuses the foreground turn with
+`400`, `code: "conversation_locked"`, as it refuses the later of two foreground
+turns that answer one call. This is tracked in
+[the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608).
+
 | Request | Result |
 | --- | --- |
 | `store: false` | `400`, `code: "unsupported_value"`, `param: "store"` |
