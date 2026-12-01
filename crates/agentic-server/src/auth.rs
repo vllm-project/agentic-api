@@ -707,7 +707,7 @@ pub enum OidcAuthError {
     UnknownKeyId,
     #[error("bearer token subject must not be empty")]
     EmptySubject,
-    #[error("bearer token authorized party does not match the configured audience")]
+    #[error("bearer token audience (or authorized party) does not match the configured audience")]
     InvalidAuthorizedParty,
     #[error("bearer token uses an unsupported algorithm")]
     UnsupportedTokenAlgorithm,

@@ -133,7 +133,9 @@ impl From<InputModalities> for Vec<Modality> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReasoningLevelsError {
     /// The list held no levels.
-    #[error("supported_reasoning_levels must list at least one level; expected [\"low\", \"medium\", \"high\"]")]
+    #[error(
+        "supported_reasoning_levels must list at least one level; expected one or more of [\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"]"
+    )]
     Empty,
     /// The list repeated a level.
     #[error("supported_reasoning_levels lists \"{}\" more than once", .0.as_str())]

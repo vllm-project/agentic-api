@@ -287,10 +287,9 @@ mod tests {
 
     #[test]
     fn reasoning_level_errors_name_the_wire_values() {
-        assert!(
-            ReasoningLevelsError::Empty
-                .to_string()
-                .contains("[\"low\", \"medium\", \"high\"]")
+        assert_eq!(
+            ReasoningLevelsError::Empty.to_string(),
+            "supported_reasoning_levels must list at least one level; expected one or more of [\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"]"
         );
         assert_eq!(
             ReasoningLevelsError::Duplicate(ReasoningEffortLevel::Xhigh).to_string(),
