@@ -13,7 +13,7 @@ import yaml
 CORE_CASSETTES = Path(__file__).resolve().parents[3] / "agentic-server-core/tests/cassettes"
 sys.path.insert(0, str(CORE_CASSETTES))
 from record_cassette import (  # noqa: E402
-    WEATHER_TOOL, _item_request, _observed_turn, _start_proxy, _stop_proxy,
+    WEATHER_TOOL, _item_request, _observed_turn, _responses_text_from_payload, _start_proxy, _stop_proxy,
 )
 
 
@@ -68,8 +68,8 @@ def record(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> No
                        {"role": "user", "content": "What temperature did the tool report? Answer in one sentence."}],
                       previous_response_id=called["id"],
                       tools=[], tool_choice="none", instructions="Briefly report the weather from the tool result.")
-    if not any(item["type"] == "message" for item in answered["output"]):
-        raise RuntimeError("client tool continuation did not produce an assistant message")
+    if "21" not in _responses_text_from_payload(answered):
+        raise RuntimeError("client tool continuation did not report the tool's temperature")
     history = items(answered)
     for kind in ("function_call", "function_call_output"):
         if not any(item["type"] == kind and item["call_id"] == call["call_id"] for item in history):
@@ -80,8 +80,8 @@ def record(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> No
     if not any(item["type"] == "web_search_call" and item["status"] == "completed"
                for item in searched["output"]):
         raise RuntimeError("gateway did not execute web_search")
-    if not any(item["type"] == "message" for item in searched["output"]):
-        raise RuntimeError("gateway did not resume inference after web_search")
+    if "SAPPHIRE" not in _responses_text_from_payload(searched):
+        raise RuntimeError("gateway continuation did not report the search result's marker")
     retrieved(searched)
     items(searched)
 

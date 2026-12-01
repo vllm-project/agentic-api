@@ -164,7 +164,7 @@ def group_stopped(group: int) -> bool:
 
 def http_lifecycle(client: httpx.Client, url: str, engine: subprocess.Popen, directory: Path) -> dict:
     log = directory.parent / "http-engine.log"
-    offset = log.stat().st_size
+    offset = len(log.read_text())
     with ongoing(client, url) as response:
         cancelled = first_delta(events(response))
     wait_for(lambda: "Aborted request(s)" in log.read_text()[offset:], "HTTP engine abort dispatch")
@@ -190,7 +190,7 @@ def http_lifecycle(client: httpx.Client, url: str, engine: subprocess.Popen, dir
 
 def native_lifecycle(client: httpx.Client, url: str, gateway: subprocess.Popen, directory: Path) -> dict:
     log = directory / "gateway.log"
-    offset = log.stat().st_size
+    offset = len(log.read_text())
     with ongoing(client, url) as response:
         frames = events(response)
         cancelled = first_delta(frames)
@@ -209,8 +209,10 @@ def native_lifecycle(client: httpx.Client, url: str, gateway: subprocess.Popen, 
     # then absence of late output for this attempt while another request succeeds.
     wait_for(lambda: "auto-aborting request due to dropped stream" in log.read_text()[offset:],
              "native engine-client abort dispatch")
-    abort = next(line for line in log.read_text()[offset:].splitlines()
+    observed = log.read_text()[offset:]
+    abort = next(line for line in observed.splitlines()
                  if "auto-aborting request due to dropped stream" in line)
+    abort_offset = offset + observed.index(abort)
     match = re.search(r'request_id="?([^"\s]+)', abort)
     if match is None:
         raise RuntimeError("abort dispatch did not identify the engine request")
@@ -224,11 +226,10 @@ def native_lifecycle(client: httpx.Client, url: str, gateway: subprocess.Popen, 
     healthy.raise_for_status()
     if healthy.json()["status"] != "completed":
         raise RuntimeError("inference did not recover after downstream disconnect")
-    quiet_offset = log.stat().st_size
     time.sleep(1)
     if any(attempt in line and "dropping output for inactive request" in line
-           for line in log.read_text()[quiet_offset:].splitlines()):
-        raise RuntimeError("engine continued emitting output for the cancelled request after recovery")
+           for line in log.read_text()[abort_offset:].splitlines()):
+        raise RuntimeError("late engine output after abort dispatch, during recovery or its grace window")
 
     # Kill only the engine launched by this gateway, while a new response is active.
     engine = int((directory / "engine.pid").read_text())
@@ -257,7 +258,8 @@ def native_lifecycle(client: httpx.Client, url: str, gateway: subprocess.Popen, 
                             (cancelled, failed)).fetchone()[0] != 0:
             raise RuntimeError("interrupted generation was persisted as a successful response")
     return {"disconnect": cancelled, "abort_dispatch_observed": True,
-            "no_late_engine_output_after_recovery": True, "engine_attempt": attempt,
+            "no_late_engine_output_since_abort_dispatch": True, "engine_attempt": attempt,
+            "observation_window": "abort_dispatch_through_recovery_and_1s_grace",
             "slow_consumer_peer_completed": True, "recovery_completed": True, "failed_response": failed,
             "gateway_exit": exit_code, "engine_group_stopped": True}
 

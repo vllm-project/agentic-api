@@ -49,7 +49,8 @@ The script does not copy captures into the repository automatically. Review the 
 
 The native lifecycle probe leaves a stream unread while a second request completes, closes it after real output,
 observes engine-client abort dispatch, checks that no response was stored, and completes another request. The
-engine-client debug log must then show no late output for the cancelled attempt during a one-second observation.
+engine-client debug log must show no late output for the cancelled attempt from its matching abort-dispatch line,
+through the recovery request and a further one-second grace window. The lifecycle evidence names this full window.
 This single-engine protocol does not acknowledge abort; dispatch and quiescence are observations, not an ack.
 The probe then kills only its own recorded engine launcher during active generation,
 requires a nonzero gateway exit, verifies that the owned process group stops, and checks SQLite for failed-response
@@ -80,6 +81,7 @@ cargo test --locked -p agentic-server-native --test structured_output
 ```
 
 The qualification test validates typed Responses output, SSE sequence/item completion, reasoning, tool call/output
-identity, retrieval, usage arithmetic and matching output kinds across native/HTTP and JSON/SSE. Model wording and
-token counts may differ between the frontends. Existing structured-output replays and lifecycle tests continue to
+identity, retrieval, usage arithmetic and matching output kinds across native/HTTP and JSON/SSE. Both recording and
+offline checks require the final answers to contain `21` from the client tool and `SAPPHIRE` from the search result.
+Model wording and token counts may differ between the frontends. Existing structured-output replays and lifecycle tests continue to
 exercise the real gateway with the shared token-level frontend fixture.

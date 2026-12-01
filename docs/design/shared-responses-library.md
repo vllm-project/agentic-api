@@ -495,7 +495,8 @@ reasoning generation, stored continuation, client function output, gateway-owned
 Model wording and exact token counts need not match between frontend implementations.
 
 The live lifecycle probe observes progress with an unread peer stream, engine-client abort dispatch after disconnect,
-successful subsequent inference without late output for the cancelled attempt, and absent interrupted responses in
+and successful subsequent inference. It checks for late output for the cancelled attempt from the matching abort
+dispatch through recovery and a one-second grace window, and verifies absent interrupted responses in
 SQLite. Killing the owned engine launcher during active generation makes the gateway exit with an error and stop
 the owned worker group. The single-engine protocol does not send an abort acknowledgement; this evidence is
 dispatch, quiescence and cleanup, not an acknowledgement or a memory-bound claim. The upstream queue dependency

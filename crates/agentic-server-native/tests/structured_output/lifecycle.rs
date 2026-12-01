@@ -60,6 +60,10 @@ async fn native_capabilities_restrict_configuration_before_history_or_inference(
         ("service_tier", json!("priority")),
         ("prompt_cache_options", json!({})),
         ("prompt_cache_retention", json!("24h")),
+        (
+            "input",
+            json!([{"role":"user", "content":[{"type":"input_image", "image_url":"https://example.com/image.png"}]}]),
+        ),
     ] {
         let mut request = json!({"model":"test", "input":"hello", "previous_response_id":"resp_missing"});
         request[field] = value;
@@ -72,7 +76,30 @@ async fn native_capabilities_restrict_configuration_before_history_or_inference(
         assert_eq!(reply.status(), 400);
         let error: Value = reply.json().await.unwrap();
         assert_eq!(error["error"]["param"], field, "{error}");
+        if field == "input" {
+            assert_eq!(error["error"]["code"], "unsupported_value");
+        }
     }
+    // Submitted text still reaches the native converter's media check after loading history.
+    let stored = client
+        .post(format!("{url}/v1/conversations"))
+        .json(&json!({"items":[{"role":"user", "content":[{"type":"input_image", "image_url":"https://example.com/image.png"}]}]}))
+        .send().await.unwrap();
+    assert!(stored.status().is_success());
+    let conversation: Value = stored.json().await.unwrap();
+    let reply = client
+        .post(format!("{url}/v1/responses"))
+        .json(&json!({"model":"test", "input":"describe the image", "conversation":conversation["id"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), 400);
+    let error: Value = reply.json().await.unwrap();
+    assert_eq!(error["error"]["code"], "invalid_request_error", "{error}");
+    assert!(
+        value_str(&error["error"]["message"]).contains("non-text input"),
+        "{error}"
+    );
     assert_eq!(observed.admitted.load(Ordering::SeqCst), 0);
     server.abort();
     let _ = server.await;

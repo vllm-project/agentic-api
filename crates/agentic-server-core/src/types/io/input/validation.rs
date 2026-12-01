@@ -7,9 +7,31 @@ use thiserror::Error;
 use super::file_text::InputFileError;
 use super::window::expand_carried_windows;
 use super::{
-    InputContent, InputItem, InputMessage, InputMessageContent, ResponsesInput, ToolCallOutput, ToolOutputContent,
+    CustomToolCallOutputMessage, FunctionToolResultMessage, InputContent, InputItem, InputMessage, InputMessageContent,
+    ResponsesInput, ToolCallOutput, ToolOutputContent,
 };
 use crate::types::io::{InOutItem, OutputItem};
+
+impl ResponsesInput {
+    /// Whether submitted messages or tool outputs contain image input, including carried windows.
+    pub(crate) fn has_image_input(&self) -> bool {
+        if matches!(self, Self::Text(_)) {
+            return false;
+        }
+        expand_carried_windows(self.input_items())
+            .iter()
+            .any(|item| match item.as_ref() {
+                InputItem::Message(message) => matches!(&message.content, InputMessageContent::Parts(parts)
+                if parts.iter().any(|part| matches!(part, InputContent::InputImage(_)))),
+                InputItem::FunctionCallOutput(FunctionToolResultMessage { output, .. })
+                | InputItem::CustomToolCallOutput(CustomToolCallOutputMessage { output, .. }) => {
+                    matches!(output, ToolCallOutput::Content(parts)
+                    if parts.iter().any(|part| matches!(part, ToolOutputContent::InputImage(_))))
+                }
+                _ => false,
+            })
+    }
+}
 
 /// Invalid message content, with its position in the request history when it has one.
 #[derive(Debug, Error)]

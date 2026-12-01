@@ -173,6 +173,11 @@ capability metadata needs this override. An explicit `["text"]` wins over upstre
 to text. Unknown modality names, empty lists, duplicates, and image-only lists are rejected at startup with the
 offending file and line.
 
+An explicit text-only override also rejects submitted image content in Responses messages and client tool outputs
+before history lookup or inference. Unconfigured models keep upstream-owned input admission; the catalog's text-only
+fallback does not impose a request restriction. Native inference always supplies the explicit text-only override
+and still rejects unsupported media when converting resolved history.
+
 This matters because Codex reads its local model catalog and strips image content from a request before sending it
 when the catalog says the model is text-only, so a missing override blocks image input even against a vision-capable
 upstream.

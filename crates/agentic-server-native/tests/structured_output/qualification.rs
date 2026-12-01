@@ -7,7 +7,7 @@ use agentic_core::types::io::OutputItem;
 use agentic_core::types::request_response::ResponsePayload;
 use serde_json::Value;
 
-use super::{array, events, value_str};
+use super::{array, events, text, value_str};
 
 fn response(turn: &Value) -> Value {
     assert_eq!(turn["response"]["status_code"], 200);
@@ -108,6 +108,15 @@ fn check(capture: &str) -> Vec<HashSet<String>> {
     assert_eq!(tool["status"], "completed");
     assert!(kinds[4].contains("message"));
     assert!(!kinds[4].contains("function_call"));
+    for (index, marker) in [(5, "21"), (7, "SAPPHIRE")] {
+        assert!(
+            array(&responses[index]["output"])
+                .iter()
+                .filter(|item| item["type"] == "message")
+                .any(|item| text(item).contains(marker)),
+            "tool result {marker} did not reach the final answer"
+        );
+    }
     kinds
 }
 
