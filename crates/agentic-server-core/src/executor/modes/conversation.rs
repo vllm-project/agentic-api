@@ -226,6 +226,7 @@ impl ConversationHandler {
 mod tests {
     use super::*;
     use crate::storage::{ResponseCheckpoint, ResponseMetadata, create_pool_with_schema};
+    use crate::test_support::TestContext;
     use crate::types::io::ResponsesInput;
     use crate::types::io::{InputItem, InputMessageContent};
     use crate::types::request_response::RequestPayload;
@@ -291,7 +292,10 @@ mod tests {
         ctx.relax_tool_choice();
 
         let responses = crate::executor::ResponseHandler::new(crate::storage::ResponseStore::disabled());
-        let exec = crate::executor::ExecutionContext::new(handler, responses, std::sync::Arc::default(), String::new());
+        let exec = TestContext::new(String::new())
+            .handlers(handler, responses)
+            .build()
+            .await;
         let input_only = crate::executor::persist::TurnOutput::Empty;
         crate::executor::persist::persist(ctx, input_only, None, &exec).await?;
 

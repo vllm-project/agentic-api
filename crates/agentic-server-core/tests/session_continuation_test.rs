@@ -3,6 +3,7 @@
 //! Set `AGENTIC_SESSION_TEST_POSTGRES_URL` to an isolated PostgreSQL database with
 //! CREATE DATABASE privileges to rerun persistence cases using fresh databases.
 
+use agentic_core::test_support::TestContext;
 use agentic_core::types::conversations::ConversationMetadata;
 use std::collections::VecDeque;
 use std::future::Future;
@@ -120,12 +121,7 @@ impl LocalModel {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let exec = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            format!("http://{address}"),
-        );
+        let exec = TestContext::new(format!("http://{address}")).build().await;
         Self {
             exec,
             requests,
@@ -165,7 +161,7 @@ fn search_round(id: &str, text: &str) -> Value {
 
 fn with_local_search(model: &mut LocalModel) -> Arc<AtomicUsize> {
     let calls = Arc::new(AtomicUsize::new(0));
-    model.exec = model.exec.clone().with_gateway_executor(Arc::new(LocalSearch {
+    model.exec.gateway_executors.insert(Arc::new(LocalSearch {
         calls: Arc::clone(&calls),
     }));
     calls
@@ -263,13 +259,8 @@ async fn storage_pool() -> Arc<agentic_core::storage::DbPool> {
     pool
 }
 
-fn execution() -> ExecutionContext {
-    ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        "http://127.0.0.1:1".to_owned(),
-    )
+async fn execution() -> ExecutionContext {
+    TestContext::new("http://127.0.0.1:1").build().await
 }
 
 fn session() -> ResponseSession {
@@ -459,7 +450,7 @@ async fn session_explicit_conversation_tool_turns_match_no_session_history() {
 
 #[tokio::test]
 async fn grouped_session_fork_pins_parent_while_source_advances() {
-    let exec = execution();
+    let exec = execution().await;
     let group = ResponseSessionGroup::new(
         NonZeroUsize::new(2).unwrap(),
         NonZeroUsize::new(100).unwrap(),
@@ -509,7 +500,7 @@ async fn grouped_session_fork_pins_parent_while_source_advances() {
 
 #[tokio::test]
 async fn grouped_session_failed_fork_preserves_source_tool_continuation() {
-    let exec = execution();
+    let exec = execution().await;
     let group = ResponseSessionGroup::new(
         NonZeroUsize::new(2).unwrap(),
         NonZeroUsize::new(100).unwrap(),
@@ -530,7 +521,7 @@ async fn grouped_session_failed_fork_preserves_source_tool_continuation() {
 
 #[tokio::test]
 async fn grouped_session_late_fork_does_not_restore_an_evicted_transient_parent() {
-    let exec = execution();
+    let exec = execution().await;
     let group = ResponseSessionGroup::new(
         NonZeroUsize::new(2).unwrap(),
         NonZeroUsize::new(100).unwrap(),
@@ -561,7 +552,7 @@ async fn grouped_session_late_fork_does_not_restore_an_evicted_transient_parent(
 
 #[tokio::test]
 async fn grouped_session_budget_failure_does_not_evict_the_source_parent() {
-    let exec = execution();
+    let exec = execution().await;
     let group = ResponseSessionGroup::new(
         NonZeroUsize::new(2).unwrap(),
         NonZeroUsize::new(3).unwrap(),
@@ -591,7 +582,7 @@ async fn grouped_session_budget_failure_does_not_evict_the_source_parent() {
 
 #[tokio::test]
 async fn session_cache_miss_does_not_mask_disabled_durable_storage() {
-    let exec = execution();
+    let exec = execution().await;
     let session = session();
     let mut payload = request(Some("resp_missing"), json!("next"));
     let missing = rehydrate(payload.clone(), &exec, Some(&session)).await.unwrap_err();
@@ -636,7 +627,7 @@ async fn resolved_continuation(exec: &ExecutionContext, session: &ResponseSessio
 
 #[tokio::test]
 async fn session_commit_accepts_a_new_call_without_reading_disabled_storage() {
-    let exec = execution();
+    let exec = execution().await;
     let session = session();
     let parent = parent_with_call(&exec, &session).await;
     let ctx = resolved_continuation(&exec, &session, &parent).await;
@@ -665,7 +656,7 @@ async fn session_commit_accepts_a_new_call_without_reading_disabled_storage() {
 
 #[tokio::test]
 async fn session_continuation_accepts_a_call_id_the_pinned_history_already_used() {
-    let exec = execution();
+    let exec = execution().await;
     let session = session();
     let parent = parent_with_call(&exec, &session).await;
     let ctx = resolved_continuation(&exec, &session, &parent).await;
@@ -690,7 +681,7 @@ async fn session_continuation_accepts_a_call_id_the_pinned_history_already_used(
 
 #[tokio::test]
 async fn session_commit_custom_call_uses_the_same_cached_history_validation() {
-    let exec = execution();
+    let exec = execution().await;
     let session = session();
     let parent = parent_with_call(&exec, &session).await;
     let ctx = resolved_continuation(&exec, &session, &parent).await;
@@ -706,7 +697,7 @@ async fn session_commit_custom_call_uses_the_same_cached_history_validation() {
 
 #[tokio::test]
 async fn session_commit_message_only_continuation_is_a_positive_control() {
-    let exec = execution();
+    let exec = execution().await;
     let session = session();
     let parent = parent_with_call(&exec, &session).await;
     let ctx = resolved_continuation(&exec, &session, &parent).await;
@@ -907,7 +898,7 @@ async fn session_tool_round_compaction_does_not_restore_superseded_output() {
         ])
         .await;
         let calls = Arc::new(AtomicUsize::new(0));
-        model.exec = model.exec.clone().with_gateway_executor(Arc::new(LocalSearch {
+        model.exec.gateway_executors.insert(Arc::new(LocalSearch {
             calls: Arc::clone(&calls),
         }));
         let pool = storage_pool().await;
@@ -1020,7 +1011,7 @@ async fn grouped_aggregate_rejection_precedes_durable_child_writes_and_preserves
 
 #[tokio::test]
 async fn grouped_aggregate_reservation_is_rolled_back_when_durable_storage_fails() {
-    let exec = execution(); // Both stores intentionally disabled.
+    let exec = execution().await; // Both stores intentionally disabled.
     let group = ResponseSessionGroup::new(
         NonZeroUsize::new(2).unwrap(),
         NonZeroUsize::new(100).unwrap(),
@@ -1067,7 +1058,7 @@ async fn grouped_aggregate_sql_failure_rolls_back_items_and_releases_capacity() 
     for fork in [false, true] {
         let pool = storage_pool().await;
         let store = ResponseStore::new(Arc::clone(&pool));
-        let mut exec = execution();
+        let mut exec = execution().await;
         exec.resp_handler = ResponseHandler::new(store.clone());
         let group = ResponseSessionGroup::new(
             NonZeroUsize::new(3).unwrap(),
@@ -1166,7 +1157,7 @@ async fn grouped_aggregate_cancellation_while_waiting_for_storage_releases_capac
     for fork in [false, true] {
         let pool = storage_pool().await;
         assert_eq!(pool.options().get_max_connections(), 1);
-        let mut exec = execution();
+        let mut exec = execution().await;
         exec.resp_handler = ResponseHandler::new(ResponseStore::new(Arc::clone(&pool)));
         let group = ResponseSessionGroup::new(
             NonZeroUsize::new(3).unwrap(),
@@ -1366,7 +1357,7 @@ async fn session_tool_round_preserves_reasoning_message_call_output_order() {
             "name":"web_search", "arguments":"{\"query\":\"local\"}", "status":"completed"}),
         );
         let mut model = LocalModel::start(vec![first_round, model_message("resp_answer", "final answer")]).await;
-        model.exec = model.exec.clone().with_gateway_executor(Arc::new(LocalSearch {
+        model.exec.gateway_executors.insert(Arc::new(LocalSearch {
             calls: Arc::new(AtomicUsize::new(0)),
         }));
         let pool = storage_pool().await;
@@ -1587,7 +1578,7 @@ async fn session_compacted_durable_parent_restores_within_the_canonical_budget()
 /// As on `OpenAI`, a compaction the client supplies is used for its turn only: it is not stored, so the next turn
 /// continues the history it replaced, including a call that history left unanswered.
 async fn replayed_compaction_is_used_for_its_turn_only() {
-    let exec = execution();
+    let exec = execution().await;
     for pending_call in [false, true] {
         let session = ResponseSession::new(NonZeroUsize::new(2).unwrap(), NonZeroUsize::new(100_000).unwrap());
         let ctx = rehydrate(request(None, json!("obsolete question")), &exec, Some(&session))
@@ -1637,7 +1628,7 @@ async fn replayed_compaction_is_used_for_its_turn_only() {
 /// The replayed compaction is not stored, so the history it superseded is continued: the old and the new call share
 /// `call_first`, and one output answers both, as repeated call IDs are accepted.
 async fn session_continuation_keeps_history_a_replayed_compaction_superseded() {
-    let exec = execution();
+    let exec = execution().await;
     let session = session();
     let parent = parent_with_call(&exec, &session).await;
     let ctx = rehydrate(

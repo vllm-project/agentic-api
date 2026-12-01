@@ -111,18 +111,13 @@ async fn harness(cassette: &str) -> Harness {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let config = common::test_config(&url);
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     // The upstream runs the native tool; the gateway forwards it untouched.
     // test_state builds its ExecutionContext with the default policy, so set
     // the ownership policy directly, as a live gateway does from the env var.
-    let exec_ctx = Arc::new(
-        state
-            .exec_ctx
-            .as_ref()
-            .clone()
-            .with_messages_upstream_server_tools(UpstreamServerTools::parse("web_search_20250305").unwrap()),
-    );
-    state.exec_ctx = exec_ctx;
+    let mut exec_ctx = state.exec_ctx.as_ref().clone();
+    exec_ctx.messages_upstream_server_tools = UpstreamServerTools::parse("web_search_20250305").unwrap();
+    state.exec_ctx = Arc::new(exec_ctx);
     let (gateway_url, gateway_server) = common::spawn_gateway(state).await;
     assert!(!gateway_server.is_finished(), "gateway must stay up");
 

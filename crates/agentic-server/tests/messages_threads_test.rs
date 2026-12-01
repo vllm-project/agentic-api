@@ -143,7 +143,7 @@ async fn setup_database() -> (String, Requests, Server, Server, String) {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
         None,
     );
-    let mut state = common::test_state(&common::test_config(&upstream));
+    let mut state = common::test_state(&common::test_config(&upstream)).await;
     let (database_url, directory) = messages_database::database().await;
     let pool = agentic_core::storage::create_pool_with_schema(Some(&database_url))
         .await
@@ -607,7 +607,7 @@ async fn continuation_survives_gateway_and_execution_context_restart() {
         );
         let mut config = common::test_config(&backend_url);
         config.db_url = Some(database_url);
-        let mut state = common::test_state(&config);
+        let mut state = common::test_state(&config).await;
         state.exec_ctx = Arc::new(
             agentic_core::executor::ExecutionContext::from_config(&config)
                 .await
@@ -659,7 +659,7 @@ async fn failed_delivery_never_emits_or_records_successful_completion() {
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
             None,
         );
-        let mut state = common::test_state(&common::test_config(&backend_url));
+        let mut state = common::test_state(&common::test_config(&backend_url)).await;
         Arc::make_mut(&mut state.exec_ctx).metrics = metrics.executor();
         Arc::make_mut(&mut state.exec_ctx).messages_threads =
             agentic_core::executor::messages_threads::MessagesThreadStore::new(pool);

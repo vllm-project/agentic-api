@@ -454,19 +454,15 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::executor::{ConversationHandler, ResponseHandler, commit, rehydrate};
-    use crate::storage::{ConversationStore, ResponseStore, StorageError};
+    use crate::executor::{commit, rehydrate};
+    use crate::storage::StorageError;
+    use crate::test_support::TestContext;
     use crate::tool::ToolError;
     use crate::types::io::{InputItem, InputMessageContent, ResponsesInput};
     use crate::utils::common::deserialize_from_value;
 
-    fn execution() -> Arc<ExecutionContext> {
-        Arc::new(ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://127.0.0.1:1".to_owned(),
-        ))
+    async fn execution() -> Arc<ExecutionContext> {
+        Arc::new(TestContext::new("http://127.0.0.1:1").build().await)
     }
 
     fn session() -> ResponseSession {
@@ -534,7 +530,7 @@ mod tests {
 
     #[tokio::test]
     async fn steering_preparation_preserves_order_media_and_canonical_custom_outputs() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent_with_output(
             &exec,
@@ -617,7 +613,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_wrong_or_partial_outputs_preserve_steering_for_corrected_preparation() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent_with_output(
             &exec,
@@ -682,7 +678,7 @@ mod tests {
 
     #[tokio::test]
     async fn steering_attachment_requires_an_explicit_matching_pin_and_is_single_use() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let mut queue = steering_queue(pin.response_id());
@@ -727,7 +723,7 @@ mod tests {
 
     #[tokio::test]
     async fn later_admission_invalidates_the_prepared_steering_snapshot() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let mut queue = steering_queue(pin.response_id());
@@ -774,7 +770,7 @@ mod tests {
 
     #[tokio::test]
     async fn steering_bound_requests_require_prepared_handoff_instead_of_convenience_drivers() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let mut queue = steering_queue(pin.response_id());
@@ -799,7 +795,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepared_retained_response_holds_the_lease_and_retries_after_disposal() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let mut payload = request(Some(pin.response_id()), output("weather"));
@@ -857,7 +853,7 @@ mod tests {
 
     #[tokio::test]
     async fn starting_a_prepared_response_preserves_its_identity_and_cleanup_owner() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let prepared = ExecuteRequest::new(request(Some(pin.response_id()), output("weather")), Arc::clone(&exec))
@@ -882,7 +878,7 @@ mod tests {
 
     #[tokio::test]
     async fn retained_preparation_rejects_external_control_and_preserves_the_pin() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let (_control, receiver) = crate::executor::multi_agent::RunControl::channel(NonZeroUsize::new(1024).unwrap());
@@ -906,7 +902,7 @@ mod tests {
 
     #[tokio::test]
     async fn pinned_builder_retries_rejected_output_through_existing_preparation() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
 
@@ -979,7 +975,7 @@ mod tests {
 
     #[tokio::test]
     async fn pinned_builder_rejects_retargeting_before_acquiring_a_lease() {
-        let exec = execution();
+        let exec = execution().await;
         let owner = session();
         let other = session();
         let pin = pin_parent(&exec, &owner).await;
@@ -1017,7 +1013,7 @@ mod tests {
 
     #[tokio::test]
     async fn duplicate_session_attachment_releases_consumed_builder_without_leasing_another_session() {
-        let exec = execution();
+        let exec = execution().await;
         let first = session();
         let second = session();
         let pin = pin_parent(&exec, &first).await;

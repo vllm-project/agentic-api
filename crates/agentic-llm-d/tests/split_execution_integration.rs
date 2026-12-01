@@ -10,6 +10,7 @@ use agentic_core::executor::{
     decode_upstream, rehydrate, upstream_request,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::model_capabilities::{ModelCapabilities, ModelOverride, SupportedReasoningLevels};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use agentic_core::types::{ReasoningEffortLevel, ServiceTier};
@@ -22,12 +23,13 @@ async fn exec_ctx() -> ExecutionContext {
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
         .await
         .expect("pool");
-    ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        "http://localhost:8000".to_owned(),
-    )
+    TestContext::new("http://localhost:8000")
+        .handlers(
+            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+            ResponseHandler::new(ResponseStore::new(pool)),
+        )
+        .build()
+        .await
 }
 
 /// Built the way a request actually arrives — through deserialization.

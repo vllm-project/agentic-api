@@ -1,3 +1,4 @@
+use agentic_core::test_support::TestContext;
 use agentic_core::types::ServiceTier;
 use std::sync::{
     Arc,
@@ -1184,12 +1185,16 @@ async fn build_exec_ctx(llm_url: &str, you_url: String) -> Arc<ExecutionContext>
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
     Arc::new(
-        ExecutionContext::new(conv_handler, resp_handler, Arc::clone(&client), llm_url.to_owned())
-            .with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+        TestContext::new(llm_url.to_owned())
+            .handlers(conv_handler, resp_handler)
+            .client(Arc::clone(&client))
+            .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
                 client,
                 "secret-you-key".to_owned(),
                 &you_url,
-            ))),
+            )))
+            .build()
+            .await,
     )
 }
 
@@ -2814,12 +2819,13 @@ async fn stream_error_events_escape_error_messages() {
     let conv_handler = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        conv_handler,
-        resp_handler,
-        client,
-        format!("http://{addr}"),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(format!("http://{addr}"))
+            .handlers(conv_handler, resp_handler)
+            .client(client)
+            .build()
+            .await,
+    );
     let payload = RequestPayload {
         model: "test-model".into(),
         input: ResponsesInput::Text("hi".to_owned()),

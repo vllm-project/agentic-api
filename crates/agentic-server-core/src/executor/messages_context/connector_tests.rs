@@ -3,10 +3,8 @@ mod admission;
 mod replay;
 use super::*;
 use crate::executor::messages_connector::{normalize_connector as normalize_typed_connector, normalize_replayed_mcp};
-use crate::executor::{
-    ConversationHandler, ExecutionContext, MessagesUpstream, ResponseHandler, run_messages_loop, run_messages_stream,
-};
-use crate::storage::{ConversationStore, ResponseStore};
+use crate::executor::{ExecutionContext, MessagesUpstream, run_messages_loop, run_messages_stream};
+use crate::test_support::TestContext;
 use crate::tool::{
     GatewayExecutorRegistration, GatewayExecutors, McpClient, McpHandler, ToolDeclaration, ToolRegistry, ToolType,
     registry_tools,
@@ -17,16 +15,12 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-fn execution_context() -> ExecutionContext {
-    let mut exec = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        "http://upstream.invalid".to_owned(),
-    );
+async fn execution_context() -> ExecutionContext {
+    let mut exec = TestContext::new("http://upstream.invalid")
+        .client(Arc::new(reqwest::Client::new()))
+        .build()
+        .await;
     exec.gateway_executors = GatewayExecutors::default();
-    exec.messages_gateway_tools = GatewayToolMap::default();
-    exec.messages_upstream_server_tools = UpstreamServerTools::default();
     exec
 }
 
@@ -244,12 +238,10 @@ async fn inference_fixture(
     let task = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let exec = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        format!("http://{address}"),
-    );
+    let exec = TestContext::new(format!("http://{address}"))
+        .client(Arc::new(reqwest::Client::new()))
+        .build()
+        .await;
     (exec, requests, task)
 }
 

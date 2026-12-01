@@ -1,5 +1,6 @@
 pub mod otlp_stub;
 
+use agentic_core::test_support::TestContext;
 use agentic_core::types::model_capabilities::ModelCapabilities;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -14,10 +15,9 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use agentic_core::config::Config;
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
 use agentic_core::proxy::ProxyState;
 use agentic_core::readiness::llm_readiness_client;
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::storage::ConversationStore;
 use agentic_core::storage::{ResponseMetadata, StoreResult};
 use agentic_core::types::io::InOutItem;
 use agentic_server::app::{
@@ -43,21 +43,18 @@ pub fn test_config(llm_url: &str) -> Config {
 
 // Used by other test modules, not directly by conversations_test
 #[allow(dead_code)]
-pub fn test_state(config: &Config) -> AppState {
-    test_state_with_max_request_body_size(config, DEFAULT_MAX_REQUEST_BODY_SIZE)
+pub async fn test_state(config: &Config) -> AppState {
+    test_state_with_max_request_body_size(config, DEFAULT_MAX_REQUEST_BODY_SIZE).await
 }
 
 // Used by other test modules, not directly by conversations_test
 #[allow(dead_code)]
-pub fn test_state_with_max_request_body_size(config: &Config, max_request_body_size: NonZeroUsize) -> AppState {
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        config.llm_api_base.clone(),
-    )
-    .with_responses_config(config.responses)
-    .with_model_capabilities(config.model_capabilities.clone());
+pub async fn test_state_with_max_request_body_size(config: &Config, max_request_body_size: NonZeroUsize) -> AppState {
+    let exec_ctx = TestContext::new(config.llm_api_base.clone())
+        .responses_config(config.responses)
+        .model_capabilities(config.model_capabilities.clone())
+        .build()
+        .await;
     let exec_ctx = Arc::new(exec_ctx);
     let proxy_state = ProxyState::new(config.clone()).expect("proxy state");
     AppState {

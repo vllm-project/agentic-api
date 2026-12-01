@@ -58,7 +58,7 @@ async fn count_tokens_preserves_provider_owned_mcp_when_rewriting_a_native_tool(
         ]}
     ]});
     let normalized =
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context())
+        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
             .await
             .unwrap()
             .unwrap();
@@ -87,10 +87,9 @@ async fn upstream_native_tools_stay_opaque_when_mcp_history_needs_replay() {
         .unwrap()
         .unwrap();
     let mut ctx = MessagesRequestContext::new(parsed, &upstream).unwrap();
-    let registry = ctx
-        .prepare_registry(&execution_context().with_messages_upstream_server_tools(upstream.clone()))
-        .await
-        .unwrap();
+    let mut exec = execution_context().await;
+    exec.messages_upstream_server_tools = upstream.clone();
+    let registry = ctx.prepare_registry(&exec).await.unwrap();
     assert!(registry.is_empty());
     assert!(ctx.native.tool("web_search").is_none());
     assert!(ctx.native.tool("web_fetch").is_none());
@@ -101,13 +100,10 @@ async fn upstream_native_tools_stay_opaque_when_mcp_history_needs_replay() {
     assert_eq!(ctx.raw["messages"][1]["content"][0]["type"], "tool_result");
 
     raw.as_object_mut().unwrap().remove("max_tokens");
-    let normalized = crate::executor::prepare_messages_count_tokens(
-        &serde_json::to_vec(&raw).unwrap(),
-        &execution_context().with_messages_upstream_server_tools(upstream.clone()),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let normalized = crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &exec)
+        .await
+        .unwrap()
+        .unwrap();
     let normalized: Value = serde_json::from_slice(&normalized).unwrap();
     assert_eq!(normalized["tools"], expected_tools);
     assert!(normalized.get("max_tokens").is_none());
@@ -119,10 +115,12 @@ async fn upstream_native_tools_stay_opaque_when_mcp_history_needs_replay() {
 async fn routing_and_count_tokens_keep_connector_validation_local() {
     let map = GatewayToolMap::default();
     let count_body = json!({"model":"test", "messages":[], "mcp_servers":[], "tools":[], "extension":true});
-    let normalized =
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&count_body).unwrap(), &execution_context())
-            .await
-            .unwrap();
+    let normalized = crate::executor::prepare_messages_count_tokens(
+        &serde_json::to_vec(&count_body).unwrap(),
+        &execution_context().await,
+    )
+    .await
+    .unwrap();
     assert!(
         normalized.is_none(),
         "legacy connector configuration stays byte-preserving"
@@ -149,12 +147,12 @@ async fn routing_and_count_tokens_keep_connector_validation_local() {
     raw = request(false);
     raw["mcp_servers"] = json!([{"type":"url", "url":"https://mcp.example", "name":"unused"}]);
     assert!(
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context())
+        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
             .await
             .is_err()
     );
     let mut ctx = MessagesRequestContext::from_value(request(false)).unwrap();
-    let error = ctx.prepare_registry(&execution_context()).await.unwrap_err();
+    let error = ctx.prepare_registry(&execution_context().await).await.unwrap_err();
     assert!(!error.to_string().contains("connector-secret"));
     assert!(error.to_string().contains("no valid request-declared configuration"));
 }
@@ -167,10 +165,11 @@ async fn token_counting_replays_pending_history_without_execution_admission() {
             {"type":"tool_use", "id":"client", "name":"client_echo", "input":{}}
         ]}
     ]});
-    let body = crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context())
-        .await
-        .unwrap()
-        .unwrap();
+    let body =
+        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
+            .await
+            .unwrap()
+            .unwrap();
     let normalized: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(normalized["tools"], Value::Null);
     assert_eq!(normalized["opaque"], raw["opaque"]);
@@ -186,7 +185,7 @@ async fn token_counting_replays_pending_history_without_execution_admission() {
 #[tokio::test]
 async fn preparation_waits_for_shared_materialization_capacity() {
     for count_tokens in [false, true] {
-        let mut exec = execution_context();
+        let mut exec = execution_context().await;
         exec.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
             server_label: "counter".to_owned(),
             handlers: vec![McpDiscoveredHandler {
@@ -234,11 +233,11 @@ async fn discovery_failure_stops_messages_and_count_tokens_before_inference() {
     let mut raw = request(false);
     raw["mcp_servers"][0]["url"] = json!("https://127.0.0.1:1/mcp");
     let mut ctx = MessagesRequestContext::from_value(raw.clone()).unwrap();
-    let error = ctx.prepare_registry(&execution_context()).await.unwrap_err();
+    let error = ctx.prepare_registry(&execution_context().await).await.unwrap_err();
     assert!(error.to_string().contains("MCP connector discovery failed"));
     assert!(!error.to_string().contains("connector-secret"));
     let error =
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context())
+        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
             .await
             .unwrap_err();
     assert!(error.to_string().contains("MCP connector discovery failed"));

@@ -40,6 +40,7 @@ use futures::StreamExt;
 
 use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler, execute, rehydrate};
 use agentic_core::storage::{ConversationStore, DbPool, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::io::{ResponsesInput, ToolChoice};
 use agentic_core::types::request_response::RequestPayload;
 
@@ -145,7 +146,14 @@ fn build_exec_ctx(rt: &tokio::runtime::Runtime, mock_url: String) -> (Arc<Execut
     let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool.clone()));
     let client = Arc::new(reqwest::Client::new());
-    let exec_ctx = Arc::new(ExecutionContext::new(conv_handler, resp_handler, client, mock_url));
+    let exec_ctx = Arc::new(
+        rt.block_on(
+            TestContext::new(mock_url)
+                .handlers(conv_handler, resp_handler)
+                .client(client)
+                .build(),
+        ),
+    );
     (exec_ctx, pool)
 }
 

@@ -136,7 +136,7 @@ async fn check_stream_and_restart(websocket: bool, unspaced: bool) {
     let mut config = common::test_config(&upstream_url);
     config.db_url = Some(format!("sqlite://{}", directory.path().join("history.db").display()));
     let exec_ctx = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&exec_ctx);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let _gateway_guard = AbortOnDrop(gateway.abort_handle());
@@ -164,7 +164,7 @@ async fn check_stream_and_restart(websocket: bool, unspaced: bool) {
 
     // A new executor and pool must reload the accepted turn from SQLite.
     let exec_ctx = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&exec_ctx);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let _gateway_guard = AbortOnDrop(gateway.abort_handle());

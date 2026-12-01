@@ -17,6 +17,7 @@ use agentic_core::executor::{
     ExecuteRequest, ExecutionContext, MessagesRequestContext, MessagesUpstream, run_messages_loop, run_messages_stream,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::ToolRegistry;
 use agentic_core::types::io::ResponsesInput;
 use agentic_core::types::request_response::RequestPayload;
@@ -464,12 +465,15 @@ impl MessagesFixture {
 async fn messages_fixture(responses: Vec<MockResponse>) -> MessagesFixture {
     let server = MockServer::start_deque_on("/v1/messages", responses).await;
     let pool = support::setup_pool().await;
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        agentic_core::executor::ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        agentic_core::executor::ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        server.url().to_owned(),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(server.url().to_owned())
+            .handlers(
+                agentic_core::executor::ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                agentic_core::executor::ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .build()
+            .await,
+    );
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert("authorization", "Bearer private-auth".parse().unwrap());
     headers.insert("x-api-key", "private-api-key".parse().unwrap());

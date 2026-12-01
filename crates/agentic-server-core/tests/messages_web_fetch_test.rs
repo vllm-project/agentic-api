@@ -13,10 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use agentic_core::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, WebFetchConfig};
 use agentic_core::executor::{
-    ConversationHandler, ExecutionContext, MessagesRequestContext, MessagesUpstream, ResponseHandler,
-    run_messages_loop, run_messages_stream,
+    ExecutionContext, MessagesRequestContext, MessagesUpstream, run_messages_loop, run_messages_stream,
 };
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{GatewayExecutorRegistration, GatewayExecutors, ToolRegistry, WebFetchHandler};
 use agentic_core::types::messages::tool_seam::NATIVE_WEB_FETCH_VERSIONS;
@@ -202,15 +201,12 @@ async fn harness(config: &WebFetchConfig) -> Harness {
     backend.port.store(addr.port(), Ordering::Relaxed);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let url = format!("http://{addr}");
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        url.clone(),
-    )
-    .with_gateway_executor(GatewayExecutorRegistration::WebFetch(Arc::new(
-        WebFetchHandler::from_config(config, DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS),
-    )));
+    let exec_ctx = TestContext::new(url.clone())
+        .gateway_executor(GatewayExecutorRegistration::WebFetch(Arc::new(
+            WebFetchHandler::from_config(config, DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS),
+        )))
+        .build()
+        .await;
     Harness { backend, url, exec_ctx }
 }
 

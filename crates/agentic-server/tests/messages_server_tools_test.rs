@@ -7,8 +7,8 @@ mod common;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, MessagesResultKey, ResponseHandler};
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::executor::MessagesResultKey;
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::WebSearchHandler;
 use agentic_core::types::messages::{GatewayToolMap, UpstreamServerTools};
 use axum::extract::{OriginalUri, State};
@@ -165,20 +165,18 @@ async fn gateway_with(upstream_types: Option<&str>, aliases: &GatewayToolMap) ->
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let config = common::test_config(&backend_url);
-    let state = common::test_state(&config);
+    let state = common::test_state(&config).await;
     let client = Arc::new(reqwest::Client::new());
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::clone(&client),
-        backend_url.clone(),
-    )
-    .with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
-        client,
-        "local-key".to_owned(),
-        &backend_url,
-    )))
-    .with_messages_result_key(MessagesResultKey::from_secret(b"an operator secret of thirty-two+ bytes").unwrap());
+    let exec_ctx = TestContext::new(backend_url.clone())
+        .client(Arc::clone(&client))
+        .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+            client,
+            "local-key".to_owned(),
+            &backend_url,
+        )))
+        .messages_result_key(MessagesResultKey::from_secret(b"an operator secret of thirty-two+ bytes").unwrap())
+        .build()
+        .await;
     let mut state = state;
     state.exec_ctx = Arc::new({
         let mut ctx = exec_ctx;

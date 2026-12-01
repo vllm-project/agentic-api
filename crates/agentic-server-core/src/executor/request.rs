@@ -165,86 +165,11 @@ impl ExecutionContext {
         format!("{}/v1/responses", self.llm_base_url)
     }
 
-    /// Uses the supplied client unchanged; embedders must configure its connect timeout.
-    #[must_use]
-    pub fn new(
-        conv_handler: ConversationHandler,
-        resp_handler: ResponseHandler,
-        client: Arc<reqwest::Client>,
-        llm_base_url: String,
-    ) -> Self {
-        let gateway_executors = GatewayExecutors::from_env(Arc::clone(&client));
-        Self {
-            file_handler: FileHandler::default(),
-            max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
-            conv_handler,
-            resp_handler,
-            client,
-            gateway_executors,
-            messages_gateway_tools: messages_gateway_tools_from_env(),
-            messages_upstream_server_tools: messages_upstream_server_tools_from_env(),
-            messages_result_key: None,
-            messages_threads: MessagesThreadStore::default(),
-            llm_base_url,
-            streaming_timeout: streaming_timeout_from_env(),
-            gateway_scheduler_policy: GatewaySchedulerPolicy::default(),
-            responses_config: ResponsesConfig::default(),
-            direct_inference: None,
-            model_capabilities: ModelCapabilities::default(),
-            metrics: ExecutorMetrics::from_global(),
-            storage_pool: None,
-        }
-    }
-
-    /// Record executor metrics with instruments from the embedding
-    /// application's meter instead of the global provider.
-    #[must_use]
-    pub fn with_metrics(mut self, metrics: ExecutorMetrics) -> Self {
-        self.metrics = metrics;
-        self
-    }
-
-    #[must_use]
-    pub fn with_responses_config(mut self, responses_config: ResponsesConfig) -> Self {
-        self.responses_config = responses_config;
-        self
-    }
-
     /// Use an injected native runtime for Responses inference, including compaction.
     /// Shared history, tools, response assembly, and persistence stay in the executor.
     #[must_use]
     pub fn with_direct_inference(mut self, backend: Arc<dyn DirectInferenceBackend>) -> Self {
         self.direct_inference = Some(backend);
-        self
-    }
-
-    /// Use the same configured capabilities for request admission and catalog projection.
-    #[must_use]
-    pub fn with_model_capabilities(mut self, model_capabilities: ModelCapabilities) -> Self {
-        self.model_capabilities = model_capabilities;
-        self
-    }
-
-    #[must_use]
-    pub fn with_gateway_executor(mut self, executor: impl Into<GatewayExecutorRegistration>) -> Self {
-        self.gateway_executors.insert(executor);
-        self
-    }
-
-    /// Seal the search results returned to Messages clients with `key`, so they
-    /// stay readable across restarts and by every replica holding the same key.
-    #[must_use]
-    pub fn with_messages_result_key(mut self, key: MessagesResultKey) -> Self {
-        self.messages_result_key = Some(Arc::new(key));
-        self
-    }
-
-    /// List the native server-tool versions this context's upstream runs
-    /// itself, instead of the gateway. Used by tests and embedders; the server
-    /// loads the value from configuration in [`ExecutionContext::from_config`].
-    #[must_use]
-    pub fn with_messages_upstream_server_tools(mut self, upstream: UpstreamServerTools) -> Self {
-        self.messages_upstream_server_tools = upstream;
         self
     }
 
@@ -277,16 +202,39 @@ impl ExecutionContext {
         self.storage_pool.as_deref()
     }
 
+    /// Drops the persistence pool, so readiness no longer probes it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn detach_storage_pool(&mut self) {
+        self.storage_pool = None;
+    }
+
+    /// Seal the search results returned to Messages clients with `key`, so they
+    /// stay readable across restarts and by every replica holding the same key.
+    #[must_use]
+    pub fn with_messages_result_key(mut self, key: MessagesResultKey) -> Self {
+        self.messages_result_key = Some(Arc::new(key));
+        self
+    }
+
     /// Build an `ExecutionContext` directly from [`Config`](crate::config::Config).
     ///
     /// Creates the database pool, both storage handlers, and an HTTP client
     /// internally so callers don't need to depend on the storage layer.
     ///
+    /// First reads `MESSAGES_GATEWAY_TOOL_ALIASES` and `MESSAGES_UPSTREAM_SERVER_TOOLS` (each before its value in
+    /// `cfg`), `AGENTIC_MESSAGES_RESULT_KEY` and `STREAMING_CHUNK_TIMEOUT_S`.
+    ///
     /// # Errors
     ///
-    /// Returns an error if the database pool cannot be opened or the schema
-    /// migration fails.
+    /// Returns an error if an environment setting is malformed, the database pool
+    /// cannot be opened, or the schema migration fails.
     pub async fn from_config(cfg: &Config) -> Result<Self, Error> {
+        Self::from_config_and_settings(cfg, EnvironmentSettings::from_env(cfg)?).await
+    }
+
+    /// Builds the context from `cfg` and `settings` already resolved, reading none of those settings from the
+    /// environment.
+    pub(crate) async fn from_config_and_settings(cfg: &Config, settings: EnvironmentSettings) -> Result<Self, Error> {
         let default_db_url = cfg.db_url.is_none().then(default_database_url).transpose()?;
         let db_url = cfg
             .db_url
@@ -343,34 +291,52 @@ impl ExecutionContext {
             resp_handler,
             client,
             gateway_executors,
-            messages_gateway_tools: std::env::var(GATEWAY_TOOL_ALIASES_ENV)
-                .ok()
-                .as_deref()
-                .or(cfg.tools.messages_gateway_tool_aliases.as_deref())
-                .map(GatewayToolMap::from_env_str)
-                .unwrap_or_default(),
-            messages_upstream_server_tools: {
-                let env_value = std::env::var(UPSTREAM_SERVER_TOOLS_ENV).ok();
-                let raw = env_value
-                    .as_deref()
-                    .or(cfg.tools.messages_upstream_server_tools.as_deref());
-                match raw {
-                    Some(raw) => UpstreamServerTools::parse(raw).map_err(Error::Config)?,
-                    None => UpstreamServerTools::default(),
-                }
-            },
-            messages_result_key: MessagesResultKey::from_env()
-                .map_err(|error| Error::Config(error.to_string()))?
-                .map(Arc::new),
+            messages_gateway_tools: settings.messages_gateway_tools,
+            messages_upstream_server_tools: settings.messages_upstream_server_tools,
+            messages_result_key: settings.messages_result_key.map(Arc::new),
             llm_base_url: cfg.llm_api_base.clone(),
             messages_threads,
-            streaming_timeout: streaming_timeout_from_env(),
+            streaming_timeout: settings.streaming_timeout,
             gateway_scheduler_policy: GatewaySchedulerPolicy::new(cfg.tools.max_concurrent_gateway_calls),
             responses_config: cfg.responses,
             direct_inference: None,
             model_capabilities: cfg.model_capabilities.clone(),
             metrics: ExecutorMetrics::from_global(),
             storage_pool: Some(pool),
+        })
+    }
+}
+
+/// The execution settings a deployment's environment can set, resolved before [`ExecutionContext`] is built.
+#[derive(Debug)]
+pub(crate) struct EnvironmentSettings {
+    pub(crate) messages_gateway_tools: GatewayToolMap,
+    pub(crate) messages_upstream_server_tools: UpstreamServerTools,
+    pub(crate) messages_result_key: Option<MessagesResultKey>,
+    pub(crate) streaming_timeout: Duration,
+}
+
+impl EnvironmentSettings {
+    /// Reads `MESSAGES_GATEWAY_TOOL_ALIASES` and `MESSAGES_UPSTREAM_SERVER_TOOLS`, each before its value in `cfg`,
+    /// then `AGENTIC_MESSAGES_RESULT_KEY` and `STREAMING_CHUNK_TIMEOUT_S`.
+    fn from_env(cfg: &Config) -> Result<Self, Error> {
+        let upstream_server_tools = std::env::var(UPSTREAM_SERVER_TOOLS_ENV).ok();
+        Ok(Self {
+            messages_gateway_tools: std::env::var(GATEWAY_TOOL_ALIASES_ENV)
+                .ok()
+                .as_deref()
+                .or(cfg.tools.messages_gateway_tool_aliases.as_deref())
+                .map(GatewayToolMap::from_env_str)
+                .unwrap_or_default(),
+            messages_upstream_server_tools: match upstream_server_tools
+                .as_deref()
+                .or(cfg.tools.messages_upstream_server_tools.as_deref())
+            {
+                Some(raw) => UpstreamServerTools::parse(raw).map_err(Error::Config)?,
+                None => UpstreamServerTools::default(),
+            },
+            messages_result_key: MessagesResultKey::from_env().map_err(|error| Error::Config(error.to_string()))?,
+            streaming_timeout: streaming_timeout_from_env(),
         })
     }
 }
@@ -424,37 +390,15 @@ fn database_open_error(database_backend: DatabaseBackend, error: &sqlx::Error) -
     ))
 }
 
-/// Load the `/v1/messages` gateway-tool alias map from the environment.
-fn messages_gateway_tools_from_env() -> GatewayToolMap {
-    std::env::var(GATEWAY_TOOL_ALIASES_ENV)
-        .ok()
-        .map(|raw| GatewayToolMap::from_env_str(&raw))
-        .unwrap_or_default()
-}
-
-/// Load the native server tools the upstream runs itself from the
-/// environment. A malformed value cannot keep an infallible context from
-/// constructing (tests, embedders); it is logged and ignored. The server's
-/// configuration-validating constructor parses the same value as an error.
-fn messages_upstream_server_tools_from_env() -> UpstreamServerTools {
-    match std::env::var(UPSTREAM_SERVER_TOOLS_ENV) {
-        Ok(raw) => UpstreamServerTools::parse(&raw).unwrap_or_else(|error| {
-            tracing::error!("{error}; running every native server tool in the gateway");
-            UpstreamServerTools::default()
-        }),
-        Err(_) => UpstreamServerTools::default(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::{DEFAULT_STREAMING_TIMEOUT, ExecutionContext, database_open_error, parse_streaming_timeout};
+    use super::{DEFAULT_STREAMING_TIMEOUT, database_open_error, parse_streaming_timeout};
     use crate::executor::messages_threads::MessagesThreadStore;
-    use crate::executor::{ConversationHandler, ResponseHandler};
-    use crate::storage::{ConversationStore, DatabaseBackend, ResponseStore, create_pool_with_schema};
+    use crate::storage::{DatabaseBackend, create_pool_with_schema};
+    use crate::test_support::TestContext;
 
     #[test]
     fn streaming_timeout_parsing_covers_unset_invalid_zero_and_valid() {
@@ -528,12 +472,7 @@ mod tests {
             .await
             .expect("create single-connection pool");
         let held_connection = pool.acquire().await.expect("hold the only connection");
-        let mut context = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        );
+        let mut context = TestContext::new("http://localhost:8000").build().await;
         context.messages_threads = MessagesThreadStore::new(Arc::clone(&pool));
         context.storage_pool = Some(pool.clone());
 
@@ -547,12 +486,7 @@ mod tests {
         let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
             .await
             .expect("create persistence pool");
-        let mut context = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        );
+        let mut context = TestContext::new("http://localhost:8000").build().await;
         context.messages_threads = MessagesThreadStore::new(Arc::clone(&pool));
         context.storage_pool = Some(pool.clone());
         assert!(context.storage_ready(Duration::from_secs(1)).await);
@@ -570,12 +504,7 @@ mod tests {
         let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
             .await
             .expect("create persistence pool");
-        let mut context = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        );
+        let mut context = TestContext::new("http://localhost:8000").build().await;
         context.messages_threads = MessagesThreadStore::new(Arc::clone(&pool));
         context.storage_pool = Some(pool.clone());
         assert!(context.storage_ready(Duration::from_secs(1)).await);

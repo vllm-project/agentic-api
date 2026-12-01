@@ -41,7 +41,7 @@ use self::searxng::SearxngSearchProvider;
 use self::serply::SerplySearchProvider;
 use self::sofya::SofyaSearchProvider;
 use self::tavily::TavilySearchProvider;
-use self::you::{YOU_API_BASE_URL, YOU_API_KEY, YouSearchProvider};
+use self::you::YouSearchProvider;
 use super::handler::MAX_GATEWAY_TOOL_OUTPUT_BYTES;
 use super::handler::{GatewayExecutor, ToolError, ToolHandler, ToolOutput};
 use super::ownership::GatewayBinding;
@@ -185,16 +185,6 @@ pub struct WebSearchHandler {
 }
 
 impl WebSearchHandler {
-    #[must_use]
-    pub fn from_env(client: Arc<reqwest::Client>) -> Self {
-        Self::from_values(
-            client,
-            std::env::var(YOU_API_KEY).ok(),
-            std::env::var(YOU_API_BASE_URL).ok(),
-            DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
-        )
-    }
-
     /// Builds the You.com-backed handler.
     ///
     /// `max_concurrent_queries` is the gateway-wide ceiling; the provider's own

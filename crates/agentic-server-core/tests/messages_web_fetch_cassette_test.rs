@@ -26,10 +26,10 @@ use std::sync::{Arc, Mutex};
 
 use agentic_core::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, WebFetchConfig};
 use agentic_core::executor::{
-    ConversationHandler, ExecutionContext, MessagesRequestContext, MessagesUpstream, ResponseHandler,
-    replay_server_tool_blocks, run_messages_loop, run_messages_stream,
+    ExecutionContext, MessagesRequestContext, MessagesUpstream, replay_server_tool_blocks, run_messages_loop,
+    run_messages_stream,
 };
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{GatewayExecutorRegistration, ToolRegistry, WebFetchHandler};
 use agentic_core::types::messages::{GatewayToolMap, UpstreamServerTools};
@@ -189,18 +189,15 @@ async fn harness(cassette: &str) -> Harness {
         .route("/page/release-notes.html", get(page))
         .with_state(backend.clone());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        origin.clone(),
-    )
-    .with_gateway_executor(GatewayExecutorRegistration::WebFetch(Arc::new(
-        WebFetchHandler::from_config(
-            &WebFetchConfig::default().with_allow_private_networks(true),
-            DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
-        ),
-    )));
+    let exec_ctx = TestContext::new(origin.clone())
+        .gateway_executor(GatewayExecutorRegistration::WebFetch(Arc::new(
+            WebFetchHandler::from_config(
+                &WebFetchConfig::default().with_allow_private_networks(true),
+                DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
+            ),
+        )))
+        .build()
+        .await;
     Harness {
         backend,
         origin,
