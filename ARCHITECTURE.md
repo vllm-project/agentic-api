@@ -1840,7 +1840,7 @@ whether to forward the rewritten body.
 
 Both loops take a `MessagesRequestContext` (`messages_context.rs`), the per-request
 type that replaced a bare `serde_json::Value` at that boundary. It holds two views of
-one request: typed fields for reading `tools`/`stream`/`model`, the current
+one request: typed fields for reading `tools`/`mcp_servers`/`stream`/`model`, the current
 `MessagesToolChoice`, and the raw JSON body that is actually forwarded upstream. The raw body is deliberately *not*
 re-serialized from the typed view — `ContentBlock` catches unmodeled block types in
 `#[serde(other)] Unknown` and models only the fields the gateway reads, so a typed
@@ -1870,16 +1870,25 @@ request context accepts that stop only when the selected gateway tool appears in
 the round. Streaming additionally requires `message_stop`; client-executed
 function tools and truncated rounds remain terminal. A completed client-executed
 `tool_use` is surfaced with public `stop_reason: tool_use`, correcting vLLM's
-`end_turn` in JSON and the final SSE `message_delta`. Mixed rounds hide gateway
-calls and await the client's output. Token limits, other stop reasons and streams
-without a completed round keep their original terminal semantics.
+`end_turn` in JSON and the final SSE `message_delta`. The shared decision in
+`messages_round.rs` marks completed mixed rounds as waiting for client results.
+JSON and SSE return pending MCP calls alongside client-executed calls and defer MCP
+execution. Native server-tool calls follow their existing terminal policy. The next user message must contain only
+matching client `tool_result` blocks. Request preparation validates the pending calls
+against the current registry before execution. Their results lead the new response and
+refer to the previous call IDs; completed historical calls do not run again.
 
-Hide-the-call covers every terminal round, not only a mixed one. A round can end while a
-gateway `tool_use` is present whenever the stop reason is not a tool-call stop — a
-`max_tokens` truncation mid-call, or an `end_turn` the context does not accept — and that
-call is never executed. `messages_loop.rs`'s `deliver` strips gateway-owned `tool_use`
-blocks from the returned message, matching the streaming accumulator, which suppresses them
-on every round. The assistant turn fed back to the model still carries the call.
+Internal gateway `tool_use` blocks never reach the client directly. Native calls stay
+hidden when the stop reason does not permit execution. MCP calls use the same typed
+call/result projection in JSON and SSE. A truncated round retains its stop reason
+and executes no calls. A valid MCP call can be shown when the truncated round has
+no client call. With client calls present, the gateway omits truncated MCP calls
+from the response and checkpoint so the next request cannot resume them.
+Invalid truncated arguments stay hidden. Invalid mixed-round arguments for `tool_use`
+or the compatible `end_turn` fail the round before pending calls are published. Pending
+terminal calls receive no result; gateway-processed calls return success or error
+`mcp_tool_result` blocks. The internal assistant content fed back to the model retains
+the original calls.
 
 A call to a native server tool is shown rather than hidden (`messages_server_tools.rs`,
 #409). When the client declared Anthropic's native `web_search` or `web_fetch`, each
@@ -1926,6 +1935,30 @@ exhaustion, the error body's `usage` carries the counters observed up to that po
 (committed rounds plus the failing round) as a partial total; no terminal round is
 fabricated and no counter absent everywhere is invented. The error envelope itself marks
 the turn incomplete, so the partial total needs no extra wire field.
+
+`messages_connector.rs` normalizes connector declarations and replay within the existing
+Messages request preparation. `McpServer` validates each local server's fields.
+`tool/declaration.rs` converts matched servers and toolsets into `ToolDeclaration::Mcp`.
+`ToolRegistry::build_with_handlers_guarded` discovers and registers enabled tools through the
+same MCP client, outbound policy, bounded transport, materialization scheduler, and typed
+bindings as Responses. JSON and SSE use those registered bindings for call ownership and
+original MCP identities. The dispatch path retains shared call admission, scheduling, and
+execution timeouts. Messages projects the result into its own wire blocks. The SSE
+adapter retains the typed tool-call start block until serialization and emits the
+call arguments separately in an `input_json_delta`.
+Historical MCP blocks lower to ordinary upstream tool history without adding execution
+bindings. Messages generation and token counting enter the shared preparation through
+`ParsedMessagesRequest`. The request context retains the connector mode selected from
+the admitted declarations and history, so discovery and replay share the same decision.
+For thread continuations, selection uses the history and tool declarations restored from
+the checkpoint. The counting input validates the fields it needs for local preparation
+without requiring generation settings. Thread and pending-call admission belong to the
+generation request.
+Deferred definitions retain `defer_loading`; the explicit Messages hosted-search
+version policy recognizes the regex and BM25 `20251119` declarations. An upstream-hosted search owns
+loading and search, and the existing Messages accumulator folds its streamed arguments
+for replay. See [MCP gateway integration](docs/design/mcp-gateway-integration.md) for the
+connector contract and upstream support requirement.
 
 `modes/messages_threads.rs` owns local Anthropic message-thread admission, rehydration,
 exclusive continuation reservations, and bounded durable checkpoints.

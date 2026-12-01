@@ -18,6 +18,8 @@ pub(super) struct BufferedBlock {
     pub(super) input_json: String,
     /// Gateway-owned `tool_use` (drives the loop; suppressed from the client).
     pub(super) is_gateway_tool: bool,
+    /// One parsed argument state shared by client projection and dispatch.
+    pub(super) parsed_input: Option<Result<Map<String, Value>, MessagesToolInputError>>,
 }
 
 impl BufferedBlock {
@@ -39,6 +41,7 @@ impl BufferedBlock {
             Some("input_json_delta") => {
                 if let Some(partial) = delta.get("partial_json").and_then(Value::as_str) {
                     self.input_json.push_str(partial);
+                    self.parsed_input = None;
                 }
             }
             _ => {}
@@ -47,12 +50,16 @@ impl BufferedBlock {
 
     /// The block with its streamed `tool_use` input, as history records it: an
     /// input that does not parse as an object is recorded as `{}`.
-    pub(super) fn completed_block(&self) -> Value {
+    pub(super) fn completed_block(&mut self) -> Value {
         let mut block = self.block.clone();
         if matches!(block["type"].as_str(), Some("tool_use" | "server_tool_use")) {
-            block["input"] = history_input(&parse_input(&self.input_json));
+            block["input"] = history_input(self.input());
         }
         block
+    }
+
+    pub(super) fn input(&mut self) -> &Result<Map<String, Value>, MessagesToolInputError> {
+        self.parsed_input.get_or_insert_with(|| parse_input(&self.input_json))
     }
 
     /// Finish the buffered block once. Dispatch and history share the parsed
@@ -60,22 +67,19 @@ impl BufferedBlock {
     /// empty object. The legacy history fallback is preserved separately.
     pub(super) fn into_parts(self) -> (Value, Option<MessagesToolCall>) {
         let mut block = self.block;
-        if matches!(block["type"].as_str(), Some("tool_use" | "server_tool_use")) {
-            // A `server_tool_use` the upstream ran streams its input through
-            // `input_json_delta` like a `tool_use`; restore it so a mixed round
-            // the gateway continues gives the upstream the block unchanged.
-            let input = parse_input(&self.input_json);
-            block["input"] = history_input(&input);
-            if block["type"] == "tool_use" {
-                let call = self.is_gateway_tool.then(|| MessagesToolCall {
-                    id: block["id"].as_str().unwrap_or_default().to_owned(),
-                    name: block["name"].as_str().unwrap_or_default().to_owned(),
-                    input,
-                });
-                return (block, call);
-            }
+        if !matches!(block["type"].as_str(), Some("tool_use" | "server_tool_use")) {
+            return (block, None);
         }
-        (block, None)
+        // Upstream server calls keep their streamed arguments in model history.
+        // Only a gateway-owned tool_use produces an executable call.
+        let input = self.parsed_input.unwrap_or_else(|| parse_input(&self.input_json));
+        block["input"] = history_input(&input);
+        let call = (block["type"] == "tool_use" && self.is_gateway_tool).then(|| MessagesToolCall {
+            id: block["id"].as_str().unwrap_or_default().to_owned(),
+            name: block["name"].as_str().unwrap_or_default().to_owned(),
+            input,
+        });
+        (block, call)
     }
 }
 
@@ -110,6 +114,7 @@ mod tests {
             block: json!({"type": "server_tool_use", "id": "srvtoolu_01", "name": "web_search", "input": {}}),
             input_json: String::new(),
             is_gateway_tool: false,
+            parsed_input: None,
         };
         block.apply_delta(&json!({"type": "input_json_delta", "partial_json": "{\"quer"}));
         block.apply_delta(&json!({"type": "input_json_delta", "partial_json": "y\":\"x\"}"}));
@@ -130,6 +135,7 @@ mod tests {
             block: json!({"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}}),
             input_json: "{".to_owned(),
             is_gateway_tool: false,
+            parsed_input: None,
         };
         let (history, call) = block.into_parts();
         assert_eq!(history["input"], json!({}));
@@ -156,5 +162,20 @@ mod tests {
             std::ptr::eq(accumulated.as_ptr(), allocation),
             "appending within spare capacity must retain the existing allocation"
         );
+    }
+
+    #[test]
+    fn history_fallback_preserves_the_argument_error_for_dispatch() {
+        let mut block = BufferedBlock {
+            closed: true,
+            block: json!({"type":"tool_use", "id":"m1", "name":"mcp_echo"}),
+            input_json: "{\"text\":".to_owned(),
+            is_gateway_tool: true,
+            parsed_input: None,
+        };
+        assert!(block.input().is_err());
+        assert_eq!(block.completed_block()["input"], json!({}));
+        let (_, call) = block.into_parts();
+        assert!(call.unwrap().input.is_err());
     }
 }

@@ -184,9 +184,13 @@ impl CustomToolParam {
 }
 
 /// Parameters for a gateway MCP built-in tool declaration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct McpToolParam {
+    /// Request-scoped tool selection, applied before registration.
+    #[serde(skip)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub(crate) tool_filter: Option<McpToolFilter>,
     pub server_label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_url: Option<String>,
@@ -235,6 +239,31 @@ pub struct McpDiscoveredToolParam {
     pub tool_name: String,
     pub internal_name: String,
     pub tool: rmcp::model::Tool,
+}
+
+/// A tool-name policy, independent of the API that declared it.
+#[derive(Debug, Clone)]
+pub(crate) enum McpToolFilter {
+    Allow(Vec<String>),
+    Deny(Vec<String>),
+}
+
+impl McpToolFilter {
+    pub(crate) fn allows(&self, name: &str) -> bool {
+        match self {
+            Self::Allow(names) => names.iter().any(|candidate| candidate == name),
+            Self::Deny(names) => !names.iter().any(|candidate| candidate == name),
+        }
+    }
+}
+
+impl std::fmt::Debug for McpToolParam {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpToolParam")
+            .field("server_label", &self.server_label)
+            .field("authorization", &self.authorization.as_ref().map(|_| "[REDACTED]"))
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

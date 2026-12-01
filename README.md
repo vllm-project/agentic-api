@@ -196,6 +196,15 @@ Claude Code's own tools stay client-owned. Its native web search and web fetch t
 [Gateway server tools on `/v1/messages`](docs/guides/messages-server-tools.md). With OIDC enabled, send the token in
 `ANTHROPIC_AUTH_TOKEN` and leave `ANTHROPIC_API_KEY` unset ([GitHub authentication with Dex](docs/deploying/github-oidc.md)).
 
+### Remote MCP tools with the Messages connector
+
+Messages applications can declare remote HTTPS MCP servers through `mcp_servers` and
+`tools: [{"type":"mcp_toolset","mcp_server_name":"example"}]` using the
+`mcp-client-2025-11-20` connector shape. The gateway returns `mcp_tool_use` and
+`mcp_tool_result` blocks and supports replay and token counting.
+Mixed client/MCP calls wait for matching client results before MCP execution.
+See the [Messages MCP connector guide](docs/design/mcp-gateway-integration.md#messages-mcp-connector).
+
 ## ⚙️ Configuration
 
 Agentic API reads `~/.agentic-api/config.toml` and generates it on first run. CLI arguments and environment variables

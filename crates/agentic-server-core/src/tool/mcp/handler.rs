@@ -319,6 +319,10 @@ impl ToolHandler for McpHandler {
 impl GatewayExecutor for McpHandler {
     type ExecutionParams = McpDiscoveredToolParam;
 
+    fn mcp_tool<'a>(&self, params: &'a McpDiscoveredToolParam) -> Option<&'a McpDiscoveredToolParam> {
+        Some(params)
+    }
+
     fn execute(
         &self,
         call_id: &str,

@@ -121,7 +121,9 @@ pub async fn with_web_search(
         Some(&tools),
         &exec_ctx.messages_gateway_tools,
         &exec_ctx.messages_upstream_server_tools,
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = exec_ctx.gateway_executors.clone();
     let registry = ToolRegistry::build_with_handlers(&mut params, &mut executors)
         .await

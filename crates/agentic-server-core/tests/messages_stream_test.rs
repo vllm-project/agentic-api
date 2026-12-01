@@ -92,7 +92,9 @@ async fn streamed_text_is_live_and_cancellation_before_terminal_never_dispatches
             Some(&tools),
             &GatewayToolMap::default(),
             &UpstreamServerTools::default(),
-        );
+            &[],
+        )
+        .expect("valid declarations");
         let mut executors = exec_ctx.gateway_executors.clone();
         let registry = Arc::new(
             ToolRegistry::build_with_handlers(&mut declarations, &mut executors)
@@ -378,7 +380,9 @@ async fn registry_for(request: &Value, exec_ctx: &ExecutionContext) -> Arc<ToolR
         Some(&tools),
         &GatewayToolMap::default(),
         &UpstreamServerTools::default(),
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = exec_ctx.gateway_executors.clone();
     Arc::new(
         ToolRegistry::build_with_handlers(&mut declarations, &mut executors)
@@ -437,7 +441,9 @@ async fn assert_messages_stream_presents_one_message(streams: Vec<String>) -> St
         Some(&tools),
         &GatewayToolMap::default(),
         &UpstreamServerTools::default(),
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -530,7 +536,9 @@ async fn messages_stream_preserves_error_event_after_gateway_tool_round() {
         Some(&tools),
         &GatewayToolMap::default(),
         &UpstreamServerTools::default(),
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -570,7 +578,9 @@ async fn messages_stream_forwards_upstream_sse_error_and_stops() {
         Some(&tools),
         &GatewayToolMap::default(),
         &UpstreamServerTools::default(),
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -627,7 +637,9 @@ async fn messages_stream_hides_a_gateway_call_on_a_terminal_round() {
         Some(&tools),
         &GatewayToolMap::default(),
         &UpstreamServerTools::default(),
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut params, &mut executors)
@@ -729,7 +741,9 @@ async fn every_native_web_search_version_streams_as_the_basic_search() {
                 Some(&tools),
                 &GatewayToolMap::default(),
                 &UpstreamServerTools::default(),
-            );
+                &[],
+            )
+            .expect("valid declarations");
             let mut executors = exec_ctx.gateway_executors.clone();
             let registry = Arc::new(
                 ToolRegistry::build_with_handlers(&mut params, &mut executors)
@@ -852,7 +866,9 @@ async fn streamed_search_outcomes(
         Some(&tools),
         &GatewayToolMap::default(),
         &UpstreamServerTools::default(),
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut params, &mut executors)
@@ -1014,7 +1030,9 @@ async fn messages_stream_multiround_single_lifecycle() {
         Some(&tools),
         &GatewayToolMap::default(),
         &UpstreamServerTools::default(),
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -1112,7 +1130,9 @@ async fn messages_stream_preserves_multi_block_system_across_rounds() {
         Some(&tools),
         &GatewayToolMap::default(),
         &UpstreamServerTools::default(),
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -1161,7 +1181,9 @@ async fn messages_stream_preserves_claude_code_cache_control_across_rounds() {
         Some(&tools),
         &exec_ctx.messages_gateway_tools,
         &exec_ctx.messages_upstream_server_tools,
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -1271,7 +1293,9 @@ async fn assert_failed_stream(streams: Vec<String>, expected_searches: usize, ex
         Some(&tools),
         &GatewayToolMap::default(),
         &UpstreamServerTools::default(),
-    );
+        &[],
+    )
+    .expect("valid declarations");
     let mut handlers = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut params, &mut handlers)

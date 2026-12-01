@@ -2,6 +2,42 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn local_mcp_validation_does_not_narrow_provider_serde_or_fingerprints() {
+    let base = json!({
+        "type":"url", "name":"s", "url":"https://example.com/mcp",
+        "authorization_token":"synthetic-token", "provider_extension":{"keep":true}
+    });
+    for (field, value, expected) in [
+        ("name", json!(""), McpServerValidationError::EmptyName),
+        (
+            "type",
+            json!("provider_future"),
+            McpServerValidationError::UnsupportedType,
+        ),
+        (
+            "url",
+            json!("http://example.com/mcp"),
+            McpServerValidationError::InsecureUrl,
+        ),
+        (
+            "tool_configuration",
+            json!({"enabled":false,"allowed_tools":["read"],"provider_option":true}),
+            McpServerValidationError::LegacyToolConfiguration,
+        ),
+    ] {
+        let mut wire = base.clone();
+        wire[field] = value;
+        let server: McpServer = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(server.validate_connector(), Err(expected));
+        assert_eq!(serde_json::to_value(&server).unwrap(), wire);
+        wire.as_object_mut().unwrap().remove("authorization_token");
+        assert_eq!(serde_json::to_value(&server.configuration).unwrap(), wire);
+    }
+    let server: McpServer = serde_json::from_value(base).unwrap();
+    assert_eq!(server.validate_connector(), Ok(()));
+}
+
+#[test]
 fn thinking_preserves_known_and_future_provider_configurations() {
     for value in [
         json!({"type":"enabled","budget_tokens":1024,"extension":null}),
