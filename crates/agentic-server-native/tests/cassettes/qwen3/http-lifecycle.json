@@ -1,0 +1,7 @@
+{
+  "disconnect": "resp_01a230d2-8cfe-79c0-8cb6-13e829dee292",
+  "abort_dispatch_observed": true,
+  "failed_response": "resp_01a230d2-8dfb-7250-bdc8-5a137a32b310",
+  "error_event_observed": true,
+  "engine_group_stopped": true
+}

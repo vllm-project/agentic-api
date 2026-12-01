@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Record live native/HTTP Responses qualification through the shared recording proxy."""
+
+import argparse
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+import httpx
+import yaml
+
+CORE_CASSETTES = Path(__file__).resolve().parents[3] / "agentic-server-core/tests/cassettes"
+sys.path.insert(0, str(CORE_CASSETTES))
+from record_cassette import (  # noqa: E402
+    WEATHER_TOOL, _item_request, _observed_turn, _start_proxy, _stop_proxy,
+)
+
+
+def record(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Exercise the same Responses contract through native and HTTP inference.
+
+    The smoke runner supplies a local search service; model generation and both parsers are live.
+    Send requests through the shared recorder helpers to retain its redaction and wire format.
+    """
+    def create(input_data: str | list[dict], **settings: Any) -> dict:
+        result = _observed_turn(client, proxy_url, {
+            "model": model, "input": input_data, "store": True, "stream": stream,
+            "temperature": 0, "max_output_tokens": 2048, **settings,
+        })
+        if result.get("status") != "completed":
+            raise RuntimeError(f"native qualification turn did not complete: {result}")
+        usage = result["usage"]
+        if not (usage["input_tokens"] > 0 and usage["output_tokens"] > 0
+                and usage["total_tokens"] == usage["input_tokens"] + usage["output_tokens"]):
+            raise RuntimeError(f"invalid generation usage: {usage}")
+        return result
+
+    def items(response: dict) -> list[dict]:
+        page = _item_request(client, proxy_url, "GET", f"/v1/responses/{response['id']}/input_items",
+                             params={"order": "asc", "limit": 100})
+        if page["has_more"]:
+            raise RuntimeError("qualification history unexpectedly exceeds one page")
+        return page["data"]
+
+    def retrieved(response: dict) -> None:
+        stored = _item_request(client, proxy_url, "GET", f"/v1/responses/{response['id']}")
+        if stored["output"] != response["output"] or stored["usage"] != response["usage"]:
+            raise RuntimeError("retrieval changed output or usage")
+
+    parent = create("Remember the marker ORCHID. What is 17 times 19? Think briefly, then answer with the number.")
+    if not any(item["type"] == "reasoning" for item in parent["output"]):
+        raise RuntimeError("the configured reasoning parser produced no reasoning item")
+    retrieved(parent)
+    continued = create("What marker did I ask you to remember? Think briefly and repeat it.",
+                       previous_response_id=parent["id"])
+    history = items(continued)
+    if not any(item.get("id") == parent["output"][-1]["id"] for item in history):
+        raise RuntimeError("continuation lost the parent's output identity")
+
+    called = create("Call get_weather for Paris exactly once.", tools=[WEATHER_TOOL],
+                    tool_choice={"type": "function", "name": "get_weather"})
+    call, = (item for item in called["output"] if item["type"] == "function_call")
+    if call["name"] != "get_weather" or json.loads(call["arguments"])["city"].casefold() != "paris":
+        raise RuntimeError(f"unexpected client tool call: {call}")
+    answered = create([{"type": "function_call_output", "call_id": call["call_id"],
+                        "output": "Paris is 21 degrees Celsius."},
+                       {"role": "user", "content": "What temperature did the tool report? Answer in one sentence."}],
+                      previous_response_id=called["id"],
+                      tools=[], tool_choice="none", instructions="Briefly report the weather from the tool result.")
+    if not any(item["type"] == "message" for item in answered["output"]):
+        raise RuntimeError("client tool continuation did not produce an assistant message")
+    history = items(answered)
+    for kind in ("function_call", "function_call_output"):
+        if not any(item["type"] == kind and item["call_id"] == call["call_id"] for item in history):
+            raise RuntimeError(f"continuation lost the {kind}")
+
+    searched = create("Search for the native qualification marker, then quote the marker returned by search.",
+                      tools=[{"type": "web_search"}], tool_choice={"type": "web_search"}, max_tool_calls=1)
+    if not any(item["type"] == "web_search_call" and item["status"] == "completed"
+               for item in searched["output"]):
+        raise RuntimeError("gateway did not execute web_search")
+    if not any(item["type"] == "message" for item in searched["output"]):
+        raise RuntimeError("gateway did not resume inference after web_search")
+    retrieved(searched)
+    items(searched)
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gateway", required=True)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--proxy-port", type=int, default=7070)
+    parser.add_argument("--stream", action="store_true")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    temporary = args.output.with_suffix(".yaml.tmp")
+    proxy = _start_proxy(temporary, args.gateway, args.proxy_port)
+    try:
+        with httpx.Client(timeout=300) as client:
+            record(client, f"http://127.0.0.1:{args.proxy_port}", args.model, args.stream)
+    finally:
+        _stop_proxy(proxy)
+    document = yaml.safe_load(temporary.read_text())
+    if len(document["turns"]) != 10:
+        raise RuntimeError("expected ten captured requests")
+    temporary.replace(args.output)
+
+
+if __name__ == "__main__":
+    main()

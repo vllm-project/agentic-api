@@ -116,7 +116,13 @@ cargo test --locked -p agentic-server-native --test structured_output
 The [recorded native profile and live replay command](../agentic-server-core/tests/cassettes/README.md#native-responses-structured-output)
 use Qwen2.5-0.5B-Instruct, vLLM Metal 0.34.0, XGrammar 0.2.8, `qwen3_json` tools and the `none` reasoning parser.
 That evidence covers the recorded structured-output/client-tool scenarios. Live built-in-tool, reasoning-parser,
-slow-consumer, cancellation and engine-failure qualification remain necessary for their supported profiles.
+slow-consumer, cancellation and engine-failure qualification is provided by the
+[native qualification runner and captures](../agentic-server-native/tests/cassettes/README.md).
+The CUDA profile uses Qwen3-0.6B at a pinned revision, the Python engine matching the Rust dependency,
+`qwen3_json`/`qwen3` native parsers, and an HTTP comparison using Python's `hermes`/`qwen3` parsers.
+It records JSON/SSE reasoning, stored continuation, client tool results and gateway-owned search, and checks
+abort dispatch, quiescence after disconnect, concurrent progress, and owned-process cleanup after engine failure.
+The single-engine protocol provides no abort acknowledgement; the runner does not treat dispatch as one.
 
 The executor awaits client delivery before polling another native event and adds
 no queue. Its event and retained-response limits apply to the shared pipeline.

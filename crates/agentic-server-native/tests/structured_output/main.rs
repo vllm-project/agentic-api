@@ -1,6 +1,7 @@
 //! Replay the native JSON/SSE captures through the shared gateway, including stored continuations.
 mod gateway;
 mod lifecycle;
+mod qualification;
 mod reference;
 
 use std::collections::{HashMap, VecDeque};
