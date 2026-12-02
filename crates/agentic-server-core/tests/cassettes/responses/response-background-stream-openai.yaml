@@ -1,0 +1,1102 @@
+turns:
+- filename: t1
+  request:
+    body:
+      input:
+      - content: Reply with only OPAL.
+        role: user
+      model: gpt-4.1
+      store: true
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: foreground/create
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1795743507
+      created_at: 1795743505
+      error: null
+      frequency_penalty: 0.0
+      id: resp_0c945d1a1ba18935006b08df11ef9487d2a0627e67ddaef518
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: OPAL
+          type: output_text
+        id: msg_0c945d1a1ba18935006b08df132df487d293932c340f23c057
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 13
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 3
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 16
+      user: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t2
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: foreground/get-stream
+    method: GET
+    path: /v1/responses/resp_0c945d1a1ba18935006b08df11ef9487d2a0627e67ddaef518
+    query_params:
+      stream: 'true'
+  response:
+    body:
+      error:
+        code: invalid_request_error
+        message: This response cannot be streamed because it was not created with
+          background=true.
+        param: stream
+        type: invalid_request_error
+    headers:
+      content-type: application/json
+    status_code: 400
+- filename: t3
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: foreground/get-resume
+    method: GET
+    path: /v1/responses/resp_0c945d1a1ba18935006b08df11ef9487d2a0627e67ddaef518
+    query_params:
+      starting_after: '0'
+      stream: 'true'
+  response:
+    body:
+      error:
+        code: invalid_request_error
+        message: This response cannot be streamed because it was not created with
+          background=true.
+        param: stream
+        type: invalid_request_error
+    headers:
+      content-type: application/json
+    status_code: 400
+- filename: t4
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: foreground/get-starting-after
+    method: GET
+    path: /v1/responses/resp_0c945d1a1ba18935006b08df11ef9487d2a0627e67ddaef518
+    query_params:
+      starting_after: '0'
+  response:
+    body:
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1795743507
+      created_at: 1795743505
+      error: null
+      frequency_penalty: 0.0
+      id: resp_0c945d1a1ba18935006b08df11ef9487d2a0627e67ddaef518
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: OPAL
+          type: output_text
+        id: msg_0c945d1a1ba18935006b08df132df487d293932c340f23c057
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 13
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 3
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 16
+      user: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t5
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: foreground/get-stream-false
+    method: GET
+    path: /v1/responses/resp_0c945d1a1ba18935006b08df11ef9487d2a0627e67ddaef518
+    query_params:
+      stream: 'false'
+  response:
+    body:
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1795743507
+      created_at: 1795743505
+      error: null
+      frequency_penalty: 0.0
+      id: resp_0c945d1a1ba18935006b08df11ef9487d2a0627e67ddaef518
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: OPAL
+          type: output_text
+        id: msg_0c945d1a1ba18935006b08df132df487d293932c340f23c057
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 13
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 3
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 16
+      user: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t6
+  request:
+    body:
+      background: true
+      input:
+      - content: Write a story of at least 2000 words about a lighthouse keeper. Do
+          not stop early.
+        role: user
+      max_output_tokens: 4000
+      model: gpt-4.1
+      store: true
+      stream: true
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: streamed/create
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    client_closed: true
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","response":{"id":"resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab","object":"response","created_at":1795743509,"status":"queued","access_programs":null,"background":true,"completed_at":null,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":4000,"max_tool_calls":null,"model":"gpt-4.1-2025-04-14","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":null,"effort":null,"summary":null},"safety_identifier":null,"service_tier":"auto","store":true,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":0}
+
+      '
+    - '
+
+      '
+    - 'event: response.queued
+
+      '
+    - 'data: {"type":"response.queued","response":{"id":"resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab","object":"response","created_at":1795743509,"status":"queued","access_programs":null,"background":true,"completed_at":null,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":4000,"max_tool_calls":null,"model":"gpt-4.1-2025-04-14","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":null,"effort":null,"summary":null},"safety_identifier":null,"service_tier":"auto","store":true,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":1}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":2,"response":{"truncation":"disabled","id":"resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab","access_programs":null,"status":"in_progress","usage":null,"top_p":1.0,"temperature":1.0,"tool_choice":"auto","top_logprobs":0,"object":"response","input_transformations":[],"created_at":1795743509,"prompt_cache_key":null,"text":{"verbosity":"medium","format":{"type":"text"}},"incomplete_details":null,"frequency_penalty":0.0,"previous_response_id":null,"model":"gpt-4.1-2025-04-14","safety_identifier":null,"moderation":null,"metadata":{},"store":true,"output":[],"parallel_tool_calls":true,"error":null,"image":{"context_compression":"disabled"},"tool_usage":{"web_search":{"num_requests":0},"image_gen":{"total_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"input_tokens":0}},"instructions":null,"max_output_tokens":4000,"service_tier":"auto","max_tool_calls":null,"prompt_cache_retention":"in_memory","tools":[],"user":null,"presence_penalty":0.0,"reasoning":{"context":null,"summary":null,"effort":null},"background":true,"completed_at":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","item":{"id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content":[],"role":"assistant","status":"in_progress","type":"message"},"output_index":0,"sequence_number":3}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"type":"response.content_part.added","item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"part":{"text":"","logprobs":[],"type":"output_text","annotations":[]},"output_index":0,"sequence_number":4}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"Certainly","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":5}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"!","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":6}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" Here","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":7}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" is","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":8}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" a","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":9}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" ","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":10}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"200","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":11}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"0","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":12}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"+","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":13}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" word","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":14}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" story","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":15}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" about","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":16}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" a","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":17}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" lighthouse","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":18}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" keeper","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":19}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":".","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":20}
+
+      '
+    - '
+
+      '
+    status_code: 200
+- filename: t7
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: streamed/get-stream
+    method: GET
+    path: /v1/responses/resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab
+    query_params:
+      stream: 'true'
+  response:
+    client_closed: true
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"truncation":"disabled","id":"resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab","access_programs":null,"usage":null,"status":"queued","top_p":1.0,"temperature":1.0,"tool_choice":"auto","top_logprobs":0,"object":"response","input_transformations":[],"created_at":1795743509,"prompt_cache_key":null,"text":{"verbosity":"medium","format":{"type":"text"}},"incomplete_details":null,"frequency_penalty":0.0,"previous_response_id":null,"model":"gpt-4.1-2025-04-14","safety_identifier":null,"moderation":null,"metadata":{},"store":true,"output":[],"parallel_tool_calls":true,"error":null,"image":{"context_compression":"disabled"},"tool_usage":{"web_search":{"num_requests":0},"image_gen":{"total_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"input_tokens":0}},"instructions":null,"max_output_tokens":4000,"service_tier":"auto","max_tool_calls":null,"prompt_cache_retention":"in_memory","tools":[],"user":null,"presence_penalty":0.0,"reasoning":{"context":null,"summary":null,"effort":null},"background":true,"completed_at":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.queued
+
+      '
+    - 'data: {"type":"response.queued","sequence_number":1,"response":{"truncation":"disabled","id":"resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab","access_programs":null,"usage":null,"status":"queued","top_p":1.0,"temperature":1.0,"tool_choice":"auto","top_logprobs":0,"object":"response","input_transformations":[],"created_at":1795743509,"prompt_cache_key":null,"text":{"verbosity":"medium","format":{"type":"text"}},"incomplete_details":null,"frequency_penalty":0.0,"previous_response_id":null,"model":"gpt-4.1-2025-04-14","safety_identifier":null,"moderation":null,"metadata":{},"store":true,"output":[],"parallel_tool_calls":true,"error":null,"image":{"context_compression":"disabled"},"tool_usage":{"web_search":{"num_requests":0},"image_gen":{"total_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"input_tokens":0}},"instructions":null,"max_output_tokens":4000,"service_tier":"auto","max_tool_calls":null,"prompt_cache_retention":"in_memory","tools":[],"user":null,"presence_penalty":0.0,"reasoning":{"context":null,"summary":null,"effort":null},"background":true,"completed_at":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":2,"response":{"truncation":"disabled","id":"resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab","access_programs":null,"status":"in_progress","usage":null,"top_p":1.0,"temperature":1.0,"tool_choice":"auto","top_logprobs":0,"object":"response","input_transformations":[],"created_at":1795743509,"prompt_cache_key":null,"text":{"verbosity":"medium","format":{"type":"text"}},"incomplete_details":null,"frequency_penalty":0.0,"previous_response_id":null,"model":"gpt-4.1-2025-04-14","safety_identifier":null,"moderation":null,"metadata":{},"store":true,"output":[],"parallel_tool_calls":true,"error":null,"image":{"context_compression":"disabled"},"tool_usage":{"web_search":{"num_requests":0},"image_gen":{"total_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"input_tokens":0}},"instructions":null,"max_output_tokens":4000,"service_tier":"auto","max_tool_calls":null,"prompt_cache_retention":"in_memory","tools":[],"user":null,"presence_penalty":0.0,"reasoning":{"context":null,"summary":null,"effort":null},"background":true,"completed_at":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","item":{"id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content":[],"role":"assistant","status":"in_progress","type":"message"},"output_index":0,"sequence_number":3}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"type":"response.content_part.added","item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"part":{"text":"","logprobs":[],"type":"output_text","annotations":[]},"output_index":0,"sequence_number":4}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"Certainly","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":5}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"!","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":6}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" Here","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":7}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" is","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":8}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" a","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":9}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" ","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":10}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"200","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":11}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"0","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":12}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"+","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":13}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" word","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":14}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" story","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":15}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" about","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":16}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" a","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":17}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" lighthouse","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":18}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" keeper","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":19}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":".","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":20}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" Let","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":21}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"’s","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":22}
+
+      '
+    - '
+
+      '
+    status_code: 200
+- filename: t8
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: streamed/get-resume
+    method: GET
+    path: /v1/responses/resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab
+    query_params:
+      starting_after: '10'
+      stream: 'true'
+  response:
+    client_closed: true
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"200","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":11}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"0","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":12}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":"+","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":13}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" word","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":14}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" story","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":15}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" about","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":16}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" a","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":17}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" lighthouse","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":18}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","delta":" keeper","logprobs":[],"item_id":"msg_0ca6489b1f62675d006b08df19dd2487d29cf3dba1fa31ada5","content_index":0,"output_index":0,"sequence_number":19}
+
+      '
+    - '
+
+      '
+    status_code: 200
+- filename: t9
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: streamed/cancel
+    method: POST
+    path: /v1/responses/resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab/cancel
+    query_params: {}
+  response:
+    body:
+      access_programs: null
+      background: true
+      completed_at: null
+      created_at: 1795743509
+      error: null
+      frequency_penalty: 0.0
+      id: resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      object: response
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      status: cancelled
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+      user: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t10
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: streamed/get
+    method: GET
+    path: /v1/responses/resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab
+    query_params: {}
+  response:
+    body:
+      access_programs: null
+      background: true
+      completed_at: null
+      created_at: 1795743509
+      error: null
+      frequency_penalty: 0.0
+      id: resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      object: response
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      status: in_progress
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+      user: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t11
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: streamed/get-starting-after
+    method: GET
+    path: /v1/responses/resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab
+    query_params:
+      starting_after: '10'
+  response:
+    body:
+      access_programs: null
+      background: true
+      completed_at: null
+      created_at: 1795743509
+      error: null
+      frequency_penalty: 0.0
+      id: resp_0ca6489b1f62675d006b08df15798c87d2ac38b65735a405ab
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      object: response
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      status: in_progress
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+      user: null
+    headers:
+      content-type: application/json
+    status_code: 200

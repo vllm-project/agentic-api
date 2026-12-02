@@ -8,7 +8,9 @@ use crate::Result;
 use agentic_core::executor::error::ExecutorError;
 use agentic_core::types::ServiceTier;
 use agentic_core::types::io::{AllowedToolsMode, ToolChoice};
-use agentic_core::types::request_response::{ResponseTextConfig, ResponseTextFormat, UpstreamRequest, UpstreamTool};
+use agentic_core::types::request_response::{
+    ResponseTextConfig, ResponseTextFormat, UnsupportedParameterError, UpstreamRequest, UpstreamTool,
+};
 use http::StatusCode;
 use num_traits::ToPrimitive;
 use serde_json::Value;
@@ -95,6 +97,9 @@ fn sampling_float(value: Option<f64>, field: &str) -> Result<Option<f32>> {
 }
 
 fn validate_options(request: &UpstreamRequest<'_>) -> Result<()> {
+    if request.prompt_cache_retention.is_some() {
+        return Err(ExecutorError::from(UnsupportedParameterError::PromptCacheRetention).into());
+    }
     if request.top_logprobs.as_ref().is_some() {
         return Err(unsupported("top_logprobs").into());
     }

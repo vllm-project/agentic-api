@@ -5,6 +5,7 @@
 //! entry point.
 
 mod agent_turn;
+mod background;
 mod execute;
 mod multi_agent;
 pub(crate) mod retained;
@@ -29,6 +30,7 @@ use super::compaction::summarize_items;
 use super::gateway::emit_response_start_events;
 #[cfg(test)]
 use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
+use crate::executor::background::BackgroundRun;
 use crate::executor::error::ExecutorResult;
 use crate::executor::persist::{TurnOutput, persist};
 use crate::executor::pipeline::AgentPipeline;
@@ -227,23 +229,27 @@ fn finalize_loop(
     ctx.inject_ids(payload);
 }
 
+/// Run a turn to its terminal payload and persist it. A background turn keeps
+/// its admission identity and completes the row its job owns instead of inserting one.
 async fn run_blocking(
     ctx: RequestContext,
     tool_search_state: Option<ToolSearchState>,
     exec_ctx: &ExecutionContext,
     auth: Option<Arc<UpstreamHeaders>>,
+    background: Option<&BackgroundRun>,
 ) -> ExecutorResult<ResponsePayload> {
     let mut agent = AgentPipeline::new(ctx, tool_search_state, StreamRelay::detached(), auth);
-    let (payload, tool_search_metadata) = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx)).await?;
+    let (mut payload, tool_search_metadata) = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx)).await?;
     let (ctx, _) = agent.into_parts();
 
-    Box::pin(persist(
-        ctx,
-        TurnOutput::Response(&payload),
-        tool_search_metadata,
-        exec_ctx,
-    ))
-    .await?;
+    let output = match background {
+        Some(run) => {
+            run.apply(&mut payload);
+            TurnOutput::Background(&payload, run)
+        }
+        None => TurnOutput::Response(&payload),
+    };
+    Box::pin(persist(ctx, output, tool_search_metadata, exec_ctx)).await?;
 
     Ok(payload)
 }

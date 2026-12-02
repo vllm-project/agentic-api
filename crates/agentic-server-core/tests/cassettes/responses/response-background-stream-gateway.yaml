@@ -1,0 +1,289 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4.1
+      store: true
+      input:
+      - role: user
+        content: Reply with only OPAL.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: foreground/create
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a23244-8e77-7a73-9a92-ed0ac66698b4
+      object: response
+      created_at: 1796139686
+      model: gpt-4.1
+      status: completed
+      output:
+      - type: message
+        id: msg_0a35ee1417994405006b0eeaa64b2487d2b22c45c0cdc0165e
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: OPAL
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 13
+        output_tokens: 3
+        total_tokens: 16
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796139686
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: null
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t2
+  request:
+    method: GET
+    path: /v1/responses/resp_01a23244-8e77-7a73-9a92-ed0ac66698b4
+    query_params:
+      stream: 'true'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: foreground/get-stream
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: This response cannot be streamed because it was not created with
+          background=true.
+        type: invalid_request_error
+        code: invalid_request_error
+        param: stream
+- filename: t3
+  request:
+    method: GET
+    path: /v1/responses/resp_01a23244-8e77-7a73-9a92-ed0ac66698b4
+    query_params:
+      stream: 'true'
+      starting_after: '0'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: foreground/get-resume
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: This response cannot be streamed because it was not created with
+          background=true.
+        type: invalid_request_error
+        code: invalid_request_error
+        param: stream
+- filename: t4
+  request:
+    method: GET
+    path: /v1/responses/resp_01a23244-8e77-7a73-9a92-ed0ac66698b4
+    query_params:
+      starting_after: '0'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: foreground/get-starting-after
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a23244-8e77-7a73-9a92-ed0ac66698b4
+      object: response
+      created_at: 1796139686
+      model: gpt-4.1
+      status: completed
+      output:
+      - type: message
+        id: msg_0a35ee1417994405006b0eeaa64b2487d2b22c45c0cdc0165e
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: OPAL
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 13
+        output_tokens: 3
+        total_tokens: 16
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796139686
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: null
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t5
+  request:
+    method: GET
+    path: /v1/responses/resp_01a23244-8e77-7a73-9a92-ed0ac66698b4
+    query_params:
+      stream: 'false'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: foreground/get-stream-false
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a23244-8e77-7a73-9a92-ed0ac66698b4
+      object: response
+      created_at: 1796139686
+      model: gpt-4.1
+      status: completed
+      output:
+      - type: message
+        id: msg_0a35ee1417994405006b0eeaa64b2487d2b22c45c0cdc0165e
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: OPAL
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 13
+        output_tokens: 3
+        total_tokens: 16
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796139686
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: null
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4.1
+      store: true
+      background: true
+      stream: true
+      input:
+      - role: user
+        content: Write a story of at least 2000 words about a lighthouse keeper. Do
+          not stop early.
+      max_output_tokens: 4000
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: streamed/create
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'background mode does not support stream: true yet (https://github.com/vllm-project/agentic-api/issues/608);
+          poll GET /v1/responses/{response_id} instead'
+        type: invalid_request_error
+        code: unsupported_value
+        param: stream

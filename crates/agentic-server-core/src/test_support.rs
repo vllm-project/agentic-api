@@ -135,8 +135,7 @@ impl TestContext {
             context.gateway_executors.insert(executor);
         }
         context.file_handler = FileHandler::default();
-        context.conv_handler = self.conv_handler;
-        context.resp_handler = self.resp_handler;
+        context.replace_handlers(self.conv_handler, self.resp_handler);
         context.messages_threads = MessagesThreadStore::default();
         context.detach_storage_pool();
         if let Some(metrics) = self.metrics {
