@@ -513,6 +513,9 @@ pub(in crate::executor) fn retained_response_bytes(response: &ResponsePayload) -
 }
 
 #[cfg(test)]
+pub(super) mod test_support;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::io::output::{

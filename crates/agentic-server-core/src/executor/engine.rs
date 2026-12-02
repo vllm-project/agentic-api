@@ -35,6 +35,8 @@ use crate::executor::pipeline::AgentPipeline;
 use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
+#[cfg(test)]
+use crate::executor::response_budget::test_support::test_budget;
 use crate::executor::telemetry::Api;
 use crate::executor::telemetry::metrics::RoundCounter;
 use crate::executor::telemetry::stages::CompactionTrigger;
@@ -418,7 +420,7 @@ mod tests {
                 handler: Arc::new(McpHandler::discovered_tool_spec_only()),
             }],
         });
-        let response_budget = ExecutorResponseBudget::with_limit(DEFAULT_MAX_RETAINED_RESPONSE_BYTES);
+        let response_budget = test_budget();
         response_budget
             .consume(DEFAULT_MAX_RETAINED_RESPONSE_BYTES - 512)
             .expect("reserve most of the response budget");
@@ -513,7 +515,7 @@ mod tests {
             held_permits.push(exec_ctx.gateway_scheduler_policy.acquire_materialization_permit().await);
         }
 
-        let plain_budget = ExecutorResponseBudget::with_limit(DEFAULT_MAX_RETAINED_RESPONSE_BYTES);
+        let plain_budget = test_budget();
         let mut plain_request = AgentPipeline::new(plain_request, None, StreamRelay::detached(), None);
         let mut plain_build = Box::pin(build_tool_registry(&mut plain_request, &exec_ctx, &plain_budget, None));
         assert!(matches!(
@@ -522,7 +524,7 @@ mod tests {
         ));
         drop(plain_build);
 
-        let mcp_budget = ExecutorResponseBudget::with_limit(DEFAULT_MAX_RETAINED_RESPONSE_BYTES);
+        let mcp_budget = test_budget();
         let mut mcp_request = AgentPipeline::new(mcp_request, None, StreamRelay::detached(), None);
         let mut mcp_build = Box::pin(build_tool_registry(&mut mcp_request, &exec_ctx, &mcp_budget, None));
         assert!(futures::poll!(mcp_build.as_mut()).is_pending());
@@ -577,14 +579,9 @@ mod tests {
         });
 
         let mut agent = AgentPipeline::new(request, None, StreamRelay::detached(), None);
-        let registry = build_tool_registry(
-            &mut agent,
-            &exec_ctx,
-            &ExecutorResponseBudget::with_limit(DEFAULT_MAX_RETAINED_RESPONSE_BYTES),
-            None,
-        )
-        .await
-        .expect("registry with a discovered MCP tool");
+        let registry = build_tool_registry(&mut agent, &exec_ctx, &test_budget(), None)
+            .await
+            .expect("registry with a discovered MCP tool");
         assert!(registry.lookup("mcp__counter__read").is_some());
 
         let tools = agent.request.enriched_request.tools.as_deref().expect("declared tools");

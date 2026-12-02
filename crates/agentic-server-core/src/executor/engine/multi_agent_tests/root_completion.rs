@@ -1,7 +1,7 @@
 //! Root finalization regression scenarios.
 use super::*;
-use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
 use crate::executor::rehydrate::rehydrate;
+use crate::executor::response_budget::test_support::test_budget;
 use crate::types::agent_tree::{AgentPhase, AgentState, StoredTreeSnapshot};
 use crate::types::io::{InOutItem, MultiAgentAction, MultiAgentCallOutputContent};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -383,12 +383,7 @@ async fn stateless_interrupt_retains_inflight_boundary_without_restarting_child(
                 );
                 request.input = ResponsesInput::Items(history);
                 let mut context = rehydrate(request.clone(), &exec, None).await.unwrap();
-                let restored = restore_agents(
-                    &mut context,
-                    &exec,
-                    &ExecutorResponseBudget::with_limit(DEFAULT_MAX_RETAINED_RESPONSE_BYTES),
-                )
-                .unwrap();
+                let restored = restore_agents(&mut context, &exec, &test_budget()).unwrap();
                 let child = restored.agents.iter().find(|agent| !agent.identity.is_root()).unwrap();
                 assert_eq!(
                     restored.registry.get(&child.identity).unwrap().state,
