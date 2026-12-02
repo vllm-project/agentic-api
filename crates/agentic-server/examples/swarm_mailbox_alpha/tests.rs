@@ -4,12 +4,13 @@ use axum::{
     http::{Request, StatusCode},
 };
 use serde::de::DeserializeOwned;
+use tokio::net::TcpListener;
 use tower::ServiceExt;
 use uuid::Uuid;
 
 use agentic_core::types::swarm_alpha::{Completed, Delivery, EventPage, Message};
 
-use crate::{AgentConfiguration, Configuration, Service, router};
+use crate::{AgentConfiguration, Configuration, Service, router, serve};
 
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -192,6 +193,24 @@ async fn durable_generation_fences_old_broker_and_old_delivery() {
         call(&replaced, "POST", &path, C, Some("done"), &body).await.0,
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn failed_bind_preserves_active_worker_generation() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let database = Database::new();
+    let app = router(Service::new(config(1), &database.url()).await.unwrap());
+    send(&app, StatusCode::CREATED).await;
+    let active = claim(&app, B).await;
+
+    let error = serve(listener.local_addr().unwrap(), config(2), &database.url())
+        .await
+        .expect_err("the original listener owns the port");
+    assert_eq!(
+        error.downcast::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::AddrInUse
+    );
+    assert_eq!(claim(&app, B).await.receipt, active.receipt);
 }
 
 #[tokio::test]

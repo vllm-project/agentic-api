@@ -14,6 +14,7 @@ use axum::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use store::Store;
+use tokio::net::TcpListener;
 
 const BASE: &str = "/v1alpha1/swarms/{swarm}";
 
@@ -278,6 +279,14 @@ fn router(service: Service) -> Router {
         .with_state(Arc::new(service))
 }
 
+async fn serve(addr: SocketAddr, configuration: Configuration, database: &str) -> anyhow::Result<()> {
+    // Acquire the listener before opening the store, which may advance worker generations.
+    let listener = TcpListener::bind(addr).await?;
+    let service = Service::new(configuration, database).await?;
+    axum::serve(listener, router(service)).await?;
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let path = env::var("SWARM_ALPHA_CONFIG")?;
@@ -287,10 +296,7 @@ async fn main() -> anyhow::Result<()> {
         .parse()?;
     anyhow::ensure!(addr.ip().is_loopback(), "alpha example can only bind loopback");
     let configuration = serde_json::from_slice(&tokio::fs::read(path).await?)?;
-    let service = Service::new(configuration, &database).await?;
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router(service)).await?;
-    Ok(())
+    serve(addr, configuration, &database).await
 }
 
 #[cfg(test)]
