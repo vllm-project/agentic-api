@@ -310,8 +310,9 @@ pub struct AppState {
     /// Whether `/ready` should omit the upstream health check.
     pub skip_llm_ready_check: bool,
     /// Server-configured API key; used as fallback when the request carries no
-    /// `Authorization` header on the executor path. Also authenticates local response
-    /// retrieval when OIDC is disabled.
+    /// `Authorization` header on the executor path. Also authenticates local
+    /// response retrieval, conversations, and file/vector-store routes when
+    /// OIDC is disabled.
     pub openai_api_key: Option<String>,
     /// Ceiling on serialized inbound request bytes, applied uniformly to every
     /// request-bearing endpoint and to WebSocket messages and frames.
@@ -395,9 +396,7 @@ pub fn build_router_with_auth(
     } else {
         upstream_routes
     };
-    let protected_routes = Router::new()
-        .merge(upstream_routes)
-        .merge(file_search_routes)
+    let mut conversation_routes = Router::new()
         .route("/v1/conversations", post(create_conversation))
         .route(
             "/v1/conversations/{conversation_id}",
@@ -412,7 +411,17 @@ pub fn build_router_with_auth(
         .route(
             "/v1/conversations/{conversation_id}/items/{item_id}",
             get(retrieve_item).delete(delete_item),
-        )
+        );
+    if authenticator.is_none()
+        && let Some(key) = state.openai_api_key.as_ref().filter(|key| !key.is_empty())
+    {
+        conversation_routes =
+            conversation_routes.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
+    }
+    let protected_routes = Router::new()
+        .merge(upstream_routes)
+        .merge(file_search_routes)
+        .merge(conversation_routes)
         .route("/v1/models", get(models))
         // A wildcard, because model IDs such as `org/name` contain slashes.
         .route("/v1/models/{*model}", get(retrieve_model))
