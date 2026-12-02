@@ -203,6 +203,17 @@ history. A token-level model double checks that history and the decoder constrai
 captured answer or a Qwen tool call. Both transports
 check the returned format and output. SSE also checks the deltas and completed item.
 
+The same test target includes scripted lifecycle regressions for native capability rejection, downstream disconnect,
+failure after partial output, and a gateway-owned web-search round with cumulative usage and stored public output.
+These cases use the same frontend/gateway fixture and a local search endpoint; they are not additional live captures
+and do not establish engine-side abort or bounded engine-client buffering.
+
+Additional live native/HTTP qualification belongs to
+[`agentic-server-native/tests/cassettes`](../../../agentic-server-native/tests/cassettes/README.md).
+Its recorder imports this directory's shared proxy and request helpers. That suite covers Qwen3 reasoning,
+client and gateway tool continuations, and JSON/SSE storage/usage behavior; the accompanying GPU runner checks
+disconnect and owned-engine failure cleanup. Keep native-specific scenarios there instead of enlarging the shared recorder.
+
 The live captures used Qwen/Qwen2.5-0.5B-Instruct revision `7ae557604adf67be50417f59c2c2f167def9a775` on
 vLLM Metal 0.34.0 with XGrammar 0.2.8. To repeat with model sampling, start the
 [native gateway](../../../../docs/guides/configuration.md#direct-inference-in-source-builds) with that model,

@@ -4,8 +4,55 @@ use serde_json::{Value, json, value::RawValue};
 
 use super::{RequestPayload, ResponseTextConfig, UnsupportedParameterError, UpstreamRequestError};
 use crate::types::io::input::ResolvedFiles;
-use crate::types::model_capabilities::{ModelCapabilities, ModelOverride, SupportedReasoningLevels};
+use crate::types::io::{CompactionItem, InputItem};
+use crate::types::model_capabilities::{InputModalities, ModelCapabilities, ModelOverride, SupportedReasoningLevels};
 use crate::types::{ReasoningEffortLevel, RequestField};
+
+#[test]
+fn image_admission_requires_an_explicit_restriction_and_checks_carried_tool_outputs() {
+    for input in [
+        json!([{"role":"user", "content":[{"type":"input_image", "image_url":"https://example.com/image.png"}]}]),
+        json!([{"role":"user", "content":[{"type":"input_image", "file_id":"file_image"}]}]),
+        json!([{"type":"function_call_output", "call_id":"call_image", "output":[{"type":"input_image", "image_url":"https://example.com/image.png"}]}]),
+        json!([{"type":"custom_tool_call_output", "call_id":"call_image", "output":[{"type":"input_image", "image_url":"https://example.com/image.png"}]}]),
+    ] {
+        let request: RequestPayload = serde_json::from_value(json!({"model":"test", "input":input})).unwrap();
+        let carried =
+            CompactionItem::carrying(None, "summary".into(), Vec::<InputItem>::from(request.input.clone())).unwrap();
+        let compacted = RequestPayload {
+            input: vec![InputItem::Compaction(carried)].into(),
+            ..Default::default()
+        };
+        for request in [&request, &compacted] {
+            assert_eq!(request.ensure_supported_parameters(None, false), Ok(()));
+            for input_modalities in [None, Some(InputModalities::Text), Some(InputModalities::TextAndImage)] {
+                let model = ModelOverride {
+                    input_modalities,
+                    ..Default::default()
+                };
+                let result = request.ensure_supported_parameters(Some(&model), false);
+                if input_modalities == Some(InputModalities::Text) {
+                    let error = result.unwrap_err();
+                    assert_eq!(error, UnsupportedParameterError::ImageInput);
+                    assert_eq!((error.param(), error.code()), ("input", "unsupported_value"));
+                } else {
+                    assert_eq!(result, Ok(()));
+                }
+            }
+        }
+    }
+    let text_only = ModelOverride {
+        input_modalities: Some(InputModalities::Text),
+        ..Default::default()
+    };
+    for input in [
+        json!("hello"),
+        json!([{"role":"user", "content":[{"type":"input_text", "text":"hello"}]}]),
+    ] {
+        let request: RequestPayload = serde_json::from_value(json!({"model":"test", "input":input})).unwrap();
+        assert_eq!(request.ensure_supported_parameters(Some(&text_only), false), Ok(()));
+    }
+}
 
 #[test]
 fn typed_top_logprobs_survives_mapping_round_trip_and_upstream_serialization() {

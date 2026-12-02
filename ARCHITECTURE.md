@@ -52,6 +52,8 @@ that boundary using shared vLLM model preparation and EngineCore communication;
 core and the existing server do not depend on this unpublished integration crate.
 The unpublished `agentic-server-native` composes both libraries and owns a managed headless engine.
 The CLI selects it without `--upstream`, loading startup model settings from `model.config`.
+Native startup intersects configured `ModelCapabilities` with the adapter's supported profile before building
+gateway state, so catalog display and shared request admission use the same restrictions.
 Distributed contracts remain proposed in the
 [shared inference and session contracts](docs/design/shared-responses-library.md).
 
@@ -213,6 +215,8 @@ capabilities for the current request's exact model ID before history lookup or
 inference, returning typed `UnsupportedParameterError` variants. The same check
 runs at core admission, WebSocket preflight, and summary inference. Embedded and
 split execution receive capabilities through core `Config` and `ExecutionContext`.
+The native adapter supplies text-only input, disabled logprobs and cache controls/retention, and the supported
+service tiers through this existing table; operator sampling and reasoning restrictions remain effective.
 The deployment cache-options default applies when the selected model has no override.
 WebSocket policy rejection precedes checkpoint acquisition, preserving the parent
 for retry. Unknown effort/tier values and malformed `top_logprobs` fail decoding

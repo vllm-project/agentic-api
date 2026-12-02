@@ -187,3 +187,17 @@ fn unsupported_requests_fail_before_engine_submission() {
         ));
     }
 }
+
+#[test]
+fn native_cache_retention_is_rejected_with_the_existing_parameter_error() {
+    for retention in ["in_memory", "24h"] {
+        let error = prepare_request(json!({"prompt_cache_retention":retention})).unwrap_err();
+        assert!(matches!(
+            *error,
+            ExecutorError::UnsupportedParameter(UnsupportedParameterError::PromptCacheRetention)
+        ));
+        let body: Value = serde_json::from_slice(&error.into_response_body()).unwrap();
+        assert_eq!(body["error"]["param"], "prompt_cache_retention");
+        assert_eq!(body["error"]["code"], "unsupported_value");
+    }
+}

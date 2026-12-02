@@ -115,6 +115,8 @@ pub enum UnsupportedParameterError {
     PromptTemplate,
     #[error("MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead")]
     McpToolChoice,
+    #[error("image input is not supported by the configured model policy")]
+    ImageInput,
     #[error("temperature is not supported by the configured model policy")]
     Temperature,
     #[error("top_p is not supported by the configured model policy")]
@@ -156,6 +158,7 @@ impl UnsupportedParameterError {
             Self::BackgroundOptions => BACKGROUND_OPTIONS_PARAM,
             Self::PromptTemplate => PROMPT_PARAM,
             Self::McpToolChoice => TOOL_CHOICE_PARAM,
+            Self::ImageInput => "input",
             Self::Temperature => "temperature",
             Self::TopP => "top_p",
             Self::TopLogprobs | Self::TopLogprobsExtension => "top_logprobs",
@@ -176,6 +179,7 @@ impl UnsupportedParameterError {
         match self {
             Self::BackgroundMode
             | Self::McpToolChoice
+            | Self::ImageInput
             | Self::Temperature
             | Self::TopP
             | Self::TopLogprobs
@@ -256,6 +260,13 @@ impl RequestPayload {
             return Err(UnsupportedParameterError::PromptCacheOptions);
         }
         if let Some(model) = model {
+            if model
+                .input_modalities
+                .is_some_and(|modalities| !modalities.supports_image())
+                && self.input.has_image_input()
+            {
+                return Err(UnsupportedParameterError::ImageInput);
+            }
             if model.sampling_supported == Some(false) {
                 if self.temperature.is_some() {
                     return Err(UnsupportedParameterError::Temperature);
