@@ -10,11 +10,25 @@ use tokio::{
 };
 use tracing::{debug, warn};
 
+use agentic_core::proxy::{ProxyAuth, upstream_request_headers};
+
 use super::{WS_OUTBOUND_BUFFER, WsError, WsMultiplexer, WsOutboundEvent, WsSender, handle_ws_client_message};
 use crate::app::AppState;
 use crate::auth::AuthenticatedPrincipal;
-use crate::handler::common::extract_bearer;
 use crate::rate_limit::RateLimitCharge;
+
+fn websocket_upstream_headers(headers: &HeaderMap, config: &agentic_core::config::Config) -> HeaderMap {
+    let mut filtered = upstream_request_headers(headers, config, ProxyAuth::OpenAiBearer);
+    let handshake_headers: Vec<_> = filtered
+        .keys()
+        .filter(|name| name.as_str().starts_with("sec-websocket-"))
+        .cloned()
+        .collect();
+    for name in handshake_headers {
+        filtered.remove(name);
+    }
+    filtered
+}
 
 pub(super) fn begin_ws_draining(multiplexer: &mut WsMultiplexer, draining: &mut bool) {
     *draining = true;
@@ -37,13 +51,20 @@ pub(super) async fn responses_ws_loop(
     let shutdown_token = state.shutdown_token.clone();
     let state = Arc::new(state);
     let (socket_sender, mut receiver) = socket.split();
-    let auth = extract_bearer(&headers, state.openai_api_key.as_deref());
+    let upstream_headers = websocket_upstream_headers(&headers, &state.proxy_state.config);
     let (outbound_tx, outbound_rx) = mpsc::channel(WS_OUTBOUND_BUFFER);
     let mut sender = outbound_tx.clone();
     let mut writer = spawn_writer(socket_sender, outbound_rx);
     let mut writer_finished = false;
     let mut expiry = tokio::time::interval(std::time::Duration::from_secs(1));
-    let mut multiplexer = WsMultiplexer::new(state, auth, principal, rate_limit, outbound_tx, shutdown_token.clone());
+    let mut multiplexer = WsMultiplexer::new(
+        state,
+        upstream_headers,
+        principal,
+        rate_limit,
+        outbound_tx,
+        shutdown_token.clone(),
+    );
     let mut draining = false;
     let mut client_disconnected = false;
 
@@ -205,5 +226,67 @@ fn relay_completed(result: Result<Result<(), WsError>, JoinError>) -> bool {
             warn!(%error, "responses websocket relay task failed");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agentic_core::config::Config;
+    use axum::http::HeaderValue;
+
+    fn test_config(openai_api_key: Option<&str>) -> Config {
+        Config {
+            llm_api_base: "http://127.0.0.1:8000".to_owned(),
+            openai_api_key: openai_api_key.map(str::to_owned),
+            llm_ready_timeout_s: 5.0,
+            llm_ready_interval_s: 0.1,
+            skip_llm_ready_check: false,
+            db_url: None,
+            postgres: agentic_core::config::PostgresConfig::default(),
+            sqlite: agentic_core::config::SqliteConfig::default(),
+            max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
+            tools: agentic_core::config::ToolRuntimeConfig::default(),
+            responses: agentic_core::config::ResponsesConfig::default(),
+            model_capabilities: agentic_core::types::model_capabilities::ModelCapabilities::default(),
+        }
+    }
+
+    #[test]
+    fn websocket_upstream_headers_strip_handshake_and_forward_caller_headers() {
+        let mut headers = HeaderMap::new();
+        headers.insert("connection", HeaderValue::from_static("Upgrade"));
+        headers.insert("upgrade", HeaderValue::from_static("websocket"));
+        headers.insert(
+            "sec-websocket-key",
+            HeaderValue::from_static("dGhlIHNhbXBsZSBub25jZQ=="),
+        );
+        headers.insert("sec-websocket-version", HeaderValue::from_static("13"));
+        headers.insert(
+            "sec-websocket-extensions",
+            HeaderValue::from_static("permessage-deflate"),
+        );
+        headers.insert(
+            "sec-websocket-protocol",
+            HeaderValue::from_static("openai-beta.realtime-v1"),
+        );
+        headers.insert("authorization", HeaderValue::from_static("bearer caller-key"));
+        headers.insert("x-custom-tenant", HeaderValue::from_static("acme"));
+
+        let filtered = websocket_upstream_headers(&headers, &test_config(Some("server-key")));
+        assert!(!filtered.contains_key("connection"));
+        assert!(!filtered.contains_key("upgrade"));
+        assert!(!filtered.contains_key("sec-websocket-key"));
+        assert!(!filtered.contains_key("sec-websocket-version"));
+        assert!(!filtered.contains_key("sec-websocket-extensions"));
+        assert!(!filtered.contains_key("sec-websocket-protocol"));
+        assert_eq!(filtered.get("authorization").unwrap(), "bearer caller-key");
+        assert_eq!(filtered.get("x-custom-tenant").unwrap(), "acme");
+    }
+
+    #[test]
+    fn websocket_upstream_headers_fall_back_to_configured_api_key() {
+        let filtered = websocket_upstream_headers(&HeaderMap::new(), &test_config(Some("server-key")));
+        assert_eq!(filtered.get("authorization").unwrap(), "Bearer server-key");
     }
 }

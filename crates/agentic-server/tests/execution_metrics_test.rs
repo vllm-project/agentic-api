@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::Message;
 use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
 use agentic_core::test_support::TestContext;
-use agentic_server::app::{AppState, ServerConfig, WebSocketTracker, build_router};
+use agentic_server::app::{AppState, ServerConfig, WebSocketTracker, build_router_with_auth};
 use agentic_server::telemetry::websocket::WebSocketMetrics;
 
 #[allow(dead_code)]
@@ -145,7 +145,7 @@ async fn gateway_state(upstream: &str, metrics: &Metrics) -> AppState {
 }
 
 async fn gateway(state: AppState) -> Server {
-    Server::start(build_router(state, &ServerConfig::from_env())).await
+    Server::start(build_router_with_auth(state, &ServerConfig::from_env(), None)).await
 }
 
 fn request(prompt: &str, stream: bool, store: bool) -> Value {

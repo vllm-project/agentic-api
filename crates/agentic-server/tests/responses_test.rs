@@ -237,9 +237,6 @@ async fn storage_backed_state(llm_url: &str) -> StorageBackedState {
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base,
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key,
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
     StorageBackedState { state, pool, _db: db }

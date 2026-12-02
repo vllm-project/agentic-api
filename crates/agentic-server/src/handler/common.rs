@@ -14,10 +14,11 @@ use http::StatusCode;
 use serde::de::DeserializeOwned;
 use tracing::{debug, warn};
 
+use agentic_core::executor::telemetry::Api;
 use agentic_core::executor::{BoxStream, ExecutorError};
 use agentic_core::proxy::{
     ProxyAuth, ProxyBody, ProxyRequest, ProxyResponse, ProxyStreamRequest, error_response_for_auth,
-    proxy_request_with_path, proxy_stream_with_path,
+    proxy_stream_with_path,
 };
 
 use crate::app::AppState;
@@ -104,15 +105,15 @@ pub(super) async fn passthrough(state: &AppState, req: Request, path: &'static s
         Err(response) => return response,
     };
     convert_response(
-        proxy_request_with_path(
+        crate::telemetry::proxy::trace_proxy_request(
+            Api::Responses,
             ProxyRequest {
                 headers: parts.headers,
                 body,
                 query: parts.uri.query().map(str::to_owned),
             },
             path,
-            ProxyAuth::OpenAiBearer,
-            &state.proxy_state,
+            state,
         )
         .await,
     )
@@ -243,16 +244,6 @@ pub(super) fn error_response(status: StatusCode, error_type: &str, message: &str
         .header("Content-Type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("valid error response")
-}
-
-pub(super) fn extract_bearer(headers: &HeaderMap, config_key: Option<&str>) -> Option<String> {
-    headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| config_key.filter(|s| !s.is_empty()).map(str::to_string))
 }
 
 pub(super) fn sse_response(stream: BoxStream) -> Response {

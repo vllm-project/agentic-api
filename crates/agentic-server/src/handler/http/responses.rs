@@ -11,7 +11,7 @@ use agentic_core::proxy::{ProxyAuth, upstream_request_headers};
 use agentic_core::types::io::DeletedResponse;
 use agentic_core::types::request_response::{CompactRequest, RequestPayload};
 
-use super::super::common::{executor_error_response, extract_bearer, read_json, sse_response};
+use super::super::common::{executor_error_response, read_json, sse_response};
 use super::items::ListItemsQuery;
 use crate::app::AppState;
 
@@ -85,8 +85,8 @@ pub async fn compact_response(State(state): State<AppState>, req: Request) -> Re
         Ok(request) => request,
         Err(response) => return response,
     };
-    let auth = extract_bearer(&parts.headers, state.openai_api_key.as_deref());
-    match execute_compaction(request, state.exec_ctx.as_ref(), auth.as_deref()).await {
+    let headers = upstream_request_headers(&parts.headers, &state.proxy_state.config, ProxyAuth::OpenAiBearer);
+    match execute_compaction(request, state.exec_ctx.as_ref(), Some(headers)).await {
         Ok(response) => axum::Json(response).into_response(),
         Err(error) => executor_error_response(error),
     }

@@ -305,15 +305,6 @@ pub struct AppState {
     pub shutdown_token: CancellationToken,
     /// Tracks upgraded WebSocket tasks, which Axum does not await during HTTP drain.
     pub websocket_tracker: WebSocketTracker,
-    /// vLLM base URL — used by the `/ready` health probe.
-    pub llm_api_base: String,
-    /// Whether `/ready` should omit the upstream health check.
-    pub skip_llm_ready_check: bool,
-    /// Server-configured API key; used as fallback when the request carries no
-    /// `Authorization` header on the executor path. Also authenticates local
-    /// response retrieval, conversations, and file/vector-store routes when
-    /// OIDC is disabled.
-    pub openai_api_key: Option<String>,
     /// Ceiling on serialized inbound request bytes, applied uniformly to every
     /// request-bearing endpoint and to WebSocket messages and frames.
     ///
@@ -348,15 +339,23 @@ fn disable_nagle(stream: &mut TcpStream) {
     }
 }
 
-pub fn build_router(state: AppState, server_config: &ServerConfig) -> Router {
-    build_router_with_auth(state, server_config, None)
-}
-
 pub fn build_router_with_auth(
     state: AppState,
     server_config: &ServerConfig,
     authenticator: Option<OidcAuthenticator>,
 ) -> Router {
+    let api_key = authenticator
+        .is_none()
+        .then(|| {
+            state
+                .proxy_state
+                .config
+                .openai_api_key
+                .as_deref()
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned)
+        })
+        .flatten();
     let public_routes = Router::new().route("/health", get(health)).route("/ready", get(ready));
     #[cfg(feature = "openapi")]
     let public_routes = if server_config.enable_openapi_docs {
@@ -369,17 +368,13 @@ pub fn build_router_with_auth(
     let mut retrieval_route = get(retrieve_response).delete(delete_response);
     let mut cancel_route = post(cancel_response);
     let mut input_items_route = get(list_input_items);
-    if authenticator.is_none()
-        && let Some(key) = state.openai_api_key.as_ref().filter(|key| !key.is_empty())
-    {
+    if let Some(key) = &api_key {
         retrieval_route = retrieval_route.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
         cancel_route = cancel_route.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
         input_items_route = input_items_route.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
     }
     let mut file_search_routes = file_search::router(state.max_request_body_size.get());
-    if authenticator.is_none()
-        && let Some(key) = state.openai_api_key.as_ref().filter(|key| !key.is_empty())
-    {
+    if let Some(key) = &api_key {
         file_search_routes =
             file_search_routes.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
     }
@@ -412,9 +407,7 @@ pub fn build_router_with_auth(
             "/v1/conversations/{conversation_id}/items/{item_id}",
             get(retrieve_item).delete(delete_item),
         );
-    if authenticator.is_none()
-        && let Some(key) = state.openai_api_key.as_ref().filter(|key| !key.is_empty())
-    {
+    if let Some(key) = &api_key {
         conversation_routes =
             conversation_routes.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
     }
@@ -442,13 +435,8 @@ pub fn build_router_with_auth(
         Some(authenticator) => {
             protected_routes.route_layer(middleware::from_fn_with_state(authenticator, require_oidc))
         }
-        None => match (
-            state.direct_status.as_ref(),
-            state.openai_api_key.as_ref().filter(|key| !key.is_empty()),
-        ) {
-            (Some(_), Some(key)) => {
-                protected_routes.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key))
-            }
+        None => match (state.direct_status.as_ref(), api_key) {
+            (Some(_), Some(key)) => protected_routes.route_layer(middleware::from_fn_with_state(key, require_api_key)),
             _ => protected_routes,
         },
     };

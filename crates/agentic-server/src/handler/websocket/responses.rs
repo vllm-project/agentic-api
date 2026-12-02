@@ -47,10 +47,6 @@ type WsSender = mpsc::Sender<WsOutboundEvent>;
 /// `WS_OUTBOUND_BUFFER * max_stream_event_bytes` serialized bytes.
 const WS_OUTBOUND_BUFFER: usize = 64;
 
-pub async fn responses_ws(State(state): State<AppState>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
-    upgrade_responses_ws(state, headers, ws, None, None)
-}
-
 pub(crate) async fn responses_ws_with_auth(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedPrincipal>>,
@@ -241,7 +237,7 @@ where
 
 struct RequestExecution<'a> {
     state: &'a AppState,
-    auth: Option<String>,
+    upstream_headers: HeaderMap,
     outbound_tx: &'a mpsc::Sender<WsOutboundEvent>,
     disposal: &'a CancellationToken,
     session: &'a Arc<ResponseSession>,
@@ -249,9 +245,9 @@ struct RequestExecution<'a> {
     register: &'a mpsc::Sender<Registration>,
 }
 
-async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>) -> Result<(), WsError> {
+async fn handle_ws_request(request: WsRequest, context: RequestExecution<'_>) -> Result<(), WsError> {
     let state = context.state;
-    let auth = context.auth.take();
+    let upstream_headers = context.upstream_headers.clone();
     let outbound_tx = context.outbound_tx;
     let session = context.session;
     let event_limit = context.event_limit;
@@ -300,7 +296,7 @@ async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>
             .prepare_successor(
                 &payload,
                 Arc::clone(&state.exec_ctx),
-                auth.as_deref(),
+                upstream_headers,
                 event_limit.executor_limit(stream_id.as_ref()),
                 execution,
             )
@@ -308,7 +304,7 @@ async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>
     } else {
         let prepared = ExecuteRequest::new(payload, Arc::clone(&state.exec_ctx))
             .with_execution_span(execution)
-            .with_auth(auth)
+            .with_upstream_headers(upstream_headers)
             .with_session(session, None)?
             .with_max_stream_event_bytes(event_limit.executor_limit(stream_id.as_ref()))
             .prepare_retained()
