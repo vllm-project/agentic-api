@@ -101,6 +101,13 @@ All notable changes to Agentic API are documented here.
   turn with `ExecuteRequest::new(request, context).run()` and build an accumulator with
   `GatewayStreamAccumulator::with_max_stream_event_bytes`; only the executor constructs `AgentRegistry` and
   `PendingClientCalls`.
+- `agentic_core`: unused helpers (`utils::common::deserialize_from_str_or_default`,
+  `deserialize_from_string_opt_or_default`, `deserialize_from_string_opt`, `proxy::proxy_request`,
+  `McpClientPool::from_params`, `StorageError::is_conversation_conflict`) and test-only storage helpers
+  (`StorageError::is_not_configured`, `ConversationStore::pool`, `storage::create_pool_with_sqlite_config`,
+  `storage::create_pool_with_schema_and_sqlite_config`) are removed (#551). Use `proxy_request_with_path`,
+  `McpClientPool::from_params_with_allowed_hosts`, `create_pool_with_configs`, and
+  `create_pool_with_schema_and_configs` directly, and match `StorageError::NotConfigured`.
 
 ### Fixed
 
