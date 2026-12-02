@@ -1,15 +1,19 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
-use crate::events::SseLine;
+use crate::events::{SseLine, normalize_sse_line};
+use crate::executor::error::ResourceLimit;
+use crate::executor::gateway_accumulator::GatewayStreamAccumulator;
+use crate::executor::pipeline::test_support::ingest_lenient;
+use crate::executor::request::RequestContext;
+use crate::executor::upstream::tests::request_context;
 use crate::tool::ToolType;
+use crate::tool::handler::ToolError;
 use crate::types::io::OutputItem;
 use serde_json::{Value, json};
 
 fn pipeline(validation: Validation, tools: &[(&str, ToolType)]) -> RoundIngestion {
     RoundIngestion::new(
-        "resp_1".to_owned(),
-        Some("conv_1".to_owned()),
         validation,
         TranslationContext::new(
             tools
@@ -23,6 +27,15 @@ fn pipeline(validation: Validation, tools: &[(&str, ToolType)]) -> RoundIngestio
     )
 }
 
+/// The request whose identity `inject_ids` stamps on these rounds' payloads.
+fn request_identity() -> RequestContext {
+    let mut request = request_context();
+    "resp_1".clone_into(&mut request.response_id);
+    request.conversation_id = Some("conv_1".to_owned());
+    request.original_request.previous_response_id = Some("resp_previous".to_owned());
+    request
+}
+
 fn push(pipeline: &mut RoundIngestion, event: &Value) -> Translation {
     pipeline.push(SseLine::parse(&format!("data: {event}"))).unwrap()
 }
@@ -34,6 +47,123 @@ fn start(pipeline: &mut RoundIngestion) {
             &json!({"type":event,"response":{"id":"resp_1","status":"in_progress"}}),
         );
     }
+}
+
+// Fixtures use the existing normalizer; the direct ingestion path receives frames, not SSE strings.
+fn normalized_frame(event: &Value) -> EventFrame {
+    normalize_sse_line(&format!("data: {event}")).expect("valid event fixture")
+}
+
+#[test]
+fn normalized_frames_preserve_assembly_translation_and_gateway_ordering() {
+    let events = [
+        json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"id":"rs_1","type":"reasoning","summary":[],"status":"in_progress"}}),
+        json!({"type":"response.reasoning_summary_text.delta","output_index":0,
+            "item_id":"rs_1","summary_index":0,"delta":"thinking"}),
+        json!({"type":"response.output_item.done","output_index":0,
+            "item":{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}],"status":"completed"}}),
+        json!({"type":"response.output_item.added","output_index":1,
+            "item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"raw_echo","arguments":"","status":"in_progress"}}),
+        json!({"type":"response.function_call_arguments.delta","output_index":1,
+            "item_id":"fc_1","delta":"{\"input\":\"hello\"}"}),
+        json!({"type":"response.output_item.done","output_index":1,
+            "item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"raw_echo","arguments":"{\"input\":\"hello\"}","status":"completed"}}),
+        json!({"type":"response.completed","response":{"id":"resp_1","status":"completed",
+            "usage":{"input_tokens":6,"output_tokens":3,"total_tokens":9,
+                "input_tokens_details":{"cached_tokens":2},"output_tokens_details":{"reasoning_tokens":1}}}}),
+    ];
+    let mut results = Vec::new();
+    for direct in [false, true] {
+        let mut pipeline = pipeline(Validation::Strict, &[("raw_echo", ToolType::Custom)]);
+        let mut gateway =
+            GatewayStreamAccumulator::with_max_stream_event_bytes(crate::config::DEFAULT_MAX_STREAM_EVENT_BYTES);
+        let mut delivered = Vec::new();
+        for event in &events {
+            let translation = if direct {
+                pipeline.push_frame(normalized_frame(event)).unwrap()
+            } else {
+                push(&mut pipeline, event)
+            };
+            for mut frame in translation.frames {
+                // The relay rebases upstream frames onto their round (`emit_upstream`).
+                if let Some(index) = &mut frame.wire.output_index {
+                    *index += 3;
+                }
+                if gateway.process_event(&mut frame) {
+                    delivered.push(serde_json::to_value(frame.wire).unwrap());
+                }
+            }
+        }
+        let payload = pipeline.finish("model", None).unwrap();
+        assert_eq!(payload.output.len(), 2);
+        let usage = payload.usage.unwrap();
+        assert_eq!(usage.total_tokens, 9);
+        assert_eq!(usage.input_tokens_details.cached_tokens, 2);
+        assert_eq!(usage.output_tokens_details.reasoning_tokens, 1);
+        assert_eq!(delivered[3]["delta"], "thinking");
+        let custom_done = delivered
+            .iter()
+            .find(|event| event["type"] == "response.output_item.done" && event["item"]["type"] == "custom_tool_call")
+            .expect("function call is translated to its public custom-tool shape");
+        assert_eq!(custom_done["item"]["input"], "hello");
+        assert_eq!(custom_done["output_index"], 4);
+        for (sequence, event) in delivered.iter().enumerate() {
+            assert_eq!(event["sequence_number"], sequence);
+        }
+        results.push((delivered, serde_json::to_value(payload).unwrap()));
+    }
+    assert_eq!(results[0], results[1]);
+}
+
+#[test]
+fn normalized_frames_enforce_lifecycle_and_terminal_validation() {
+    let delta = normalized_frame(&json!({"type":"response.output_text.delta","output_index":0,
+        "item_id":"msg_1","content_index":0,"delta":"orphan"}));
+    let mut out_of_order = pipeline(Validation::Strict, &[]);
+    let error = out_of_order.push_frame(delta).unwrap_err();
+    assert!(error.to_string().contains("lifecycle"));
+
+    let mut missing_terminal = pipeline(Validation::Strict, &[]);
+    for event in ["response.created", "response.in_progress"] {
+        missing_terminal
+            .push_frame(normalized_frame(&json!({
+                "type":event,"response":{"id":"resp_1","status":"in_progress"}
+            })))
+            .unwrap();
+    }
+    let error = missing_terminal.finish("model", None).unwrap_err();
+    assert!(error.to_string().contains("without a terminal event"));
+}
+
+#[test]
+fn normalized_frames_enforce_retained_output_budget() {
+    let mut pipeline = pipeline(Validation::Strict, &[]);
+    pipeline.accumulator.budget = Some(ExecutorResponseBudget::with_limit(256));
+    start(&mut pipeline);
+    pipeline
+        .push_frame(normalized_frame(
+            &json!({"type":"response.output_item.added","output_index":0,
+                "item":{"id":"msg_1","type":"message","role":"assistant","content":[],"status":"in_progress"}
+            }),
+        ))
+        .unwrap();
+    let error = pipeline
+        .push_frame(normalized_frame(
+            &json!({"type":"response.output_text.delta","output_index":0,
+                "item_id":"msg_1","content_index":0,"delta":"x".repeat(257)
+            }),
+        ))
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ExecutorError::ResourceLimitExceeded {
+            limit: ResourceLimit::ResponseBudget,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -66,7 +196,7 @@ fn ignored_lines_keep_pending_and_gateway_deferral_boundaries() {
             assert_eq!(result.defer_from_output_index, Some(2));
         }
     }
-    assert_eq!(pipeline.finish("model", None, None).unwrap().output.len(), 1);
+    assert_eq!(pipeline.finish("model", None).unwrap().output.len(), 1);
 }
 
 #[test]
@@ -85,11 +215,12 @@ fn finish_applies_strict_and_lenient_eof_policy_and_folds_unfinished_items() {
             "item_id":"fc_1","delta":"{\"value\":1}"}),
         );
         pipeline.push(ClassifiedSseLine::Done).unwrap();
-        let result = pipeline.finish("model", Some("resp_previous"), Some("instructions"));
+        let result = pipeline.finish("model", Some("instructions"));
         match validation {
             Validation::Strict => assert!(result.unwrap_err().to_string().contains("without a terminal event")),
             Validation::Lenient => {
-                let payload = result.unwrap();
+                let mut payload = result.unwrap();
+                request_identity().inject_ids(&mut payload);
                 assert_eq!(payload.status, "completed");
                 assert_eq!(payload.model, "model");
                 assert_eq!(payload.previous_response_id.as_deref(), Some("resp_previous"));
@@ -122,7 +253,8 @@ fn finish_preserves_terminal_metadata_under_both_policies() {
                     "usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}
                 }}),
             );
-            let payload = pipeline.finish("model", None, None).unwrap();
+            let mut payload = pipeline.finish("model", None).unwrap();
+            request_identity().inject_ids(&mut payload);
             assert_eq!(payload.status, if status == "failed" { "error" } else { status });
             assert_eq!(payload.id, "resp_1");
             assert_eq!(payload.conversation.as_deref(), Some("conv_1"));
@@ -182,7 +314,7 @@ fn native_code_interpreter_stream_passes_through_and_assembles() {
             "response": {"id": "resp_1", "status": "completed", "output": [completed_item.clone()]}
         }),
     );
-    let payload = pipeline.finish("model", None, None).expect("valid native stream");
+    let payload = pipeline.finish("model", None).expect("valid native stream");
     assert_eq!(
         serde_json::to_value(payload.output).expect("serialize output"),
         json!([completed_item])
@@ -215,7 +347,7 @@ fn unfinished_native_and_synthetic_search_require_an_aborted_response() {
                     &json!({"type":terminal,"response":{"id":"resp_1","status":status,"output":[]}}),
                 );
             }
-            let result = pipeline.finish("model", None, None);
+            let result = pipeline.finish("model", None);
             match terminal {
                 None => assert!(result.unwrap_err().to_string().contains("invalid tool-search call")),
                 Some("response.failed") => assert!(result.unwrap().output.is_empty()),
@@ -229,6 +361,143 @@ fn unfinished_native_and_synthetic_search_require_an_aborted_response() {
                     assert_eq!(call.arguments, json!({}));
                 }
             }
+        }
+    }
+}
+
+/// Synthetic single-turn stream: the text "GLOBE" split across three deltas.
+// Same fixture as `tests/event_normalizer/cassette_flows.rs`, whose other tests still read it there.
+const SIMULATED_SSE: &[&str] = &[
+    r#"data: {"type":"response.created","response":{"id":"resp_abc","status":"in_progress","usage":null},"sequence_number":0}"#,
+    r#"data: {"type":"response.in_progress","response":{"id":"resp_abc","status":"in_progress","usage":null},"sequence_number":1}"#,
+    r#"data: {"type":"response.output_item.added","item":{"id":"msg_1","type":"message","status":"in_progress","content":[]},"output_index":0,"sequence_number":2}"#,
+    r#"data: {"type":"response.content_part.added","content_index":0,"item_id":"msg_1","output_index":0,"part":{"type":"output_text","text":""},"sequence_number":3}"#,
+    r#"data: {"type":"response.output_text.delta","content_index":0,"delta":"G","item_id":"msg_1","output_index":0,"sequence_number":4}"#,
+    r#"data: {"type":"response.output_text.delta","content_index":0,"delta":"LO","item_id":"msg_1","output_index":0,"sequence_number":5}"#,
+    r#"data: {"type":"response.output_text.delta","content_index":0,"delta":"BE","item_id":"msg_1","output_index":0,"sequence_number":6}"#,
+    r#"data: {"type":"response.output_text.done","content_index":0,"item_id":"msg_1","output_index":0,"text":"GLOBE","sequence_number":7}"#,
+    r#"data: {"type":"response.content_part.done","content_index":0,"item_id":"msg_1","output_index":0,"part":{"type":"output_text","text":"GLOBE"},"sequence_number":8}"#,
+    r#"data: {"type":"response.output_item.done","item":{"id":"msg_1","type":"message","status":"completed","content":[{"type":"output_text","text":"GLOBE"}],"role":"assistant"},"output_index":0,"sequence_number":9}"#,
+    r#"data: {"type":"response.completed","response":{"id":"resp_abc","status":"completed","usage":{"input_tokens":14,"output_tokens":4,"total_tokens":18}},"sequence_number":10}"#,
+];
+
+#[test]
+fn sentinel_sequence_stream_preserves_terminal_usage_and_text() {
+    // Synthetic protocol regression data, not a captured provider recording.
+    let lines = SIMULATED_SSE.iter().map(|line| {
+        let mut event: serde_json::Value = serde_json::from_str(line.strip_prefix("data: ").unwrap()).unwrap();
+        event["sequence_number"] = (-1).into();
+        format!("data: {event}")
+    });
+    let payload = ingest_lenient(lines, "test-model").expect("sentinel frames remain valid");
+    assert_eq!(payload.status, "completed");
+    assert_eq!(payload.output.len(), 1);
+    assert!(matches!(&payload.output[0], OutputItem::Message(message) if message.id == "msg_1"));
+    let serialized = serde_json::to_value(&payload).unwrap();
+    assert_eq!(serialized["output"][0]["content"][0]["text"], "GLOBE");
+    assert_eq!(serialized["usage"]["total_tokens"], 18);
+}
+
+/// A hosted search is the gateway's own call, so neither transport holds it to the client search's
+/// rules; a client search is held to them on both.
+#[test]
+fn json_and_stream_classify_a_search_call_the_same_way() {
+    let outputs = [
+        ("unfinished call", vec![search_call("fc_1", "call_1", "in_progress")]),
+        (
+            "repeated call_id",
+            vec![
+                search_call("fc_1", "call_1", "completed"),
+                search_call("fc_2", "call_1", "completed"),
+            ],
+        ),
+    ];
+    for (case, output) in outputs {
+        let response = json!({"id": "resp_1", "object": "response", "status": "completed", "output": output});
+        for hosted in [true, false] {
+            let context = || search_context(hosted);
+
+            let json_body =
+                RoundIngestion::new(Validation::Lenient, context(), None).load_json_body(&response.to_string());
+            let mut stream = RoundIngestion::new(Validation::Lenient, context(), None);
+            let streamed = stream
+                .push(SseLine::parse(&format!(
+                    "data: {}",
+                    json!({"type": "response.completed", "response": response})
+                )))
+                .map(|_| ());
+
+            for (transport, result) in [("JSON body", json_body), ("stream", streamed)] {
+                if hosted {
+                    assert!(result.is_ok(), "{case}, {transport}, hosted search: {result:?}");
+                } else {
+                    assert!(
+                        matches!(result, Err(ExecutorError::Tool(ToolError::InvalidUpstreamToolSearch))),
+                        "{case}, {transport}, client search: {result:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn search_call(id: &str, call_id: &str, status: &str) -> Value {
+    json!({
+        "type": "function_call",
+        "id": id,
+        "call_id": call_id,
+        "name": "tool_search",
+        "arguments": "{}",
+        "status": status
+    })
+}
+
+/// A round where `tool_search` is the client's search, or a hosted search the gateway runs.
+fn search_context(hosted: bool) -> TranslationContext {
+    let context = TranslationContext::new(
+        HashMap::from([("tool_search".to_owned(), ToolType::ToolSearch)]),
+        HashSet::new(),
+        true,
+    );
+    if hosted {
+        context.with_gateway_owned_names(HashSet::from(["tool_search".to_owned()]))
+    } else {
+        context
+    }
+}
+
+/// The public search items derive their ids from the upstream item id, so a repeated id would publish two
+/// items with one id. Both transports reject it before the round's calls are planned, hosted or client.
+#[test]
+fn a_repeated_search_item_id_is_rejected_on_both_transports() {
+    let output = [
+        search_call("fc_1", "call_1", "completed"),
+        search_call("fc_1", "call_2", "completed"),
+    ];
+    let response = json!({"id": "resp_1", "object": "response", "status": "completed", "output": output});
+    let mut events = vec![json!({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress"}})];
+    for (index, item) in output.iter().enumerate() {
+        let mut added = item.clone();
+        added["status"] = json!("in_progress");
+        added["arguments"] = json!("");
+        events.push(json!({"type": "response.output_item.added", "output_index": index, "item": added}));
+        events.push(
+            json!({"type": "response.function_call_arguments.delta", "output_index": index,
+            "item_id": item["id"], "delta": item["arguments"]}),
+        );
+        events.push(json!({"type": "response.output_item.done", "output_index": index, "item": item}));
+    }
+    events.push(json!({"type": "response.completed", "response": response}));
+
+    for hosted in [true, false] {
+        let json_body = RoundIngestion::new(Validation::Lenient, search_context(hosted), None)
+            .load_json_body(&response.to_string());
+        let mut stream = RoundIngestion::new(Validation::Lenient, search_context(hosted), None);
+        let streamed = events
+            .iter()
+            .try_for_each(|event| stream.push(SseLine::parse(&format!("data: {event}"))).map(|_| ()));
+        for (transport, result) in [("JSON body", json_body), ("stream", streamed)] {
+            assert!(result.is_err(), "{transport}, hosted {hosted}: {result:?}");
         }
     }
 }

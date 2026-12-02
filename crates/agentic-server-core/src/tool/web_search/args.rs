@@ -1,7 +1,9 @@
 //! Model-facing `web_search` arguments and provider-neutral argument helpers.
 //!
 //! Everything here is independent of a concrete search backend: parsing and
-//! validating what the model sent, the typed [`Freshness`] filter, and result
+//! validating what the model sent, the typed [`Freshness`] filter, the result
+//! count and domain lists every provider request starts from
+//! ([`SearchScope`]), the log of arguments a provider drops, and result
 //! retention under the shared [`DomainFilter`] for providers without
 //! server-side domain filtering.
 
@@ -12,8 +14,10 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 
 use super::WebSearchResult;
+use crate::config::WebSearchProviderKind;
 use crate::tool::domain_policy::DomainFilter;
 use crate::tool::handler::ToolError;
+use crate::types::tools::{WebSearchContextSize, WebSearchToolParam};
 
 pub(crate) const MAX_WEB_SEARCH_QUERIES: usize = 5;
 
@@ -216,6 +220,146 @@ pub(crate) fn clean_vec(values: Option<&[String]>) -> Option<Vec<String>> {
         .filter_map(|value| clean_string(Some(value.as_str())))
         .collect();
     (!cleaned.is_empty()).then_some(cleaned)
+}
+
+/// The result count and domain lists a provider request is built from, derived
+/// the same way for every provider.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SearchScope {
+    pub(crate) count: Option<u8>,
+    pub(crate) include_domains: Option<Vec<String>>,
+    pub(crate) exclude_domains: Option<Vec<String>>,
+}
+
+impl SearchScope {
+    /// `count` falls back to the default of the tool's `search_context_size`,
+    /// must be within 1..=100, and is then clamped to `max_count`: the model
+    /// cannot know provider limits, so a larger request is clamped rather than
+    /// rejected. Domain filters in the tool configuration win over the model's
+    /// lists, and an allowlist cannot be combined with a blocklist or
+    /// `boost_domains`.
+    pub(crate) fn from_args_and_config(
+        args: &WebSearchArguments,
+        config: &WebSearchToolParam,
+        max_count: Option<u8>,
+    ) -> Result<Self, ToolError> {
+        let count = args
+            .count
+            .or_else(|| {
+                config
+                    .search_context_size
+                    .map(WebSearchContextSize::default_count)
+                    .map(u16::from)
+            })
+            .map(validate_count)
+            .transpose()?
+            .map(|count| clamp_count(count, max_count));
+        let config_domains = config
+            .filters
+            .as_ref()
+            .and_then(|filters| clean_vec(filters.allowed_domains.as_deref()));
+        let config_blocked_domains = config
+            .filters
+            .as_ref()
+            .and_then(|filters| clean_vec(filters.blocked_domains.as_deref()));
+        let include_domains = config_domains.or_else(|| args.include_domains.clone());
+        let exclude_domains = config_blocked_domains.or_else(|| args.exclude_domains.clone());
+        if include_domains.is_some() && (exclude_domains.is_some() || args.boost_domains.is_some()) {
+            return Err(ToolError::Config(
+                "include_domains cannot be combined with exclude_domains or boost_domains".to_owned(),
+            ));
+        }
+        Ok(Self {
+            count,
+            include_domains,
+            exclude_domains,
+        })
+    }
+
+    /// The client-side filter for these domain lists.
+    pub(crate) fn domain_filter(&self) -> DomainFilter {
+        DomainFilter::new(self.include_domains.as_deref(), self.exclude_domains.as_deref())
+    }
+}
+
+fn clamp_count(count: u8, max_count: Option<u8>) -> u8 {
+    match max_count {
+        Some(max) if count > max => {
+            tracing::debug!(
+                requested = count,
+                max,
+                "clamped web_search count to the provider maximum"
+            );
+            max
+        }
+        _ => count,
+    }
+}
+
+/// A `web_search` argument that some providers have no parameter for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchArgument {
+    Country,
+    Language,
+    Safesearch,
+    Freshness,
+    Livecrawl,
+    LivecrawlFormats,
+    CrawlTimeout,
+    BoostDomains,
+}
+
+impl SearchArgument {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Country => "country",
+            Self::Language => "language",
+            Self::Safesearch => "safesearch",
+            Self::Freshness => "freshness",
+            Self::Livecrawl => "livecrawl",
+            Self::LivecrawlFormats => "livecrawl_formats",
+            Self::CrawlTimeout => "crawl_timeout",
+            Self::BoostDomains => "boost_domains",
+        }
+    }
+
+    /// Whether the model or, for `country`, the tool's `user_location` set it.
+    fn is_set(self, args: &WebSearchArguments, config: &WebSearchToolParam) -> bool {
+        match self {
+            Self::Country => {
+                args.country.is_some()
+                    || config
+                        .user_location
+                        .as_ref()
+                        .is_some_and(|location| clean_string(location.country.as_deref()).is_some())
+            }
+            Self::Language => args.language.is_some(),
+            Self::Safesearch => args.safesearch.is_some(),
+            Self::Freshness => args.freshness.is_some(),
+            Self::Livecrawl => args.livecrawl.is_some(),
+            Self::LivecrawlFormats => args.livecrawl_formats.is_some(),
+            Self::CrawlTimeout => args.crawl_timeout.is_some(),
+            Self::BoostDomains => args.boost_domains.is_some(),
+        }
+    }
+}
+
+/// Logs the `unsupported` arguments the provider drops because it has no
+/// parameter for them.
+pub(crate) fn log_ignored_arguments(
+    provider: WebSearchProviderKind,
+    args: &WebSearchArguments,
+    config: &WebSearchToolParam,
+    unsupported: &[SearchArgument],
+) {
+    let ignored: Vec<&str> = unsupported
+        .iter()
+        .filter(|argument| argument.is_set(args, config))
+        .map(|argument| argument.name())
+        .collect();
+    if !ignored.is_empty() {
+        tracing::debug!(arguments = ?ignored, "ignored web_search arguments without a {provider} equivalent");
+    }
 }
 
 /// Drops the results a declaration's domain filter refuses. A result without a

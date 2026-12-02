@@ -13,7 +13,9 @@ mod input;
 mod reasoning;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 
@@ -29,11 +31,7 @@ use crate::types::io::{
 use crate::types::request_response::IncompleteDetails;
 #[cfg(test)]
 use crate::types::request_response::ResponsePayload;
-
-#[cfg(test)]
-pub use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
-#[cfg(test)]
-pub(super) const MAX_EXECUTOR_RESPONSE_BYTES: usize = DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
+use crate::utils::common::try_add_within;
 
 /// Fixed charge for every retained container: an input message, output item, content part,
 /// a shell command, a JSON array or object. It bounds structural growth that
@@ -47,11 +45,6 @@ pub(super) struct ExecutorResponseBudget {
 }
 
 impl ExecutorResponseBudget {
-    #[cfg(test)]
-    pub(super) fn new() -> Self {
-        Self::with_limit(MAX_EXECUTOR_RESPONSE_BYTES)
-    }
-
     pub(super) fn with_limit(limit: usize) -> Self {
         Self {
             limit,
@@ -65,17 +58,14 @@ impl ExecutorResponseBudget {
     }
 
     pub(super) fn consume(&self, bytes: usize) -> ExecutorResult<()> {
-        let limit = self.limit;
-        self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                let next = used.checked_add(bytes)?;
-                if next > limit { None } else { Some(next) }
-            })
-            .map(|_| ())
-            .map_err(|_| ExecutorError::ResourceLimitExceeded {
+        if try_add_within(&self.used, bytes, self.limit) {
+            Ok(())
+        } else {
+            Err(ExecutorError::ResourceLimitExceeded {
                 limit: ResourceLimit::ResponseBudget,
-                max_bytes: limit,
+                max_bytes: self.limit,
             })
+        }
     }
 }
 
@@ -496,28 +486,34 @@ impl RetainedSize for OutputItem {
     }
 }
 
-#[cfg(test)]
-pub(in crate::executor) fn retained_output_item_bytes(item: &OutputItem) -> usize {
-    item.retained_bytes()
-}
-
 pub(in crate::executor) fn retained_response_parts_bytes(
     response_id: &str,
     output: &[OutputItem],
     service_tier: Option<&str>,
+    incomplete_details: Option<&IncompleteDetails>,
+    error: Option<&Value>,
 ) -> usize {
     RETAINED_CONTAINER_OVERHEAD_BYTES
         + response_id.len()
         + sum_retained(output)
         + service_tier.map_or(0, |tier| RETAINED_CONTAINER_OVERHEAD_BYTES + tier.len())
+        + incomplete_details.map_or(0, RetainedSize::retained_bytes)
+        + error.map_or(0, RetainedSize::retained_bytes)
 }
 
 #[cfg(test)]
 pub(in crate::executor) fn retained_response_bytes(response: &ResponsePayload) -> usize {
-    retained_response_parts_bytes(&response.id, &response.output, response.service_tier.as_deref())
-        + response.incomplete_details.retained_bytes()
-        + response.error.retained_bytes()
+    retained_response_parts_bytes(
+        &response.id,
+        &response.output,
+        response.service_tier.as_deref(),
+        response.incomplete_details.as_ref(),
+        response.error.as_ref(),
+    )
 }
+
+#[cfg(test)]
+pub(super) mod test_support;
 
 #[cfg(test)]
 mod tests {
@@ -644,7 +640,7 @@ mod tests {
         });
 
         assert_eq!(
-            retained_output_item_bytes(&call),
+            call.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES * 4
                 + "ci_1".len()
                 + "cntr_1".len()
@@ -754,7 +750,7 @@ mod tests {
         let expected = RETAINED_CONTAINER_OVERHEAD_BYTES + "resp_test".len() + RETAINED_CONTAINER_OVERHEAD_BYTES;
         assert_eq!(retained_response_bytes(&payload), expected);
         assert_eq!(
-            retained_response_parts_bytes(&payload.id, &payload.output, None),
+            retained_response_parts_bytes(&payload.id, &payload.output, None, None, None),
             expected
         );
 
@@ -775,7 +771,7 @@ mod tests {
         });
         // `query` mirrors the first entry of `queries` and is retained separately.
         assert_eq!(
-            retained_output_item_bytes(&ws_search),
+            ws_search.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES * 3
                 + "search".len()
                 + "ws_1".len()
@@ -792,7 +788,7 @@ mod tests {
             }),
         });
         assert_eq!(
-            retained_output_item_bytes(&ws_open),
+            ws_open.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES + "ws_2".len() + "https://example.com".len()
         );
 
@@ -808,7 +804,7 @@ mod tests {
             error: Some(McpCallError::Text("error_msg".to_owned())),
         });
         assert_eq!(
-            retained_output_item_bytes(&mcp_call),
+            mcp_call.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES
                 + "mcp_1".len()
                 + "srv".len()
@@ -830,7 +826,7 @@ mod tests {
             }],
             error: Some("list_err".to_owned()),
         });
-        assert!(retained_output_item_bytes(&mcp_list) > RETAINED_CONTAINER_OVERHEAD_BYTES + "list_1".len());
+        assert!(mcp_list.retained_bytes() > RETAINED_CONTAINER_OVERHEAD_BYTES + "list_1".len());
 
         let reasoning = OutputItem::Reasoning(ReasoningOutput {
             agent: None,
@@ -841,7 +837,7 @@ mod tests {
             encrypted_content: Some(OpaqueReasoning::try_from("encrypted_blob".to_owned()).unwrap()),
         });
         assert_eq!(
-            retained_output_item_bytes(&reasoning),
+            reasoning.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES
                 + "rs_1".len()
                 + "encrypted_blob".len()
@@ -858,7 +854,7 @@ mod tests {
         let mut message = OutputMessage::new("msg_1", crate::types::event::MessageStatus::Completed);
         message.content = vec![part.into()];
         assert_eq!(
-            retained_output_item_bytes(&OutputItem::Message(message)),
+            OutputItem::Message(message).retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES
                 + "msg_1".len()
                 + "assistant".len()
@@ -875,7 +871,7 @@ mod tests {
             encrypted_content: "x".repeat(1000),
         });
         assert_eq!(
-            retained_output_item_bytes(&compaction),
+            compaction.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES + "cmp_1".len() + 1000
         );
 
@@ -890,7 +886,7 @@ mod tests {
         });
         assert!(nested.retained_bytes() >= 300);
         assert_eq!(
-            retained_output_item_bytes(&tool_search),
+            tool_search.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES + "ts_1".len() + "call_1".len() + nested.retained_bytes()
         );
     }

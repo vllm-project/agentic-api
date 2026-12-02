@@ -4,6 +4,127 @@ All notable changes to Agentic API are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Added normalized `EventFrame` ingestion through the existing response accumulator
+  and tool translation path, and an inference/session contract proposal (#359, #360).
+- Split executor inference into HTTP and injected direct backends. Added unpublished
+  `agentic-vllm` integration using shared vLLM model preparation, parsing, and EngineCore
+  communication, while reusing request preparation, tool orchestration, sessions, and compaction.
+- Resolve Responses message `input_image` and `input_file` `file_id` references from the Files API when the
+  gateway builds the model-facing request, so stateless backends receive the referenced media inline. Stored
+  history, compaction windows, and multi-agent tree snapshots keep the client's reference and resolve it again
+  on each request; a reference part must not also carry its inline field (`image_url`, `file_data`, or
+  `file_url`), an `input_image` must reference a stored file with an accepted image filename, a missing file
+  returns `OpenAI`'s `Files [<id>] were not found` 404, and resolved content counts toward the request body
+  limit. A `file_id` in a structured function/custom tool call output is resolved the same way, while other
+  tool-output parts pass through unchanged. Upload purpose `vision` is now accepted (#356).
+- Added background mode for HTTP `POST /v1/responses` (#357). `background: true` validates and prepares the request as
+  a foreground request would, stores it as `queued` with its input items, and returns at once; a supervised job runs
+  it on the same engine path and appends its output to the `completed` or `incomplete` result, or records `failed`.
+  `input_items` and `previous_response_id` see the input while it runs and after it is cancelled or fails; in a
+  conversation, the input and output join it when the response finishes, as OpenAI's do.
+  `GET /v1/responses/{response_id}` reports the current status, and the new `POST /v1/responses/{response_id}/cancel`
+  cancels a queued or running response (cancelling twice returns the same response; cancelling a finished one returns
+  `400`). Admission is bounded per instance by `[responses] background_max_concurrent` (default 16) and
+  `background_max_queued` (default 64), with `503 background_capacity_exceeded` beyond both, and each job by
+  `background_timeout_seconds` (default 1800); each has an `AGENTIC_BACKGROUND_*` environment override. Instances that
+  share a database own their jobs through a renewable lease, so cancellation and deletion work from any instance and a
+  stopped instance's rows become `failed`. Graceful shutdown records running and queued jobs `failed`. Migration
+  `0014_background_responses.sql` adds three nullable columns to `responses`. `background` with `store: false`,
+  `stream: true`, or `multi_agent`, and `GET` of a background response with `stream=true`, return `400` for now
+  (`store: false` and streaming are tracked in #608); WebSocket and split-execution hydration still
+  reject `background: true`. `GET` with `stream=true` of any other response returns OpenAI's `400`, and
+  `starting_after` without it is ignored. `background_options` is rejected with `400 unsupported_parameter` instead
+  of being forwarded upstream.
+- Added one tenant-scoped session id on `/v1/messages` and `/v1/messages/count_tokens` (#159).
+  `x-claude-code-session-id` and `X-Session-ID` must agree or the request fails with HTTP 400 before any upstream
+  call. The gateway forwards `X-Session-ID`, which vLLM reads as the request's `session_id`, set to a SHA-256 of the
+  verified OIDC principal (or the default tenant) and the client's id, so a client's own `X-Session-ID` no longer
+  reaches the upstream unchanged. With neither header, `vllm_xargs.session_id` in the body is scoped the same way.
+- Added Sofya as a selectable `web_search` provider with `AGENTIC_WEB_SEARCH_PROVIDER=sofya` and `SOFYA_API_KEY`.
+  Domain filters and `freshness` (including date ranges) are forwarded to Sofya's own parameters.
+
+### Changed
+
+- `RequestPayload::to_upstream_request` now takes the per-request resolved-file lookup
+  (`&ResolvedFiles`) built with `FileHandler::resolve`. Embedders calling it directly must resolve the
+  payload's `file_id` references first, or pass an empty map when the payload has none.
+- `executor::upstream_request` is now async: it resolves the `file_id` references in the input it lowers
+  from its `ExecutionContext`. Callers await it, and the lookup no longer lives on `RequestContext`.
+- Files API rows now follow the recorded `OpenAI` behavior: only `vision` uploads can be downloaded
+  (`400 Not allowed to download files of purpose: <purpose>` otherwise), any unusable file ID is reported as
+  `404` `No such File object: <id>` naming `id`, `after`, or `before`, and upload rule failures use
+  `invalid_request_error` with `code: null`. These failures are `FileSearchError` row variants rendered by
+  `ExecutorError`; `ExecutionContext.file_search` is replaced by the `FileHandler` that owns the one service
+  (`FileHandler::new`, `FileHandler::service`).
+- Typed streaming inference uses `STREAMING_CHUNK_TIMEOUT_S` for response headers as well as body progress.
+  The configured shared HTTP client has a fixed 10-second connect timeout; JSON waits remain unbounded and
+  streaming has no total deadline. See [the timeout tradeoff](docs/guides/configuration.md#typed-upstream-timeouts).
+  The Rust `executor::call_inference` re-export and `inference::call_inference`/`call_inference_limited` helpers
+  are removed; transport is internal to the typed executor and receives explicit headers and configured limits.
+
+- An MCP declaration's `require_approval` is now typed (`McpApprovalPolicy`) and parses the Responses API filter
+  object as well as `"always"` and `"never"` (part of #145). There is still no approval step, so a request is
+  accepted only when no tool it can call needs approval: `"never"`, or a filter whose `never.tool_names` lists every
+  tool discovery returns (narrow `allowed_tools` if needed). A discovered tool the filter gates fails the request
+  with a 400 naming the server and tool; `"always"`, `read_only` filters, and a tool listed under both `always` and
+  `never` are rejected by request validation. Before, any object form failed to deserialize. A filter is echoed and
+  stored as the Responses API echoes it: both sides, `null` when absent, each with `read_only` (`null` when absent)
+  and `tool_names` (`[]` when absent). Recordings of every form against OpenAI and the gateway are in
+  `tests/cassettes/mcp/mcp-approval-*`.
+  `agentic_core`: `McpToolParam::require_approval` is `Option<McpApprovalPolicy>` instead of `Option<String>`.
+- `agentic_core`: one `executor::rehydrate(request, exec_ctx, session)` replaces `rehydrate_conversation` and
+  `rehydrate_in_session` (#549). Pass `None` for a turn outside a session, or `Some(&session)` for a session turn,
+  which begins there for the request's `previous_response_id`. `RequestPayload::multi_agent_enabled` is added.
+- `agentic_core`: `ResponseAccumulator::new`, `from_sse_lines`, `from_stream`, and `mark_incomplete`, and
+  `GatewayStreamAccumulator::process_sse_line` are removed (#549); no request path called them. Decode a complete
+  upstream body with `executor::decode_upstream(ctx, UpstreamBody::Sse(..))` (or `UpstreamBody::Json`), which validates
+  the stream strictly where the removed helpers skipped malformed frames. To stamp a relayed line, normalize it with
+  `events::normalize_sse_line` and pass the frame to `GatewayStreamAccumulator::process_event`.
+- `agentic_core`: `GatewayStreamAccumulator::process_event` no longer takes an `output_offset`: the accumulator
+  only numbers events and deduplicates response start events, and the stream relay rebases an upstream frame's
+  `output_index` onto its round before presenting it. Embedders that rebased through it add the offset to
+  `wire.output_index` themselves (#549).
+- `agentic_core`: `ResponseAccumulator::from_json(body)` and `finalize(model, instructions)` no longer take a
+  conversation id or `previous_response_id`, and the payload they produce carries neither: the executor stamps
+  the response's public identity. Embedders that passed them set `conversation` and `previous_response_id` on the
+  returned `ResponsePayload` (#549).
+- `agentic_core`: `ExecutionContext::new` and its `with_metrics`, `with_responses_config`, `with_model_capabilities`,
+  `with_gateway_executor` and `with_messages_upstream_server_tools` builders are removed, with
+  `GatewayExecutors::from_env` and `WebSearchHandler::from_env` (#549); only tests called them. Build a context with
+  `ExecutionContext::from_config`, then set its public fields (`context.metrics = ..`), register an executor with
+  `context.gateway_executors.insert(..)`, or set a Messages result key with `with_messages_result_key`. Tests build one
+  with `agentic_core::test_support::TestContext`, behind the new off-by-default `test-support` feature.
+- `agentic_core`: the `executor::execute` shim, `GatewayStreamAccumulator::new` and its `Default` impl,
+  `AgentRegistry::new` and `PendingClientCalls::new` are removed (#549); only tests and benches called them. Run a
+  turn with `ExecuteRequest::new(request, context).run()` and build an accumulator with
+  `GatewayStreamAccumulator::with_max_stream_event_bytes`; only the executor constructs `AgentRegistry` and
+  `PendingClientCalls`.
+
+### Fixed
+
+- A streamed `compaction_trigger` turn's `response.created` and `response.in_progress` events no longer carry a
+  `completed_at` time; it is `null` until the response completes, as on every other response (#549).
+- Multi-agent automatic compaction counts a compaction item that carries its window as that window, as
+  single-agent compaction does, so an agent that continues a compacted history compacts at the same threshold (#549).
+- A multi-agent response whose MCP server failed to list its tools streams `response.mcp_list_tools.failed` for that
+  listing, as a single-agent response does, instead of `response.mcp_list_tools.completed` (#549).
+- Function calls in the `output` of an upstream `response.*` snapshot event take their public id and `async` marker
+  from the same rules as the final output, decided on the model-visible name before the namespace is restored (#549).
+- A non-streaming upstream response that holds a hosted `tool_search` call is no longer rejected for that call's
+  shape, `call_id`, or unfinished status. A hosted search is the gateway's own call, as it already was for a
+  streamed response; a client-executed search's shape, `call_id`, and status are checked on both (#549). A
+  non-streaming response whose search calls repeat an item id is now rejected, as a streamed one already was, so
+  the gateway no longer publishes two hosted `tool_search_call`/`tool_search_output` pairs with one id.
+
+### Testing
+
+- Recorded OpenAI's handling of the `store: false` replays of hosted call items that the existing scenarios do not
+  cover: an inline `code_interpreter_call`, and the `mcp_call`, `web_search_call` and `code_interpreter_call` items
+  of a stored response sent back by `id`, as returned and as `item_reference` (`STORE_FALSE_SUITE=hosted-calls`,
+  with a characterization test; follow-up to #492).
+
 ## [0.10.0] - 2026-11-09
 
 ### Upgrade notes

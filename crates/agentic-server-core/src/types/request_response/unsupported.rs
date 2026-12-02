@@ -1,27 +1,36 @@
-//! Request members typed execution recognizes only to reject them.
+//! Typed gateway parameter checks and opt-in model capability restrictions.
 //!
-//! Silently dropping `background` or `prompt` would answer a different request
-//! than the client sent, so executor admission rejects them with a typed
-//! parameter error instead. Absent and `null` values (and `background: false`)
-//! are the defaults the executor already honours, so they stay accepted.
-//!
-//! The HTTP router parses every request before choosing a route, and direct
-//! pass-through forwards the original body for the upstream to judge. So both
-//! members accept any JSON value here, and only executor admission rejects one.
+//! Wire decoding validates field shapes. Admission rejects unsupported gateway features and
+//! explicitly configured model restrictions before history lookup or inference. Unconfigured
+//! model capabilities remain upstream-owned, independently of catalog display defaults.
+//! The HTTP background driver takes `background: true` before admission; every other entry
+//! point still rejects it.
 
 use std::fmt;
 
 use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 use super::{JsonKind, RequestPayload};
+use crate::types::io::ItemInclude;
+use crate::types::model_capabilities::ModelOverride;
 
 /// Request parameter name for background execution.
 pub const BACKGROUND_PARAM: &str = "background";
+/// Request parameter name for background execution options, such as the completion window.
+pub const BACKGROUND_OPTIONS_PARAM: &str = "background_options";
 /// Request parameter name for a reusable prompt reference.
 pub const PROMPT_PARAM: &str = "prompt";
 /// Request parameter name for the tool selector.
 pub const TOOL_CHOICE_PARAM: &str = "tool_choice";
+/// vLLM extension that renders a client-supplied item history before `input`.
+const PREVIOUS_INPUT_MESSAGES_PARAM: &str = "previous_input_messages";
+/// vLLM extension that returns the rendered upstream messages in the response.
+const ENABLE_RESPONSE_MESSAGES_PARAM: &str = "enable_response_messages";
+/// Responses Programmatic Tool Calling declaration. Its execution ownership is not
+/// established yet, so the gateway rejects it instead of forwarding it unexamined.
+const PROGRAMMATIC_TOOL_CALLING_PARAM: &str = "programmatic_tool_calling";
 
 /// A request member recognized only to be rejected: any JSON value
 /// deserializes, and none of it is retained.
@@ -94,14 +103,50 @@ impl<'de> Visitor<'de> for BackgroundVisitor {
 /// that is not a boolean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UnsupportedParameterError {
-    #[error("background mode is not supported; omit `background` or set it to false")]
+    #[error("background mode is only supported by HTTP POST /v1/responses; omit `background` or set it to false")]
     BackgroundMode,
     #[error("Invalid type for 'background': expected a boolean, but got {0} instead.")]
     BackgroundType(JsonKind),
+    #[error(
+        "background_options is not supported; omit it, and a background response runs at once, as with the default `soonest` completion window"
+    )]
+    BackgroundOptions,
     #[error("reusable prompt templates are not supported; send `instructions` and `input` instead of `prompt`")]
     PromptTemplate,
     #[error("MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead")]
     McpToolChoice,
+    #[error("image input is not supported by the configured model policy")]
+    ImageInput,
+    #[error("temperature is not supported by the configured model policy")]
+    Temperature,
+    #[error("top_p is not supported by the configured model policy")]
+    TopP,
+    #[error("top_logprobs is not supported by the configured model policy")]
+    TopLogprobs,
+    #[error("message.output_text.logprobs in include is not supported by the configured model policy")]
+    LogprobsInclude,
+    #[error("reasoning.effort is not supported by the configured model policy")]
+    ReasoningEffort,
+    #[error("service_tier is not supported by the configured model policy")]
+    ServiceTier,
+    #[error("prompt_cache_retention is not supported by the configured model policy")]
+    PromptCacheRetention,
+    #[error(
+        "prompt_cache_options is not enabled for this model; verify the upstream mode/TTL contract before enabling models.<id>.prompt_cache_options_supported or responses.prompt_cache_options_supported"
+    )]
+    PromptCacheOptions,
+    #[error("top_logprobs must use its typed request field, not extra")]
+    TopLogprobsExtension,
+    #[error(
+        "previous_input_messages is not supported; send earlier turns as `input` items, or continue with `previous_response_id` or `conversation`"
+    )]
+    PreviousInputMessages,
+    #[error("enable_response_messages is not supported; the gateway does not return upstream input or output messages")]
+    EnableResponseMessages,
+    #[error(
+        "programmatic_tool_calling is not supported; the gateway does not yet define execution ownership for programmatic calls"
+    )]
+    ProgrammaticToolCalling,
 }
 
 impl UnsupportedParameterError {
@@ -110,8 +155,21 @@ impl UnsupportedParameterError {
     pub const fn param(self) -> &'static str {
         match self {
             Self::BackgroundMode | Self::BackgroundType(_) => BACKGROUND_PARAM,
+            Self::BackgroundOptions => BACKGROUND_OPTIONS_PARAM,
             Self::PromptTemplate => PROMPT_PARAM,
             Self::McpToolChoice => TOOL_CHOICE_PARAM,
+            Self::ImageInput => "input",
+            Self::Temperature => "temperature",
+            Self::TopP => "top_p",
+            Self::TopLogprobs | Self::TopLogprobsExtension => "top_logprobs",
+            Self::LogprobsInclude => "include",
+            Self::ReasoningEffort => "reasoning.effort",
+            Self::ServiceTier => "service_tier",
+            Self::PromptCacheRetention => "prompt_cache_retention",
+            Self::PromptCacheOptions => "prompt_cache_options",
+            Self::PreviousInputMessages => PREVIOUS_INPUT_MESSAGES_PARAM,
+            Self::EnableResponseMessages => ENABLE_RESPONSE_MESSAGES_PARAM,
+            Self::ProgrammaticToolCalling => PROGRAMMATIC_TOOL_CALLING_PARAM,
         }
     }
 
@@ -119,21 +177,135 @@ impl UnsupportedParameterError {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
-            Self::BackgroundMode | Self::McpToolChoice => "unsupported_value",
+            Self::BackgroundMode
+            | Self::McpToolChoice
+            | Self::ImageInput
+            | Self::Temperature
+            | Self::TopP
+            | Self::TopLogprobs
+            | Self::LogprobsInclude
+            | Self::ReasoningEffort
+            | Self::ServiceTier
+            | Self::PromptCacheRetention
+            | Self::TopLogprobsExtension => "unsupported_value",
             Self::BackgroundType(_) => "invalid_type",
-            Self::PromptTemplate => "unsupported_parameter",
+            Self::BackgroundOptions
+            | Self::PromptTemplate
+            | Self::PromptCacheOptions
+            | Self::PreviousInputMessages
+            | Self::EnableResponseMessages
+            | Self::ProgrammaticToolCalling => "unsupported_parameter",
         }
     }
 }
 
 impl RequestPayload {
+    pub(super) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
+        if self.extra.contains_key("top_logprobs") {
+            return Err(UnsupportedParameterError::TopLogprobsExtension);
+        }
+        // Rehydration builds the item history and the gateway assembles the response, so forwarding
+        // these vLLM extensions would add a second item history upstream or drop the requested messages.
+        if self
+            .extra
+            .get(PREVIOUS_INPUT_MESSAGES_PARAM)
+            .is_some_and(|value| !value.is_null() && value.as_array().is_none_or(|messages| !messages.is_empty()))
+        {
+            return Err(UnsupportedParameterError::PreviousInputMessages);
+        }
+        if self
+            .extra
+            .get(ENABLE_RESPONSE_MESSAGES_PARAM)
+            .is_some_and(|value| !matches!(value, Value::Null | Value::Bool(false)))
+        {
+            return Err(UnsupportedParameterError::EnableResponseMessages);
+        }
+        if self
+            .extra
+            .get(PROGRAMMATIC_TOOL_CALLING_PARAM)
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(UnsupportedParameterError::ProgrammaticToolCalling);
+        }
+        Ok(())
+    }
+
+    /// Takes `background: true` for the driver that runs it. Any other value
+    /// stays for [`Self::ensure_supported_parameters`] to judge.
+    pub fn take_background(&mut self) -> bool {
+        let requested = matches!(self.background, Some(Background(WireBackground::Boolean(true))));
+        if requested {
+            self.background = None;
+        }
+        requested
+    }
+
     /// Rejects request members typed execution recognizes but cannot honour.
     ///
     /// # Errors
     ///
-    /// Returns [`UnsupportedParameterError`] for `background: true`, a
-    /// non-boolean `background`, a non-null `prompt`, or an MCP `tool_choice`.
-    pub fn ensure_supported_parameters(&self) -> Result<(), UnsupportedParameterError> {
+    /// Returns a typed error for unsupported gateway parameters or explicit model restrictions.
+    /// Only the configured override restricts model parameters; catalog display defaults do not.
+    /// The deployment cache-options setting is used when the model has no override for it.
+    pub fn ensure_supported_parameters(
+        &self,
+        model: Option<&ModelOverride>,
+        prompt_cache_options_supported: bool,
+    ) -> Result<(), UnsupportedParameterError> {
+        self.validate_modeled_extensions()?;
+        let cache_supported = model
+            .and_then(|model| model.prompt_cache_options_supported)
+            .unwrap_or(prompt_cache_options_supported);
+        if self.prompt_cache_options.is_some() && !cache_supported {
+            return Err(UnsupportedParameterError::PromptCacheOptions);
+        }
+        if let Some(model) = model {
+            if model
+                .input_modalities
+                .is_some_and(|modalities| !modalities.supports_image())
+                && self.input.has_image_input()
+            {
+                return Err(UnsupportedParameterError::ImageInput);
+            }
+            if model.sampling_supported == Some(false) {
+                if self.temperature.is_some() {
+                    return Err(UnsupportedParameterError::Temperature);
+                }
+                if self.top_p.is_some() {
+                    return Err(UnsupportedParameterError::TopP);
+                }
+            }
+            if model.logprobs_supported == Some(false) {
+                if self.top_logprobs.as_ref().is_some() {
+                    return Err(UnsupportedParameterError::TopLogprobs);
+                }
+                if self
+                    .include
+                    .iter()
+                    .flatten()
+                    .any(|field| matches!(field.parse(), Ok(ItemInclude::MessageOutputTextLogprobs)))
+                {
+                    return Err(UnsupportedParameterError::LogprobsInclude);
+                }
+            }
+            if let Some((effort, allowed)) = self
+                .reasoning
+                .as_ref()
+                .and_then(|reasoning| reasoning.effort)
+                .zip(model.supported_reasoning_levels.as_ref())
+                && !allowed.as_slice().contains(&effort)
+            {
+                return Err(UnsupportedParameterError::ReasoningEffort);
+            }
+            if let Some((tier, allowed)) = self.service_tier.zip(model.service_tiers.as_ref())
+                && !allowed.contains(&tier)
+            {
+                return Err(UnsupportedParameterError::ServiceTier);
+            }
+            if model.prompt_cache_retention_supported == Some(false) && self.prompt_cache_retention.is_some() {
+                return Err(UnsupportedParameterError::PromptCacheRetention);
+            }
+        }
         match self.background {
             Some(Background(WireBackground::Boolean(true))) => {
                 return Err(UnsupportedParameterError::BackgroundMode);
@@ -142,6 +314,9 @@ impl RequestPayload {
                 return Err(UnsupportedParameterError::BackgroundType(kind));
             }
             Some(Background(WireBackground::Boolean(false))) | None => {}
+        }
+        if self.background_options.is_some() {
+            return Err(UnsupportedParameterError::BackgroundOptions);
         }
         if self.prompt.is_some() {
             return Err(UnsupportedParameterError::PromptTemplate);
@@ -172,16 +347,85 @@ mod tests {
             json!({}),
             json!({"background": null}),
             json!({"background": false}),
+            json!({"background_options": null}),
             json!({"prompt": null}),
+            json!({"previous_input_messages": null}),
+            json!({"previous_input_messages": []}),
+            json!({"enable_response_messages": null}),
+            json!({"enable_response_messages": false}),
         ] {
-            assert_eq!(parse(&extra).ensure_supported_parameters(), Ok(()), "{extra}");
+            assert_eq!(
+                parse(&extra).ensure_supported_parameters(None, false),
+                Ok(()),
+                "{extra}"
+            );
+        }
+    }
+
+    #[test]
+    fn background_options_are_an_unsupported_parameter_and_never_forwarded() {
+        for options in [
+            json!({"completion_window": "soonest"}),
+            json!({"completion_window": "2h", "continuation_id": "batch-1"}),
+            json!({}),
+            json!("8h"),
+        ] {
+            for background in [json!(true), json!(false)] {
+                let mut payload = parse(&json!({"background": background, "background_options": options}));
+                payload.take_background();
+                let error = payload.ensure_supported_parameters(None, false).unwrap_err();
+                assert_eq!(error, UnsupportedParameterError::BackgroundOptions, "{options}");
+                assert_eq!(
+                    (error.param(), error.code()),
+                    ("background_options", "unsupported_parameter"),
+                    "{options}"
+                );
+            }
+        }
+        for options in [json!(null), json!({"completion_window": "2h"})] {
+            let payload = parse(&json!({"background_options": options}));
+            assert!(!payload.extra.contains_key("background_options"), "{options}");
+            let serialized = serde_json::to_value(&payload).unwrap();
+            assert!(
+                serialized.get("background_options").is_none(),
+                "{options}: {serialized}"
+            );
+        }
+    }
+
+    #[test]
+    fn vllm_history_and_message_extensions_are_unsupported_parameters() {
+        for (extra, expected, param) in [
+            (
+                json!({"previous_input_messages": [{"role": "user", "content": "My name is Zedoriah."}]}),
+                UnsupportedParameterError::PreviousInputMessages,
+                "previous_input_messages",
+            ),
+            (
+                json!({"previous_input_messages": "history"}),
+                UnsupportedParameterError::PreviousInputMessages,
+                "previous_input_messages",
+            ),
+            (
+                json!({"enable_response_messages": true}),
+                UnsupportedParameterError::EnableResponseMessages,
+                "enable_response_messages",
+            ),
+        ] {
+            let error = parse(&extra).ensure_supported_parameters(None, false).unwrap_err();
+            assert_eq!(error, expected, "{extra}");
+            assert_eq!(
+                (error.param(), error.code()),
+                (param, "unsupported_parameter"),
+                "{extra}"
+            );
         }
     }
 
     #[test]
     fn background_true_is_an_unsupported_value() {
         let extra = json!({"background": true});
-        let error = parse(&extra).ensure_supported_parameters().unwrap_err();
+        let error = parse(&extra).ensure_supported_parameters(None, false).unwrap_err();
         assert_eq!(error, UnsupportedParameterError::BackgroundMode);
         assert_eq!((error.param(), error.code()), ("background", "unsupported_value"));
     }
@@ -197,7 +441,7 @@ mod tests {
             (json!([true]), JsonKind::Array),
         ] {
             let error = parse(&json!({"background": value}))
-                .ensure_supported_parameters()
+                .ensure_supported_parameters(None, false)
                 .unwrap_err();
             assert_eq!(error, UnsupportedParameterError::BackgroundType(kind), "{value}");
             assert_eq!((error.param(), error.code()), ("background", "invalid_type"));
@@ -212,7 +456,7 @@ mod tests {
     fn any_prompt_reference_is_an_unsupported_parameter() {
         for prompt in [json!({"id": "pmpt_1", "version": "2"}), json!("x"), json!([])] {
             let extra = json!({"prompt": prompt});
-            let error = parse(&extra).ensure_supported_parameters().unwrap_err();
+            let error = parse(&extra).ensure_supported_parameters(None, false).unwrap_err();
             assert_eq!(error, UnsupportedParameterError::PromptTemplate, "{prompt}");
             assert_eq!((error.param(), error.code()), ("prompt", "unsupported_parameter"));
         }
@@ -222,7 +466,7 @@ mod tests {
     fn background_is_checked_before_prompt() {
         let extra = json!({"background": true, "prompt": {"id": "pmpt_1"}});
         assert_eq!(
-            parse(&extra).ensure_supported_parameters(),
+            parse(&extra).ensure_supported_parameters(None, false),
             Err(UnsupportedParameterError::BackgroundMode)
         );
     }

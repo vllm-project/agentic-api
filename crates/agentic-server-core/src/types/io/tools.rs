@@ -22,6 +22,7 @@ pub enum ToolChoice {
     Required,
     Shell,
     FileSearch,
+    WebSearch,
     Function {
         namespace: Option<String>,
         name: NonEmptyToolName,
@@ -154,7 +155,10 @@ impl utoipa::PartialSchema for ToolChoice {
             .item(str_type().enum_values(Some(["auto", "none", "required"])))
             .item(
                 ObjectBuilder::new()
-                    .property("type", str_type().enum_values(Some(["file_search", "shell"])))
+                    .property(
+                        "type",
+                        str_type().enum_values(Some(["file_search", "shell", "web_search"])),
+                    )
                     .required("type"),
             )
             .item(
@@ -232,6 +236,11 @@ impl Serialize for ToolChoice {
                 map.serialize_entry("type", "file_search")?;
                 map.end()
             }
+            Self::WebSearch => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("type", "web_search")?;
+                map.end()
+            }
             Self::Function { namespace, name } => {
                 let mut map = serializer.serialize_map(Some(2 + usize::from(namespace.is_some())))?;
                 map.serialize_entry("type", "function")?;
@@ -278,10 +287,9 @@ impl<'de> Deserialize<'de> for ToolChoice {
                 "auto" => Ok(Self::Auto),
                 "none" => Ok(Self::None),
                 "required" => Ok(Self::Required),
-                other => Err(de::Error::unknown_variant(
-                    other,
-                    &["auto", "none", "required", "function", "custom"],
-                )),
+                // Only `auto`/`none`/`required` are valid string selectors; `function`
+                // and `custom` are object selectors and must not be advertised here.
+                other => Err(de::Error::unknown_variant(other, &["auto", "none", "required"])),
             },
             Value::Object(object) => {
                 if object.get("type").and_then(Value::as_str) == Some("shell") {
@@ -292,6 +300,12 @@ impl<'de> Deserialize<'de> for ToolChoice {
                         return Err(de::Error::custom("file_search selector accepts only type"));
                     }
                     return Ok(Self::FileSearch);
+                }
+                if object.get("type").and_then(Value::as_str) == Some("web_search") {
+                    if object.len() != 1 {
+                        return Err(de::Error::custom("web_search selector accepts only type"));
+                    }
+                    return Ok(Self::WebSearch);
                 }
                 if object.get("type").and_then(Value::as_str) == Some("function") {
                     let namespace = object.get("namespace").and_then(Value::as_str).map(str::to_string);
@@ -374,6 +388,7 @@ impl ToolChoice {
             | Self::Required
             | Self::Shell
             | Self::FileSearch
+            | Self::WebSearch
             | Self::Function { .. }
             | Self::Custom { .. }
             | Self::AllowedTools { .. } => true,
@@ -382,8 +397,11 @@ impl ToolChoice {
 
     /// Converts client-facing custom, shell, and file-search selectors to the function-tool shape
     /// used by the normalized upstream tool declarations.
+    ///
+    /// # Panics
+    /// Panics only if the built-in shell function name is changed to an empty string.
     #[must_use]
-    pub(crate) fn normalized_for_upstream(&self) -> Self {
+    pub fn normalized_for_upstream(&self) -> Self {
         match self {
             Self::Shell => Self::Function {
                 namespace: None,
@@ -393,6 +411,10 @@ impl ToolChoice {
             Self::FileSearch => Self::Function {
                 namespace: None,
                 name: file_search_name(),
+            },
+            Self::WebSearch => Self::Function {
+                namespace: None,
+                name: web_search_name(),
             },
             Self::Custom { name } => Self::Function {
                 namespace: None,
@@ -412,6 +434,10 @@ impl ToolChoice {
 
 fn file_search_name() -> NonEmptyToolName {
     NonEmptyToolName::try_from("file_search").expect("file_search is a non-empty tool name")
+}
+
+fn web_search_name() -> NonEmptyToolName {
+    NonEmptyToolName::try_from("web_search").expect("web_search is a non-empty tool name")
 }
 
 fn normalize_allowed_tool(mut tool: AllowedTool) -> AllowedTool {
@@ -472,6 +498,25 @@ mod tests {
     }
 
     #[test]
+    fn web_search_tool_choice_round_trips_and_normalizes() {
+        let public = serde_json::json!({"type":"web_search"});
+        let choice: ToolChoice = serde_json::from_value(public.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&choice).unwrap(), public);
+        assert!(choice.is_supported());
+        assert_eq!(
+            serde_json::to_value(choice.normalized_for_upstream()).unwrap(),
+            serde_json::json!({"type":"function","name":"web_search"})
+        );
+    }
+
+    #[test]
+    fn web_search_tool_choice_rejects_extra_fields() {
+        let err = serde_json::from_value::<ToolChoice>(serde_json::json!({"type":"web_search","name":"x"}))
+            .expect_err("web_search selector accepts only type");
+        assert!(err.to_string().contains("only type"));
+    }
+
+    #[test]
     fn file_search_allowed_selector_needs_no_name_and_normalizes() {
         let public = serde_json::json!({"type":"allowed_tools","mode":"required","tools":[{"type":"file_search"},{"type":"function","name":"weather"}]});
         let choice: ToolChoice = serde_json::from_value(public.clone()).unwrap();
@@ -526,6 +571,27 @@ mod tests {
                 .is_err()
         );
         assert!(ToolChoice::Required.is_supported());
+    }
+
+    #[test]
+    fn unknown_string_tool_choice_lists_only_string_variants() {
+        for invalid in ["function", "custom", "nonsense"] {
+            let error = serde_json::from_value::<ToolChoice>(serde_json::json!(invalid))
+                .expect_err("string selector is not a valid tool_choice");
+            assert_eq!(
+                error.to_string(),
+                format!("unknown variant `{invalid}`, expected one of `auto`, `none`, `required`")
+            );
+        }
+
+        // The same names remain valid as object selectors; the corrected string-form
+        // error must not be read as rejecting them outright.
+        for object in [
+            serde_json::json!({"type": "function", "name": "get_weather"}),
+            serde_json::json!({"type": "custom", "name": "apply_patch"}),
+        ] {
+            serde_json::from_value::<ToolChoice>(object).expect("object selector is valid");
+        }
     }
 
     #[test]

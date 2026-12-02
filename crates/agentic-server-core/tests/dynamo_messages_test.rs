@@ -12,6 +12,7 @@ use agentic_core::executor::{
     run_messages_loop, run_messages_stream,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::web_search;
 use agentic_core::tool::{
@@ -80,6 +81,21 @@ impl GatewayExecutor for RecordedTool {
 }
 
 /// `expected_usage` is the sum of both recorded rounds (part of #315).
+async fn registry_for(expected: &Value, ctx: &ExecutionContext) -> ToolRegistry {
+    let params: Vec<ToolParam> = serde_json::from_value(expected["tools"].clone()).unwrap();
+    let mut tools = registry_tools(
+        Some(&params),
+        &ctx.messages_gateway_tools,
+        &ctx.messages_upstream_server_tools,
+        &[],
+    )
+    .expect("valid declarations");
+    let mut executors = ctx.gateway_executors.clone();
+    ToolRegistry::build_with_handlers(&mut tools, &mut executors)
+        .await
+        .unwrap()
+}
+
 async fn replay(path: &str, streaming: bool, expected_usage: Value) {
     let raw =
         std::fs::read_to_string(path).unwrap_or_else(|error| panic!("real recording required at {path}: {error}"));
@@ -129,19 +145,16 @@ async fn replay(path: &str, streaming: bool, expected_usage: Value) {
         std::panic::AssertUnwindSafe(async {
             let pool = support::setup_pool().await;
             let ctx = Arc::new(
-                ExecutionContext::new(
-                    ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-                    ResponseHandler::new(ResponseStore::new(pool)),
-                    Arc::new(reqwest::Client::new()),
-                    base,
-                )
-                .with_gateway_executor(Arc::clone(&tool)),
+                TestContext::new(base)
+                    .handlers(
+                        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                        ResponseHandler::new(ResponseStore::new(pool)),
+                    )
+                    .gateway_executor(Arc::clone(&tool))
+                    .build()
+                    .await,
             );
-            let params: Vec<ToolParam> = serde_json::from_value(expected[0]["tools"].clone()).unwrap();
-            let mut tools = registry_tools(Some(&params), &ctx.messages_gateway_tools);
-            let registry = ToolRegistry::build_with_handlers(&mut tools, &mut ctx.gateway_executors.clone())
-                .await
-                .unwrap();
+            let registry = registry_for(&expected[0], &ctx).await;
             let upstream = MessagesUpstream::new(&ctx.llm_base_url, None, http::HeaderMap::new());
             if streaming {
                 let request = MessagesRequestContext::from_value(expected[0].clone()).unwrap();

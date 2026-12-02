@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use agentic_core::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::GatewayExecutorRegistration;
 use agentic_core::tool::file_search::{FileSearchHandler, FileSearchService};
 use agentic_core::types::file_search::{AttachFileRequest, CreateVectorStoreRequest, FileSearchConfig};
@@ -52,15 +53,16 @@ async fn fixture() -> (FileSearchService, String, String, tempfile::TempDir) {
 async fn context(service: FileSearchService, url: &str) -> Arc<ExecutionContext> {
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
     Arc::new(
-        ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(pool)),
-            Arc::new(reqwest::Client::new()),
-            url.to_owned(),
-        )
-        .with_gateway_executor(GatewayExecutorRegistration::FileSearch(Arc::new(
-            FileSearchHandler::new(service),
-        ))),
+        TestContext::new(url.to_owned())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .gateway_executor(GatewayExecutorRegistration::FileSearch(Arc::new(
+                FileSearchHandler::new(service),
+            )))
+            .build()
+            .await,
     )
 }
 

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use either::Either;
 use tracing::{Instrument as _, debug};
 
+use super::background::BackgroundRequest;
 use super::retained::PreparedRetainedResponse;
 use super::run_blocking;
 use super::streaming::{StreamOptions, run_stream};
@@ -303,12 +304,40 @@ impl ExecuteRequest {
     /// Execute an HTTP response, retaining initial upstream failures as HTTP errors.
     /// Streaming startup waits for the first client frame before returning success.
     /// Later failures remain SSE events; dropping the request cancels its producer.
+    /// A `background: true` request runs as [`Self::run_background`].
     ///
     /// # Errors
     /// Returns preparation errors and upstream failures before the first client frame.
     pub async fn run_http(mut self) -> ExecutorResult<Either<ResponsePayload, BoxStream>> {
+        if self.payload.take_background() {
+            return Box::pin(self.run_background()).await.map(Either::Left);
+        }
         self.defer_http_status = true;
         self.run().await
+    }
+
+    /// Prepare the request exactly as a foreground request, store it as
+    /// `queued`, and return that snapshot while a supervised job runs it.
+    ///
+    /// # Errors
+    /// Returns the request's preparation errors, a
+    /// [`BackgroundError`](crate::executor::BackgroundError) for an option
+    /// background mode does not run or for full capacity, or the storage error
+    /// that kept the row from being stored.
+    pub async fn run_background(mut self) -> ExecutorResult<ResponsePayload> {
+        self.payload.take_background();
+        self.validate_direct_execution()?;
+        let execution = self
+            .execution
+            .take()
+            .unwrap_or_else(|| ExecutionSpan::start(Api::Responses, Route::Executor, false, &self.exec_ctx.metrics));
+        let request = BackgroundRequest {
+            payload: self.payload,
+            exec_ctx: self.exec_ctx,
+            client_auth: self.client_auth,
+            in_session: self.continuation.is_some(),
+        };
+        Box::pin(super::background::run(request, execution)).await
     }
 
     /// Execute one stateful conversation turn.
@@ -380,7 +409,8 @@ impl ExecuteRequest {
             ctx,
             tool_search_state,
             &self.exec_ctx,
-            self.client_auth.as_ref(),
+            self.client_auth.map(Arc::new),
+            None,
         ))
         .await;
         match result {
@@ -398,19 +428,6 @@ impl ExecuteRequest {
     }
 }
 
-/// Execute one stateful conversation turn.
-///
-/// Thin shim over [`ExecuteRequest`] for callers that don't need per-request auth override.
-///
-/// # Errors
-/// Returns [`crate::executor::error::ExecutorError`] if rehydration or (non-streaming) LLM inference fails.
-pub async fn execute(
-    request: RequestPayload,
-    exec_ctx: Arc<ExecutionContext>,
-) -> ExecutorResult<Either<ResponsePayload, BoxStream>> {
-    ExecuteRequest::new(request, exec_ctx).run().await
-}
-
 /// Prepare a rehydrated turn for local completion without model generation.
 /// Consumes the context so rejected input cannot expose a partially prepared
 /// agent tree. The returned context is ready for [`crate::executor::persist_turn`].
@@ -423,7 +440,7 @@ pub fn prepare_non_generating_turn(mut ctx: RequestContext, exec: &ExecutionCont
     Ok(ctx)
 }
 
-async fn prepare(
+pub(super) async fn prepare(
     payload: RequestPayload,
     exec: &ExecutionContext,
     continuation: Option<ResponseContinuation>,
@@ -432,19 +449,17 @@ async fn prepare(
     let ctx = rehydrate_with_continuation(payload, exec, continuation).await?;
     if controlled
         && (!ctx.original_request.stream
-            || !ctx
-                .enriched_request
-                .multi_agent
-                .as_ref()
-                .is_some_and(|config| config.enabled)
+            || !ctx.enriched_request.multi_agent_enabled()
             || ctx.original_request.input.has_compaction_trigger())
     {
         return Err(ExecutorError::InvalidRequest(
             "run control requires streaming multi-agent inference".into(),
         ));
     }
-    // Fail before any tool preparation or response event if the model can't be given this input.
-    ctx.enriched_request.input.normalized_model_input(&[])?;
+    // Fail before any tool preparation or response event if the model can't be given this input:
+    // a missing referenced file returns its JSON 404 and a mismatched file type its 400 first.
+    let files = exec.file_handler.resolve(&ctx.enriched_request.input).await?;
+    ctx.enriched_request.input.normalized_model_input(&[], &files)?;
     prepare_request_tools(ctx)
 }
 
@@ -456,19 +471,15 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::executor::{ConversationHandler, ResponseHandler, commit, rehydrate_in_session};
-    use crate::storage::{ConversationStore, ResponseStore, StorageError};
+    use crate::executor::{commit, rehydrate};
+    use crate::storage::StorageError;
+    use crate::test_support::TestContext;
     use crate::tool::ToolError;
     use crate::types::io::{InputItem, InputMessageContent, ResponsesInput};
     use crate::utils::common::deserialize_from_value;
 
-    fn execution() -> Arc<ExecutionContext> {
-        Arc::new(ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://127.0.0.1:1".to_owned(),
-        ))
+    async fn execution() -> Arc<ExecutionContext> {
+        Arc::new(TestContext::new("http://127.0.0.1:1").build().await)
     }
 
     fn session() -> ResponseSession {
@@ -501,7 +512,7 @@ mod tests {
         session: &ResponseSession,
         output: Value,
     ) -> ResponseCheckpointPin {
-        let ctx = rehydrate_in_session(request(None, json!("parent prompt")), exec, session)
+        let ctx = rehydrate(request(None, json!("parent prompt")), exec, Some(session))
             .await
             .unwrap();
         let parent_id = ctx.response_id.clone();
@@ -536,7 +547,7 @@ mod tests {
 
     #[tokio::test]
     async fn steering_preparation_preserves_order_media_and_canonical_custom_outputs() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent_with_output(
             &exec,
@@ -619,7 +630,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_wrong_or_partial_outputs_preserve_steering_for_corrected_preparation() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent_with_output(
             &exec,
@@ -684,7 +695,7 @@ mod tests {
 
     #[tokio::test]
     async fn steering_attachment_requires_an_explicit_matching_pin_and_is_single_use() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let mut queue = steering_queue(pin.response_id());
@@ -729,7 +740,7 @@ mod tests {
 
     #[tokio::test]
     async fn later_admission_invalidates_the_prepared_steering_snapshot() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let mut queue = steering_queue(pin.response_id());
@@ -776,7 +787,7 @@ mod tests {
 
     #[tokio::test]
     async fn steering_bound_requests_require_prepared_handoff_instead_of_convenience_drivers() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let mut queue = steering_queue(pin.response_id());
@@ -801,7 +812,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepared_retained_response_holds_the_lease_and_retries_after_disposal() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let mut payload = request(Some(pin.response_id()), output("weather"));
@@ -859,7 +870,7 @@ mod tests {
 
     #[tokio::test]
     async fn starting_a_prepared_response_preserves_its_identity_and_cleanup_owner() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let prepared = ExecuteRequest::new(request(Some(pin.response_id()), output("weather")), Arc::clone(&exec))
@@ -884,7 +895,7 @@ mod tests {
 
     #[tokio::test]
     async fn retained_preparation_rejects_external_control_and_preserves_the_pin() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
         let (_control, receiver) = crate::executor::multi_agent::RunControl::channel(NonZeroUsize::new(1024).unwrap());
@@ -908,7 +919,7 @@ mod tests {
 
     #[tokio::test]
     async fn pinned_builder_retries_rejected_output_through_existing_preparation() {
-        let exec = execution();
+        let exec = execution().await;
         let session = session();
         let pin = pin_parent(&exec, &session).await;
 
@@ -981,7 +992,7 @@ mod tests {
 
     #[tokio::test]
     async fn pinned_builder_rejects_retargeting_before_acquiring_a_lease() {
-        let exec = execution();
+        let exec = execution().await;
         let owner = session();
         let other = session();
         let pin = pin_parent(&exec, &owner).await;
@@ -1019,7 +1030,7 @@ mod tests {
 
     #[tokio::test]
     async fn duplicate_session_attachment_releases_consumed_builder_without_leasing_another_session() {
-        let exec = execution();
+        let exec = execution().await;
         let first = session();
         let second = session();
         let pin = pin_parent(&exec, &first).await;

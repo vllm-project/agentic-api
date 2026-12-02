@@ -1,6 +1,9 @@
 //! Conversation storage handler — owns all conversation store operations.
 
-use crate::storage::{ConversationData, ConversationSnapshot, ConversationStore, ResponseMetadata, StorageError};
+use crate::storage::{
+    ConversationData, ConversationSnapshot, ConversationStore, QueuedTurn, ResponseCheckpoint, ResponseMetadata,
+    StorageError,
+};
 use crate::types::conversations::ConversationMetadata;
 use crate::types::io::InOutItem;
 use crate::types::io::{ItemPage, ListItemsResponse};
@@ -21,22 +24,6 @@ impl ConversationHandler {
         Self { store }
     }
 
-    /// Gets an existing conversation or creates one.
-    ///
-    /// Reads `conversation` from `ctx.original_request`.
-    ///
-    /// # Errors
-    /// Returns `ExecutorError` if `conversation` is absent, the store is
-    /// disabled, or the database query fails.
-    pub async fn get_or_create(&self, ctx: &RequestContext) -> ExecutorResult<ConversationData> {
-        let conv_id = ctx
-            .original_request
-            .conversation
-            .as_deref()
-            .ok_or_else(|| ExecutorError::InvalidRequest("conversation is required for get_or_create".into()))?;
-        self.store.get_or_create(conv_id).await.map_err(ExecutorError::Storage)
-    }
-
     /// Creates a tenant-owned conversation with its metadata and initial history.
     ///
     /// # Errors
@@ -53,10 +40,29 @@ impl ConversationHandler {
             ));
         }
         InOutItem::admit_all(items, "items")?;
+        let mut items = items.to_vec();
+        self.mint_unknown_ids(tenant_id, &mut items).await?;
         self.store
-            .create(tenant_id, metadata, items)
+            .create(tenant_id, metadata, &items)
             .await
             .map_err(ExecutorError::Storage)
+    }
+
+    /// `OpenAI` reuses a stored item named by a supplied ID and gives every other supplied ID a new one, so each copy of
+    /// a repeated new ID becomes its own item.
+    async fn mint_unknown_ids(&self, tenant_id: &str, items: &mut [InOutItem]) -> ExecutorResult<()> {
+        let supplied: Vec<String> = items.iter().filter_map(InOutItem::id).map(str::to_owned).collect();
+        if supplied.is_empty() {
+            return Ok(());
+        }
+        let stored = self.store.stored_item_ids(tenant_id, &supplied).await?;
+        for item in items
+            .iter_mut()
+            .filter(|item| item.id().is_some_and(|id| !stored.contains(id)))
+        {
+            item.set_id(item.minted_id());
+        }
+        Ok(())
     }
 
     /// Retrieves a tenant-owned conversation.
@@ -119,7 +125,7 @@ impl ConversationHandler {
         &self,
         tenant_id: &str,
         conversation_id: &str,
-        items: Vec<InOutItem>,
+        mut items: Vec<InOutItem>,
     ) -> ExecutorResult<Vec<InOutItem>> {
         if items.is_empty() || items.len() > 20 {
             return Err(ExecutorError::InvalidRequest(
@@ -127,7 +133,7 @@ impl ConversationHandler {
             ));
         }
         InOutItem::admit_all(&items, "items")?;
-
+        self.mint_unknown_ids(tenant_id, &mut items).await?;
         self.store
             .create_items(tenant_id, conversation_id, items)
             .await
@@ -200,22 +206,43 @@ impl ConversationHandler {
         snapshot: Option<&ResponsePayload>,
         metadata: &ResponseMetadata,
     ) -> ExecutorResult<()> {
-        let conversation_id = ctx
-            .conversation_id
-            .as_deref()
-            .ok_or_else(|| ExecutorError::InvalidRequest("conversation is required for persist".into()))?;
-        let checkpoint = ctx
-            .checkpoint
-            .as_ref()
-            .ok_or_else(|| ExecutorError::InvalidRequest("conversation checkpoint is required for persist".into()))?;
-
+        let (conversation_id, checkpoint) = turn_target(ctx)?;
         self.store
             .persist(conversation_id, checkpoint, &ctx.response_id, items, snapshot, metadata)
             .await
-            .map_err(|error| match error {
-                source @ StorageError::ConversationConflict { .. } => ExecutorError::ConversationLocked { source },
-                other => ExecutorError::Storage(other),
-            })
+            .map_err(turn_error)
+    }
+
+    /// Stores a background turn as `queued`, as [`Self::persist`] stores a finished one; its job appends the output.
+    ///
+    /// # Errors
+    /// As [`Self::persist`].
+    pub(crate) async fn enqueue_background(&self, ctx: &RequestContext, turn: QueuedTurn<'_>) -> ExecutorResult<()> {
+        let (conversation_id, checkpoint) = turn_target(ctx)?;
+        self.store
+            .enqueue_background(conversation_id, checkpoint, turn)
+            .await
+            .map_err(turn_error)
+    }
+}
+
+/// The conversation a turn is stored in, and the checkpoint it continued.
+fn turn_target(ctx: &RequestContext) -> ExecutorResult<(&str, &ResponseCheckpoint)> {
+    let conversation_id = ctx
+        .conversation_id
+        .as_deref()
+        .ok_or_else(|| ExecutorError::InvalidRequest("conversation is required for persist".into()))?;
+    let checkpoint = ctx
+        .checkpoint
+        .as_ref()
+        .ok_or_else(|| ExecutorError::InvalidRequest("conversation checkpoint is required for persist".into()))?;
+    Ok((conversation_id, checkpoint))
+}
+
+fn turn_error(error: StorageError) -> ExecutorError {
+    match error {
+        source @ StorageError::ConversationConflict { .. } => ExecutorError::ConversationLocked { source },
+        other => ExecutorError::Storage(other),
     }
 }
 
@@ -223,6 +250,7 @@ impl ConversationHandler {
 mod tests {
     use super::*;
     use crate::storage::{ResponseCheckpoint, ResponseMetadata, create_pool_with_schema};
+    use crate::test_support::TestContext;
     use crate::types::io::ResponsesInput;
     use crate::types::io::{InputItem, InputMessageContent};
     use crate::types::request_response::RequestPayload;
@@ -252,20 +280,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_get_or_create_missing_id_returns_error() {
-        let result = disabled_handler().get_or_create(&make_ctx(None)).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
     async fn test_rehydrate_missing_id_returns_error() {
         let result = disabled_handler().rehydrate(&make_ctx(None)).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_get_or_create_disabled_store_returns_error() {
-        let result = disabled_handler().get_or_create(&make_ctx(Some("conv_1"))).await;
         assert!(result.is_err());
     }
 
@@ -300,7 +316,10 @@ mod tests {
         ctx.relax_tool_choice();
 
         let responses = crate::executor::ResponseHandler::new(crate::storage::ResponseStore::disabled());
-        let exec = crate::executor::ExecutionContext::new(handler, responses, std::sync::Arc::default(), String::new());
+        let exec = TestContext::new(String::new())
+            .handlers(handler, responses)
+            .build()
+            .await;
         let input_only = crate::executor::persist::TurnOutput::Empty;
         crate::executor::persist::persist(ctx, input_only, None, &exec).await?;
 

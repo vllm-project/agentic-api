@@ -1,15 +1,21 @@
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use super::*;
-use crate::executor::modes::{ConversationHandler, ResponseHandler};
+use crate::executor::ResponseSession;
+use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
 use crate::executor::pending_calls::{CallLedger, PendingCall};
+use crate::executor::upstream::upstream_request;
 use crate::storage::{ConversationStore, ResponseCheckpoint, ResponseMetadata, ResponseStore, create_pool_with_schema};
+use crate::test_support::TestContext;
 use crate::tool::ToolError;
+use crate::tool::file_search::FileSearchService;
 use crate::types::agent::{AgentIdentity, AgentTurnId, AgentTurnKey};
 use crate::types::agent_tree::{AgentPhase, AgentState, StoredAgent, StoredClientCall, StoredTreeSnapshot};
 use crate::types::client_calls::{ClientCallId, ClientCallKind, ClientCallOwner};
 use crate::types::conversations::ConversationMetadata;
+use crate::types::file_search::FileSearchConfig;
 use crate::types::io::InOutItem;
 use crate::types::io::MultiAgentConfig;
 use crate::types::io::output::{McpListTools, OutputItem};
@@ -93,18 +99,19 @@ fn request(conversation_id: Option<&str>, previous_response_id: Option<&str>) ->
     }
 }
 
-fn execution_context(conversation_store: ConversationStore, response_store: ResponseStore) -> ExecutionContext {
-    ExecutionContext::new(
-        ConversationHandler::new(conversation_store),
-        ResponseHandler::new(response_store),
-        Arc::new(reqwest::Client::new()),
-        "http://localhost:8000".to_owned(),
-    )
+async fn execution_context(conversation_store: ConversationStore, response_store: ResponseStore) -> ExecutionContext {
+    TestContext::new("http://localhost:8000")
+        .handlers(
+            ConversationHandler::new(conversation_store),
+            ResponseHandler::new(response_store),
+        )
+        .build()
+        .await
 }
 
 #[tokio::test]
 async fn multi_agent_session_admission_allows_both_storage_values() {
-    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled());
+    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled()).await;
     for store in [true, false] {
         let session = ResponseSession::new(NonZeroUsize::new(128).unwrap(), NonZeroUsize::new(65_536).unwrap());
         let mut request = request(None, None);
@@ -113,7 +120,7 @@ async fn multi_agent_session_admission_allows_both_storage_values() {
             enabled: true,
             max_concurrent_subagents: Some(3),
         });
-        let ctx = rehydrate_in_session(request, &exec_ctx, &session).await.unwrap();
+        let ctx = rehydrate(request, &exec_ctx, Some(&session)).await.unwrap();
         assert!(ctx.enriched_request.multi_agent.unwrap().enabled);
         assert!(ctx.continuation.is_some());
     }
@@ -145,7 +152,7 @@ fn client_tools_are_supported_with_multi_agent() {
 
 #[tokio::test]
 async fn invalid_max_tool_calls_is_rejected_before_history_access() {
-    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled());
+    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled()).await;
     for (limit, code) in [
         (serde_json::json!(0), "integer_below_min_value"),
         (serde_json::json!("2"), "invalid_type"),
@@ -155,7 +162,7 @@ async fn invalid_max_tool_calls_is_rejected_before_history_access() {
                 "model": "test", "input": "hello", "previous_response_id": previous, "max_tool_calls": limit
             }))
             .unwrap();
-            let error = rehydrate_conversation(request, &exec_ctx).await.unwrap_err();
+            let error = rehydrate(request, &exec_ctx, None).await.unwrap_err();
             assert!(matches!(error, ExecutorError::InvalidMaxToolCalls(_)), "{error:?}");
             assert_eq!(error.error_code(), code);
         }
@@ -164,7 +171,7 @@ async fn invalid_max_tool_calls_is_rejected_before_history_access() {
 
 #[tokio::test]
 async fn multi_agent_max_tool_calls_is_rejected_before_history_access() {
-    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled());
+    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled()).await;
     for stream in [false, true] {
         for limit in [0, 5] {
             for previous in [None, Some("resp_missing")] {
@@ -174,7 +181,7 @@ async fn multi_agent_max_tool_calls_is_rejected_before_history_access() {
                     "multi_agent": {"enabled": true}, "max_tool_calls": limit
                 }))
                 .unwrap();
-                let error = rehydrate_conversation(request, &exec_ctx).await.unwrap_err();
+                let error = rehydrate(request, &exec_ctx, None).await.unwrap_err();
                 assert!(matches!(error, ExecutorError::InvalidRequest(message)
                     if message == "max_tool_calls is not supported with multi_agent"));
             }
@@ -268,7 +275,7 @@ async fn inherited_multi_agent_preserves_checkpoint_and_validates_limits() {
         )
         .await
         .unwrap();
-    let exec_ctx = execution_context(conversation_store, response_store);
+    let exec_ctx = execution_context(conversation_store, response_store).await;
     for stream in [false, true] {
         for (conversation_id, previous) in [
             (None, Some("resp_tree")),
@@ -278,10 +285,10 @@ async fn inherited_multi_agent_preserves_checkpoint_and_validates_limits() {
             let mut payload = request(conversation_id, previous);
             payload.stream = stream;
             payload.max_tool_calls = Some(MaxToolCalls::new(NonZeroU64::new(5).unwrap()));
-            let error = rehydrate_conversation(payload, &exec_ctx).await.unwrap_err();
+            let error = rehydrate(payload, &exec_ctx, None).await.unwrap_err();
             assert!(matches!(error, ExecutorError::InvalidRequest(message)
                 if message == "max_tool_calls is not supported with multi_agent"));
-            let ctx = rehydrate_conversation(request(conversation_id, previous), &exec_ctx)
+            let ctx = rehydrate(request(conversation_id, previous), &exec_ctx, None)
                 .await
                 .unwrap();
             assert!(ctx.enriched_request.multi_agent.unwrap().enabled);
@@ -308,7 +315,7 @@ fn max_tool_calls_restriction_only_applies_to_enabled_multi_agent() {
 
 #[tokio::test]
 async fn nonstored_multi_agent_needs_no_history_store_without_state_ids() {
-    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled());
+    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled()).await;
     for stream in [false, true] {
         let mut request = request(None, None);
         request.store = false;
@@ -317,18 +324,18 @@ async fn nonstored_multi_agent_needs_no_history_store_without_state_ids() {
             enabled: true,
             max_concurrent_subagents: Some(3),
         });
-        let ctx = rehydrate_conversation(request.clone(), &exec_ctx).await.unwrap();
+        let ctx = rehydrate(request.clone(), &exec_ctx, None).await.unwrap();
         assert!(ctx.multi_agent_tree.is_none());
         assert_eq!(ctx.new_input_items.len(), 1);
         request.input.push(InputItem::CompactionTrigger);
-        assert!(matches!(rehydrate_conversation(request, &exec_ctx).await,
+        assert!(matches!(rehydrate(request, &exec_ctx, None).await,
             Err(ExecutorError::InvalidRequest(message)) if message.contains("compaction_trigger")));
     }
 }
 
 #[tokio::test]
 async fn omitted_or_disabled_multi_agent_preserves_rehydration() {
-    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled());
+    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled()).await;
     for store in [false, true] {
         for multi_agent in [
             None,
@@ -341,7 +348,7 @@ async fn omitted_or_disabled_multi_agent_preserves_rehydration() {
             request.store = store;
             request.multi_agent = multi_agent;
             let expected_input = Vec::<InputItem>::from(&request.input);
-            let ctx = rehydrate_conversation(request, &exec_ctx).await.unwrap();
+            let ctx = rehydrate(request, &exec_ctx, None).await.unwrap();
             assert_eq!(ctx.original_request.store, store);
             assert_eq!(
                 serde_json::to_value(&ctx.enriched_request.input).unwrap(),
@@ -358,9 +365,9 @@ async fn new_conversation_rehydration_has_no_turn_metadata() -> Result<(), Box<d
     let conversation = conversation_store
         .create("default_tenant", &ConversationMetadata::new(), &[])
         .await?;
-    let exec_ctx = execution_context(conversation_store, ResponseStore::disabled());
+    let exec_ctx = execution_context(conversation_store, ResponseStore::disabled()).await;
 
-    let ctx = rehydrate_conversation(request(Some(&conversation.conversation_id), None), &exec_ctx).await?;
+    let ctx = rehydrate(request(Some(&conversation.conversation_id), None), &exec_ctx, None).await?;
 
     assert_eq!(
         ctx.conversation_id.as_deref(),
@@ -391,9 +398,9 @@ async fn existing_conversation_rehydration_continues_the_latest_turn() -> Result
             &ResponseMetadata::default(),
         )
         .await?;
-    let exec_ctx = execution_context(conversation_store, ResponseStore::disabled());
+    let exec_ctx = execution_context(conversation_store, ResponseStore::disabled()).await;
 
-    let ctx = rehydrate_conversation(request(Some(&conversation.conversation_id), None), &exec_ctx).await?;
+    let ctx = rehydrate(request(Some(&conversation.conversation_id), None), &exec_ctx, None).await?;
 
     assert_eq!(
         ctx.checkpoint.as_ref().and_then(|turn| turn.response_id.as_deref()),
@@ -425,9 +432,9 @@ async fn conversation_rehydration_remembers_listed_mcp_servers() -> Result<(), B
             &ResponseMetadata::default(),
         )
         .await?;
-    let exec_ctx = execution_context(conversation_store, ResponseStore::disabled());
+    let exec_ctx = execution_context(conversation_store, ResponseStore::disabled()).await;
 
-    let ctx = rehydrate_conversation(request(Some(&conversation.conversation_id), None), &exec_ctx).await?;
+    let ctx = rehydrate(request(Some(&conversation.conversation_id), None), &exec_ctx, None).await?;
 
     let ResponsesInput::Items(items) = &ctx.enriched_request.input else {
         panic!("rehydrated input should contain items");
@@ -448,9 +455,9 @@ async fn conversation_rehydration_remembers_listed_mcp_servers() -> Result<(), B
 
 #[tokio::test]
 async fn request_without_continuation_has_no_checkpoint() -> Result<(), Box<dyn std::error::Error>> {
-    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled());
+    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled()).await;
 
-    let ctx = rehydrate_conversation(request(None, None), &exec_ctx).await?;
+    let ctx = rehydrate(request(None, None), &exec_ctx, None).await?;
 
     assert!(ctx.checkpoint.is_none());
     Ok(())
@@ -458,7 +465,7 @@ async fn request_without_continuation_has_no_checkpoint() -> Result<(), Box<dyn 
 
 #[tokio::test]
 async fn rehydration_remains_public_until_explicit_tool_search_preparation() {
-    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled());
+    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled()).await;
     let request: RequestPayload = serde_json::from_value(serde_json::json!({
         "model": "test",
         "input": "find weather tools",
@@ -472,7 +479,7 @@ async fn rehydration_remains_public_until_explicit_tool_search_preparation() {
     }))
     .expect("valid tool-search request");
 
-    let ctx = rehydrate_conversation(request, &exec_ctx)
+    let ctx = rehydrate(request, &exec_ctx, None)
         .await
         .expect("blocking store:false search rehydrates");
 
@@ -492,7 +499,7 @@ async fn rehydration_remains_public_until_explicit_tool_search_preparation() {
     );
     let upstream = ctx
         .enriched_request
-        .to_upstream_request(false)
+        .to_upstream_request(false, &HashMap::default())
         .expect("prepared tool-search request lowers at the upstream boundary");
     assert!(matches!(
         upstream.tools.as_deref(),
@@ -523,9 +530,9 @@ async fn rehydration_rejects_orphan_tool_search_outputs() {
         )
         .await
         .expect("seed prior response");
-    let exec_ctx = execution_context(ConversationStore::disabled(), response_store);
+    let exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
 
-    let error = rehydrate_conversation(request(None, Some("resp_search")), &exec_ctx)
+    let error = rehydrate(request(None, Some("resp_search")), &exec_ctx, None)
         .await
         .expect_err("shared call validation rejects orphan stored search outputs");
     assert!(
@@ -581,7 +588,7 @@ async fn stored_public_search_call_pairs_with_new_output_after_rehydration() {
         )
         .await
         .expect("persist public search call");
-    let exec_ctx = execution_context(ConversationStore::disabled(), response_store);
+    let exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
     let mut continuation = request(None, Some("resp_stored_search"));
     continuation.input = serde_json::from_value(serde_json::json!([{
         "type": "tool_search_output",
@@ -596,7 +603,7 @@ async fn stored_public_search_call_pairs_with_new_output_after_rehydration() {
     }]))
     .expect("valid new public search output");
 
-    let ctx = rehydrate_conversation(continuation, &exec_ctx)
+    let ctx = rehydrate(continuation, &exec_ctx, None)
         .await
         .expect("stored public call rehydrates before new output");
     let (ctx, tool_search_state) = crate::executor::prepare::prepare_request_tools(ctx)
@@ -653,15 +660,19 @@ async fn stored_code_interpreter_call_reaches_the_model_as_its_function_call() -
             &ResponseMetadata::default(),
         )
         .await?;
-    let exec_ctx = execution_context(conversation_store, response_store);
+    let exec_ctx = execution_context(conversation_store, response_store).await;
 
     for request in [
         request(None, Some("resp_projection")),
         request(Some(&conversation.conversation_id), None),
     ] {
-        let ctx = rehydrate_conversation(request, &exec_ctx).await?;
+        let ctx = rehydrate(request, &exec_ctx, None).await?;
         // History keeps the public item; the upstream projection lowers it to the call the model made.
-        let model_input = serde_json::to_value(ctx.enriched_request.input.normalized_model_input(&[])?)?;
+        let model_input = serde_json::to_value(
+            ctx.enriched_request
+                .input
+                .normalized_model_input(&[], &HashMap::default())?,
+        )?;
         assert_eq!(model_input.as_array().map(Vec::len), Some(3));
         assert_eq!(model_input[0]["type"], "function_call");
         assert_eq!(model_input[0]["name"], "code_interpreter");
@@ -679,9 +690,9 @@ async fn previous_response_rehydration_checkpoints_the_parent() -> Result<(), Bo
     response_store
         .persist("resp_prior", None, Vec::new(), None, &ResponseMetadata::default())
         .await?;
-    let exec_ctx = execution_context(ConversationStore::disabled(), response_store);
+    let exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
 
-    let ctx = rehydrate_conversation(request(None, Some("resp_prior")), &exec_ctx).await?;
+    let ctx = rehydrate(request(None, Some("resp_prior")), &exec_ctx, None).await?;
 
     assert!(
         ctx.checkpoint
@@ -707,9 +718,9 @@ async fn previous_response_rehydration_remembers_listed_mcp_servers() -> Result<
             &ResponseMetadata::default(),
         )
         .await?;
-    let exec_ctx = execution_context(ConversationStore::disabled(), response_store);
+    let exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
 
-    let ctx = rehydrate_conversation(request(None, Some("resp_prior")), &exec_ctx).await?;
+    let ctx = rehydrate(request(None, Some("resp_prior")), &exec_ctx, None).await?;
 
     let ResponsesInput::Items(items) = &ctx.enriched_request.input else {
         panic!("rehydrated input should contain items");
@@ -753,7 +764,7 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
             &ResponseMetadata::default(),
         )
         .await?;
-    let exec_ctx = execution_context(conversation_store.clone(), ResponseStore::disabled());
+    let exec_ctx = execution_context(conversation_store.clone(), ResponseStore::disabled()).await;
     let answer = |input: serde_json::Value| {
         let mut request = request(Some(id), None);
         request.input = serde_json::from_value(input).unwrap();
@@ -761,8 +772,8 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
     };
     let output = |temperature: u32| serde_json::json!([{"type":"function_call_output", "call_id":"call_weather", "output":temperature.to_string()}]);
 
-    let first = rehydrate_conversation(answer(output(21)), &exec_ctx).await?;
-    let second = rehydrate_conversation(answer(output(5)), &exec_ctx).await?;
+    let first = rehydrate(answer(output(21)), &exec_ctx, None).await?;
+    let second = rehydrate(answer(output(5)), &exec_ctx, None).await?;
     exec_ctx
         .conv_handler
         .persist(
@@ -785,15 +796,16 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
     assert!(matches!(error, ExecutorError::ConversationLocked { .. }), "{error}");
 
     // A turn stored meanwhile does not refuse a call and output resubmitted together.
-    let resubmitted = rehydrate_conversation(
+    let resubmitted = rehydrate(
         answer(serde_json::json!([
             {"type":"function_call", "call_id":"call_own", "name":"get_weather", "arguments":"{}"},
             {"type":"function_call_output", "call_id":"call_own", "output":"18"}
         ])),
         &exec_ctx,
+        None,
     )
     .await?;
-    let plain = rehydrate_conversation(request(Some(id), None), &exec_ctx).await?;
+    let plain = rehydrate(request(Some(id), None), &exec_ctx, None).await?;
     for ctx in [plain, resubmitted] {
         exec_ctx
             .conv_handler
@@ -810,7 +822,111 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
         .filter(|item| item.output_call_id() == Some("call_weather"))
         .count();
     assert_eq!(answers, 1);
-    rehydrate_conversation(request(Some(id), None), &exec_ctx).await?;
+    rehydrate(request(Some(id), None), &exec_ctx, None).await?;
+    Ok(())
+}
+
+/// A first turn in which the model called `get_weather`, as the turn stores it: the user message, then the call.
+fn weather_turn() -> Vec<InOutItem> {
+    let user: InputItem =
+        serde_json::from_value(serde_json::json!({"role":"user", "content":"What is the weather?"})).unwrap();
+    let call: OutputItem = serde_json::from_value(serde_json::json!({
+        "type":"function_call", "id":"fc_weather", "call_id":"call_weather", "name":"get_weather",
+        "arguments":"{}", "status":"completed"
+    }))
+    .unwrap();
+    vec![InOutItem::Input(user), InOutItem::Output(call)]
+}
+
+/// The function-calling guide's next request (`input_list += response.output`, then the tool output): the user
+/// message, the stored call verbatim, and its output.
+fn resend_weather_call(
+    conversation_id: Option<&str>,
+    previous_response_id: Option<&str>,
+    store: bool,
+) -> RequestPayload {
+    let mut request = request(conversation_id, previous_response_id);
+    request.store = store;
+    request.input = serde_json::from_value(serde_json::json!([
+        {"role":"user", "content":"What is the weather?"},
+        {"type":"function_call", "id":"fc_weather", "call_id":"call_weather", "name":"get_weather",
+            "arguments":"{}", "status":"completed"},
+        {"type":"function_call_output", "call_id":"call_weather", "output":"sunny"}
+    ]))
+    .unwrap();
+    request
+}
+
+/// The history the turn continues already holds the resent call. As on `OpenAI`, an unstored turn is accepted and a
+/// stored turn is refused with the duplicate-input error, before inference; the accepted turn's input holds the call
+/// twice.
+async fn assert_resent_call_is_refused_only_when_stored(
+    exec_ctx: &ExecutionContext,
+    conversation_id: Option<&str>,
+    previous_response_id: Option<&str>,
+) {
+    let unstored = resend_weather_call(conversation_id, previous_response_id, false);
+    let ctx = rehydrate(unstored, exec_ctx, None).await.unwrap();
+    let calls = ctx
+        .enriched_request
+        .input
+        .input_items()
+        .filter(|item| item.id() == Some("fc_weather"));
+    assert_eq!(calls.count(), 2, "the history's call, then the resent one");
+
+    let stored = resend_weather_call(conversation_id, previous_response_id, true);
+    let Err(error) = rehydrate(stored, exec_ctx, None).await else {
+        panic!("a stored turn may not resend an item the history it continues holds");
+    };
+    assert_eq!(error.http_status().as_u16(), 400);
+    assert_eq!(
+        error.response_error(),
+        serde_json::json!({
+            "message": "Duplicate item found with id fc_weather. Remove duplicate items from your input and try again.",
+            "type": "invalid_request_error",
+            "code": null,
+            "param": "input"
+        })
+    );
+}
+
+#[tokio::test]
+async fn conversation_turn_resending_a_stored_item_is_refused_only_when_stored()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
+    let conversation_store = ConversationStore::new(pool.clone());
+    let conversation = conversation_store
+        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .await?;
+    conversation_store
+        .persist(
+            &conversation.conversation_id,
+            &ResponseCheckpoint::default(),
+            "resp_weather",
+            weather_turn(),
+            None,
+            &ResponseMetadata::default(),
+        )
+        .await?;
+    let exec_ctx = execution_context(conversation_store, ResponseStore::new(pool)).await;
+
+    assert_resent_call_is_refused_only_when_stored(&exec_ctx, Some(&conversation.conversation_id), None).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn previous_response_turn_resending_a_stored_item_is_refused_only_when_stored()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
+    let response_store = ResponseStore::new(pool);
+    response_store
+        .persist("resp_weather", None, weather_turn(), None, &ResponseMetadata::default())
+        .await?;
+    let exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
+
+    assert_resent_call_is_refused_only_when_stored(&exec_ctx, None, Some("resp_weather")).await;
+    // Without a history to continue, the stored call sent back is accepted (#385).
+    rehydrate(resend_weather_call(None, None, true), &exec_ctx, None).await?;
     Ok(())
 }
 
@@ -888,11 +1004,11 @@ async fn overlapping_multi_agent_turns_keep_the_first_turns_pending_call() -> Re
             &agent_tree(None),
         )
         .await?;
-    let exec_ctx = execution_context(conversation_store, ResponseStore::disabled());
+    let exec_ctx = execution_context(conversation_store, ResponseStore::disabled()).await;
 
-    let first = rehydrate_conversation(request(Some(id), None), &exec_ctx).await?;
-    let stale_tree = rehydrate_conversation(request(Some(id), None), &exec_ctx).await?;
-    let plain_turn = rehydrate_conversation(request(Some(id), None), &exec_ctx).await?;
+    let first = rehydrate(request(Some(id), None), &exec_ctx, None).await?;
+    let stale_tree = rehydrate(request(Some(id), None), &exec_ctx, None).await?;
+    let plain_turn = rehydrate(request(Some(id), None), &exec_ctx, None).await?;
     let first_response_id = first.response_id.clone();
     exec_ctx
         .conv_handler
@@ -920,7 +1036,7 @@ async fn overlapping_multi_agent_turns_keep_the_first_turns_pending_call() -> Re
     continuation.input = serde_json::from_value(serde_json::json!([
         {"type":"function_call_output", "call_id":"call_first", "output":"sunny"}
     ]))?;
-    let ctx = rehydrate_conversation(continuation, &exec_ctx).await?;
+    let ctx = rehydrate(continuation, &exec_ctx, None).await?;
     assert_eq!(
         ctx.checkpoint.as_ref().and_then(|turn| turn.response_id.as_deref()),
         Some(first_response_id.as_str())
@@ -931,5 +1047,247 @@ async fn overlapping_multi_agent_turns_keep_the_first_turns_pending_call() -> Re
             .iter()
             .any(|call| call.call_id.as_str() == "call_first" && !call.resolved)
     );
+    Ok(())
+}
+
+async fn file_execution_context() -> (ExecutionContext, FileSearchService, tempfile::TempDir) {
+    let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let config = FileSearchConfig {
+        files_storage_dir: Some(files.path().to_owned()),
+        ..FileSearchConfig::default()
+    };
+    let service = FileSearchService::new(pool, Arc::new(reqwest::Client::new()), config).unwrap();
+    let mut exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled()).await;
+    exec_ctx.file_handler = FileHandler::new(service.clone());
+    (exec_ctx, service, files)
+}
+
+#[tokio::test]
+async fn rehydration_keeps_file_references_until_the_upstream_body_is_built() {
+    let (exec_ctx, service, _files) = file_execution_context().await;
+    let text = service
+        .upload_file("notes.txt", "text/plain", "assistants", b"hello".to_vec())
+        .await
+        .unwrap();
+    let image = service
+        .upload_file("plot.png", "image/png", "vision", b"png".to_vec())
+        .await
+        .unwrap();
+    let (text_id, image_id) = (text.id.clone(), image.id.clone());
+    let request: RequestPayload = serde_json::from_value(serde_json::json!({
+        "model": "test",
+        "input": [{"role": "user", "content": [
+            {"type": "input_text", "text": "read these"},
+            {"type": "input_file", "file_id": text_id},
+            {"type": "input_image", "file_id": image_id.clone()}
+        ]}]
+    }))
+    .unwrap();
+
+    let ctx = rehydrate(request, &exec_ctx, None).await.unwrap();
+
+    let canonical = serde_json::to_value(&ctx.new_input_items).unwrap();
+    assert_eq!(canonical[0]["content"][1]["file_id"], text.id);
+    assert!(canonical[0]["content"][1].get("file_data").is_none());
+    assert_eq!(canonical[0]["content"][2]["file_id"], image.id);
+    let original = serde_json::to_value(&ctx.original_request.input).unwrap();
+    assert_eq!(original[0]["content"][1]["file_id"], text.id);
+    assert!(original[0]["content"][1].get("file_data").is_none());
+
+    let model = serde_json::to_value(&ctx.enriched_request.input).unwrap();
+    assert_eq!(model[0]["content"][1]["file_id"], text.id);
+    assert!(model[0]["content"][1].get("file_data").is_none());
+    assert_eq!(model[0]["content"][2]["file_id"], image.id);
+    assert!(model[0]["content"][2].get("image_url").is_none());
+
+    let upstream: serde_json::Value =
+        serde_json::from_str(&upstream_request(&exec_ctx, &ctx, false, None, None).await.unwrap()).unwrap();
+    assert_eq!(
+        upstream["input"][0]["content"][1],
+        serde_json::json!({"type": "input_text", "text": "File: notes.txt\nhello"})
+    );
+    assert!(
+        upstream["input"][0]["content"][2]["image_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+    assert_eq!(upstream["input"][0]["content"][2]["detail"], "auto");
+}
+
+#[tokio::test]
+async fn upstream_request_rejects_file_references_without_a_file_store() {
+    let exec_ctx = execution_context(ConversationStore::disabled(), ResponseStore::disabled()).await;
+    let request: RequestPayload = serde_json::from_value(serde_json::json!({
+        "model": "test",
+        "input": [{"role": "user", "content": [
+            {"type": "input_file", "file_id": "file-01a15d85-a1db-76f3-918e-b31d6819a316"}
+        ]}]
+    }))
+    .unwrap();
+    let ctx = rehydrate(request, &exec_ctx, None).await.unwrap();
+    let error = upstream_request(&exec_ctx, &ctx, false, None, None).await.unwrap_err();
+    assert!(
+        matches!(error, ExecutorError::InvalidRequest(ref message) if message.contains("gateway file store")),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn continuation_hydrates_file_references_from_stored_history() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
+    let files = tempfile::tempdir()?;
+    let config = FileSearchConfig {
+        files_storage_dir: Some(files.path().to_owned()),
+        ..FileSearchConfig::default()
+    };
+    let service = FileSearchService::new(pool.clone(), Arc::new(reqwest::Client::new()), config)?;
+    let text = service
+        .upload_file("notes.txt", "text/plain", "assistants", b"stored text".to_vec())
+        .await?;
+    let stored: InOutItem = serde_json::from_value(serde_json::json!({
+        "type": "message", "role": "user", "content": [
+            {"type": "input_file", "file_id": text.id}
+        ]
+    }))?;
+    let response_store = ResponseStore::new(pool);
+    response_store
+        .persist("resp_prior", None, vec![stored], None, &ResponseMetadata::default())
+        .await?;
+    let mut exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
+    exec_ctx.file_handler = FileHandler::new(service);
+
+    let ctx = rehydrate(request(None, Some("resp_prior")), &exec_ctx, None).await?;
+
+    let model = serde_json::to_value(&ctx.enriched_request.input)?;
+    assert_eq!(model[0]["content"][0]["file_id"], text.id);
+    assert!(model[0]["content"][0].get("file_data").is_none());
+    let upstream: serde_json::Value =
+        serde_json::from_str(&upstream_request(&exec_ctx, &ctx, false, None, None).await?)?;
+    assert_eq!(
+        upstream["input"][0]["content"][0],
+        serde_json::json!({"type": "input_text", "text": "File: notes.txt\nstored text"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn continuation_reports_a_deleted_file_reference() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
+    let files = tempfile::tempdir()?;
+    let config = FileSearchConfig {
+        files_storage_dir: Some(files.path().to_owned()),
+        ..FileSearchConfig::default()
+    };
+    let service = FileSearchService::new(pool.clone(), Arc::new(reqwest::Client::new()), config)?;
+    let text = service
+        .upload_file("notes.txt", "text/plain", "assistants", b"stored text".to_vec())
+        .await?;
+    let stored: InOutItem = serde_json::from_value(serde_json::json!({
+        "type": "message", "role": "user", "content": [
+            {"type": "input_file", "file_id": text.id}
+        ]
+    }))?;
+    let text_id = text.id;
+    let response_store = ResponseStore::new(pool);
+    response_store
+        .persist("resp_prior", None, vec![stored], None, &ResponseMetadata::default())
+        .await?;
+    service.delete_file(&text_id).await?;
+    let mut exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
+    exec_ctx.file_handler = FileHandler::new(service);
+
+    let ctx = rehydrate(request(None, Some("resp_prior")), &exec_ctx, None).await?;
+    let error = upstream_request(&exec_ctx, &ctx, false, None, None).await.unwrap_err();
+    assert!(
+        matches!(&error, ExecutorError::FileReferencesNotFound { ids } if ids.as_slice() == std::slice::from_ref(&text_id)),
+        "{error}"
+    );
+    assert_eq!(error.http_status(), http::StatusCode::NOT_FOUND);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&error.into_response_body()).unwrap(),
+        serde_json::json!({"error": {
+            "message": format!("Files [{text_id}] were not found"),
+            "type": "invalid_request_error", "code": null, "param": null
+        }})
+    );
+    Ok(())
+}
+
+/// A restored agent tree keeps each agent's history in the snapshot, and this turn's items stay
+/// outside it until the engine appends them. Each round resolves the input it lowers.
+#[tokio::test]
+async fn restored_agent_history_resolves_its_file_references_per_round() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
+    let files = tempfile::tempdir()?;
+    let config = FileSearchConfig {
+        files_storage_dir: Some(files.path().to_owned()),
+        ..FileSearchConfig::default()
+    };
+    let service = FileSearchService::new(pool.clone(), Arc::new(reqwest::Client::new()), config)?;
+    let stored_text = service
+        .upload_file("notes.txt", "text/plain", "assistants", b"stored text".to_vec())
+        .await?;
+    let new_image = service
+        .upload_file("plot.png", "image/png", "vision", b"png".to_vec())
+        .await?;
+    let (stored_id, image_id) = (stored_text.id, new_image.id);
+    let history: Vec<InputItem> = serde_json::from_value(serde_json::json!([
+        {"role": "user", "content": [
+            {"type": "input_text", "text": "read this"},
+            {"type": "input_file", "file_id": stored_id.clone()}
+        ]}
+    ]))?;
+    let metadata = ResponseMetadata {
+        multi_agent_tree: Some(StoredTreeSnapshot {
+            version: 1,
+            config: MultiAgentConfig {
+                enabled: true,
+                max_concurrent_subagents: Some(2),
+            },
+            agents: vec![StoredAgent {
+                identity: AgentIdentity::root(),
+                parent: None,
+                turn: AgentTurnId::new(),
+                state: AgentState::Idle,
+                mailbox: Vec::new(),
+                history,
+                loaded_tools: Vec::new(),
+                last_task: String::new(),
+                final_answer: None,
+                rounds: 0,
+                wait: None,
+            }],
+            client_calls: Vec::new(),
+        }),
+        ..Default::default()
+    };
+    let response_store = ResponseStore::new(pool);
+    response_store
+        .persist("resp_tree", None, Vec::new(), None, &metadata)
+        .await?;
+    let mut exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
+    exec_ctx.file_handler = FileHandler::new(service);
+
+    let payload: RequestPayload = serde_json::from_value(serde_json::json!({
+        "model": "test",
+        "previous_response_id": "resp_tree",
+        "input": [{"role": "user", "content": [
+            {"type": "input_text", "text": "and this"},
+            {"type": "input_image", "file_id": image_id.clone()}
+        ]}]
+    }))?;
+    let ctx = rehydrate(payload, &exec_ctx, None).await?;
+
+    // The restored root's round resolves its own history; this turn's items join later.
+    let upstream: serde_json::Value =
+        serde_json::from_str(&upstream_request(&exec_ctx, &ctx, false, None, None).await?)?;
+    assert_eq!(
+        upstream["input"][0]["content"][1],
+        serde_json::json!({"type": "input_text", "text": "File: notes.txt\nstored text"})
+    );
+    let new_input = serde_json::to_value(&ctx.new_input_items)?;
+    assert_eq!(new_input[0]["content"][1]["file_id"], image_id);
     Ok(())
 }

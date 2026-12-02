@@ -69,7 +69,7 @@ async fn every_request_propagates_its_inbound_trace_id_upstream() {
     let (upstream, seen) = spawn_recording_upstream().await;
     let mut config = common::test_config(&upstream);
     config.db_url = Some("sqlite://?mode=memory".into());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::new(
         agentic_core::executor::ExecutionContext::from_config(&config)
             .await

@@ -3,6 +3,7 @@
 
 mod common;
 
+use agentic_core::types::RequestPayload;
 use agentic_server::app::{AppState, ServerConfig, build_router};
 use common::{spawn_mock_llm, test_config, test_state};
 use tokio::net::TcpListener;
@@ -21,7 +22,7 @@ async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinH
 
 async fn fetch_spec() -> serde_json::Value {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/openapi.json")).await.unwrap();
     assert_eq!(resp.status(), 200);
@@ -49,6 +50,48 @@ async fn prompt_cache_options_schema_exposes_the_closed_mode_ttl_contract() {
 }
 
 #[tokio::test]
+async fn responses_capability_parameter_schemas_match_typed_decoding() {
+    let spec = fetch_spec().await;
+    let schema = serde_json::json!({
+        "$ref":"#/components/schemas/RequestPayload", "components":spec["components"]
+    });
+    let validator = jsonschema::validator_for(&schema).expect("Responses request schema");
+    for fields in [
+        serde_json::json!({}),
+        serde_json::json!({"top_logprobs":null,"reasoning":{"effort":null},"service_tier":null}),
+        serde_json::json!({"top_logprobs":-1,"reasoning":{"effort":"none"},"service_tier":"fast"}),
+        serde_json::json!({"top_logprobs":21,"reasoning":{"effort":"minimal"},"service_tier":"ultrafast"}),
+        serde_json::json!({"reasoning":{"effort":"max"},"service_tier":"scale"}),
+    ] {
+        let mut wire = serde_json::json!({"model":"test-model","input":"hi"});
+        wire.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(validator.is_valid(&wire), "schema rejected {wire}");
+        assert!(serde_json::from_value::<RequestPayload>(wire).is_ok());
+    }
+    for fields in [
+        serde_json::json!({"top_logprobs":"3"}),
+        serde_json::json!({"top_logprobs":1.5}),
+        serde_json::json!({"reasoning":{"effort":"hgih"}}),
+        serde_json::json!({"service_tier":"custom"}),
+    ] {
+        let mut wire = serde_json::json!({"model":"test-model","input":"hi"});
+        wire.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(!validator.is_valid(&wire), "schema accepted {wire}");
+        assert!(serde_json::from_value::<RequestPayload>(wire).is_err());
+    }
+    let compact = serde_json::json!({
+        "$ref":"#/components/schemas/CompactRequest", "components":spec["components"]
+    });
+    let validator = jsonschema::validator_for(&compact).expect("compact request schema");
+    assert!(validator.is_valid(&serde_json::json!({"model":"test-model","service_tier":"flex"})));
+    assert!(!validator.is_valid(&serde_json::json!({"model":"test-model","service_tier":"custom"})));
+}
+
+#[tokio::test]
 async fn openapi_json_returns_valid_spec() {
     let body = fetch_spec().await;
 
@@ -70,6 +113,7 @@ async fn openapi_json_returns_valid_spec() {
         "/v1/responses",
         "/v1/responses/compact",
         "/v1/responses/{response_id}",
+        "/v1/responses/{response_id}/cancel",
         "/v1/conversations",
         "/v1/messages",
         "/v1/messages/count_tokens",
@@ -265,7 +309,7 @@ async fn tagged_enum_discriminators_present() {
 #[tokio::test]
 async fn swagger_ui_returns_html() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/swagger-ui/")).await.unwrap();
     assert_eq!(resp.status(), 200);

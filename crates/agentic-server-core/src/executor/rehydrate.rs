@@ -4,6 +4,10 @@
 //! injecting them into the enriched request before it is forwarded to the LLM.
 
 use std::convert::identity;
+use std::mem;
+use std::sync::Arc;
+
+use futures::future::OptionFuture;
 
 use super::session::{ResponseContinuation, ResponseSession};
 use crate::executor::error::{ExecutorError, ExecutorResult};
@@ -11,7 +15,7 @@ use crate::executor::multi_agent::{CheckpointLimits, ValidatedTreeCheckpoint};
 use crate::executor::pending_calls::CallLedger;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::telemetry::metrics::Stage;
-use crate::storage::{ConversationSnapshot, ResponseCheckpoint, ResponseMetadata, StorageError};
+use crate::storage::{ResponseCheckpoint, ResponseMetadata};
 use crate::types::io::InOutItem;
 use crate::types::io::input::{is_search_item, retain_window};
 use crate::types::io::{InputItem, ResponsesInput, resolve_tool_choice, resolve_tools};
@@ -29,27 +33,21 @@ use crate::utils::uuid7_str;
 /// - `conversation`:         rehydrate from the conversation
 /// - no ids:                 normalize the complete history supplied by the client
 ///
-/// # Errors
-/// Returns [`ExecutorError`] if storage is unavailable, a referenced ID does not exist,
-/// or the new/resolved input contains unsupported message files.
-pub async fn rehydrate_conversation(
-    request: RequestPayload,
-    exec_ctx: &ExecutionContext,
-) -> ExecutorResult<RequestContext> {
-    rehydrate_with_continuation(request, exec_ctx, None).await
-}
-
-/// Resolve one turn in a transient session without changing the durable Conversations API.
+/// A transient-session turn passes its `session`: the turn begins there for this request's `previous_response_id`
+/// and continues the session's retained parent without changing the durable Conversations API.
 ///
 /// # Errors
-/// Returns an error when the session is busy/closed or the requested history is unavailable.
-pub async fn rehydrate_in_session(
+/// Returns [`ExecutorError`] if storage is unavailable, a referenced ID does not exist, the
+/// new/resolved input contains unsupported message content, or the session is busy or closed.
+pub async fn rehydrate(
     request: RequestPayload,
     exec_ctx: &ExecutionContext,
-    session: &ResponseSession,
+    session: Option<&ResponseSession>,
 ) -> ExecutorResult<RequestContext> {
-    let continuation = session.begin(request.previous_response_id.as_deref())?;
-    rehydrate_with_continuation(request, exec_ctx, Some(continuation)).await
+    let continuation = session
+        .map(|session| session.begin(request.previous_response_id.as_deref()))
+        .transpose()?;
+    rehydrate_with_continuation(request, exec_ctx, continuation).await
 }
 
 #[tracing::instrument(name = "agentic.rehydrate", skip_all, fields(
@@ -63,9 +61,11 @@ pub(crate) async fn rehydrate_with_continuation(
     let timer = exec_ctx.metrics.stage(Stage::Rehydrate);
     // Keep the large request future off the caller's stack.
     let rehydrated = Box::pin(async move {
-        request.validate_prompt_cache_options(exec_ctx.responses_config.prompt_cache_options_supported)?;
         // Every typed entry point reaches this check: executor-routed HTTP, WebSocket, split execution, embedders.
-        request.ensure_supported_parameters()?;
+        request.ensure_supported_parameters(
+            exec_ctx.model_capabilities.for_model(&request.model),
+            exec_ctx.responses_config.prompt_cache_options_supported,
+        )?;
         validate_multi_agent_request(&request)?;
         // Stored turns never supply `max_tool_calls`, so the request value is final here.
         request.max_tool_calls_limit()?;
@@ -78,45 +78,37 @@ pub(crate) async fn rehydrate_with_continuation(
         let response_id = uuid7_str("resp_");
         // Persistence keeps the public items. Tool lowering belongs to the enriched
         // inference copy, including when a later turn loads these items from storage.
-        let mut new_input_items = request.input.clone().into_canonical_items();
-        exec_ctx.resp_handler.resolve_input_items(&mut new_input_items).await?;
+        let new_input_items = request.input.clone().into_canonical_items();
 
         // One clone for the unmodified original; `request` is moved as enriched_request.
         let original_request = request.clone();
         let mut ctx = RequestContext {
-            multi_agent_tree: None,
-            enriched_request: request,
-            original_request,
             new_input_items,
-            response_id,
-            conversation_id: None,
-            checkpoint: None,
             continuation,
+            ..RequestContext::fresh(original_request, request, response_id)
         };
 
-        match (
-            ctx.original_request.conversation.is_some(),
-            ctx.original_request.previous_response_id.is_some(),
-        ) {
-            (true, true) => {
-                return Err(ExecutorError::InvalidRequest(
-                    "provide only one of conversation or previous_response_id".into(),
-                ));
-            }
-            (true, false) => from_conversation(&mut ctx, exec_ctx).await?,
-            (false, true) => from_response(&mut ctx, exec_ctx).await?,
-            (false, false) => from_responses(&mut ctx)?,
+        let conversation = ctx.original_request.conversation.is_some();
+        let previous = ctx.original_request.previous_response_id.is_some();
+        if conversation && previous {
+            return Err(ExecutorError::InvalidRequest(
+                "provide only one of conversation or previous_response_id".into(),
+            ));
+        }
+        let snapshot = OptionFuture::from(conversation.then(|| exec_ctx.conv_handler.rehydrate(&ctx)))
+            .await
+            .transpose()?;
+        match exec_ctx.resp_handler.rehydrate(&mut ctx, snapshot).await? {
+            Some(checkpoint) if conversation => from_conversation(&mut ctx, checkpoint, exec_ctx)?,
+            loaded if previous => from_response(&mut ctx, loaded, exec_ctx)?,
+            _ => from_responses(&mut ctx)?,
         }
 
         // Stateless multi-agent runs use the existing automatic per-agent compactor.
         // The explicit trigger extension cannot return a resumable stateless tree.
         if !ctx.original_request.store
             && ctx.original_request.input.has_compaction_trigger()
-            && ctx
-                .enriched_request
-                .multi_agent
-                .as_ref()
-                .is_some_and(|config| config.enabled)
+            && ctx.enriched_request.multi_agent_enabled()
         {
             return Err(ExecutorError::InvalidRequest(
                 "compaction_trigger is not supported with multi_agent and store: false; use automatic compaction"
@@ -183,71 +175,52 @@ fn validate_multi_agent_request(request: &RequestPayload) -> ExecutorResult<()> 
     Ok(())
 }
 
-/// Hydrates `ctx` from the previous response chain.
+/// Hydrates `ctx` from the previous response chain `rehydrate` loaded.
 ///
-/// Loads the stored response and its history, inherits its effective settings, and continues its history with this
-/// request's items. The new response is independent of any conversation associated with its parent.
-async fn from_response(ctx: &mut RequestContext, exec_ctx: &ExecutionContext) -> ExecutorResult<()> {
+/// Inherits the stored response's effective settings and continues its history with this request's items. The new
+/// response is independent of any conversation associated with its parent.
+fn from_response(
+    ctx: &mut RequestContext,
+    loaded: Option<ResponseCheckpoint>,
+    exec_ctx: &ExecutionContext,
+) -> ExecutorResult<()> {
+    let mut checkpoint = loaded.ok_or_else(missing_previous_response_id)?;
     if ctx.continuation.is_some() {
-        return from_session_response(ctx, exec_ctx).await;
+        return from_session_response(ctx, checkpoint, exec_ctx);
     }
-    let (mut checkpoint, history) = exec_ctx
-        .resp_handler
-        .rehydrate(ctx)
-        .await?
-        .ok_or_else(missing_previous_response_id)?;
-    checkpoint.continue_from_compaction(&history, &ctx.enriched_request);
+    let history = mem::take(&mut checkpoint.history);
     if !restore_agent_tree(ctx, &checkpoint.metadata, exec_ctx.responses_config.max_retained_bytes)? {
-        set_model_input(ctx, InOutItem::into_input_items(history), identity)?;
+        set_model_input(ctx, history, identity)?;
         apply_effective_settings(ctx, &checkpoint.metadata);
     }
     ctx.checkpoint = Some(checkpoint);
     Ok(())
 }
 
-/// Hydrates `ctx` from the session's retained parent, loading and retaining a stored parent on first use.
-async fn from_session_response(ctx: &mut RequestContext, exec_ctx: &ExecutionContext) -> ExecutorResult<()> {
-    let cached = ctx
+/// Hydrates `ctx` from the session's parent: the one it retains, or a stored parent, which it retains on first use.
+fn from_session_response(
+    ctx: &mut RequestContext,
+    mut checkpoint: ResponseCheckpoint,
+    exec_ctx: &ExecutionContext,
+) -> ExecutorResult<()> {
+    let continuation = ctx
         .continuation
         .as_ref()
-        .and_then(|continuation| continuation.parent.clone());
-    let parent = if let Some(parent) = cached {
-        parent
-    } else {
-        let previous_id = ctx.original_request.previous_response_id.as_deref().unwrap_or_default();
-        if !ctx.original_request.store {
-            return Err(StorageError::PreviousResponseNotFound {
-                id: previous_id.to_owned(),
-            }
-            .into());
-        }
-        let (mut checkpoint, history) = exec_ctx
-            .resp_handler
-            .rehydrate(ctx)
-            .await?
-            .ok_or_else(missing_previous_response_id)?;
-        checkpoint.continue_from_compaction(&history, &ctx.enriched_request);
-        checkpoint.history = retain_window(InOutItem::into_input_items(history));
-        let continuation = ctx.continuation.as_ref().ok_or_else(|| {
-            ExecutorError::InvalidRequest("session response requires a continuation lease".to_owned())
-        })?;
-        std::sync::Arc::new(continuation.retain_parent(checkpoint)?)
-    };
-    if !restore_agent_tree(ctx, &parent.metadata, exec_ctx.responses_config.max_retained_bytes)? {
-        set_model_input(ctx, parent.history.clone(), retain_window)?;
-        apply_effective_settings(ctx, &parent.metadata);
+        .ok_or_else(|| ExecutorError::InvalidRequest("session response requires a continuation lease".to_owned()))?;
+    let loaded = continuation
+        .parent
+        .is_none()
+        .then(|| continuation.retain_parent(checkpoint.clone()))
+        .transpose()?;
+    let history = mem::take(&mut checkpoint.history);
+    if !restore_agent_tree(ctx, &checkpoint.metadata, exec_ctx.responses_config.max_retained_bytes)? {
+        set_model_input(ctx, history, retain_window)?;
+        apply_effective_settings(ctx, &checkpoint.metadata);
     }
     // The model input holds the parent's history; the turn's checkpoint keeps what persistence extends.
-    ctx.checkpoint = Some(ResponseCheckpoint {
-        response_id: parent.response_id.clone(),
-        metadata: parent.metadata.clone(),
-        durable: parent.durable,
-        history_item_ids: parent.history_item_ids.clone(),
-        requires_latest: false,
-        history: Vec::new(),
-    });
-    if let Some(continuation) = ctx.continuation.as_mut() {
-        continuation.parent = Some(parent);
+    ctx.checkpoint = Some(checkpoint);
+    if let Some((continuation, parent)) = ctx.continuation.as_mut().zip(loaded) {
+        continuation.parent = Some(Arc::new(parent));
     }
     Ok(())
 }
@@ -257,34 +230,26 @@ fn missing_previous_response_id() -> ExecutorError {
     ExecutorError::InvalidRequest("previous_response_id is required to continue a response".to_owned())
 }
 
-/// Hydrates `ctx` from the conversation store.
+/// Hydrates `ctx` from the conversation `rehydrate` loaded.
 ///
-/// Rehydrates the conversation's history and continues it with this request's items. A missing conversation is
-/// created by a stored turn and required by an unstored one. A conversation turn does not inherit the stored settings.
-async fn from_conversation(ctx: &mut RequestContext, exec_ctx: &ExecutionContext) -> ExecutorResult<()> {
-    let snapshot = match exec_ctx.conv_handler.rehydrate(ctx).await {
-        Err(ExecutorError::Storage(error)) if error.is_not_found() && ctx.original_request.store => {
-            exec_ctx.conv_handler.get_or_create(ctx).await?;
-            ConversationSnapshot::default()
-        }
-        result => result?,
-    };
+/// Continues the conversation's history with this request's items. A turn references an existing conversation only:
+/// an unknown id is rejected as not-found rather than created implicitly, matching the `OpenAI` Conversations
+/// contract. A conversation turn does not inherit the stored settings.
+fn from_conversation(
+    ctx: &mut RequestContext,
+    mut checkpoint: ResponseCheckpoint,
+    exec_ctx: &ExecutionContext,
+) -> ExecutorResult<()> {
     ctx.conversation_id.clone_from(&ctx.original_request.conversation);
-    let ConversationSnapshot { items, mut checkpoint } = snapshot;
-    checkpoint.continue_from_compaction(&items, &ctx.enriched_request);
+    let history = mem::take(&mut checkpoint.history);
     if !restore_agent_tree(ctx, &checkpoint.metadata, exec_ctx.responses_config.max_retained_bytes)? {
-        let history = InOutItem::into_input_items(items);
         // A turn is admitted only if it answers the history's pending call, so another turn may have answered it first.
         checkpoint.requires_latest = CallLedger::scan(&history)?.awaits_output();
         set_model_input(ctx, history, identity)?;
     }
     // A multi-agent tree is the latest turn's snapshot, not appended history: a multi-agent turn, which continues or
     // builds one, must be stored right after the turn it continued, or it would replace another turn's tree.
-    checkpoint.requires_latest |= ctx
-        .enriched_request
-        .multi_agent
-        .as_ref()
-        .is_some_and(|config| config.enabled);
+    checkpoint.requires_latest |= ctx.enriched_request.multi_agent_enabled();
     ctx.checkpoint = Some(checkpoint);
     Ok(())
 }

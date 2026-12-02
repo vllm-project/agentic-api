@@ -54,10 +54,11 @@ flowchart LR
 ## ✨ Key Features
 
 - 🔄 **Stateful conversations**: the server manages history through `previous_response_id` or the Conversations API, so clients stop replaying full transcripts.
-- 🛠️ **Server-side tools**: an explicit [ownership model](#-tool-ownership) decides what runs where. Web search (You.com, Brave, Tavily, Serply, Keenable, or SearXNG), web fetch, MCP, file search, and an opt-in embedded code interpreter run on the gateway.
+- 🛠️ **Server-side tools**: an explicit [ownership model](#-tool-ownership) decides what runs where. Web search (You.com, Brave, Tavily, Serply, Keenable, Sofya, or SearXNG), web fetch, MCP, file search, and an opt-in embedded code interpreter run on the gateway.
 - 🤝 **Multi-agent orchestration**: one Responses request can spawn and coordinate subagents server-side ([details](#-multi-agent-responses)).
 - 📡 **Every transport**: non-streaming HTTP, SSE streaming, and WebSocket with `stream_id` multiplexing.
 - 🧰 **Codex and Claude Code ready**: Codex-shaped Responses traffic and Anthropic Messages traffic keep the tool declarations and item shapes each client depends on.
+- ⏳ **Background responses**: `background: true` returns a queued response at once; poll or cancel it later ([details](docs/api/index.md#background-mode)).
 - 🗜️ **Compaction**: automatic and explicit context compaction through `/v1/responses/compact` ([guide](docs/guides/responses-compaction.md)).
 - 🔭 **Observability**: opt-in OpenTelemetry traces and metrics over OTLP ([guide](docs/deploying/observability.md)).
 - ✅ **Compatibility tested**: validated against the [Open Responses](https://www.openresponses.org/) suite, with replay-cassette tests for OpenAI, vLLM, SGLang, and NVIDIA Dynamo traffic.
@@ -66,8 +67,9 @@ flowchart LR
 
 | Endpoint | Description |
 | --- | --- |
-| `POST /v1/responses` · `GET /v1/responses` (WebSocket) | Responses API with state, tools, and streaming |
-| `GET` · `DELETE /v1/responses/{id}` · `GET /v1/responses/{id}/input_items` | Retrieve, delete, and list the input of a stored response |
+| `POST /v1/responses` · `GET /v1/responses` (WebSocket) | Responses API with state, tools, streaming, and background mode |
+| `GET` · `DELETE /v1/responses/{id}` · `GET /v1/responses/{id}/input_items` | Retrieve (or poll a background response), delete, and list the input of a stored response |
+| `POST /v1/responses/{id}/cancel` | Cancel a background response |
 | `POST /v1/responses/compact` | Compact direct input or a stored response chain |
 | `/v1/conversations` · `/v1/conversations/{id}/items` | Conversations API |
 | `POST /v1/messages` · `POST /v1/messages/count_tokens` | Anthropic Messages API with a server-side loop for gateway-owned tools |
@@ -196,6 +198,15 @@ Claude Code's own tools stay client-owned. Its native web search and web fetch t
 [Gateway server tools on `/v1/messages`](docs/guides/messages-server-tools.md). With OIDC enabled, send the token in
 `ANTHROPIC_AUTH_TOKEN` and leave `ANTHROPIC_API_KEY` unset ([GitHub authentication with Dex](docs/deploying/github-oidc.md)).
 
+### Remote MCP tools with the Messages connector
+
+Messages applications can declare remote HTTPS MCP servers through `mcp_servers` and
+`tools: [{"type":"mcp_toolset","mcp_server_name":"example"}]` using the
+`mcp-client-2025-11-20` connector shape. The gateway returns `mcp_tool_use` and
+`mcp_tool_result` blocks and supports replay and token counting.
+Mixed client/MCP calls wait for matching client results before MCP execution.
+See the [Messages MCP connector guide](docs/design/mcp-gateway-integration.md#messages-mcp-connector).
+
 ## ⚙️ Configuration
 
 Agentic API reads `~/.agentic-api/config.toml` and generates it on first run. CLI arguments and environment variables
@@ -209,6 +220,7 @@ provider = "brave"
 ```
 
 - [Configuration](docs/guides/configuration.md): storage, request and rate limits, model capabilities, response limits, and MCP servers.
+- [Responses capability policies](docs/api/index.md#model-capability-policies): per-model parameter limits, prompt-cache controls, and service tiers.
 - [Web search providers](docs/guides/web-search.md): provider settings and how each one maps the shared tool contract.
 - [Embedded code interpreter](docs/design/embedded-code-interpreter.md): the opt-in `embedded-code-interpreter` build feature.
 - [Deploying](docs/deploying/README.md): containers, Kubernetes, and observability.
@@ -261,6 +273,12 @@ docs/                     # MkDocs documentation, ADRs, and design notes
 ```
 
 ## 🛠️ Developing
+
+The [inference and session contract proposal](docs/design/shared-responses-library.md)
+describes the shared event/accumulator path, HTTP/direct backend split, and distributed
+contracts. The unpublished [`agentic-vllm`](crates/agentic-vllm/README.md) library connects
+the executor to a headless vLLM engine. Native server/launcher composition and gRPC
+remain follow-up work; see the documented supported profile and limitations.
 
 ```bash
 cargo build                                  # build

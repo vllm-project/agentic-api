@@ -110,9 +110,13 @@ impl McpClient {
 `~/.agentic-api/config.toml`; a request selects one by declaring the configured `server_label` without a `server_url`.
 Connection details from gateway configuration take precedence and cannot be overridden by a request. Configured
 `allowed_tools` form a policy ceiling that a request may narrow but cannot expand, and configured
-`require_approval = "never"` lets a request omit its approval setting. Configured `defer_loading` and `description`
-are defaults for a request that leaves `defer_loading` or `server_description` unset; a deferred server's tools stay
-behind hosted tool search until a search loads them, so such a request must declare hosted `tool_search`.
+`require_approval = "never"` lets a request omit its approval setting. A request's own `require_approval` is a typed
+`McpApprovalPolicy`: `"never"`, or a filter whose `never.tool_names` covers every tool discovery returns for the
+request. A tool the policy gates fails discovery with a configuration error, because the gateway cannot yet pause
+for MCP approval ([#145](https://github.com/vllm-project/agentic-api/issues/145)). Configured `defer_loading` and
+`description` are defaults for a request that leaves `defer_loading` or `server_description` unset; a deferred
+server's tools stay behind hosted tool search until a search loads them, so such a request must declare hosted
+`tool_search`.
 
 Request-provided URLs allow loopback hosts by default. Additional trusted hostnames may be configured through
 `AGENTIC_MCP_ALLOWED_HOSTS` from the process environment or the `config.toml` `[mcp].allowed_hosts` array. URL
@@ -227,3 +231,73 @@ build request-scoped registry
 
 Tool execution failures become failed tool call output and are returned to the model for the next round; they do not
 automatically fail the whole Responses request.
+
+## Messages MCP connector
+
+`POST /v1/messages` accepts the Anthropic `mcp-client-2025-11-20` connector shape:
+
+```json
+{
+  "model": "your-model",
+  "max_tokens": 1024,
+  "messages": [{"role": "user", "content": "Call echo"}],
+  "mcp_servers": [{"type": "url", "name": "example", "url": "https://example.com/mcp"}],
+  "tools": [{"type": "mcp_toolset", "mcp_server_name": "example"}]
+}
+```
+
+An explicit `mcp_toolset` selects gateway execution. Each server needs a unique name and exactly one toolset.
+An older request that uses only `mcp_servers` is forwarded to the provider. A request that mixes an explicit
+toolset with the older server-level `tool_configuration` is rejected before discovery.
+
+Connector declarations become protocol-neutral `ToolDeclaration::Mcp` values. Messages uses the
+same MCP discovery, request-scoped registry, typed execution bindings, outbound host allowlist, and credential handling
+as Responses. Discovery runs under the shared materialization scheduler and a byte limit.
+`authorization_token` supplies the MCP Bearer token; it is removed before inference and redacted in debug output.
+Failed discovery returns an error before inference begins, without exposing remote error details.
+
+Tool-specific `configs` override `default_config` field by field. The defaults are `enabled: true` and
+`defer_loading: false`. Disabled tools are excluded from both the executable registry and upstream declarations.
+Toolsets expand in place, preserving their order relative to client tools and other toolsets. A toolset's
+`cache_control` is retained on its last enabled tool, so one toolset still contributes one cache breakpoint.
+A cache-bearing toolset with no enabled tools is rejected before inference because no equivalent tool boundary
+exists; remove that breakpoint when disabling the whole toolset.
+
+Enabled tools with `defer_loading: true` retain that flag in their normalized Messages function declaration;
+the request must also declare an upstream-hosted Anthropic tool search tool, which cannot itself be deferred.
+The gateway sends the full enabled catalog; an upstream with Anthropic tool search support controls model-context
+loading and emits `server_tool_use` / `tool_search_tool_result` blocks, which remain available for replay.
+The connector does not supply a tool search executor of its own.
+
+Both JSON and streaming responses expose completed MCP execution as `mcp_tool_use` and `mcp_tool_result` blocks,
+with the original MCP tool name, server name, matching call ID, textual output, and `is_error` marker.
+Client-executed function tools retain their existing behavior. When a completed tool-call round
+(`tool_use` or the compatible `end_turn`) contains both kinds, the gateway returns
+`stop_reason: "tool_use"` with pending MCP calls and client function calls, without executing MCP.
+A tool-call round with non-object or malformed MCP arguments fails as an upstream protocol error before any
+calls from that round are dispatched. Truncated rounds preserve their original stop reason and skip tool
+execution. If a truncated round contains client
+calls, the gateway omits its MCP calls so a later request cannot resume them.
+The next request must preserve the mixed assistant content and immediately supply a user message
+containing only matching `tool_result` blocks for every client call. Pending MCP tools must remain
+enabled. The gateway then executes them before inference and starts the new response with their
+`mcp_tool_result` blocks with the prior call IDs. Later requests carrying those results replay the completed
+history. If a stateless continuation is retried with the same unresolved history, the call can run again.
+Replayed MCP blocks are lowered to upstream `tool_use` / `tool_result` history, with MCP outputs moved into user
+messages. Historical calls remain replayable after their tool or server
+is disabled or removed; replay does not grant execution permission. With no toolset, an empty
+`mcp_servers` array selects the same MCP replay behavior as omitting that field. Hosted search references
+to removed definitions
+are dropped during replay. `/v1/messages/count_tokens` shares request preparation, including declaration discovery
+and replay normalization. A local connector request needs `model` and `messages` before discovery can start.
+Token counting accepts a body without `max_tokens` and does not authorize or execute pending calls.
+
+For a [Messages thread](../api/index.md#messages) with an MCP toolset, the checkpoint retains the
+pending calls. Send the matching client `tool_result` blocks in the continuation without replaying
+the assistant message. Keep the MCP server configuration on every request and supply its current
+authorization token. The checkpoint excludes that token.
+
+This implements the 2025 connector shape described in the
+[Anthropic MCP connector documentation](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector).
+Pinned tool lists and `mcp_tool_listing` blocks from the newer `mcp-client-2026-09-15` beta are outside this surface.
+Locally handled `mcp_toolset` declarations reject a non-null nested `tools` field before MCP discovery.

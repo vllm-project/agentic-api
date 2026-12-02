@@ -187,10 +187,9 @@ rounds and gateway tool output.
 A client that replays a response's items (`store: false`) may send back its `tool_search_call` and
 `tool_search_output` items. They are checked as a continuation's history is, so a malformed client search history gets
 the same error with `store: false` as after a `previous_response_id`, and the model sees each pair as the function call
-and output it saw live. Replayed `mcp_call`, `web_search_call`, and `code_interpreter_call` items, sent inline or by `id`, are lowered from
-the public item into the function call and output the model sees on a `previous_response_id` continuation; OpenAI
-parity recordings per item type are tracked in
-[#492](https://github.com/vllm-project/agentic-api/issues/492).
+and output it saw live. Replayed `mcp_call`, `web_search_call`, and `code_interpreter_call` items, sent inline or by
+`id`, are lowered from the public item into the function call and output the model sees on a `previous_response_id`
+continuation.
 
 #### Hosted tool search
 
@@ -288,8 +287,10 @@ Differences from OpenAI:
   round, the stream delivers the async call after that tool completes, keeping output
   indexes in order. Async calls before or without gateway calls stream immediately.
 
-`prompt_cache_key` is forwarded unchanged on direct and executor-backed HTTP
-requests, WebSocket requests, gateway tool rounds, automatic compaction,
+#### Prompt-cache controls and service tiers
+
+`prompt_cache_key` is forwarded unchanged on HTTP and WebSocket requests,
+gateway tool rounds, automatic compaction,
 standalone `/v1/responses/compact` requests, and summary inference requested by
 a `compaction_trigger` input item.
 
@@ -300,6 +301,10 @@ a `compaction_trigger` input item.
 - The same request-scoped behavior applies when `/v1/responses/compact` loads
   history through `previous_response_id`. The key is not echoed in responses.
 
+Compaction summary requests (automatic, `compaction_trigger`, multi-agent, and
+`/v1/responses/compact`) carry the current request's `cache_salt` the same way:
+it is not taken from a `previous_response_id`.
+
 The configured upstream decides whether a request receives a cache hit.
 
 Typed execution supports the mode/TTL subset of `prompt_cache_options` from the
@@ -309,23 +314,24 @@ checked on October 11, 2026. The object accepts optional `mode` (`"implicit"` or
 an empty object; the gateway inserts no defaults. Present members must be non-null.
 The top-level absent or `null` object is treated as unset by typed execution.
 
-For typed execution, the configured upstream must implement these semantics for
-every served model. Options are rejected by default on that path. After verifying
-that contract, an operator can enable forwarding in `config.toml`:
+Cache options are rejected by default. After verifying mode and TTL support for a
+served model, an operator can enable forwarding for its exact ID in `config.toml`:
 
 ```toml
-[responses]
+[models."qualified-model"]
 prompt_cache_options_supported = true
 ```
 
-This switch is an operator assertion, not model-name detection or a capability probe.
-Unsupported typed options return `400` with `param: "prompt_cache_options"` and
-`code: "unsupported_parameter"` before history lookup, tool discovery, or inference.
-Enabling the switch does not add typed support for prewarming, diagnostics, or future
-members: `prewarm`, `comparison_response_id`, unknown members, invalid mode/TTL
-values, and non-object options return `400` on executor routes.
-`prompt_cache_options` and `prompt_cache_retention` are independent: both may be
-provided and are forwarded without translating either into the other.
+This setting overrides `[responses] prompt_cache_options_supported`; models without
+an override use that deployment default, which is `false` unless configured. Qualify
+all models using the fallback before setting it to `true`. This is an operator
+assertion, not model-name detection or a capability probe. Disabled options return
+`400` with `param: "prompt_cache_options"` and `code: "unsupported_parameter"`
+before history lookup, tool discovery, or inference. The typed parser rejects
+`prewarm`, `comparison_response_id`, unknown members, invalid mode/TTL values, and
+non-object options even when forwarding is enabled. `prompt_cache_options` and
+`prompt_cache_retention` are independent: when allowed, both are forwarded without
+translating either into the other.
 
 An accepted typed object is forwarded through HTTP JSON/SSE, WebSocket execution,
 gateway tool rounds, multi-agent execution, automatic compaction,
@@ -346,16 +352,12 @@ objects do not echo options.
 
 | Path | Mode/TTL handling | Continuation behavior |
 | --- | --- | --- |
-| HTTP JSON/SSE and WebSocket | Object forwarded; absent/null omitted upstream; current request echoed in Responses objects | Top-level options are not inherited |
+| HTTP JSON/SSE and WebSocket | Object forwarded when enabled; absent/null omitted upstream; current request echoed in Responses objects | Top-level options are not inherited |
 | Gateway tool rounds and multi-agent execution | Current request's options retained in every inference round | Current request scope |
 | Automatic, trigger, and standalone compaction | Current request's options forwarded to summary inference | Loading a previous response does not inherit its options |
 
-This matrix contributes to [#314](https://github.com/vllm-project/agentic-api/issues/314)
-and [#330](https://github.com/vllm-project/agentic-api/issues/330).
-Model-specific capability profiles and upstream-reported cache diagnostics remain follow-ups.
-
 `prompt_cache_retention` accepts the legacy `"in_memory"` and `"24h"` values.
-An explicit value is forwarded through HTTP JSON/SSE, WebSocket execution,
+An allowed explicit value is forwarded through HTTP JSON/SSE, WebSocket execution,
 gateway tool rounds, multi-agent execution, automatic compaction,
 `compaction_trigger` summary inference, and `/v1/responses/compact`.
 Continuations restore item history but do not inherit a previous request's
@@ -371,20 +373,63 @@ retention into `cache_salt` or `prompt_cache_options.ttl`. See the
 Forwarding is not a capability guarantee: the
 [vLLM Responses request contract](https://github.com/vllm-project/vllm/blob/840c7c2f4bc72c7c55edb2dea6d23f9a9c9734e0/vllm/entrypoints/openai/responses/protocol.py)
 checked on October 1, 2026 does not define `prompt_cache_retention`, so this field should not be
-used to configure vLLM cache lifetime. Model-specific backend capability enforcement
-remains a follow-up in
-[#330](https://github.com/vllm-project/agentic-api/issues/330).
+used to configure vLLM cache lifetime. Set `prompt_cache_retention_supported = false`
+for a model whose deployment cannot honor it.
 
-`service_tier` is also request-scoped. Direct and executor-backed HTTP requests,
-WebSocket requests, gateway tool rounds, automatic compaction, standalone
+`service_tier` is also request-scoped. HTTP and WebSocket requests,
+gateway tool rounds, automatic compaction, standalone
 `/v1/responses/compact` requests, and `compaction_trigger` summary inference
-forward an explicit value unchanged. An absent or `null` value is not inherited
-by a continuation. When the upstream reports the tier that actually served the
-terminal inference round, that value is returned to the client and retained in stored response snapshots; it may
-differ from the requested value. The gateway does not select a tier or silently
-retry with another one. In multi-agent execution, the last root-agent inference
-round determines the returned tier; child-agent tiers do not override it, and a
-missing final root tier clears any earlier value.
+forward an allowed explicit value unchanged. An absent or `null` value is omitted
+and not inherited by a continuation. The actual tier from the final answer inference
+is returned to the client and retained in the stored response snapshot; it may differ
+from the requested value. The gateway does not select a tier or silently retry with
+another one. In multi-agent execution, the last root-agent answer inference determines
+the returned tier; child-agent and post-answer summary tiers do not override it, and
+a missing final root tier clears any earlier value. Standalone compaction reports the
+tier of its summary inference when present.
+
+#### Model capability policies
+
+Responses admission and the Codex catalog share the
+[`[models."<served-model-id>"]` configuration](../guides/configuration.md).
+Admission selects explicit capabilities by the current request's exact `model`,
+including on continuations. A configured `supported_reasoning_levels` list governs
+both catalog display and allowed request values. The catalog's fallback levels do
+not restrict models without an explicit list. Other limits are opt-in, except for
+the deployment fallback governing cache options.
+
+The request parser models these fields explicitly. Known effort and tier values
+follow the [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create):
+
+- `reasoning.effort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`.
+- `service_tier`: `auto`, `default`, `flex`, `scale`, `priority`, `fast`, or `ultrafast`.
+- `top_logprobs`: a signed 64-bit integer or `null`. Omission remains omission;
+  explicit `null` remains `null` upstream. The gateway applies no universal `0..20`
+  range: vLLM also accepts `-1` subject to its configured logprobs limit. See the
+  [vLLM parameter validation](https://github.com/vllm-project/vllm/blob/5039f736e612ae637099eba3fa645031d416ef53/vllm/sampling_params.py#L925).
+
+Unknown effort/tier strings and malformed `top_logprobs` now fail request decoding,
+even without a model policy. This is stricter than the previous string/extension
+forwarding. Actual upstream response tiers and stored response metadata keep their
+existing string representation. Rust callers must set the typed `top_logprobs`
+field; admission rejects the same name in `extra` to prevent duplicate keys and
+validation bypass. Clients continue to send the field at the JSON top level.
+
+Configured capability checks run before history lookup, tool discovery, or inference
+for HTTP JSON/SSE and WebSocket. A violation returns HTTP `400` or a WebSocket
+`error` event with `type: "invalid_request_error"` and the affected `param`.
+The code is `unsupported_value`, except disabled cache options use
+`unsupported_parameter`. The same validation runs before summary inference;
+standalone compaction uses the model and fields in its own request.
+
+WebSocket typed admission rejections preserve the transient parent for retry, including
+model-policy limits and unsupported gateway parameters (`background`, `prompt`, or
+MCP `tool_choice`). Decode
+errors follow the existing checkpoint cleanup rules instead: an unknown effort or
+tier, or a malformed `top_logprobs`, can evict the matching parent. Correcting such
+a request may therefore require resending history. An upstream rejection after
+local admission retains its ordinary transport error behavior, including account
+and regional tier restrictions; configured support does not establish live availability.
 
 #### Content-part cache breakpoints
 
@@ -422,6 +467,26 @@ recalculate cache boundaries, move them to summaries, or establish cache hits.
 This matrix is covered with deterministic mock-upstream tests, without claims
 about live-model reuse or TTL enforcement.
 
+#### Responses capability matrix
+
+This matrix contributes to [#314](https://github.com/vllm-project/agentic-api/issues/314)
+and [#330](https://github.com/vllm-project/agentic-api/issues/330).
+
+| Control | Forwarding and history | Local rejection / evidence |
+| --- | --- | --- |
+| `prompt_cache_key` | Current request only, including tool and summary calls; absent/null omitted. | Invalid non-string values; [#412](https://github.com/vllm-project/agentic-api/pull/412). |
+| vLLM `cache_salt` | Compaction summaries use the current request's salt. Omitted or null values stay omitted, including when loading history through `previous_response_id`. | A non-string salt on `/v1/responses/compact` returns HTTP 400. [#543](https://github.com/vllm-project/agentic-api/pull/543) |
+| `safety_identifier` | Current request only, including tool and summary calls; forwarded unchanged and echoed on the Responses object; absent/null omitted. | Invalid non-string values. |
+| `prompt_cache_options` | Qualified mode/TTL forwarded; Responses objects echo current options. Continuations do not inherit them. | Disabled forwarding, invalid shapes/values, unknown members; [#436](https://github.com/vllm-project/agentic-api/pull/436) and capability tests. |
+| `prompt_cache_retention` | Allowed legacy values forwarded independently of options and salt; no continuation inheritance. | Invalid values or explicit model restriction; [#413](https://github.com/vllm-project/agentic-api/pull/413) and capability tests. |
+| Content breakpoints | Supported parts retain boundaries through history and normalization, including inline text files; explicit mode stays explicit. | Unsupported message files/content; [#467](https://github.com/vllm-project/agentic-api/pull/467). |
+| `service_tier` | Allowed current request tier forwarded; actual final answer/root tier retained in response and storage. | Unknown values or configured exclusion; upstream account/region errors preserved; [#389](https://github.com/vllm-project/agentic-api/pull/389) and capability tests. |
+| Sampling, logprobs, reasoning effort | Known typed values forwarded subject to explicit model limits; top-logprobs omission/null preserved. | Type/enum errors and configured limits; capability and WebSocket retry tests. |
+| Cache-read/write usage | Upstream-reported reads and writes accumulate across inference rounds; missing writes remain omitted, explicit zero retained. | No inferred writes or billing; [#421](https://github.com/vllm-project/agentic-api/pull/421). |
+
+Deterministic tests verify gateway admission, forwarding, and error propagation.
+Qualify cache behavior and supported parameters against the deployed model.
+
 #### `max_tool_calls`
 
 `max_tool_calls` limits the built-in tool calls one response may dispatch: web
@@ -446,23 +511,123 @@ OpenAI reference recordings under `crates/agentic-server-core/tests/cassettes/ma
 - The gateway enforces the limit and does not forward it upstream. Multi-agent
   requests reject it.
 
+#### Background mode
+
+`background: true` on `POST /v1/responses` runs the response after the request
+returns. The gateway validates and prepares the request exactly as a foreground
+request, so request errors still return `400` at once. It then stores the
+response and returns it with `status: "queued"`, `background: true`, and empty
+`output`. Poll [`GET /v1/responses/{response_id}`](#get-v1responsesresponse_id)
+until the status is terminal, or stop it with
+[`POST /v1/responses/{response_id}/cancel`](#post-v1responsesresponse_idcancel).
+
+```text
+queued ──► in_progress ──► completed | incomplete | failed
+   │             │
+   └─────────────┴──► cancelled
+```
+
+The request's input items are stored when the response is queued, as a finished
+turn stores them. `input_items` lists them, and `previous_response_id` continues
+from them, while the job runs and after the response is cancelled or fails; such a
+continuation sees the input and no output. The job runs the same engine path as a
+foreground request, including gateway-executed tools, and appends the turn's output
+when it finishes, so a completed or incomplete background response is an ordinary
+stored response. In a `conversation`, the input and output join the conversation
+together when the response completes or is incomplete, after any turn that
+finished first; a cancelled or failed response leaves the conversation unchanged.
+`input_items` lists the input meanwhile, under the IDs the conversation later
+holds. `created_at` keeps the admission time.
+
+The `background-edges` recordings show the same on OpenAI and the gateway when
+other requests meet a background response:
+
+- Deleting it, queued or running, returns `200` and stops it; retrieval,
+  `input_items`, and cancel then return `404`.
+- A foreground turn in the same conversation completes at once. The background
+  turn's items follow it when the background turn finishes, and each turn's
+  `input_items` lists the history it started from.
+- When a background turn and a foreground turn answer the same pending call and
+  the foreground turn finishes first, the conversation keeps both answers, the
+  background turn's last.
+
+One ordering differs. When the background turn finishes first while the
+foreground turn still runs, OpenAI leaves the background turn's items out of the
+conversation and keeps the foreground turn's answer. The gateway adds the
+background turn's items when it finishes and refuses the foreground turn with
+`400`, `code: "conversation_locked"`, as it refuses the later of two foreground
+turns that answer one call. This is tracked in
+[the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608).
+
+| Request | Result |
+| --- | --- |
+| `store: false` | `400`, `code: "unsupported_value"`, `param: "store"` |
+| `stream: true` | `400`, `code: "unsupported_value"`, `param: "stream"` |
+| `multi_agent.enabled: true`, also when inherited from `previous_response_id` | `400`, `code: "unsupported_value"`, `param: "multi_agent"` |
+| Running and queued jobs already at the limits below | `503`, `type: "server_error"`, `code: "background_capacity_exceeded"` |
+| The gateway is shutting down | `503`, `type: "server_error"`, `code: "server_shutting_down"` |
+
+OpenAI also runs `store: false` background responses: the `background` recording
+shows `200` with `status: "queued"`, and OpenAI's background guide says it stores
+such a response temporarily, without saying for how long. It also streams a
+background response created with `stream: true`, and replays or resumes that
+stream from `starting_after` while the response runs (the `background-stream`
+recording). The gateway does not do either yet; both are tracked in
+[the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608),
+which the `store` and `stream` errors above link.
+
+`background_options` (`completion_window`, `continuation_id`) is not supported:
+any value other than `null` returns `400` with `code: "unsupported_parameter"` and
+`param: "background_options"`, and the member is never forwarded upstream. A
+background response runs at once, as with OpenAI's default `soonest` window.
+
+Limits apply per gateway instance and are set in the `[responses]` table or the
+environment (the environment wins):
+
+| Setting | Environment | Default | Meaning |
+| --- | --- | --- | --- |
+| `background_max_concurrent` | `AGENTIC_BACKGROUND_MAX_CONCURRENT` | `16` | Jobs that run at once; at least `1` |
+| `background_max_queued` | `AGENTIC_BACKGROUND_MAX_QUEUED` | `64` | Admitted jobs that wait as `queued`; `0` admits only running jobs |
+| `background_timeout_seconds` | `AGENTIC_BACKGROUND_TIMEOUT_SECONDS` | `1800` | Run time per job from `in_progress`; at least `1`. A job past it is `failed` |
+
+The instance that admitted a job owns its row and renews a 30-second lease on it
+every 10 seconds. Cancellation and deletion work from any instance that shares the
+database: the owner stops a cancelled or deleted job at once when the request
+reaches it, or at its next renewal otherwise. A row whose lease expired belongs to
+an instance that stopped; it becomes `failed` with `code: "server_error"` when the
+gateway starts or when the response is retrieved or cancelled. Instances that share
+a database need clocks within a few seconds of each other. A graceful shutdown stops
+admission and records every running and queued job `failed` within the shutdown
+drain. Jobs are not resumed after a restart.
+
 #### Unsupported request parameters
 
-Typed execution cannot honour `background: true` or a reusable `prompt`
-reference, so it rejects them with `400` and `type: "invalid_request_error"`
-instead of silently dropping them. The check runs before history lookup, tool
-discovery, storage, or inference.
+Typed execution cannot honour a reusable `prompt` reference, `background_options`,
+or `background: true` outside HTTP `POST /v1/responses`, so it rejects them with
+`400` and `type: "invalid_request_error"` instead of silently dropping them. The
+check runs before history lookup, tool discovery, storage, or inference. None of
+these members is forwarded to the upstream. `background_options` is rejected on
+every path when it is not `null`, with `code: "unsupported_parameter"`.
 
 | Path | `background` | `prompt` | `tool_choice` of type `mcp` |
 | --- | --- | --- | --- |
-| HTTP JSON/SSE, WebSocket, and split-execution hydration | Absent, `null`, or `false` accepted and not forwarded; `true` returns `code: "unsupported_value"`, and any other value returns `code: "invalid_type"`, both with `param: "background"` | Absent or `null` accepted; any other value returns `code: "unsupported_parameter"`, `param: "prompt"` | `code: "unsupported_value"`, `param: "tool_choice"` |
+| HTTP `POST /v1/responses` | `true` runs in [background mode](#background-mode); absent, `null`, or `false` runs in the foreground; any other value returns `code: "invalid_type"`, `param: "background"` | Absent or `null` accepted; any other value returns `code: "unsupported_parameter"`, `param: "prompt"` | `code: "unsupported_value"`, `param: "tool_choice"` |
+| WebSocket and split-execution hydration | Absent, `null`, or `false` accepted; `true` returns `code: "unsupported_value"`, and any other value returns `code: "invalid_type"`, both with `param: "background"` | Same as HTTP | Same as HTTP |
 
-Background mode is tracked in
-[#357](https://github.com/vllm-project/agentic-api/issues/357). This matrix
-contributes to [#314](https://github.com/vllm-project/agentic-api/issues/314).
+vLLM Agentic API also rejects the vLLM extensions `previous_input_messages`
+and `enable_response_messages` on these paths. It builds the item history from
+`input` and conversation state, and assembles the response itself, so
+forwarding them would send a second item history upstream or request messages
+the response never returns. Absent, `null`, and `[]` (`previous_input_messages`)
+or `false` (`enable_response_messages`) are accepted; any other value returns
+`code: "unsupported_parameter"` with the member as `param`. Send earlier turns
+as `input` items, or continue with `previous_response_id` or `conversation`.
 
-Members the gateway does not model, including `top_logprobs`, `user`,
-`safety_identifier`, `stream_options`, and vLLM sampling extensions such as
+OpenAI's WebSocket mode ignores `background`; the gateway rejects `true` on that
+transport instead. This matrix contributes to
+[#314](https://github.com/vllm-project/agentic-api/issues/314).
+
+Members the gateway does not model, including `user`, `stream_options`, and vLLM sampling extensions such as
 `top_k`, `min_p`, `seed`, and `stop`, are forwarded upstream unchanged. The
 upstream decides whether it honors them; reporting the effective parameters is
 tracked in [#434](https://github.com/vllm-project/agentic-api/issues/434).
@@ -499,24 +664,53 @@ This matrix covers usage preservation under
 [#330](https://github.com/vllm-project/agentic-api/issues/330) and
 [#314](https://github.com/vllm-project/agentic-api/issues/314).
 The mode/TTL forwarding matrix above covers request preservation with an operator
-capability assertion. The breakpoint matrix above covers content preservation and compaction behavior;
-model-specific backend capability enforcement remains a separate acceptance item.
+capability assertion. The breakpoint matrix above covers content preservation and compaction.
+See [Model capability policies](#model-capability-policies) for the limits the gateway enforces for each configured model.
 
 ### `GET /v1/responses/{response_id}`
 
-Returns the terminal snapshot of a response created with `store: true`, including
-status, usage, and that turn's output, without calling the upstream model.
+Returns the stored snapshot of a response created with `store: true`, including
+status, usage, and that turn's output, without calling the upstream model. A
+[background response](#background-mode) reports its current status, including
+`queued` and `in_progress`.
 Unknown IDs return `404`. Records created before snapshot storage, or through
 history-only APIs, return `409`. Request-scoped MCP credentials are stripped
 before storage. When OIDC is disabled and `OPENAI_API_KEY` is nonempty, callers
 must send that key as a bearer token.
+
+`stream=true` returns `400` with `param: "stream"` instead of a JSON body the
+client did not ask for. For a response created without `background: true`, the
+error is OpenAI's from the `background-stream` recording: `code:
+"invalid_request_error"`, message `This response cannot be streamed because it was
+not created with background=true.` For a background response, it is `code:
+"unsupported_value"`: streaming one is tracked in
+[the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608).
+`starting_after` without `stream=true` is ignored, as OpenAI ignores it, and
+`stream=false` is accepted.
+
+### `POST /v1/responses/{response_id}/cancel`
+
+Cancels a [background response](#background-mode) and returns it with
+`status: "cancelled"`. A queued response never reaches the model; a running one
+stops its in-flight model request and gateway tool calls, and its partial output
+is discarded. Cancelling a cancelled response returns the same response again.
+Authentication matches response retrieval.
+
+| Response | Result |
+| --- | --- |
+| Unknown ID | `404`, as on retrieval |
+| Created without `background: true` | `400`, `type: "invalid_request_error"`, `code: null`, `param: null`, message `Cannot cancel a synchronous response.` |
+| `completed`, `incomplete`, or `failed` | `400`, `type: "invalid_request_error"`, `code: null`, `param: null`, message `Cannot cancel a <status> response.` |
+
+These match OpenAI's responses in the `background` recording.
 
 ### `DELETE /v1/responses/{response_id}`
 
 Deletes a stored response and returns
 `{"id": "<response_id>", "object": "response.deleted", "deleted": true}`.
 Unknown or already deleted IDs return `404`. The deleted response can no
-longer be retrieved or used as a durable `previous_response_id`.
+longer be retrieved or used as a durable `previous_response_id`. Deleting a
+running background response also stops its job, which stores nothing afterwards.
 
 History item rows are retained: descendant responses and conversations may
 still reference them. Descendants remain retrievable and continuable, but
@@ -548,7 +742,8 @@ expansions return `400`, as on conversation item listing. Malformed or repeated
 scalar query parameters return `400`.
 
 Unknown or unstored responses return `404`. Legacy responses without a saved
-payload return `409`, as on response retrieval. Authentication matches retrieval.
+payload return `409`, as on response retrieval. A background response lists its
+input from the moment it is queued. Authentication matches retrieval.
 
 ### `POST /v1/responses/compact`
 
@@ -596,7 +791,10 @@ Conversations API behavior: `store:false` reads existing history without appendi
 
 A failed ordinary same-lane continuation evicts its referenced cached parent. Failed forks
 preserve the source lane's parent. Admission rejections (429) preserve existing
-checkpoints and accepted queued work. Parent lookup happens when execution begins.
+checkpoints and accepted queued work. Model-policy rejections also preserve the
+parent for retry; malformed typed parameters follow the existing parse-error
+cleanup instead (see [capability policies](#model-capability-policies)). Parent
+lookup happens when execution begins.
 
 For a single-agent response on the current connection, send a steering update
 while generation or tool execution is in progress:
@@ -707,7 +905,9 @@ Invalid requests are returned as JSON WebSocket error events:
 Pass `conversation` to `POST /v1/responses` to continue a conversation; Responses
 persistence appends each turn's items. Deleting an item detaches it from the
 conversation without removing stored response history. Conversation creation and
-its initial items commit atomically. These routes currently use the default
+its initial items commit atomically. Like response retrieval and file routes,
+these local-storage routes require the configured `OPENAI_API_KEY` as a bearer
+token when OIDC is disabled and a key is set. They currently use the default
 tenant rather than deriving ownership from the authenticated principal
 ([#107](https://github.com/vllm-project/agentic-api/issues/107)).
 
@@ -726,6 +926,20 @@ complete, well-formed Messages stream; a truncated or malformed round ends the
 response with an Anthropic `api_error` event before any gateway tool runs.
 Messages requests are not persisted. See
 [Claude Code integration](../design/claude-code-integration.md).
+
+`x-claude-code-session-id` and the provider-neutral `X-Session-ID` name the
+same session. One non-empty value, or equal values, give one session id.
+Different values, non-ASCII values, values longer than 256 bytes, and a
+`Connection` header that lists either header return HTTP 400
+`invalid_request_error` before any upstream call. With neither header, a
+non-empty `vllm_xargs.session_id` string in the body names the session. The
+gateway forwards the session as `X-Session-ID`, set to the lowercase hex
+SHA-256 of the owning tenant and the client's id. The tenant is the verified
+OIDC principal (issuer and subject) when OIDC is enabled, otherwise the default
+tenant. A client's own `X-Session-ID` value is never forwarded;
+`x-claude-code-session-id` and the body are, unchanged. vLLM reads
+`X-Session-ID` as the request's `session_id` and prefers it to
+`vllm_xargs.session_id`. It is a routing hint, not KV-cache identity.
 
 Each native web search or web fetch call the gateway runs reaches the client as
 Anthropic returns it: a `server_tool_use` block, whose id is `srvtoolu_gw_`

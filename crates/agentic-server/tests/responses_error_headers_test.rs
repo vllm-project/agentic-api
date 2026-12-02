@@ -78,7 +78,7 @@ async fn executor_path_preserves_upstream_json_error_metadata() {
         rate_limit_headers(),
     )
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = post_responses(&gateway_url, NON_STREAMING_STORED_REQUEST).await;
 
@@ -100,7 +100,7 @@ async fn executor_path_preserves_upstream_plain_text_error_content_type() {
         rate_limit_headers(),
     )
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = post_responses(&gateway_url, NON_STREAMING_STORED_REQUEST).await;
 
@@ -118,7 +118,7 @@ async fn executor_path_still_filters_connection_nominated_headers() {
     headers.insert("x-upstream-hop", "1".parse().unwrap());
     let (llm_url, _upstream) =
         spawn_error_upstream(StatusCode::TOO_MANY_REQUESTS, "text/plain", "rate limited", headers).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = post_responses(&gateway_url, NON_STREAMING_STORED_REQUEST).await;
 
@@ -138,7 +138,7 @@ async fn stateless_execution_preserves_upstream_error_metadata() {
         rate_limit_headers(),
     )
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = post_responses(&gateway_url, NON_STREAMING_STATELESS_REQUEST).await;
 
@@ -159,7 +159,7 @@ async fn malformed_client_json_still_returns_json_error_envelope() {
         rate_limit_headers(),
     )
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = post_responses(&gateway_url, r#"{"model":"test","input":"hi","store":true"#).await;
 
@@ -176,7 +176,7 @@ async fn initial_streaming_error_preserves_http_status_and_headers() {
         let body = "rate limited";
         let (llm_url, upstream) =
             spawn_error_upstream(StatusCode::TOO_MANY_REQUESTS, "text/plain", body, rate_limit_headers()).await;
-        let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+        let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
         let response = reqwest::Client::new()
             .post(format!("{gateway_url}/v1/responses"))
             .json(&serde_json::json!({"model":"test", "input":"hi", "store":store, "stream":true}))
@@ -210,7 +210,7 @@ async fn responses_executor_forwards_filtered_headers_and_preserves_auth_precede
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let upstream = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&url))).await;
+        let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&url)).await).await;
         for (caller_auth, api_key, expected_auth) in [
             (None, Some("caller-api-key"), None),
             (Some("Bearer caller-token"), None, Some("Bearer caller-token")),

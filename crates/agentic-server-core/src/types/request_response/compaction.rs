@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{PromptCacheOptions, PromptCacheRetention, RequestPayload};
+use crate::types::ServiceTier;
 use crate::types::io::{InputItem, ResponseUsage, ResponsesInput};
 
 /// Server-side context management configuration for a Responses request.
@@ -30,13 +31,17 @@ pub struct CompactRequest {
     #[serde(default)]
     pub previous_response_id: Option<String>,
     #[serde(default)]
-    pub service_tier: Option<String>,
+    pub service_tier: Option<ServiceTier>,
     #[serde(default)]
     pub prompt_cache_retention: Option<PromptCacheRetention>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_cache_options: Option<PromptCacheOptions>,
     #[serde(default)]
     pub prompt_cache_key: Option<String>,
+    #[serde(default)]
+    pub cache_salt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_identifier: Option<String>,
     /// Compatibility fields sent by current SDK and Codex clients.
     #[serde(flatten)]
     pub compatibility: HashMap<String, Value>,
@@ -88,16 +93,18 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
 
 impl RequestPayload {
     /// The settings a compaction summary request keeps from this request: the model, instructions, prompt-cache
-    /// settings and service tier. It offers no tools and stores nothing.
+    /// settings, `cache_salt` and service tier. It offers no tools and stores nothing.
     #[must_use]
     pub fn summary_settings(&self) -> Self {
         Self {
             model: self.model.clone(),
             instructions: self.instructions.clone(),
+            safety_identifier: self.safety_identifier.clone(),
             prompt_cache_key: self.prompt_cache_key.clone(),
             prompt_cache_retention: self.prompt_cache_retention,
             prompt_cache_options: self.prompt_cache_options,
-            service_tier: self.service_tier.clone(),
+            service_tier: self.service_tier,
+            cache_salt: self.cache_salt.clone(),
             ..Self::default()
         }
     }

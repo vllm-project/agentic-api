@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Record flat Responses API cassettes with the existing Python recorder.
-# RESPONSES_RECORD_SET=all|openai|gateway; RESPONSES_SCENARIO=all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids.
+# RESPONSES_RECORD_SET=all|openai|gateway; RESPONSES_SCENARIO=all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|item-id-prefixes|background|background-edges|background-stream.
 # RESPONSES_STREAM_MODE=nonstreaming|streaming|both (default: nonstreaming).
 set -euo pipefail
 
@@ -24,8 +24,8 @@ case "$RECORD_SET" in
     *) echo "RESPONSES_RECORD_SET must be all, openai, or gateway" >&2; exit 2 ;;
 esac
 case "$SCENARIO" in
-    all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids) ;;
-    *) echo "RESPONSES_SCENARIO must be all, lifecycle, pagination, edge-cases, conversation, replayed-items, tool-items, or call-ids" >&2; exit 2 ;;
+    all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|item-id-prefixes|background|background-edges|background-stream) ;;
+    *) echo "RESPONSES_SCENARIO must be all, lifecycle, pagination, edge-cases, conversation, replayed-items, tool-items, call-ids, item-id-prefixes, background, background-edges, or background-stream" >&2; exit 2 ;;
 esac
 case "$STREAM_MODE" in
     nonstreaming|streaming|both) ;;
@@ -49,10 +49,14 @@ record() {
         lifecycle) turns=19; mode=response-lifecycle ;;
         pagination) turns=16; mode=response-pagination ;;
         edge-cases) turns=23; mode=response-edge-cases ;;
-        conversation) turns=19; mode=response-conversation ;;
-        replayed-items) turns=14; mode=response-replayed-items ;;
+        conversation) turns=23; mode=response-conversation ;;
+        replayed-items) turns=26; mode=response-replayed-items ;;
         tool-items) turns=48; mode=response-tool-items; read_timeout="${HTTP_READ_TIMEOUT:-900}" ;;
         call-ids) turns=17; mode=response-call-ids ;;
+        item-id-prefixes) turns=11; mode=response-item-id-prefixes ;;
+        background) turns=25; mode=response-background; read_timeout="${HTTP_READ_TIMEOUT:-600}" ;;
+        background-edges) turns=33; mode=response-background-edges; read_timeout="${HTTP_READ_TIMEOUT:-600}" ;;
+        background-stream) turns=11; mode=response-background-stream ;;
     esac
     local suffix="" stream_flag=--no-stream
     if [[ "$transport" == streaming ]]; then suffix="-stream"; stream_flag=--stream; fi
@@ -86,6 +90,12 @@ if scenario == "tool-items":
     assert len(turns) >= 5
 elif scenario == "call-ids":
     assert 12 <= len(turns) <= count, "conversation follow-ups run only after a successful creation"
+elif scenario == "background":
+    assert count - 1 <= len(turns) <= count, "a refused continuation of a cancelled response has no input page"
+elif scenario == "background-edges":
+    assert count - 1 <= len(turns) <= count, "a refused interleaved turn has no input page"
+elif scenario == "background-stream":
+    assert len(turns) in (count - 5, count), "a refused streamed create has nothing to resume"
 else:
     assert len(turns) == count
 assert [turn["filename"] for turn in turns] == [f"t{i}" for i in range(1, len(turns) + 1)]
@@ -115,9 +125,35 @@ elif scenario == "edge-cases":
 elif scenario == "conversation":
     assert sum(turn["request"]["method"] == "DELETE" for turn in turns) == 3
     assert any(turn["request"]["body"].get("conversation") for turn in turns)
+    assert all(turn["request"]["body"].get("conversation") for turn in turns[-4:])
+    assert [turn["request"]["body"]["store"] for turn in turns[-4:]] == [True, True, False, True]
 elif scenario == "replayed-items":
-    assert sum(turn["request"]["method"] == "POST" for turn in turns) == 5
-    assert any(len(turn["request"]["body"].get("input", [])) == 3 for turn in turns)
+    assert sum(turn["request"]["method"] == "POST" for turn in turns) == 15
+    assert any(len(turn["request"]["body"].get("input", [])) == 3 for turn in turns[:14])
+    resends = [turn["request"]["body"] for turn in turns[14:]
+               if turn["request"]["path"] == "/v1/responses" and len(turn["request"]["body"]["input"]) == 3]
+    assert [("conversation" in body, body["store"]) for body in resends] == [
+        (True, True), (True, False), (False, True), (False, False)]
+    assert all(body["input"][1]["type"] == "function_call" and body["input"][1]["id"] for body in resends)
+elif scenario in ("background-edges", "background-stream"):
+    cases = [turn["request"]["headers"].get("x-run-id") for turn in turns]
+    assert all(cases) and len(set(cases)) == len(cases), "every turn carries its own x-run-id case"
+    if scenario == "background-edges":
+        assert sum(turn["request"]["method"] == "DELETE" for turn in turns) == 2
+    else:
+        assert cases[:6] == ["foreground/create", "foreground/get-stream", "foreground/get-resume",
+                             "foreground/get-starting-after", "foreground/get-stream-false", "streamed/create"], cases
+elif scenario == "background":
+    assert turns[0]["request"]["body"]["background"] is True
+    assert sum(turn["request"]["path"].endswith("/cancel") for turn in turns) == 6
+    assert [turn["request"]["path"] for turn in turns].count("/v1/conversations") == 1
+    assert turns[-1]["request"]["body"]["store"] is False
+elif scenario == "item-id-prefixes":
+    posts = [(turn["request"]["method"], turn["request"]["path"]) for turn in turns]
+    assert posts[:5] == [("POST", "/v1/responses")] * 5 and posts[5] == ("POST", "/v1/conversations")
+    assert posts[7:] == [("POST", "/v1/responses")] * 4
+    stored = {item["id"] for item in turns[6]["response"]["body"]["data"]}
+    assert all(turn["request"]["body"]["input"][0]["id"] in stored for turn in turns[7:])
 elif scenario == "call-ids":
     cases = [turn["request"]["headers"]["x-run-id"] for turn in turns]
     assert cases[:9] == ["A", "A2", "B", "D", "H", "C0", "C1", "C2", "C3"], cases
@@ -153,11 +189,11 @@ CASSETTE_CHECK
 for provider in openai gateway; do
     if [[ "$RECORD_SET" != all && "$RECORD_SET" != "$provider" ]]; then continue; fi
     if [[ "$provider" == openai ]]; then model="$OPENAI_MODEL"; else model="$GATEWAY_MODEL"; fi
-    for scenario in lifecycle pagination edge-cases conversation replayed-items tool-items call-ids; do
+    for scenario in lifecycle pagination edge-cases conversation replayed-items tool-items call-ids item-id-prefixes background background-edges background-stream; do
         if [[ "$SCENARIO" != all && "$SCENARIO" != "$scenario" ]]; then continue; fi
-        # Source tool scenarios and call-id admission probes use JSON. Capture
-        # them once even when both transports are selected.
-        if [[ "$scenario" == tool-items || "$scenario" == call-ids ]]; then
+        # Source tool scenarios, ID admission probes, and background mode use
+        # JSON. Capture them once even when both transports are selected.
+        if [[ "$scenario" == tool-items || "$scenario" == call-ids || "$scenario" == item-id-prefixes || "$scenario" == background* ]]; then
             record "$provider" "$scenario" "$model" nonstreaming
             continue
         fi

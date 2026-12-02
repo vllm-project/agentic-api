@@ -77,9 +77,9 @@ filesystem for uploaded bytes. A persistent volume claim (PVC) mounted at the
 configured files directory uses this same local-files implementation.
 
 Rust integrations can instead supply implementations of `FileSearchRepository`
-and `FileBlobStore` through `FileSearchService::with_providers`, then install the
-service with `ExecutionContext::with_file_search_service`. The HTTP routes and
-Responses built-in tool use that service. A repository adapter
+and `FileBlobStore` through `FileSearchService::with_providers`, then wrap the
+service with `FileHandler::new` and assign it to `ExecutionContext.file_handler`.
+The HTTP routes and Responses built-in tool use that handler. A repository adapter
 can compose SQL metadata with Milvus or another vector index; a blob-store
 adapter can use S3, GCS, or Azure Blob Storage. This layer provides SQL and
 sqlite-vec and pgvector repositories and the local blob store. Other adapters and a
@@ -127,7 +127,11 @@ The Files API accepts binary uploads independently of search ingestion. Files
 are limited to 20 MiB, and the configured gateway request-body limit also applies
 to multipart uploads and vector-store JSON requests. The default request-body
 limit is 10 MiB; raise `server.max_request_body_size_bytes` for larger uploads.
-Uploads must use purpose `assistants` or `user_data`. Attaching a
+Uploads accept the OpenAI purposes `fine-tune`, `assistants`, `batch`, `user_data`, `vision`, and
+`evals`. Use `vision` for images referenced from Responses input; a `vision` upload must use an
+image media type (`image/gif`, `image/jpeg`, `image/jpg`, `image/png`, or `image/webp`). The
+`GET /v1/files/{file_id}/content` route serves `vision` uploads only; another purpose returns 400
+`Not allowed to download files of purpose: <purpose>`, matching the recorded OpenAI rows. Attaching a
 file to a vector store validates its format: UTF-8 text, Markdown, CSV, JSON, source
 files, and other supported text formats work in the default build. The default
 chunk size is 800 tokens with a 400-token overlap. Override it with:
@@ -157,6 +161,30 @@ PDFs must contain extractable text; scanned PDFs require OCR before ingestion.
 Encrypted PDFs and documents exceeding parsing, decompression, or extracted-text
 limits are rejected. The default build can store and download PDFs, but returns
 an actionable error when a PDF is attached for ingestion.
+
+## Reference uploads from Responses input
+
+A message `input_image` can reference an uploaded image with `file_id` instead of an
+inline `image_url`, and a message `input_file` can reference an uploaded text file with
+`file_id` instead of inline `file_data`. When the gateway builds the model-facing request,
+it reads the file from the same store and substitutes the model-facing content: the text
+for an `input_file`, a base64 data URL for an `input_image`. Stored response
+and conversation history keep the client's reference, so each continuation resolves it
+again; deleting the file makes a later continuation fail with 404. Compaction windows and
+multi-agent tree snapshots keep the same client-facing item, including the reference.
+
+An `input_image` reference must resolve to a stored file whose filename has an accepted
+image extension: `.jpeg`, `.jpg`, `.png`, `.gif`, or `.webp`; upload those files with
+purpose `vision`. An `input_file` reference must resolve to a stored file whose filename
+passes the text filename rules (a stored file carries no client-visible media type), and
+its content must decode as UTF-8; the stored filename supplies the `File: <name>` prefix.
+A part must use `file_id` or its inline field, not both. A missing file returns 404
+`invalid_request_error` with `Files [<id>] were not found`; a wrong file type returns 400
+`invalid_request_error`. `file_url` is never fetched.
+
+Resolved content counts toward the same request body limit
+(`server.max_request_body_size_bytes`) as inline content. Exceeding the configured limit
+returns HTTP 413 with error code `body_too_large`.
 
 ## Search directly
 
@@ -227,7 +255,8 @@ client function happens to be named `file_search`.
 | Retrieve/detach a store file | `GET` / `DELETE /v1/vector_stores/{store_id}/files/{file_id}` |
 | Search a store | `POST /v1/vector_stores/{store_id}/search` |
 
-Lists accept `limit`, `after`, `before`, and `order`. Detaching a file preserves the
+Lists accept `limit`, `after`, `before`, and `order`; `GET /v1/files` additionally accepts
+`purpose` to return only files uploaded for that purpose. Detaching a file preserves the
 original upload. Deleting an upload removes its metadata, attachments, and chunks
 from all stores, then removes its local file bytes. Deleting a vector store
 preserves uploaded files.
@@ -286,11 +315,11 @@ lists = 100
 probes = 10
 ```
 
-`lists` must be 2–32768 and `probes` 1–`lists - 1`. The adapter waits for at
-least `lists * 1000` vectors of the configured dimension before building
-IVFFlat. Until then it uses bounded exact distance selection in PostgreSQL.
-Newly sufficient data triggers index construction on the next semantic or hybrid
-search. Both index methods use iterative scans for filtered retrieval.
+`lists` must be 2–32768 and `probes` 1–`lists - 1`. Below `lists * 1000` vectors
+of the configured dimension, the adapter uses bounded exact distance selection
+in PostgreSQL. In gateway-managed mode, reaching that threshold triggers index
+construction on the next semantic or hybrid search. Both index methods use
+iterative scans for filtered retrieval.
 
 Semantic candidates use cosine distance; keyword candidates use PostgreSQL's
 `simple` full-text configuration. Hybrid search combines both candidate sets.
@@ -315,14 +344,6 @@ metadata, so failed publication cannot expose partial attachments.
 
 The database role needs extension, table-alteration, and index-creation privileges;
 managed services may require an administrator to install `vector` first.
-With `AGENTIC_API_SCHEMA_READY`, startup only verifies the extension version,
-generated projection, GIN index, and configured ANN index. It rejects missing or
-incompatible objects without changing them. Operators must prepare these objects
-with the same index construction settings before enabling supervisor mode.
-An untrained IVFFlat configuration may use exact distance retrieval below its
-training floor; once it reaches the floor, the operator must build its index.
-Supervisor-managed searches never create or rebuild indexes.
-
 Projection backfill and index construction acquire database locks and can be
 expensive on populated databases. Plan an initialization window. Index changes
 rebuild the selected dimension's index transactionally, so replicas sharing a
@@ -334,3 +355,46 @@ The generated column backfills existing chunk rows without changing their JSON.
 Vector stores retain their provider identity: recreate and reingest stores when
 switching from SQL exact search or sqlite-vec, or changing pgvector dimensions.
 Changing HNSW/IVFFlat construction or recall settings preserves store identity.
+
+### Supervisor-managed schema
+
+With `AGENTIC_API_SCHEMA_READY`, the gateway verifies pgvector schema readiness
+on startup. Operators create the projection and indexes after applying the
+portable migrations. Use the gateway's database search path, with the schema
+containing `file_search_chunks` first and the `vector` extension visible.
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+
+ALTER TABLE file_search_chunks ADD COLUMN embedding vector
+    GENERATED ALWAYS AS (l2_normalize((data::jsonb ->> 'embedding')::vector)) STORED;
+
+CREATE INDEX file_search_chunks_text ON file_search_chunks
+    USING gin (to_tsvector('simple', data::jsonb ->> 'text'));
+```
+
+Create the ANN index for your configured method. The examples use 768 dimensions
+and the construction settings from the configuration above. Adapt the name, cast,
+predicate, options, and comment to your settings. The gateway checks the index
+comment against the configured method and construction options.
+
+For HNSW, create the index before startup.
+
+```sql
+CREATE INDEX file_search_vector_768 ON file_search_chunks
+    USING hnsw ((embedding::vector(768)) vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64) WHERE vector_dims(embedding) = 768;
+COMMENT ON INDEX file_search_vector_768 IS 'hnsw m = 16, ef_construction = 64';
+```
+
+For IVFFlat, the gateway can start with exact distance retrieval below the
+training floor. Build the index when the database has at least `lists * 1000`
+vectors of the configured dimension. At that point semantic and hybrid searches
+require the index. The operator owns index creation and rebuilds in this mode.
+
+```sql
+CREATE INDEX file_search_vector_768 ON file_search_chunks
+    USING ivfflat ((embedding::vector(768)) vector_cosine_ops)
+    WITH (lists = 100) WHERE vector_dims(embedding) = 768;
+COMMENT ON INDEX file_search_vector_768 IS 'ivfflat lists = 100';
+```

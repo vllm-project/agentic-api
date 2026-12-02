@@ -141,7 +141,7 @@ async fn replay(kind: &str, stream: bool) {
     for (index, turn) in public.iter().enumerate() {
         // Create a fresh execution context/pool and HTTP server from the same database.
         let context = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-        let mut state = common::test_state(&config);
+        let mut state = common::test_state(&config).await;
         state.exec_ctx = Arc::clone(&context);
         let (url, handle) = common::spawn_gateway(state).await;
         let gateway = Server(handle);

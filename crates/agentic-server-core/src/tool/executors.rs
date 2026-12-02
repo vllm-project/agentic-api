@@ -13,7 +13,7 @@ use super::normalize::code_interpreter_unavailable_error;
 use super::web_fetch::{WebFetchExecutor, WebFetchHandler};
 use super::web_search::{WebSearchExecutor, WebSearchHandler};
 use super::{GatewayExecutor, ToolError, ToolHandler};
-use crate::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, ToolRuntimeConfig, WebFetchConfig};
+use crate::config::ToolRuntimeConfig;
 use crate::types::io::output::McpListTools;
 use crate::types::tools::{McpToolParam, ResponsesTool};
 
@@ -53,7 +53,7 @@ impl From<Arc<WebSearchExecutor>> for GatewayExecutorRegistration {
 
 /// Shared, per-server registry of gateway-owned tool executors.
 ///
-/// Built once at startup ([`GatewayExecutors::from_env`]) and reused across
+/// Built once at startup ([`GatewayExecutors::from_config`]) and reused across
 /// every request. Configured and request-declared MCP servers are discovered
 /// lazily unless handlers were registered with [`Self::insert`].
 #[derive(Clone, Default)]
@@ -73,25 +73,6 @@ pub struct GatewayExecutors {
 }
 
 impl GatewayExecutors {
-    #[must_use]
-    pub fn from_env(client: Arc<reqwest::Client>) -> Self {
-        Self {
-            file_search: None,
-            include_file_search_results: false,
-            mcp: HashMap::new(),
-            mcp_configs: HashMap::new(),
-            mcp_clients: Arc::new(RwLock::new(HashMap::new())),
-            mcp_discovered: Arc::new(RwLock::new(HashMap::new())),
-            mcp_allowed_hosts: super::mcp::pool::allowed_hosts_from_env(),
-            web_search: Some(Arc::new(WebSearchHandler::from_env(client))),
-            web_fetch: Some(Arc::new(WebFetchHandler::from_config(
-                &WebFetchConfig::default(),
-                DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
-            ))),
-            code_interpreter: None,
-        }
-    }
-
     /// Builds the shared executors without contacting configured MCP servers.
     ///
     /// Configured `allowed_tools` are applied during discovery, so the stored
@@ -283,9 +264,32 @@ impl GatewayExecutors {
     ///
     /// # Errors
     ///
-    /// Returns a configuration error for an invalid declaration, and an
-    /// execution error when the server cannot connect.
+    /// Returns a configuration error for an invalid declaration or for a discovered tool that the declaration's
+    /// `require_approval` gates, since the gateway has no approval step yet, and an execution error when the server
+    /// cannot connect.
     pub(crate) async fn mcp_server_tools(
+        &mut self,
+        param: &McpToolParam,
+        listing: Option<McpListTools>,
+    ) -> Result<McpServerToolSet, ToolError> {
+        let tool_set = self.discover_mcp_server_tools(param, listing).await?;
+        if let Some(policy) = &param.require_approval
+            && let Some(gated) = tool_set
+                .discovered_handlers
+                .iter()
+                .find(|handler| policy.requires_approval(&handler.param.tool_name))
+        {
+            return Err(ToolError::Config(format!(
+                "MCP server '{}' requires approval for tool '{}'; approval gating is not yet supported, so list the \
+                 tool in require_approval.never.tool_names or leave it out of allowed_tools",
+                param.server_label.trim(),
+                gated.param.tool_name
+            )));
+        }
+        Ok(tool_set)
+    }
+
+    async fn discover_mcp_server_tools(
         &mut self,
         param: &McpToolParam,
         listing: Option<McpListTools>,

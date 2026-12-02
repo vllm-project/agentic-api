@@ -1,3 +1,6 @@
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use chrono::Utc;
 use uuid::Uuid;
 
@@ -9,6 +12,16 @@ pub fn uuid7_str(prefix: &str) -> String {
 #[must_use]
 pub fn utcnow_str() -> i64 {
     Utc::now().timestamp()
+}
+
+/// `bytes` as lowercase hex, two digits per byte.
+#[must_use]
+pub fn lowercase_hex(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
 }
 
 /// A stable 64-bit FNV-1a hash, for names that must not change across processes.
@@ -217,4 +230,13 @@ where
 #[must_use]
 pub fn serialize_to_vec_or_default<T: serde::Serialize>(value: &T) -> Vec<u8> {
     serde_json::to_vec(value).unwrap_or_default()
+}
+
+/// Adds `bytes` to `used` when the total stays within `limit`; `false` leaves `used` unchanged.
+/// Each byte budget built on it keeps its own release rule and capacity error.
+pub(crate) fn try_add_within(used: &AtomicUsize, bytes: usize, limit: usize) -> bool {
+    used.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+        used.checked_add(bytes).filter(|total| *total <= limit)
+    })
+    .is_ok()
 }

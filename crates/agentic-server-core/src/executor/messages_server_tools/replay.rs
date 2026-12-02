@@ -50,6 +50,14 @@ fn carries_gateway_blocks(message: &Value) -> bool {
             .is_some_and(|content| content.iter().any(|block| gateway_block(block).is_some()))
 }
 
+/// Whether decoded history contains a native server-tool block made by this gateway.
+pub(in crate::executor) fn has_gateway_server_tool_blocks(request: &Value) -> bool {
+    request
+        .get("messages")
+        .and_then(Value::as_array)
+        .is_some_and(|messages| messages.iter().any(carries_gateway_blocks))
+}
+
 /// An assistant message carrying gateway-made blocks, split into its other
 /// fields and its content; any other message is handed back.
 fn gateway_turn(message: Value) -> Result<(Map<String, Value>, Vec<Value>), Value> {

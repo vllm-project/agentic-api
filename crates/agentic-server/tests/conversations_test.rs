@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use http::StatusCode;
 use serde_json::json;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ReadinessTracker, WebSocketTracker};
 use common::{spawn_gateway, spawn_mock_llm, test_config};
 
@@ -15,8 +16,12 @@ use common::{spawn_gateway, spawn_mock_llm, test_config};
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Create test state with in-memory SQLite storage enabled.
-async fn test_state_with_storage(llm_url: &str) -> AppState {
-    let config = test_config(llm_url);
+///
+/// `api_key` controls API-key mode: `None` leaves the routes open, matching the
+/// functional tests that do not exercise authentication.
+async fn test_state_with_storage(llm_url: &str, api_key: Option<&str>) -> AppState {
+    let mut config = test_config(llm_url);
+    config.openai_api_key = api_key.map(str::to_owned);
     // Use unique in-memory database for each test to avoid migration conflicts and file descriptor exhaustion
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     // Use in-memory SQLite with unique name to allow parallel test execution without exhausting file descriptors
@@ -27,12 +32,10 @@ async fn test_state_with_storage(llm_url: &str) -> AppState {
 
     let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
-    let exec_ctx = ExecutionContext::new(
-        conv_handler,
-        resp_handler,
-        Arc::new(reqwest::Client::new()),
-        config.llm_api_base.clone(),
-    );
+    let exec_ctx = TestContext::new(config.llm_api_base.clone())
+        .handlers(conv_handler, resp_handler)
+        .build()
+        .await;
 
     let proxy_state = agentic_core::proxy::ProxyState::new(config.clone()).expect("proxy state");
 
@@ -40,13 +43,13 @@ async fn test_state_with_storage(llm_url: &str) -> AppState {
         proxy_state,
         exec_ctx: Arc::new(exec_ctx),
         llm_readiness_client: agentic_core::readiness::llm_readiness_client().expect("readiness client"),
+        direct_status: None,
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token: tokio_util::sync::CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
         llm_api_base: config.llm_api_base.clone(),
         skip_llm_ready_check: config.skip_llm_ready_check,
         openai_api_key: config.openai_api_key.clone(),
-        model_capabilities: Arc::default(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     }
 }
@@ -54,7 +57,7 @@ async fn test_state_with_storage(llm_url: &str) -> AppState {
 #[tokio::test]
 async fn test_create_conversation_preserves_store_true_contract() {
     let (llm_url, _llm) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gateway_url, _gateway) = spawn_gateway(state).await;
     let client = reqwest::Client::new();
 
@@ -89,7 +92,7 @@ async fn test_create_conversation_preserves_store_true_contract() {
 #[tokio::test]
 async fn test_create_conversation_with_metadata() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let resp = reqwest::Client::new()
@@ -113,7 +116,7 @@ async fn test_create_conversation_with_metadata() {
 #[tokio::test]
 async fn test_create_conversation_with_initial_items() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let resp = reqwest::Client::new()
@@ -139,7 +142,7 @@ async fn test_create_conversation_with_initial_items() {
 #[tokio::test]
 async fn test_retrieve_conversation() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -170,7 +173,7 @@ async fn test_retrieve_conversation() {
 #[tokio::test]
 async fn test_retrieve_nonexistent_conversation_returns_404() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let resp = reqwest::Client::new()
@@ -187,7 +190,7 @@ async fn test_retrieve_nonexistent_conversation_returns_404() {
 #[tokio::test]
 async fn test_update_conversation_metadata() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -220,7 +223,7 @@ async fn test_update_conversation_metadata() {
 #[tokio::test]
 async fn test_update_nonexistent_conversation_returns_404() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let resp = reqwest::Client::new()
@@ -236,7 +239,7 @@ async fn test_update_nonexistent_conversation_returns_404() {
 #[tokio::test]
 async fn test_delete_conversation() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -276,7 +279,7 @@ async fn test_delete_conversation() {
 #[tokio::test]
 async fn test_delete_nonexistent_conversation_returns_404() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let resp = reqwest::Client::new()
@@ -291,7 +294,7 @@ async fn test_delete_nonexistent_conversation_returns_404() {
 #[tokio::test]
 async fn test_create_item_in_conversation() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -333,7 +336,7 @@ async fn test_create_item_in_conversation() {
 #[tokio::test]
 async fn test_create_item_in_nonexistent_conversation_returns_404() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let resp = reqwest::Client::new()
@@ -355,7 +358,7 @@ async fn test_create_item_in_nonexistent_conversation_returns_404() {
 #[tokio::test]
 async fn test_list_items_in_conversation() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -414,7 +417,7 @@ async fn test_list_items_in_conversation() {
 #[tokio::test]
 async fn test_list_items_pagination() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -468,7 +471,7 @@ async fn test_list_items_pagination() {
 #[tokio::test]
 async fn test_list_items_in_nonexistent_conversation_returns_404() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let resp = reqwest::Client::new()
@@ -483,7 +486,7 @@ async fn test_list_items_in_nonexistent_conversation_returns_404() {
 #[tokio::test]
 async fn test_retrieve_item() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -525,7 +528,7 @@ async fn test_retrieve_item() {
 #[tokio::test]
 async fn test_retrieve_nonexistent_item_returns_404() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -553,7 +556,7 @@ async fn test_retrieve_nonexistent_item_returns_404() {
 #[tokio::test]
 async fn test_delete_item() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -604,7 +607,7 @@ async fn test_delete_item() {
 #[tokio::test]
 async fn test_delete_nonexistent_item_returns_404() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -632,7 +635,7 @@ async fn test_delete_nonexistent_item_returns_404() {
 #[tokio::test]
 async fn test_item_belongs_to_conversation_validation() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     let client = reqwest::Client::new();
@@ -680,7 +683,7 @@ async fn test_item_belongs_to_conversation_validation() {
 #[tokio::test]
 async fn test_create_items_rejects_empty_id() {
     let (llm_url, _llm) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _gateway) = spawn_gateway(state).await;
     let client = reqwest::Client::new();
 
@@ -723,7 +726,7 @@ async fn test_create_items_rejects_empty_id() {
 #[tokio::test]
 async fn test_create_items_rejects_item_already_in_conversation() {
     let (llm_url, _llm) = spawn_mock_llm().await;
-    let state = test_state_with_storage(&llm_url).await;
+    let state = test_state_with_storage(&llm_url, None).await;
     let (gw_url, _gateway) = spawn_gateway(state).await;
     let client = reqwest::Client::new();
 
@@ -776,6 +779,132 @@ async fn test_create_items_rejects_item_already_in_conversation() {
         .await
         .unwrap();
     assert_eq!(listed["data"], original["data"]);
+}
+
+// --- API-key authentication regression cases ---------------------------------
+// Conversation routes act on local storage, so they require the configured key
+// when OIDC is disabled, just like stored-response retrieval.
+
+fn unauthenticated_conversation_requests(url: &str) -> Vec<(reqwest::Method, String, Option<serde_json::Value>)> {
+    let id = "conv_missing";
+    let item_id = "item_missing";
+    vec![
+        (
+            reqwest::Method::POST,
+            format!("{url}/v1/conversations"),
+            Some(json!({})),
+        ),
+        (reqwest::Method::GET, format!("{url}/v1/conversations/{id}"), None),
+        (
+            reqwest::Method::POST,
+            format!("{url}/v1/conversations/{id}"),
+            Some(json!({"metadata": {}})),
+        ),
+        (reqwest::Method::DELETE, format!("{url}/v1/conversations/{id}"), None),
+        (reqwest::Method::GET, format!("{url}/v1/conversations/{id}/items"), None),
+        (
+            reqwest::Method::POST,
+            format!("{url}/v1/conversations/{id}/items"),
+            Some(json!({"items": []})),
+        ),
+        (
+            reqwest::Method::GET,
+            format!("{url}/v1/conversations/{id}/items/{item_id}"),
+            None,
+        ),
+        (
+            reqwest::Method::DELETE,
+            format!("{url}/v1/conversations/{id}/items/{item_id}"),
+            None,
+        ),
+    ]
+}
+
+async fn assert_conversations_require_valid_key(client: &reqwest::Client, url: &str) {
+    for authorization in [None, Some("Bearer wrong-key"), Some("Basic test-key"), Some("Bearer ")] {
+        for (method, target, body) in unauthenticated_conversation_requests(url) {
+            let mut request = client.request(method.clone(), &target);
+            if let Some(authorization) = authorization {
+                request = request.header("authorization", authorization);
+            }
+            if let Some(body) = body {
+                request = request.json(&body);
+            }
+            let denied = request.send().await.unwrap();
+            assert_eq!(
+                denied.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {target} with {authorization:?} must require a credential"
+            );
+            assert_eq!(denied.headers()["www-authenticate"], "Bearer");
+            assert_eq!(
+                denied.json::<serde_json::Value>().await.unwrap()["error"]["type"],
+                "authentication_error"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_conversations_require_valid_key_with_oidc_disabled() {
+    let (llm_url, _llm) = spawn_mock_llm().await;
+    let state = test_state_with_storage(&llm_url, Some("test-key")).await;
+    let (gateway_url, _gateway) = spawn_gateway(state).await;
+    let client = reqwest::Client::new();
+
+    assert_conversations_require_valid_key(&client, &gateway_url).await;
+
+    // A valid key reaches the handler; an unknown id is 404 rather than 401.
+    let response = client
+        .get(format!("{gateway_url}/v1/conversations/conv_missing"))
+        .bearer_auth("test-key")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // A valid key can create, read, and delete a conversation.
+    let created: serde_json::Value = client
+        .post(format!("{gateway_url}/v1/conversations"))
+        .bearer_auth("test-key")
+        .json(&json!({"metadata": {"owner": "alice"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap();
+    let listed = client
+        .get(format!("{gateway_url}/v1/conversations/{id}/items"))
+        .bearer_auth("test-key")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
+    let deleted = client
+        .delete(format!("{gateway_url}/v1/conversations/{id}"))
+        .bearer_auth("test-key")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_conversations_are_open_without_configured_authentication() {
+    for key in [None, Some("")] {
+        let (llm_url, _llm) = spawn_mock_llm().await;
+        let state = test_state_with_storage(&llm_url, key).await;
+        let (gateway_url, _gateway) = spawn_gateway(state).await;
+
+        let response = reqwest::get(format!("{gateway_url}/v1/conversations/conv_missing"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
 }
 
 #[path = "conversations/regressions.rs"]

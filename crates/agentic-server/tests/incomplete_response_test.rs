@@ -189,7 +189,7 @@ async fn check_delivery_and_restart(
     config.tools.web_search.api_key = Some("local-search-key".to_owned());
     config.tools.web_search.base_url = Some(upstream_url);
     let exec_ctx = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&exec_ctx);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let _gateway_guard = AbortOnDrop(gateway.abort_handle());
@@ -243,7 +243,7 @@ async fn check_delivery_and_restart(
 
     // Verify exact retrieval after restart, as well as continuation from partial history.
     let exec_ctx = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&exec_ctx);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let _gateway_guard = AbortOnDrop(gateway.abort_handle());

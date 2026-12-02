@@ -6,6 +6,17 @@
 
 ---
 
+> Transport update (PR #540): the historical `call_inference` API below is no longer public.
+> Typed execution uses internal `send_request`, `fetch_response_json`, and `response_lines` functions;
+> callers pass explicit headers and configured limits. See [current architecture](https://github.com/vllm-project/agentic-api/blob/main/ARCHITECTURE.md)
+> and [timeout policy](../guides/configuration.md#typed-upstream-timeouts). The PR #46 examples below
+> describe the original design rather than the current transport API.
+>
+> API update (#549): `rehydrate_conversation` and `rehydrate_in_session` are now one `executor::rehydrate(request,
+> exec, session)`, and `ResponseAccumulator::{new, from_stream, from_sse_lines}` are removed; `decode_upstream`
+> decodes a complete upstream body. `executor::execute` is removed; run a turn with
+> `ExecuteRequest::new(request, exec).run()`. The PR #46 sections below keep their original names.
+
 ## Foundation: PR #46
 
 [PR #46](https://github.com/vllm-project/agentic-api/pull/46) by @maralbahari implements the base executor loop for text-only stateful conversations:

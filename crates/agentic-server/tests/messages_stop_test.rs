@@ -110,7 +110,7 @@ async fn http_open_body(body: String) -> Vec<Value> {
 
 async fn http_open_body_for(body: String, request: &Value) -> Vec<Value> {
     let (url, dropped, upstream) = open_upstream(body).await;
-    let mut state = common::test_state(&common::test_config(&url));
+    let mut state = common::test_state(&common::test_config(&url)).await;
     Arc::make_mut(&mut state.exec_ctx).streaming_timeout = Duration::from_millis(100);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let gateway = Server(gateway);
@@ -159,7 +159,7 @@ async fn messages_stop_http_disconnect_before_terminal_releases_body() {
     let mut input = completed_message();
     input.pop();
     let (url, dropped, upstream) = open_upstream(encode(&input)).await;
-    let mut state = common::test_state(&common::test_config(&url));
+    let mut state = common::test_state(&common::test_config(&url)).await;
     Arc::make_mut(&mut state.exec_ctx).streaming_timeout = Duration::ZERO;
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let gateway = Server(gateway);
@@ -260,7 +260,7 @@ async fn messages_stop_rejects_clean_eof_without_completion() {
         }),
     ))
     .await;
-    let (gateway_url, gateway) = common::spawn_gateway(common::test_state(&common::test_config(&url))).await;
+    let (gateway_url, gateway) = common::spawn_gateway(common::test_state(&common::test_config(&url)).await).await;
     let gateway = Server(gateway);
     // Neither the upstream terminal delta nor a synthetic stop can signal success.
     expected.truncate(expected.len() - 2);
@@ -291,7 +291,7 @@ async fn messages_stop_accepts_fragmented_utf8_and_terminal_with_optional_data_s
         }),
     ))
     .await;
-    let mut state = common::test_state(&common::test_config(&url));
+    let mut state = common::test_state(&common::test_config(&url)).await;
     Arc::make_mut(&mut state.exec_ctx).streaming_timeout = Duration::ZERO;
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let gateway = Server(gateway);
@@ -306,7 +306,7 @@ async fn messages_stop_cancellation_before_terminal_releases_body() {
     let mut input = completed_message();
     input.pop();
     let (url, dropped, upstream) = open_upstream(encode(&input)).await;
-    let mut state = common::test_state(&common::test_config(&url));
+    let mut state = common::test_state(&common::test_config(&url)).await;
     Arc::make_mut(&mut state.exec_ctx).streaming_timeout = Duration::ZERO;
     let context = MessagesRequestContext::from_value(request()).unwrap();
     let upstream_request = MessagesUpstream::new(&url, None, reqwest::header::HeaderMap::new());
@@ -402,7 +402,7 @@ async fn messages_stop_advances_recorded_tool_rounds_and_keeps_requests_stateles
     let mut context = ExecutionContext::from_config(&config).await.unwrap();
     context.streaming_timeout = Duration::from_millis(100);
     let context = Arc::new(context);
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&context);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let gateway = Server(gateway);
@@ -521,7 +521,7 @@ async fn wait_for_drop(dropped: &AtomicUsize) {
 async fn messages_stop_completes_core_stream_with_timeout_disabled() {
     let expected = completed_message();
     let (url, dropped, upstream_server) = open_upstream(encode(&expected)).await;
-    let mut state = common::test_state(&common::test_config(&url));
+    let mut state = common::test_state(&common::test_config(&url)).await;
     Arc::make_mut(&mut state.exec_ctx).streaming_timeout = Duration::ZERO;
     let context = MessagesRequestContext::from_value(request()).unwrap();
     let upstream = MessagesUpstream::new(&url, None, reqwest::header::HeaderMap::new());
@@ -541,7 +541,7 @@ async fn messages_stop_completes_core_stream_with_timeout_disabled() {
 async fn messages_stop_completes_http_stream_before_idle_timeout() {
     let expected = completed_message();
     let (url, dropped, upstream) = open_upstream(encode(&expected)).await;
-    let mut state = common::test_state(&common::test_config(&url));
+    let mut state = common::test_state(&common::test_config(&url)).await;
     Arc::make_mut(&mut state.exec_ctx).streaming_timeout = Duration::from_millis(50);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let gateway = Server(gateway);

@@ -61,7 +61,7 @@ async fn gateway_with_server_key(
 ) -> String {
     let mut config = test_config(upstream_url);
     config.openai_api_key = server_key.map(str::to_owned);
-    let state = test_state(&config);
+    let state = test_state(&config).await;
     let router = build_router(
         state,
         &ServerConfig {
@@ -241,7 +241,7 @@ async fn status_from(router: &Router, peer: &str) -> StatusCode {
 async fn separate_peer_addresses_have_separate_buckets() {
     let (upstream, _calls) = counting_upstream().await;
     let router = build_router(
-        test_state(&test_config(&upstream)),
+        test_state(&test_config(&upstream)).await,
         &ServerConfig {
             rate_limit: Some(per_minute(1)),
             ..ServerConfig::from_env()

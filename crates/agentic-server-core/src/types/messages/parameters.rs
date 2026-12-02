@@ -1,8 +1,10 @@
 //! Typed Messages parameters shared by admission, fingerprints, and forwarding.
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::fmt;
+use thiserror::Error;
 #[cfg(feature = "openapi")]
 use utoipa::{
     PartialSchema, ToSchema,
@@ -12,54 +14,7 @@ use utoipa::{
     },
 };
 
-/// Create-only fields distinguish omission from an explicit null on continuation.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub enum RequestField<T> {
-    #[default]
-    Missing,
-    Null,
-    Value(T),
-}
-
-impl<T> RequestField<T> {
-    #[must_use]
-    pub fn is_missing(&self) -> bool {
-        matches!(self, Self::Missing)
-    }
-    #[must_use]
-    pub fn is_null(&self) -> bool {
-        matches!(self, Self::Null)
-    }
-    #[must_use]
-    pub fn as_ref(&self) -> Option<&T> {
-        if let Self::Value(value) = self {
-            Some(value)
-        } else {
-            None
-        }
-    }
-    #[must_use]
-    pub fn into_option(self) -> Option<T> {
-        if let Self::Value(value) = self {
-            Some(value)
-        } else {
-            None
-        }
-    }
-}
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for RequestField<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Option::<T>::deserialize(deserializer)?.map_or(Self::Null, Self::Value))
-    }
-}
-impl<T: Serialize> Serialize for RequestField<T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Value(value) => value.serialize(serializer),
-            Self::Missing | Self::Null => serializer.serialize_none(),
-        }
-    }
-}
+pub use crate::types::RequestField;
 
 /// Known thinking parameters validate their payload; future provider types retain all fields.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -137,13 +92,57 @@ pub enum CacheControlKind {
     Other(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct McpServer {
     #[serde(flatten)]
     pub configuration: McpServerFingerprint,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authorization_token: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Error)]
+pub(crate) enum McpServerValidationError {
+    #[error("MCP server names must be non-empty")]
+    EmptyName,
+    #[error("Messages MCP connector requires URL servers")]
+    UnsupportedType,
+    #[error("Messages MCP server URLs must use HTTPS")]
+    InsecureUrl,
+    #[error("Messages MCP connector uses mcp_toolset; move legacy tool_configuration to default_config/configs")]
+    LegacyToolConfiguration,
+}
+
+impl McpServer {
+    /// Validate local execution without narrowing upstream-only serde or fingerprints.
+    pub(crate) fn validate_connector(&self) -> Result<(), McpServerValidationError> {
+        let config = &self.configuration;
+        if config.name.is_empty() {
+            return Err(McpServerValidationError::EmptyName);
+        }
+        if config.kind != "url" {
+            return Err(McpServerValidationError::UnsupportedType);
+        }
+        if !config.url.starts_with("https://") {
+            return Err(McpServerValidationError::InsecureUrl);
+        }
+        if config.tool_configuration.is_some() {
+            return Err(McpServerValidationError::LegacyToolConfiguration);
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for McpServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("McpServer")
+            .field("name", &self.configuration.name)
+            .field(
+                "authorization_token",
+                &self.authorization_token.as_ref().map(|_| "[redacted]"),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 /// Includes all configuration fields, but cannot contain an authorization token.

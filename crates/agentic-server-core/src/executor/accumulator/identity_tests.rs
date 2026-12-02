@@ -3,6 +3,7 @@ use crate::executor::translate::TranslationDispatcher;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::events::SseLine;
 
 fn push(acc: &mut ResponseAccumulator, event: &Value, strict: bool) -> ExecutorResult<Option<EventFrame>> {
     let line = format!("data: {event}");
@@ -16,7 +17,7 @@ fn accumulator(strict: bool) -> ResponseAccumulator {
     } else {
         Validation::Lenient
     };
-    let mut acc = ResponseAccumulator::with_validation("resp_1".to_owned(), None, validation);
+    let mut acc = ResponseAccumulator::with_validation(validation);
     for event_type in ["response.created", "response.in_progress"] {
         push(
             &mut acc,

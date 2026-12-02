@@ -1,5 +1,7 @@
 pub mod otlp_stub;
 
+use agentic_core::test_support::TestContext;
+use agentic_core::types::model_capabilities::ModelCapabilities;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,10 +15,9 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use agentic_core::config::Config;
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
 use agentic_core::proxy::ProxyState;
 use agentic_core::readiness::llm_readiness_client;
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::storage::ConversationStore;
 use agentic_core::storage::{ResponseMetadata, StoreResult};
 use agentic_core::types::io::InOutItem;
 use agentic_server::app::{
@@ -33,40 +34,40 @@ pub fn test_config(llm_url: &str) -> Config {
         db_url: None,
         postgres: agentic_core::config::PostgresConfig::default(),
         sqlite: agentic_core::config::SqliteConfig::default(),
+        max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
         tools: agentic_core::config::ToolRuntimeConfig::default(),
         responses: agentic_core::config::ResponsesConfig::default(),
+        model_capabilities: ModelCapabilities::default(),
     }
 }
 
 // Used by other test modules, not directly by conversations_test
 #[allow(dead_code)]
-pub fn test_state(config: &Config) -> AppState {
-    test_state_with_max_request_body_size(config, DEFAULT_MAX_REQUEST_BODY_SIZE)
+pub async fn test_state(config: &Config) -> AppState {
+    test_state_with_max_request_body_size(config, DEFAULT_MAX_REQUEST_BODY_SIZE).await
 }
 
 // Used by other test modules, not directly by conversations_test
 #[allow(dead_code)]
-pub fn test_state_with_max_request_body_size(config: &Config, max_request_body_size: NonZeroUsize) -> AppState {
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        config.llm_api_base.clone(),
-    )
-    .with_responses_config(config.responses);
+pub async fn test_state_with_max_request_body_size(config: &Config, max_request_body_size: NonZeroUsize) -> AppState {
+    let exec_ctx = TestContext::new(config.llm_api_base.clone())
+        .responses_config(config.responses)
+        .model_capabilities(config.model_capabilities.clone())
+        .build()
+        .await;
     let exec_ctx = Arc::new(exec_ctx);
     let proxy_state = ProxyState::new(config.clone()).expect("proxy state");
     AppState {
         proxy_state,
         exec_ctx,
         llm_readiness_client: llm_readiness_client().expect("readiness client"),
+        direct_status: None,
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
         llm_api_base: config.llm_api_base.clone(),
         skip_llm_ready_check: config.skip_llm_ready_check,
         openai_api_key: config.openai_api_key.clone(),
-        model_capabilities: std::sync::Arc::default(),
         max_request_body_size,
     }
 }
