@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any, AsyncGenerator, Callable
 from urllib.parse import urlparse
 
+import anyio
 import click
 import httpx
 import uvicorn
@@ -266,7 +267,8 @@ async def proxy_request(request: Request, path: str) -> Response:
         k: v for k, v in request.headers.items() if k.lower() not in {"host", RECORDING_TURN_HEADER}
     }
 
-    if isinstance(parsed_body, dict) and parsed_body.get("stream", False):
+    streamed_retrieval = request.method == "GET" and request.query_params.get("stream") == "true"
+    if streamed_retrieval or (isinstance(parsed_body, dict) and parsed_body.get("stream", False)):
 
         async def _stream() -> AsyncGenerator[str, None]:
             async with http_client.stream(
@@ -277,34 +279,47 @@ async def proxy_request(request: Request, path: str) -> Response:
                 timeout=_http_timeout(),
             ) as response:
                 yield response  # type: ignore[misc]
-                if response.status_code != 200:
+                content_type = response.headers.get("content-type", "text/event-stream")
+                turn["response"]["status_code"] = response.status_code
+                turn["response"]["headers"] = {"content-type": content_type}
+
+                def record() -> None:
+                    _append_turn(output_file, turn, ordered=sent_turn is not None)
+                    print(f"  [recorded turn {turn_num} -> {output_file.name}]")
+
+                if response.status_code != 200 or not content_type.startswith("text/event-stream"):
                     chunk_str = (await response.aread()).decode()
                     try:
                         turn["response"]["body"] = json.loads(chunk_str)
                     except Exception:
                         turn["response"]["body"] = chunk_str
                     yield chunk_str
+                    record()
                 else:
                     sse_events: list[str] = []
+                    finished = False
                     try:
                         async for line in response.aiter_lines():
                             chunk = f"{line}\n"
                             yield chunk
                             sse_events.append(chunk)
+                        finished = True
                     except Exception as e:
                         turn["response"]["stream_error"] = (
                             f"{e.__class__.__name__}: {e}"
                         )
+                        finished = True
                     finally:
+                        # A client that drops the connection, as one resuming the stream later does, cancels this
+                        # generator: the events it received are still recorded, and the upstream stream is closed
+                        # despite the cancellation, as the client's own would be, before any resume is sent.
                         turn["response"]["sse"] = sse_events
-                turn["response"]["status_code"] = response.status_code
-                turn["response"]["headers"] = {
-                    "content-type": response.headers.get(
-                        "content-type", "text/event-stream"
-                    )
-                }
-                _append_turn(output_file, turn, ordered=sent_turn is not None)
-                print(f"  [recorded turn {turn_num} -> {output_file.name}]")
+                        if not finished:
+                            turn["response"]["client_closed"] = True
+                        record()
+                        if not finished:
+                            with anyio.CancelScope(shield=True):
+                                await response.aclose()
 
         agen = _stream()
         try:
@@ -566,6 +581,17 @@ def _record_concurrent_writes(client: httpx.Client, proxy_url: str, model: str) 
             follow_up = turn(conversation, "What word did I ask you to remember? Reply with only that word.")
             request("GET", f"/v1/responses/{follow_up['id']}/input_items", params=ascending)
             request("GET", f"/v1/responses/{first['id']}", expected_status=None)
+
+
+def _number_proxy_requests_in_send_order(client: httpx.Client, proxy_url: str) -> None:
+    """Number the requests sent through the proxy in send order, leaving the direct status polls unnumbered."""
+    sequence = itertools.count(1)
+
+    def number(sent: httpx.Request) -> None:
+        if str(sent.url).startswith(proxy_url):
+            sent.headers[RECORDING_TURN_HEADER] = str(next(sequence))
+
+    client.event_hooks["request"].append(number)
 
 
 def _number_requests_in_send_order(client: httpx.Client) -> None:
@@ -1153,11 +1179,314 @@ def _record_overlapping_multi_agent(client: httpx.Client, proxy_url: str, model:
     request("GET", items_path, params=ascending)
 
 
+BACKGROUND_ACTIVE = ("queued", "in_progress")
+# Long enough that a background response is still running when the scenario cancels it.
+BACKGROUND_LONG_PROMPT = "Write a story of at least 2000 words about a lighthouse keeper. Do not stop early."
+
+
+def _background_create(
+    client: httpx.Client, proxy_url: str, model: str, prompt: str, *,
+    conversation: str | None = None, store: bool = True, max_output_tokens: int | None = None,
+    expected_status: int | None = 200,
+) -> dict:
+    body: dict[str, Any] = {
+        "model": model, "input": [{"role": "user", "content": prompt}], "store": store, "background": True,
+    }
+    if conversation:
+        body["conversation"] = conversation
+    if max_output_tokens:
+        body["max_output_tokens"] = max_output_tokens
+    return _item_request(client, proxy_url, "POST", "/v1/responses", body=body, expected_status=expected_status)
+
+
+def _background_wait(client: httpx.Client, upstream_url: str, response_id: str, timeout: float = 600) -> str:
+    """Poll the provider directly, outside the cassette, until a background response leaves queued/in_progress."""
+    deadline = time.monotonic() + timeout
+    while True:
+        response = client.get(f"{upstream_url}/v1/responses/{response_id}", timeout=_http_timeout())
+        _raise_recording_http_error(response)
+        status = response.json().get("status")
+        if status not in BACKGROUND_ACTIVE:
+            print(f"[{response_id} finished: {status}]")
+            return status
+        if time.monotonic() > deadline:
+            raise click.ClickException(f"{response_id} is still {status} after {timeout:.0f}s")
+        time.sleep(1)
+
+
+def _background_cancel_running(
+    client: httpx.Client, proxy_url: str, response_id: str, headers: dict[str, str] | None = None
+) -> None:
+    cancelled = _item_request(client, proxy_url, "POST", f"/v1/responses/{response_id}/cancel", headers=headers)
+    if cancelled.get("status") != "cancelled":
+        raise click.ClickException(
+            f"{response_id} was {cancelled.get('status')} when cancelled, not running; rerun the scenario."
+        )
+
+
+def _record_background(client: httpx.Client, proxy_url: str, upstream_url: str, model: str) -> None:
+    """Background mode: a completed response, a response cancelled while it runs, the same in a conversation,
+    and `store: false`. Status polls go straight to the provider, so the recorded turns are fixed: 25, or 24 when
+    continuing a cancelled response is refused.
+    """
+    # A completed background response: retrieval, input items, cancelling it, continuing it.
+    done = _background_create(client, proxy_url, model, "Reply with only SAPPHIRE.")
+    _background_wait(client, upstream_url, done["id"])
+    done_path = f"/v1/responses/{done['id']}"
+    _item_request(client, proxy_url, "GET", done_path)
+    _item_request(client, proxy_url, "GET", f"{done_path}/input_items")
+    _item_request(client, proxy_url, "POST", f"{done_path}/cancel", expected_status=None)
+    child = _item_response(client, proxy_url, model, "Reply with only ORCHID.", previous_response_id=done["id"])
+    _item_request(client, proxy_url, "POST", f"/v1/responses/{child['id']}/cancel", expected_status=None)
+
+    # A response cancelled while it runs: its input items and continuations, before and after the cancel.
+    running = _background_create(client, proxy_url, model, BACKGROUND_LONG_PROMPT, max_output_tokens=4000)
+    running_path = f"/v1/responses/{running['id']}"
+    _item_request(client, proxy_url, "GET", f"{running_path}/input_items", expected_status=None)
+    _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=None, body={
+        "model": model, "previous_response_id": running["id"], "store": True,
+        "input": [{"role": "user", "content": "Reply with only TOPAZ."}],
+    })
+    _background_cancel_running(client, proxy_url, running["id"])
+    _item_request(client, proxy_url, "POST", f"{running_path}/cancel", expected_status=None)
+    _item_request(client, proxy_url, "GET", running_path)
+    _item_request(client, proxy_url, "GET", f"{running_path}/input_items", expected_status=None)
+    continued = _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=None, body={
+        "model": model, "previous_response_id": running["id"], "store": True,
+        "input": [{"role": "user", "content": "What did I ask you to write? Reply in five words."}],
+    })
+    if continued.get("id"):
+        _item_request(client, proxy_url, "GET", f"/v1/responses/{continued['id']}/input_items")
+    _item_request(client, proxy_url, "POST", "/v1/responses/resp_missing/cancel", expected_status=None)
+
+    # In a conversation: its items while a turn runs, after it is cancelled, and after one completes.
+    conversation = _create_conversation(client, proxy_url)
+    items_path = f"/v1/conversations/{conversation}/items"
+    ascending = {"order": "asc"}
+    running = _background_create(
+        client, proxy_url, model, BACKGROUND_LONG_PROMPT, conversation=conversation, max_output_tokens=4000,
+    )
+    _item_request(client, proxy_url, "GET", items_path, params=ascending)
+    _background_cancel_running(client, proxy_url, running["id"])
+    _item_request(client, proxy_url, "GET", items_path, params=ascending)
+    done = _background_create(client, proxy_url, model, "Reply with only TOPAZ.", conversation=conversation)
+    _background_wait(client, upstream_url, done["id"])
+    _item_request(client, proxy_url, "GET", items_path, params=ascending)
+    _item_request(client, proxy_url, "GET", f"/v1/responses/{done['id']}/input_items")
+
+    _background_create(client, proxy_url, model, "Reply with only OK.", store=False, expected_status=None)
+
+
+def _background_wait_running(client: httpx.Client, upstream_url: str, response_id: str, timeout: float = 120) -> None:
+    """Poll the provider directly until a background response is `in_progress`, so the next request meets it running."""
+    deadline = time.monotonic() + timeout
+    while True:
+        response = client.get(f"{upstream_url}/v1/responses/{response_id}", timeout=_http_timeout())
+        _raise_recording_http_error(response)
+        status = response.json().get("status")
+        if status == "in_progress":
+            return
+        if status != "queued":
+            raise click.ClickException(f"{response_id} finished ({status}) before it was seen running; rerun.")
+        if time.monotonic() > deadline:
+            raise click.ClickException(f"{response_id} is still queued after {timeout:.0f}s")
+        time.sleep(0.5)
+
+
+def _background_still_running(client: httpx.Client, upstream_url: str, response_id: str) -> None:
+    """Fail the recording when a response the scenario expects to be running has already finished."""
+    response = client.get(f"{upstream_url}/v1/responses/{response_id}", timeout=_http_timeout())
+    _raise_recording_http_error(response)
+    status = response.json().get("status")
+    if status not in BACKGROUND_ACTIVE:
+        raise click.ClickException(f"{response_id} finished ({status}) before the side request; rerun.")
+
+
+def _record_background_edges(client: httpx.Client, proxy_url: str, upstream_url: str, model: str) -> None:
+    """Background mode against other writers: deleting a response that has not finished, a foreground turn in a
+    conversation while a background turn runs, and two turns answering one pending call, once with each finishing
+    first. Every request is labelled in `x-run-id`; its status is recorded, not asserted. Status polls go straight to
+    the provider. 33 turns, or 32 when the foreground turn sent during a background one is refused without a response
+    ID. Requests are numbered in send order, so a side request sent while a turn runs follows it.
+    """
+    _number_proxy_requests_in_send_order(client, proxy_url)
+    def request(case: str, method: str, path: str, **kwargs: Any) -> dict:
+        return _item_request(client, proxy_url, method, path, headers={"x-run-id": case},
+                             expected_status=None, **kwargs)
+
+    def create(case: str, **body: Any) -> dict:
+        return request(case, "POST", "/v1/responses", body={"model": model, "store": True, **body})
+
+    def user(text: str) -> list[dict]:
+        return [{"role": "user", "content": text}]
+
+    ascending = {"order": "asc"}
+
+    # Deleting a background response at once after creating it, and once it is running.
+    for case, wait in (("delete-new", False), ("delete-running", True)):
+        created = create(f"{case}/create", background=True, input=user(BACKGROUND_LONG_PROMPT),
+                         max_output_tokens=4000)
+        path = f"/v1/responses/{created['id']}"
+        if wait:
+            _background_wait_running(client, upstream_url, created["id"])
+        request(f"{case}/delete", "DELETE", path)
+        request(f"{case}/get", "GET", path)
+        request(f"{case}/input-items", "GET", f"{path}/input_items")
+        request(f"{case}/cancel", "POST", f"{path}/cancel")
+
+    # A foreground turn in a conversation while a background turn on it runs: the item order and each turn's input.
+    conversation = request("interleave/conversation", "POST", "/v1/conversations", body={})["id"]
+    items_path = f"/v1/conversations/{conversation}/items"
+    background = create("interleave/background", background=True, conversation=conversation,
+                        input=user("Write an 800-word story about a lighthouse keeper."))
+    _background_wait_running(client, upstream_url, background["id"])
+    foreground = create("interleave/foreground", conversation=conversation, input=user("Reply with only OPAL."))
+    _background_still_running(client, upstream_url, background["id"])
+    request("interleave/items-running", "GET", items_path, params=ascending)
+    _background_wait(client, upstream_url, background["id"])
+    request("interleave/background-get", "GET", f"/v1/responses/{background['id']}")
+    request("interleave/items-finished", "GET", items_path, params=ascending)
+    request("interleave/background-input", "GET", f"/v1/responses/{background['id']}/input_items", params=ascending)
+    if foreground.get("id"):
+        request("interleave/foreground-input", "GET", f"/v1/responses/{foreground['id']}/input_items",
+                params=ascending)
+
+    # Two turns answer one pending call: a background turn, and a foreground turn sent while it runs. The long turn
+    # also writes a story, so which one finishes first is fixed: the foreground turn in the first case, the background
+    # turn in the second.
+    story = user("Then write a 2000-word story about Paris. Do not stop early.")
+    for case, background_first in (("outputs-foreground-first", False), ("outputs-background-first", True)):
+        conversation = request(f"{case}/conversation", "POST", "/v1/conversations", body={})["id"]
+        items_path = f"/v1/conversations/{conversation}/items"
+
+        def turn(name: str, input_items: list[dict], tool_choice: str = "none", **extra: Any) -> dict:
+            return create(f"{case}/{name}", conversation=conversation, input=input_items, tools=[WEATHER_TOOL],
+                          tool_choice=tool_choice, parallel_tool_calls=False, **extra)
+
+        calling = turn("call", user("Call get_weather for Paris, then report the temperature."), tool_choice="required")
+        calls = [item for item in calling.get("output", []) if item.get("type") == "function_call"]
+        if len(calls) != 1:
+            raise RuntimeError(f"expected one get_weather call, got {calling.get('output')}")
+
+        def output(temperature: int) -> list[dict]:
+            return [{"type": "function_call_output", "call_id": calls[0]["call_id"],
+                     "output": json.dumps({"temperature_c": temperature})}]
+
+        if background_first:
+            background = turn("background", output(21) + user("Then write one sentence about Paris."), background=True)
+            _background_wait_running(client, upstream_url, background["id"])
+            foreground = threading.Thread(
+                target=turn, args=("foreground", output(5) + story), kwargs={"max_output_tokens": 4000})
+            foreground.start()
+            _background_wait(client, upstream_url, background["id"])
+            if not foreground.is_alive():
+                raise click.ClickException(f"{case}: the foreground turn finished first; rerun.")
+            # The conversation once the background turn has finished, before the foreground turn commits.
+            request(f"{case}/items-background-done", "GET", items_path, params=ascending)
+            if not foreground.is_alive():
+                raise click.ClickException(f"{case}: the foreground turn finished before the listing; rerun.")
+            foreground.join()
+        else:
+            background = turn("background", output(21) + story, background=True, max_output_tokens=4000)
+            _background_wait_running(client, upstream_url, background["id"])
+            turn("foreground", output(5))
+            _background_still_running(client, upstream_url, background["id"])
+            _background_wait(client, upstream_url, background["id"])
+        request(f"{case}/background-get", "GET", f"/v1/responses/{background['id']}")
+        request(f"{case}/items", "GET", items_path, params=ascending)
+        turn("follow-up", user("What temperature did get_weather report? Reply with only the number."))
+
+
+def _stream_events(
+    client: httpx.Client, proxy_url: str, case: str, method: str, path: str, *,
+    body: dict | None = None, params: dict | None = None, stop_after: int | None = None,
+) -> tuple[int, list[dict]]:
+    """Send a request through the proxy and read its event stream; a JSON answer returns no events. With
+    `stop_after`, the connection is dropped once that sequence number arrives, as a client whose connection fails.
+    """
+    events: list[dict] = []
+    # A dropped stream is read while its response runs, so a stall means the run is no longer the one described.
+    timeout = _http_timeout(proxy_client=True) if stop_after is None else httpx.Timeout(TIMEOUT, read=60)
+    try:
+        with client.stream(method, f"{proxy_url}{path}", json=body, params=params, headers={"x-run-id": case},
+                           timeout=timeout) as response:
+            if not response.headers.get("content-type", "").startswith("text/event-stream"):
+                response.read()
+                return response.status_code, []
+            for line in response.iter_lines():
+                if not line.startswith("data:") or line == "data: [DONE]":
+                    continue
+                events.append(json.loads(line[5:].strip()))
+                if stop_after is not None and events[-1].get("sequence_number", -1) >= stop_after:
+                    break
+    except httpx.ReadTimeout as error:
+        raise click.ClickException(f"{case}: no event within {timeout.read:.0f}s; rerun the scenario.") from error
+    if stop_after is not None:
+        time.sleep(1)  # Let the proxy record the dropped stream before the next request.
+    return response.status_code, events
+
+
+def _record_background_stream(client: httpx.Client, proxy_url: str, upstream_url: str, model: str) -> None:
+    """Streaming and background mode: retrieving a foreground response with `stream=true` or `starting_after`, then
+    a streamed background response whose connection drops, read again from the start and resumed from
+    `starting_after` while it runs, then cancelled. Each stream is dropped after a few events, so the recording stays
+    small. Every request is labelled in `x-run-id`. The streamed turns come last: 11 turns, or 6 when the streamed
+    create is refused and there is nothing to resume.
+
+    Nothing retrieves a finished background response with `stream=true`: the provider sent no response to that
+    request, for a response created with or without streaming, so there is nothing to record.
+    """
+    def request(case: str, method: str, path: str, **kwargs: Any) -> dict:
+        return _item_request(client, proxy_url, method, path, headers={"x-run-id": case},
+                             expected_status=None, **kwargs)
+
+    def user(text: str) -> list[dict]:
+        return [{"role": "user", "content": text}]
+
+    foreground = request("foreground/create", "POST", "/v1/responses",
+                         body={"model": model, "store": True, "input": user("Reply with only OPAL.")})
+    path = f"/v1/responses/{foreground['id']}"
+    _stream_events(client, proxy_url, "foreground/get-stream", "GET", path, params={"stream": "true"})
+    _stream_events(client, proxy_url, "foreground/get-resume", "GET", path,
+                   params={"stream": "true", "starting_after": "0"})
+    request("foreground/get-starting-after", "GET", path, params={"starting_after": "0"})
+    request("foreground/get-stream-false", "GET", path, params={"stream": "false"})
+
+    status, events = _stream_events(client, proxy_url, "streamed/create", "POST", "/v1/responses", stop_after=5,
+                                    body={"model": model, "store": True, "background": True, "stream": True,
+                                          "input": user(BACKGROUND_LONG_PROMPT), "max_output_tokens": 4000})
+    created = next((event["response"]["id"] for event in events if event.get("type") == "response.created"), None)
+    if status != 200 or created is None:
+        print(f"[streamed background create refused ({status}); the turns that resume it are not recorded]")
+        return
+    path = f"/v1/responses/{created}"
+    _background_still_running(client, upstream_url, created)
+    _stream_events(client, proxy_url, "streamed/get-stream", "GET", path, params={"stream": "true"}, stop_after=10)
+    _background_still_running(client, upstream_url, created)
+    _stream_events(client, proxy_url, "streamed/get-resume", "GET", path,
+                   params={"stream": "true", "starting_after": "10"}, stop_after=15)
+    _background_cancel_running(client, proxy_url, created, headers={"x-run-id": "streamed/cancel"})
+    request("streamed/get", "GET", path)
+    request("streamed/get-starting-after", "GET", path, params={"starting_after": "10"})
+
+
 def run_items(
     client: httpx.Client, proxy_url: str, model: str, scenario: str, stream: bool,
-    *, max_output_tokens: int | None = None,
+    *, max_output_tokens: int | None = None, upstream_url: str | None = None,
 ) -> None:
     """Record each fixed Conversation Items or Responses API request as a numbered step."""
+    background = {
+        "response-background": _record_background,
+        "response-background-edges": _record_background_edges,
+        "response-background-stream": _record_background_stream,
+    }
+    if scenario in background:
+        if stream or upstream_url is None:
+            raise click.UsageError(
+                f"--items-scenario {scenario} sets each request's transport itself; use --no-stream."
+            )
+        background[scenario](client, proxy_url, upstream_url, model)
+        return
     if scenario == "multi-agent-store-false":
         run_multi_agent_store_false(
             client, proxy_url, model, stream,
@@ -3358,7 +3687,7 @@ def run_responses(
 )
 @click.option(
     "--items-scenario",
-    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output"]),
+    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
     default="continuation",
     help="Fixed Conversation Items or Responses API scenario (for --mode items).",
 )
@@ -3644,6 +3973,9 @@ def main(
                           48 if items_scenario == "response-tool-items" else
                           17 if items_scenario == "response-call-ids" else
                           9 if items_scenario == "response-structured-output" else
+                          25 if items_scenario == "response-background" else
+                          33 if items_scenario == "response-background-edges" else
+                          11 if items_scenario == "response-background-stream" else
                           10 if items_scenario == "pagination" else
                           6 if items_scenario == "branch" else
                           24 if items_scenario == "edge-cases" else
@@ -3904,7 +4236,7 @@ def main(
             with httpx.Client(headers=headers) as client:
                 if mode == "items":
                     run_items(client, proxy_url, model, items_scenario, stream,
-                              max_output_tokens=response_max_output_tokens)
+                              max_output_tokens=response_max_output_tokens, upstream_url=target)
                 elif mode == "conv":
                     run_conv(client, turns, model, stream, store, branches, proxy_url)
                 elif mode == "isolation":

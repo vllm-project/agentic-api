@@ -3,6 +3,8 @@
 //! Wire decoding validates field shapes. Admission rejects unsupported gateway features and
 //! explicitly configured model restrictions before history lookup or inference. Unconfigured
 //! model capabilities remain upstream-owned, independently of catalog display defaults.
+//! The HTTP background driver takes `background: true` before admission; every other entry
+//! point still rejects it.
 
 use std::fmt;
 
@@ -16,6 +18,8 @@ use crate::types::model_capabilities::ModelOverride;
 
 /// Request parameter name for background execution.
 pub const BACKGROUND_PARAM: &str = "background";
+/// Request parameter name for background execution options, such as the completion window.
+pub const BACKGROUND_OPTIONS_PARAM: &str = "background_options";
 /// Request parameter name for a reusable prompt reference.
 pub const PROMPT_PARAM: &str = "prompt";
 /// Request parameter name for the tool selector.
@@ -99,10 +103,14 @@ impl<'de> Visitor<'de> for BackgroundVisitor {
 /// that is not a boolean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UnsupportedParameterError {
-    #[error("background mode is not supported; omit `background` or set it to false")]
+    #[error("background mode is only supported by HTTP POST /v1/responses; omit `background` or set it to false")]
     BackgroundMode,
     #[error("Invalid type for 'background': expected a boolean, but got {0} instead.")]
     BackgroundType(JsonKind),
+    #[error(
+        "background_options is not supported; omit it, and a background response runs at once, as with the default `soonest` completion window"
+    )]
+    BackgroundOptions,
     #[error("reusable prompt templates are not supported; send `instructions` and `input` instead of `prompt`")]
     PromptTemplate,
     #[error("MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead")]
@@ -145,6 +153,7 @@ impl UnsupportedParameterError {
     pub const fn param(self) -> &'static str {
         match self {
             Self::BackgroundMode | Self::BackgroundType(_) => BACKGROUND_PARAM,
+            Self::BackgroundOptions => BACKGROUND_OPTIONS_PARAM,
             Self::PromptTemplate => PROMPT_PARAM,
             Self::McpToolChoice => TOOL_CHOICE_PARAM,
             Self::Temperature => "temperature",
@@ -176,7 +185,8 @@ impl UnsupportedParameterError {
             | Self::PromptCacheRetention
             | Self::TopLogprobsExtension => "unsupported_value",
             Self::BackgroundType(_) => "invalid_type",
-            Self::PromptTemplate
+            Self::BackgroundOptions
+            | Self::PromptTemplate
             | Self::PromptCacheOptions
             | Self::PreviousInputMessages
             | Self::EnableResponseMessages
@@ -214,6 +224,16 @@ impl RequestPayload {
             return Err(UnsupportedParameterError::ProgrammaticToolCalling);
         }
         Ok(())
+    }
+
+    /// Takes `background: true` for the driver that runs it. Any other value
+    /// stays for [`Self::ensure_supported_parameters`] to judge.
+    pub fn take_background(&mut self) -> bool {
+        let requested = matches!(self.background, Some(Background(WireBackground::Boolean(true))));
+        if requested {
+            self.background = None;
+        }
+        requested
     }
 
     /// Rejects request members typed execution recognizes but cannot honour.
@@ -284,6 +304,9 @@ impl RequestPayload {
             }
             Some(Background(WireBackground::Boolean(false))) | None => {}
         }
+        if self.background_options.is_some() {
+            return Err(UnsupportedParameterError::BackgroundOptions);
+        }
         if self.prompt.is_some() {
             return Err(UnsupportedParameterError::PromptTemplate);
         }
@@ -313,6 +336,7 @@ mod tests {
             json!({}),
             json!({"background": null}),
             json!({"background": false}),
+            json!({"background_options": null}),
             json!({"prompt": null}),
             json!({"previous_input_messages": null}),
             json!({"previous_input_messages": []}),
@@ -323,6 +347,37 @@ mod tests {
                 parse(&extra).ensure_supported_parameters(None, false),
                 Ok(()),
                 "{extra}"
+            );
+        }
+    }
+
+    #[test]
+    fn background_options_are_an_unsupported_parameter_and_never_forwarded() {
+        for options in [
+            json!({"completion_window": "soonest"}),
+            json!({"completion_window": "2h", "continuation_id": "batch-1"}),
+            json!({}),
+            json!("8h"),
+        ] {
+            for background in [json!(true), json!(false)] {
+                let mut payload = parse(&json!({"background": background, "background_options": options}));
+                payload.take_background();
+                let error = payload.ensure_supported_parameters(None, false).unwrap_err();
+                assert_eq!(error, UnsupportedParameterError::BackgroundOptions, "{options}");
+                assert_eq!(
+                    (error.param(), error.code()),
+                    ("background_options", "unsupported_parameter"),
+                    "{options}"
+                );
+            }
+        }
+        for options in [json!(null), json!({"completion_window": "2h"})] {
+            let payload = parse(&json!({"background_options": options}));
+            assert!(!payload.extra.contains_key("background_options"), "{options}");
+            let serialized = serde_json::to_value(&payload).unwrap();
+            assert!(
+                serialized.get("background_options").is_none(),
+                "{options}: {serialized}"
             );
         }
     }

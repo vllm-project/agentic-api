@@ -127,10 +127,14 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     pub cache_salt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_management: Option<Vec<ContextManagement>>,
-    /// Detection only, never serialized: typed execution rejects `true` (background mode is #357)
-    /// and a non-boolean value.
+    /// Detection only, never serialized: the HTTP background driver takes `true`
+    /// ([`Self::take_background`]); every other entry point rejects it, and a non-boolean value.
     #[serde(default, skip_serializing)]
     pub background: Option<Background>,
+    /// Detection only, never serialized: typed execution rejects any non-null value until the
+    /// gateway honours a completion window, so the options never reach the upstream.
+    #[serde(default, skip_serializing)]
+    pub background_options: Option<RejectedValue>,
     /// Detection only, never serialized: typed execution rejects any non-null value.
     #[serde(default, skip_serializing)]
     pub prompt: Option<RejectedValue>,
@@ -337,6 +341,7 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             cache_salt: self.cache_salt,
             context_management: self.context_management,
             background: self.background,
+            background_options: self.background_options,
             prompt: self.prompt,
             extra: self.extra,
         })
