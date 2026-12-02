@@ -4,6 +4,8 @@ use std::io::{self, Read, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
 #[cfg(not(target_os = "linux"))]
 use std::path::Path;
+#[cfg(not(target_os = "linux"))]
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +14,11 @@ use crate::config::{
     CodeInterpreterRuntimeConfig,
 };
 
+#[cfg(not(target_os = "linux"))]
+use super::provider::ExecutionCancellation;
 use super::provider::ExecutionOutput;
+#[cfg(not(target_os = "linux"))]
+use crate::tool::ToolError;
 
 pub(super) const WORKER_MARKER: &str = "--agentic-code-interpreter-worker";
 // 512 KiB of UTF-8 source can expand sixfold as JSON \u00xx escapes.
@@ -140,9 +146,9 @@ pub(super) fn run_isolated(
     _config: CodeInterpreterRuntimeConfig,
     _temp_dir: &Path,
     _code: Option<String>,
-    _cancellation: Option<std::sync::Arc<super::provider::ExecutionCancellation>>,
-) -> Result<WorkerResponse, crate::tool::ToolError> {
-    Err(crate::tool::ToolError::Config(
+    _cancellation: Option<Arc<ExecutionCancellation>>,
+) -> Result<WorkerResponse, ToolError> {
+    Err(ToolError::Config(
         "code interpreter workers require Linux cgroup v2".to_owned(),
     ))
 }

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AgentAttribution, GatewayCallStatus};
+use crate::types::file_search::FileAttributes;
 
 /// Lifecycle status of a `file_search_call` output item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +38,7 @@ pub struct FileSearchCallResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attributes: Option<crate::types::file_search::FileAttributes>,
+    pub attributes: Option<FileAttributes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }

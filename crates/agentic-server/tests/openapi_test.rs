@@ -30,6 +30,22 @@ async fn fetch_spec() -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn function_tool_type_is_the_function_tag() {
+    let spec = fetch_spec().await;
+    let schemas = &spec["components"]["schemas"];
+    assert_eq!(
+        schemas["FunctionTool"]["properties"]["type"]["$ref"],
+        "#/components/schemas/FunctionToolType"
+    );
+    assert_eq!(schemas["FunctionToolType"]["enum"], serde_json::json!(["function"]));
+    assert!(
+        schemas["FunctionTool"]["required"]
+            .as_array()
+            .is_some_and(|required| required.iter().any(|field| field == "type"))
+    );
+}
+
+#[tokio::test]
 async fn prompt_cache_options_schema_exposes_the_closed_mode_ttl_contract() {
     let spec = fetch_spec().await;
     let schemas = &spec["components"]["schemas"];

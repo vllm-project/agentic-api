@@ -12,9 +12,7 @@ pub(crate) use conversions::internal_mcp_tool_name;
 pub use file_text::InputFileError;
 pub(crate) use file_text::kinds::{IMAGE_MEDIA_TYPES, is_image_media_type};
 pub(crate) use history_naming::HistoryNaming;
-pub(crate) use search_history::{
-    SearchHistory, SearchHistoryDefect, TOOL_SEARCH_NAME, hosted_search_output_text, is_search_item,
-};
+pub(crate) use search_history::{SearchHistory, SearchHistoryDefect, hosted_search_output_text, is_search_item};
 pub(super) use tool_search::check_tool_search_call_id;
 pub use tool_search::{InputToolSearchCall, ToolSearchOutputMessage};
 pub use validation::InputValidationError;
@@ -33,6 +31,7 @@ use either::Either;
 use serde::{Deserialize, Serialize};
 
 use crate::types::event::MessageStatus;
+use crate::types::tools::names::SHELL_FUNCTION_NAME;
 
 use super::{InOutItem, OutputItem};
 
@@ -208,7 +207,7 @@ impl From<ShellCall> for InputFunctionToolCall {
             agent: call.agent,
             id: call.id.as_deref().and_then(function_call_item_id),
             call_id: call.call_id,
-            name: "shell".to_owned(),
+            name: SHELL_FUNCTION_NAME.to_owned(),
             namespace: None,
             // The action contains only JSON-compatible values and string map keys.
             arguments: serde_json::to_string(&call.action).expect("shell action serializes to JSON"),

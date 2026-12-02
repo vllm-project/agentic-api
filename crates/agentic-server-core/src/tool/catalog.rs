@@ -25,8 +25,8 @@ use serde_json::Value;
 
 use super::declaration::{ToolDeclaration, responses_declarations};
 use super::handler::ToolError;
-use super::tool_search::TOOL_SEARCH_NAME;
 use super::{CodexNamespaceHandler, model_visible_namespace_member_name};
+use crate::types::tools::names::TOOL_SEARCH_NAME;
 use crate::types::tools::{CodexNamespaceMember, CodexNamespaceToolParam, ResponsesTool};
 
 /// Stable public identity used to compare definitions accumulated from search outputs.

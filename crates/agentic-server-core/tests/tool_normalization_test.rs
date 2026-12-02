@@ -147,7 +147,8 @@ fn assert_tools_normalize(cassette_file: &str) {
         let normalized: Vec<_> = resolved.iter().flat_map(ToolDeclaration::to_function_tools).collect();
         for ft in &normalized {
             assert_eq!(
-                ft.type_, "function",
+                serde_json::to_value(ft).unwrap()["type"],
+                "function",
                 "{cassette_file} turn {i}: normalized type must be 'function'"
             );
             assert!(

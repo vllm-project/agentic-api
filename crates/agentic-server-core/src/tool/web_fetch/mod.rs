@@ -44,11 +44,9 @@ use super::ownership::GatewayBinding;
 use super::registry::{ToolEntry, ToolType};
 use crate::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, WebFetchConfig};
 use crate::types::io::output::{FunctionToolCall, GatewayCallStatus};
-use crate::types::io::{FunctionTool, OutputItem};
+use crate::types::io::{FunctionTool, FunctionToolType, OutputItem};
 use crate::types::tools::WebFetchToolParam;
-
-/// The registry key and model-visible name of the tool.
-pub(crate) const WEB_FETCH_TOOL_NAME: &str = "web_fetch";
+use crate::types::tools::names::WEB_FETCH_TOOL_NAME;
 
 pub(crate) type WebFetchExecutor =
     dyn GatewayExecutor<ToolParams = WebFetchToolParam, ExecutionParams = WebFetchToolParam>;
@@ -72,7 +70,7 @@ pub(crate) fn insert_web_fetch_entry(
 #[must_use]
 pub(crate) fn web_fetch_function_tool() -> FunctionTool {
     FunctionTool {
-        type_: "function".to_owned(),
+        type_: FunctionToolType::Function,
         name: WEB_FETCH_TOOL_NAME.to_owned(),
         description: Some(
             "Fetch the full text of one web page. Only a URL that already appears in the conversation can be \

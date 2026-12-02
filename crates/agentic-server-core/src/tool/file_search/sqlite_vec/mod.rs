@@ -9,7 +9,7 @@ use futures::future::BoxFuture;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tokio_util::sync::CancellationToken;
 
-use super::provider::FileSearchRepository;
+use super::provider::{ExactSearchOptions, FileSearchRepository, exact_search};
 use crate::{
     storage::{
         DbPool,
@@ -303,13 +303,13 @@ impl FileSearchRepository for SqliteVecRepository {
                 self.semantic_search(store_ids, queries, query_embeddings, expected_dimensions, request)
                     .await
             } else {
-                super::provider::exact_search(
+                exact_search(
                     &self.metadata,
                     store_ids,
                     queries,
                     query_embeddings,
                     request,
-                    super::provider::ExactSearchOptions {
+                    ExactSearchOptions {
                         expected_dimensions,
                         mode,
                         max_bytes: SQLITE_VEC_MAX_CORPUS_BYTES,

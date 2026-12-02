@@ -134,6 +134,7 @@ use utoipa::OpenApi;
         agentic_core::types::io::InputTokenDetails,
         agentic_core::types::io::OutputTokenDetails,
         agentic_core::types::io::FunctionTool,
+        agentic_core::types::io::FunctionToolType,
         agentic_core::types::io::ToolChoice,
         agentic_core::types::io::AllowedTool,
         agentic_core::types::io::AllowedToolsMode,

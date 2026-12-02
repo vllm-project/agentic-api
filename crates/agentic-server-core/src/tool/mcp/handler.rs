@@ -15,7 +15,7 @@ use crate::types::io::input::internal_mcp_tool_name;
 use crate::types::io::output::{
     FunctionToolCall, GatewayCallStatus, McpCall, McpCallError, McpCallStatus, McpListTool, McpListTools, OutputItem,
 };
-use crate::types::io::{FunctionTool, ResponsesInput};
+use crate::types::io::{FunctionTool, FunctionToolType, ResponsesInput};
 use crate::types::tools::{McpApprovalMode, McpApprovalPolicy, McpDiscoveredToolParam, McpToolParam};
 use crate::utils::common::{deserialize_from_str, deserialize_from_str_opt, serialize_to_string, stable_name_hash};
 use crate::utils::uuid7_str;
@@ -453,7 +453,7 @@ fn mcp_tool_to_function_tool(name: &str, tool: &rmcp::model::Tool) -> FunctionTo
     }
 
     FunctionTool {
-        type_: "function".to_owned(),
+        type_: FunctionToolType::Function,
         name: name.to_owned(),
         description: tool.description.as_ref().map(ToString::to_string),
         parameters: Some(parameters),

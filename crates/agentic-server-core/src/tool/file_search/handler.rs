@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::FileSearchService;
+use crate::events::WireEvent;
 use crate::tool::declaration::ToolDeclaration;
 use crate::tool::handler::MAX_GATEWAY_TOOL_OUTPUT_BYTES;
 use crate::tool::ownership::GatewayBinding;
@@ -16,8 +17,11 @@ use crate::types::io::output::{
     FileCitation, FileSearchCall, FileSearchCallResult, FunctionToolCall, GatewayCallStatus, OutputAnnotation,
     OutputMessageContent, OutputTextContent,
 };
-use crate::types::io::{FunctionTool, OutputItem};
+use crate::types::io::{
+    FunctionTool, FunctionToolType, InputItem, OutputItem, ResponsesInput, ToolCallOutput, ToolChoice,
+};
 use crate::types::tools::FileSearchToolParam;
+use crate::types::tools::names::FILE_SEARCH_TOOL_NAME;
 
 pub type FileSearchExecutor =
     dyn GatewayExecutor<ToolParams = FileSearchToolParam, ExecutionParams = FileSearchExecutionParams>;
@@ -46,9 +50,8 @@ impl FileSearchHandler {
 
     pub(crate) fn validate_tool_choice(
         declarations: Option<&[ToolDeclaration]>,
-        choice: &crate::types::io::ToolChoice,
+        choice: &ToolChoice,
     ) -> Result<(), ToolError> {
-        use crate::types::io::ToolChoice;
         let selected = match choice {
             ToolChoice::FileSearch => true,
             ToolChoice::AllowedTools { tools, .. } => tools.iter().any(|tool| tool.type_.as_str() == "file_search"),
@@ -121,8 +124,8 @@ impl ToolHandler for FileSearchHandler {
 
     fn normalize(&self, _params: &FileSearchToolParam) -> Vec<FunctionTool> {
         vec![FunctionTool {
-            type_: "function".to_owned(),
-            name: "file_search".to_owned(),
+            type_: FunctionToolType::Function,
+            name: FILE_SEARCH_TOOL_NAME.to_owned(),
             description: Some("Search the files in the configured vector stores for passages relevant to the user's question. Cite supporting files using the exact 【file_id】 marker returned by the search.".to_owned()),
             parameters: Some(serde_json::json!({
                 "type": "object", "properties": {
@@ -149,7 +152,7 @@ impl GatewayExecutor for FileSearchHandler {
         let arguments = arguments.to_owned();
         let params = params.declaration.clone();
         Box::pin(async move {
-            if tool_name != "file_search" {
+            if tool_name != FILE_SEARCH_TOOL_NAME {
                 return Err(ToolError::Config(format!(
                     "file_search handler cannot execute tool '{tool_name}'"
                 )));
@@ -262,7 +265,7 @@ pub(crate) fn insert_file_search_entry(
     include_results: bool,
 ) {
     entries.insert(
-        "file_search".to_owned(),
+        FILE_SEARCH_TOOL_NAME.to_owned(),
         ToolEntry::gateway(
             ToolType::FileSearch,
             None,
@@ -295,14 +298,13 @@ impl FileSearchCitations {
         }
     }
 
-    pub(crate) fn from_input(input: &crate::types::io::ResponsesInput) -> Self {
-        use crate::types::io::{InputItem, ToolCallOutput};
+    pub(crate) fn from_input(input: &ResponsesInput) -> Self {
         let mut citations = Self::default();
-        let mut calls = std::collections::HashSet::<String>::new();
+        let mut calls = HashSet::<String>::new();
         let model_input = input.model_input();
         for item in model_input.input_items() {
             match item.as_ref() {
-                InputItem::FunctionCall(call) if call.name == "file_search" => {
+                InputItem::FunctionCall(call) if call.name == FILE_SEARCH_TOOL_NAME => {
                     calls.insert(call.call_id.clone());
                 }
                 InputItem::FunctionCallOutput(output) if calls.contains(&output.call_id) => {
@@ -400,7 +402,7 @@ impl FileSearchCitations {
         }
     }
 
-    pub(crate) fn restore_wire(&self, wire: &mut crate::events::WireEvent) {
+    pub(crate) fn restore_wire(&self, wire: &mut WireEvent) {
         if let Some(item) = wire.rest.get_mut("item") {
             self.restore_item(item);
         }

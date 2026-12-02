@@ -50,8 +50,10 @@ use crate::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, WebSearchProviderConfi
 use crate::types::io::output::{
     FunctionToolCall, GatewayCallStatus, WebSearchCall, WebSearchCallStatus, WebSearchSource,
 };
-use crate::types::io::{FunctionTool, OutputItem};
+use crate::types::io::{FunctionTool, FunctionToolType, OutputItem};
 use crate::types::tools::WebSearchToolParam;
+use crate::types::tools::names::WEB_SEARCH_TOOL_NAME;
+use crate::utils::uuid7_str;
 
 #[derive(Default)]
 struct CountingWriter {
@@ -81,7 +83,7 @@ pub(crate) fn insert_web_search_entry(
     executor: Arc<WebSearchExecutor>,
 ) {
     entries.insert(
-        "web_search".to_owned(),
+        WEB_SEARCH_TOOL_NAME.to_owned(),
         ToolEntry::gateway(
             ToolType::WebSearch,
             None,
@@ -93,8 +95,8 @@ pub(crate) fn insert_web_search_entry(
 #[must_use]
 pub(crate) fn web_search_function_tool() -> FunctionTool {
     FunctionTool {
-        type_: "function".to_owned(),
-        name: "web_search".to_owned(),
+        type_: FunctionToolType::Function,
+        name: WEB_SEARCH_TOOL_NAME.to_owned(),
         description: Some(
             "Search the public web for current information and return structured web and news results.".to_owned(),
         ),
@@ -409,7 +411,7 @@ impl GatewayExecutor for WebSearchHandler {
         let arguments = arguments.to_owned();
         let params = params.clone();
         Box::pin(async move {
-            if tool_name != "web_search" {
+            if tool_name != WEB_SEARCH_TOOL_NAME {
                 return Err(ToolError::Config(format!(
                     "web_search handler cannot execute tool '{tool_name}'"
                 )));
@@ -452,7 +454,7 @@ fn call_output_id(call: &FunctionToolCall) -> String {
     if let Some(suffix) = call.call_id.strip_prefix("call_").filter(|suffix| !suffix.is_empty()) {
         return format!("ws_{suffix}");
     }
-    crate::utils::uuid7_str("ws_")
+    uuid7_str("ws_")
 }
 
 fn queries_from_value(value: &Value) -> Option<Vec<String>> {

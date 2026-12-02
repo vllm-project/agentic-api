@@ -17,8 +17,9 @@ use super::mcp::messages::validate_connector;
 use crate::types::messages::mcp::MessagesMcpToolset;
 use crate::types::messages::parameters::McpServer;
 use crate::types::messages::request::ToolParam;
-use crate::types::messages::tool_seam::{
-    GatewayToolMap, UpstreamServerTools, WEB_SEARCH_EXECUTOR, is_native_web_fetch_type,
+use crate::types::messages::tool_seam::{GatewayToolMap, UpstreamServerTools, is_native_web_fetch_type};
+use crate::types::tools::names::{
+    CODE_INTERPRETER_FUNCTION_NAME, FILE_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
 };
 use crate::types::tools::{
     CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam, CustomToolParam, DomainFilters,
@@ -59,10 +60,10 @@ impl ToolDeclaration {
     pub(crate) fn top_level_registry_key(&self) -> Option<String> {
         match self {
             Self::Function(function) => Some(function.name.as_str().to_owned()),
-            Self::WebSearch(_) => Some("web_search".to_owned()),
-            Self::WebFetch(_) => Some("web_fetch".to_owned()),
-            Self::FileSearch(_) => Some("file_search".to_owned()),
-            Self::CodeInterpreter(_) => Some("code_interpreter".to_owned()),
+            Self::WebSearch(_) => Some(WEB_SEARCH_TOOL_NAME.to_owned()),
+            Self::WebFetch(_) => Some(WEB_FETCH_TOOL_NAME.to_owned()),
+            Self::FileSearch(_) => Some(FILE_SEARCH_TOOL_NAME.to_owned()),
+            Self::CodeInterpreter(_) => Some(CODE_INTERPRETER_FUNCTION_NAME.to_owned()),
             Self::ToolSearch(_)
             | Self::Mcp(_)
             | Self::Shell(_)
@@ -112,18 +113,7 @@ impl From<ResponsesTool> for ToolDeclaration {
 /// parameters are cloned into the internal declaration.
 impl From<&ResponsesTool> for ToolDeclaration {
     fn from(tool: &ResponsesTool) -> Self {
-        match tool {
-            ResponsesTool::Function(param) => Self::Function(param.clone()),
-            ResponsesTool::ToolSearch(param) => Self::ToolSearch(param.clone()),
-            ResponsesTool::Mcp(param) => Self::Mcp(param.clone()),
-            ResponsesTool::WebSearch(param) => Self::WebSearch(param.clone()),
-            ResponsesTool::FileSearch(param) => Self::FileSearch(param.clone()),
-            ResponsesTool::CodeInterpreter(param) => Self::CodeInterpreter(param.clone()),
-            ResponsesTool::Shell(param) => Self::Shell(param.clone()),
-            ResponsesTool::Namespace(param) => Self::Namespace(param.clone()),
-            ResponsesTool::Custom(param) => Self::Custom(param.clone()),
-            ResponsesTool::Unknown => Self::Unsupported,
-        }
+        Self::from(tool.clone())
     }
 }
 
@@ -275,7 +265,7 @@ fn map_tool(
 }
 
 fn map_named_tool(tool: &ToolParam, map: &GatewayToolMap) -> Option<ToolDeclaration> {
-    if map.canonical_executor(tool.name()?) == Some(WEB_SEARCH_EXECUTOR) {
+    if map.canonical_executor(tool.name()?) == Some(WEB_SEARCH_TOOL_NAME) {
         return Some(ToolDeclaration::WebSearch(web_search_config(tool)));
     }
     let fields = tool.fields()?;
@@ -610,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wire_declaration_converts_to_the_same_kind_by_reference_and_by_value() {
+    fn each_wire_declaration_converts_to_its_tool_kind() {
         let tools = wire(json!([
             {"type": "function", "name": "get_weather"},
             {"type": "tool_search", "execution": "client"},
@@ -623,15 +613,10 @@ mod tests {
             {"type": "custom", "name": "raw"},
             {"type": "something_new"}
         ]));
-        let by_reference: Vec<Option<ToolType>> = responses_declarations(&tools)
-            .iter()
-            .map(ToolDeclaration::tool_type)
-            .collect();
-        let converted: Vec<ToolDeclaration> = tools.into_iter().map(ToolDeclaration::from).collect();
-        let by_value: Vec<Option<ToolType>> = converted.iter().map(ToolDeclaration::tool_type).collect();
-        assert_eq!(by_reference, by_value);
+        let converted = responses_declarations(&tools);
+        let kinds: Vec<Option<ToolType>> = converted.iter().map(ToolDeclaration::tool_type).collect();
         assert_eq!(
-            by_value,
+            kinds,
             vec![
                 Some(ToolType::Function),
                 Some(ToolType::ToolSearch),
