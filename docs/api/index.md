@@ -475,6 +475,7 @@ and [#330](https://github.com/vllm-project/agentic-api/issues/330).
 | Control | Forwarding and history | Local rejection / evidence |
 | --- | --- | --- |
 | `prompt_cache_key` | Current request only, including tool and summary calls; absent/null omitted. | Invalid non-string values; [#412](https://github.com/vllm-project/agentic-api/pull/412). |
+| vLLM `cache_salt` | Compaction summaries use the current request's salt. Omitted or null values stay omitted, including when loading history through `previous_response_id`. | A non-string salt on `/v1/responses/compact` returns HTTP 400. [#543](https://github.com/vllm-project/agentic-api/pull/543) |
 | `safety_identifier` | Current request only, including tool and summary calls; forwarded unchanged and echoed on the Responses object; absent/null omitted. | Invalid non-string values. |
 | `prompt_cache_options` | Qualified mode/TTL forwarded; Responses objects echo current options. Continuations do not inherit them. | Disabled forwarding, invalid shapes/values, unknown members; [#436](https://github.com/vllm-project/agentic-api/pull/436) and capability tests. |
 | `prompt_cache_retention` | Allowed legacy values forwarded independently of options and salt; no continuation inheritance. | Invalid values or explicit model restriction; [#413](https://github.com/vllm-project/agentic-api/pull/413) and capability tests. |
@@ -483,10 +484,8 @@ and [#330](https://github.com/vllm-project/agentic-api/issues/330).
 | Sampling, logprobs, reasoning effort | Known typed values forwarded subject to explicit model limits; top-logprobs omission/null preserved. | Type/enum errors and configured limits; capability and WebSocket retry tests. |
 | Cache-read/write usage | Upstream-reported reads and writes accumulate across inference rounds; missing writes remain omitted, explicit zero retained. | No inferred writes or billing; [#421](https://github.com/vllm-project/agentic-api/pull/421). |
 
-Deterministic tests verify gateway admission, forwarding, and error propagation;
-they do not measure cache hits or qualify a live model's capabilities. `cache_salt`
-propagation through compaction remains a separate fix tracked by #330; this
-capability work alone does not close that issue.
+Deterministic tests verify gateway admission, forwarding, and error propagation.
+Qualify cache behavior and supported parameters against the deployed model.
 
 #### `max_tool_calls`
 
@@ -536,8 +535,7 @@ Background mode is tracked in
 [#357](https://github.com/vllm-project/agentic-api/issues/357). This matrix
 contributes to [#314](https://github.com/vllm-project/agentic-api/issues/314).
 
-Members the gateway does not model, including `top_logprobs`, `user`,
-`safety_identifier`, `stream_options`, and vLLM sampling extensions such as
+Members the gateway does not model, including `user`, `stream_options`, and vLLM sampling extensions such as
 `top_k`, `min_p`, `seed`, and `stop`, are forwarded upstream unchanged. The
 upstream decides whether it honors them; reporting the effective parameters is
 tracked in [#434](https://github.com/vllm-project/agentic-api/issues/434).
@@ -574,8 +572,8 @@ This matrix covers usage preservation under
 [#330](https://github.com/vllm-project/agentic-api/issues/330) and
 [#314](https://github.com/vllm-project/agentic-api/issues/314).
 The mode/TTL forwarding matrix above covers request preservation with an operator
-capability assertion. The breakpoint matrix above covers content preservation and compaction behavior;
-model-specific backend capability enforcement remains a separate acceptance item.
+capability assertion. The breakpoint matrix above covers content preservation and compaction.
+See [Model capability policies](#model-capability-policies) for the limits the gateway enforces for each configured model.
 
 ### `GET /v1/responses/{response_id}`
 
