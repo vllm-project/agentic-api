@@ -1,6 +1,6 @@
 use super::*;
 use crate::events::{EventPayload, WireEvent, normalize_sse_line};
-use crate::executor::gateway_accumulator::{MAX_STREAM_EVENT_BYTES, STREAM_EVENT_BUFFER};
+use crate::executor::gateway_accumulator::STREAM_EVENT_BUFFER;
 use crate::executor::upstream::tests::request_context;
 use crate::types::agent::AgentIdentity;
 use crate::types::io::OutputItem;
@@ -644,10 +644,10 @@ async fn oversized_stream_event_fails_before_enqueue() {
     let (sender, mut receiver) = mpsc::channel(1);
     let mut relay = StreamRelay::client(sender, RelayLimits::default());
     let mut frame = test_stream_event();
-    frame
-        .wire
-        .rest
-        .insert("delta".to_owned(), Value::String("x".repeat(MAX_STREAM_EVENT_BYTES)));
+    frame.wire.rest.insert(
+        "delta".to_owned(),
+        Value::String("x".repeat(DEFAULT_MAX_STREAM_EVENT_BYTES)),
+    );
 
     let error = relay
         .emit_local(&mut frame)

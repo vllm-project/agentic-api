@@ -948,7 +948,7 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   JSON, SSE, and normalized events. `RoundIngestion` owns the synchronous per-round semantic
   core; its `StreamRelay` (`relay.rs`, `relay/`) owns awaited, ordered client delivery
   across rounds.
-- **`engine.rs`** — the top-level orchestrator: `ExecuteRequest`/`execute()`
+- **`engine.rs`** — the top-level orchestrator: `ExecuteRequest`
   and `EngineOrchestration`, which owns the response byte
   budget, accumulated output/usage, and root `AgentTurn`. It advances the turn and
   applies response completion policy to its typed `RoundResult`/`RoundDecision`.

@@ -14,7 +14,8 @@
 >
 > API update (#549): `rehydrate_conversation` and `rehydrate_in_session` are now one `executor::rehydrate(request,
 > exec, session)`, and `ResponseAccumulator::{new, from_stream, from_sse_lines}` are removed; `decode_upstream`
-> decodes a complete upstream body. The PR #46 sections below keep their original names.
+> decodes a complete upstream body. `executor::execute` is removed; run a turn with
+> `ExecuteRequest::new(request, exec).run()`. The PR #46 sections below keep their original names.
 
 ## Foundation: PR #46
 

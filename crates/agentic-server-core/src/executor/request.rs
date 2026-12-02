@@ -116,7 +116,7 @@ impl RequestContext {
     }
 }
 
-/// Runtime dependencies passed into `execute()`.
+/// Runtime dependencies passed into [`ExecuteRequest`](crate::executor::ExecuteRequest).
 ///
 /// Owns the storage handlers, HTTP client, and LLM endpoint configuration.
 /// Per-request auth is supplied via [`crate::executor::engine::ExecuteRequest::with_auth`]

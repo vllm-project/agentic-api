@@ -96,6 +96,11 @@ All notable changes to Agentic API are documented here.
   `ExecutionContext::from_config`, then set its public fields (`context.metrics = ..`), register an executor with
   `context.gateway_executors.insert(..)`, or set a Messages result key with `with_messages_result_key`. Tests build one
   with `agentic_core::test_support::TestContext`, behind the new off-by-default `test-support` feature.
+- `agentic_core`: the `executor::execute` shim, `GatewayStreamAccumulator::new` and its `Default` impl,
+  `AgentRegistry::new` and `PendingClientCalls::new` are removed (#549); only tests and benches called them. Run a
+  turn with `ExecuteRequest::new(request, context).run()` and build an accumulator with
+  `GatewayStreamAccumulator::with_max_stream_event_bytes`; only the executor constructs `AgentRegistry` and
+  `PendingClientCalls`.
 
 ### Fixed
 

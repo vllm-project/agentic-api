@@ -500,6 +500,7 @@ mod tests {
     use crate::executor::gateway_accumulator::StreamEvent;
     use crate::executor::pipeline::test_support::ingest_lenient_to_eof;
     use crate::executor::relay::{RelayLimits, StreamRelay};
+    use crate::executor::response_budget::test_support::test_budget;
     use crate::types::io::output::{FunctionToolCall, McpListTool, McpListTools};
     use crate::types::io::{
         CodeInterpreterCall, CodeInterpreterCallOutput, CodeInterpreterCallStatus, CompactionItem, InOutItem,
@@ -895,7 +896,7 @@ mod tests {
             Duration::from_millis(1),
             &mut BuiltInToolCallBudget::new(None),
         );
-        let result = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let result = run_round(&scheduler, &test_budget())
             .await
             .expect("timeout is isolated as an error output, not a dispatch failure")
             .remove(0);
@@ -938,7 +939,7 @@ mod tests {
             Duration::ZERO,
             &mut BuiltInToolCallBudget::new(None),
         );
-        let result = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let result = run_round(&scheduler, &test_budget())
             .await
             .expect("a missing provider is isolated as an error output, not a dispatch failure")
             .remove(0);
@@ -1006,7 +1007,7 @@ mod tests {
             &mut BuiltInToolCallBudget::new(None),
         );
 
-        let error = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let error = run_round(&scheduler, &test_budget())
             .await
             .err()
             .expect("materialized gateway error output must be bounded");
@@ -1039,7 +1040,7 @@ mod tests {
             &mut BuiltInToolCallBudget::new(None),
         );
 
-        let error = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let error = run_round(&scheduler, &test_budget())
             .await
             .err()
             .expect("oversized output must fail");
@@ -1078,8 +1079,7 @@ mod tests {
         let (sender, _receiver) = mpsc::channel(32);
         let mut relay = StreamRelay::client(sender, RelayLimits::default());
 
-        let Err(error) = super::emit_calls_in_order(&scheduler, &ExecutorResponseBudget::new(), &mut relay).await
-        else {
+        let Err(error) = super::emit_calls_in_order(&scheduler, &test_budget(), &mut relay).await else {
             panic!("oversized output must fail");
         };
 
@@ -1169,7 +1169,7 @@ mod tests {
             GatewaySchedulerPolicy::default(),
             &mut BuiltInToolCallBudget::new(None),
         );
-        let budget = ExecutorResponseBudget::new();
+        let budget = test_budget();
 
         // The emitter takes the first result, then stalls as a client that stopped reading would.
         let stalled = tokio::time::timeout(
@@ -1233,8 +1233,8 @@ mod tests {
             &mut BuiltInToolCallBudget::new(None),
         );
 
-        let first_task = tokio::spawn(async move { run_round(&first, &ExecutorResponseBudget::new()).await });
-        let second_task = tokio::spawn(async move { run_round(&second, &ExecutorResponseBudget::new()).await });
+        let first_task = tokio::spawn(async move { run_round(&first, &test_budget()).await });
+        let second_task = tokio::spawn(async move { run_round(&second, &test_budget()).await });
 
         for _ in 0..MAX_CONCURRENT_MATERIALIZATIONS {
             tokio::time::timeout(Duration::from_secs(1), entered_rx.recv())
@@ -1305,7 +1305,7 @@ mod tests {
             assert!(matches!(plans[1].started_output, Some(OutputItem::WebSearchCall(_))));
         }
 
-        let results = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let results = run_round(&scheduler, &test_budget())
             .await
             .expect("all scheduled slots complete");
         assert_eq!(results.len(), 2);
@@ -1366,9 +1366,7 @@ mod tests {
             GatewaySchedulerPolicy::default(),
             &mut BuiltInToolCallBudget::new(None),
         );
-        let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-            .await
-            .expect("all calls execute");
+        let results = run_round(&scheduler, &test_budget()).await.expect("all calls execute");
         let elapsed = started.elapsed();
 
         assert_eq!(results.len(), 4);
@@ -1409,9 +1407,7 @@ mod tests {
             policy,
             &mut BuiltInToolCallBudget::new(None),
         );
-        let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-            .await
-            .expect("all calls execute");
+        let results = run_round(&scheduler, &test_budget()).await.expect("all calls execute");
         let elapsed = started.elapsed();
 
         assert_eq!(results.len(), 4);
@@ -1496,9 +1492,7 @@ mod tests {
             GatewaySchedulerPolicy::default(),
             &mut BuiltInToolCallBudget::new(None),
         );
-        let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-            .await
-            .expect("all calls execute");
+        let results = run_round(&scheduler, &test_budget()).await.expect("all calls execute");
         let elapsed = started.elapsed();
 
         assert_eq!(results.len(), 4);
@@ -1632,7 +1626,7 @@ mod tests {
             metrics: None,
         };
 
-        let execution = tokio::spawn(async move { run_round(&scheduler, &ExecutorResponseBudget::new()).await });
+        let execution = tokio::spawn(async move { run_round(&scheduler, &test_budget()).await });
         tokio::time::timeout(Duration::from_secs(1), blocked_started.notified())
             .await
             .expect("first same-tool call starts");
@@ -1692,7 +1686,7 @@ mod tests {
             metrics: None,
         };
         let no_permits = Semaphore::new(0);
-        let budget = ExecutorResponseBudget::new();
+        let budget = test_budget();
         let result = tokio::time::timeout(Duration::from_secs(1), async {
             scheduler.results_in_order(&no_permits, &budget).next().await
         })
@@ -1736,7 +1730,7 @@ mod tests {
             metrics: None,
         };
 
-        let execution = tokio::spawn(async move { run_round(&scheduler, &ExecutorResponseBudget::new()).await });
+        let execution = tokio::spawn(async move { run_round(&scheduler, &test_budget()).await });
         tokio::time::timeout(Duration::from_secs(1), blocked_started.notified())
             .await
             .expect("first call starts");

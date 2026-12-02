@@ -279,11 +279,13 @@ async fn fetch_direct_payload(
 pub(super) mod tests {
 
     use super::*;
+    use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
     use crate::events::SseLine;
     use crate::executor::error::ResourceLimit;
     use crate::executor::modes::FileHandler;
     use crate::executor::pipeline::RoundIngestion;
     use crate::executor::relay::RelayLimits;
+    use crate::executor::response_budget::test_support::test_budget;
     use crate::storage::create_pool_with_schema;
     use crate::test_support::TestContext;
     use crate::tool::file_search::FileSearchService;
@@ -661,12 +663,12 @@ pub(super) mod tests {
 
     #[test]
     fn executor_response_budget_is_shared_across_rounds() {
-        let budget = ExecutorResponseBudget::new();
+        let budget = test_budget();
         budget
-            .consume(crate::executor::response_budget::MAX_EXECUTOR_RESPONSE_BYTES / 2)
+            .consume(DEFAULT_MAX_RETAINED_RESPONSE_BYTES / 2)
             .expect("first round should fit");
         budget
-            .consume(crate::executor::response_budget::MAX_EXECUTOR_RESPONSE_BYTES / 2)
+            .consume(DEFAULT_MAX_RETAINED_RESPONSE_BYTES / 2)
             .expect("second round should consume the budget");
         let error = budget.consume(1).expect_err("next round must exceed shared budget");
         assert!(matches!(
@@ -725,11 +727,11 @@ pub(super) mod tests {
             StreamRelay::client(sender, RelayLimits::default()),
             None,
         );
-        let live = fetch_stream_payload(&mut live_agent, &exec_ctx, &registry, 0, &ExecutorResponseBudget::new())
+        let live = fetch_stream_payload(&mut live_agent, &exec_ctx, &registry, 0, &test_budget())
             .await
             .unwrap();
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
-        let collected = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &ExecutorResponseBudget::new())
+        let collected = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &test_budget())
             .await
             .unwrap();
         server.abort();
@@ -785,7 +787,7 @@ pub(super) mod tests {
                     StreamRelay::detached()
                 };
                 let mut agent = AgentPipeline::new(request_context(), None, relay, None);
-                let error = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &ExecutorResponseBudget::new())
+                let error = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &test_budget())
                     .await
                     .expect_err("translation must reject the stream");
                 assert!(error.to_string().contains(expected_error), "{error}");
@@ -1049,15 +1051,9 @@ pub(super) mod tests {
         let (sender, mut receiver) = tokio::sync::mpsc::channel(128);
         let limits = RelayLimits::with_event_bytes(exec_ctx.responses_config.max_stream_event_bytes);
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::client(sender, limits), None);
-        let result = fetch_stream_payload(
-            &mut agent,
-            &exec_ctx,
-            &ToolRegistry::default(),
-            0,
-            &ExecutorResponseBudget::new(),
-        )
-        .await
-        .expect("2 MiB stream should succeed under default config");
+        let result = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &test_budget())
+            .await
+            .expect("2 MiB stream should succeed under default config");
         server.abort();
         assert_eq!(result.output.len(), 1);
         let mut saw_output_item_done = false;
@@ -1315,15 +1311,9 @@ pub(super) mod tests {
         exec_ctx.responses_config.max_upstream_sse_line_bytes = 500;
 
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
-        let error = fetch_stream_payload(
-            &mut agent,
-            &exec_ctx,
-            &ToolRegistry::default(),
-            0,
-            &ExecutorResponseBudget::new(),
-        )
-        .await
-        .expect_err("line exceeding max_upstream_sse_line_bytes must fail");
+        let error = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &test_budget())
+            .await
+            .expect_err("line exceeding max_upstream_sse_line_bytes must fail");
         assert!(matches!(
             error,
             ExecutorError::ResourceLimitExceeded {

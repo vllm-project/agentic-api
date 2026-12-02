@@ -428,19 +428,6 @@ impl ExecuteRequest {
     }
 }
 
-/// Execute one stateful conversation turn.
-///
-/// Thin shim over [`ExecuteRequest`] for callers that don't need per-request auth override.
-///
-/// # Errors
-/// Returns [`crate::executor::error::ExecutorError`] if rehydration or (non-streaming) LLM inference fails.
-pub async fn execute(
-    request: RequestPayload,
-    exec_ctx: Arc<ExecutionContext>,
-) -> ExecutorResult<Either<ResponsePayload, BoxStream>> {
-    ExecuteRequest::new(request, exec_ctx).run().await
-}
-
 /// Prepare a rehydrated turn for local completion without model generation.
 /// Consumes the context so rejected input cannot expose a partially prepared
 /// agent tree. The returned context is ready for [`crate::executor::persist_turn`].

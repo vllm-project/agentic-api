@@ -2,8 +2,7 @@
 //!
 //! Exposes each step of the conversation pipeline as a public function so consumers
 //! can compose them directly (e.g. as Praxis filters). [`ExecuteRequest`] is the
-//! primary entry point; [`execute`] is a convenience shim for callers that don't
-//! need per-request configuration.
+//! entry point.
 
 mod agent_turn;
 mod background;
@@ -17,7 +16,7 @@ mod usage;
 pub(crate) use multi_agent::tests::upstream_events;
 
 use crate::executor::inference::UpstreamHeaders;
-pub use execute::{ExecuteRequest, execute, prepare_non_generating_turn};
+pub use execute::{ExecuteRequest, prepare_non_generating_turn};
 pub use retained::PreparedRetainedResponse;
 use usage::accumulate_usage;
 
@@ -29,6 +28,8 @@ use either::Either;
 
 use super::compaction::summarize_items;
 use super::gateway::emit_response_start_events;
+#[cfg(test)]
+use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
 use crate::executor::background::BackgroundRun;
 use crate::executor::error::ExecutorResult;
 use crate::executor::persist::{TurnOutput, persist};
@@ -37,7 +38,7 @@ use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
 #[cfg(test)]
-use crate::executor::response_budget::MAX_EXECUTOR_RESPONSE_BYTES;
+use crate::executor::response_budget::test_support::test_budget;
 use crate::executor::telemetry::Api;
 use crate::executor::telemetry::metrics::RoundCounter;
 use crate::executor::telemetry::stages::CompactionTrigger;
@@ -375,7 +376,7 @@ mod tests {
             // Read the oversized test request before replying, allowing JSON framing
             // above the response budget without relying on an early HTTP response.
             .layer(axum::extract::DefaultBodyLimit::max(
-                MAX_EXECUTOR_RESPONSE_BYTES + 64 * 1024,
+                DEFAULT_MAX_RETAINED_RESPONSE_BYTES + 64 * 1024,
             ));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -425,9 +426,9 @@ mod tests {
                 handler: Arc::new(McpHandler::discovered_tool_spec_only()),
             }],
         });
-        let response_budget = ExecutorResponseBudget::new();
+        let response_budget = test_budget();
         response_budget
-            .consume(MAX_EXECUTOR_RESPONSE_BYTES - 512)
+            .consume(DEFAULT_MAX_RETAINED_RESPONSE_BYTES - 512)
             .expect("reserve most of the response budget");
 
         let mut request = AgentPipeline::new(request, None, StreamRelay::detached(), None);
@@ -520,7 +521,7 @@ mod tests {
             held_permits.push(exec_ctx.gateway_scheduler_policy.acquire_materialization_permit().await);
         }
 
-        let plain_budget = ExecutorResponseBudget::new();
+        let plain_budget = test_budget();
         let mut plain_request = AgentPipeline::new(plain_request, None, StreamRelay::detached(), None);
         let mut plain_build = Box::pin(build_tool_registry(&mut plain_request, &exec_ctx, &plain_budget, None));
         assert!(matches!(
@@ -529,7 +530,7 @@ mod tests {
         ));
         drop(plain_build);
 
-        let mcp_budget = ExecutorResponseBudget::new();
+        let mcp_budget = test_budget();
         let mut mcp_request = AgentPipeline::new(mcp_request, None, StreamRelay::detached(), None);
         let mut mcp_build = Box::pin(build_tool_registry(&mut mcp_request, &exec_ctx, &mcp_budget, None));
         assert!(futures::poll!(mcp_build.as_mut()).is_pending());
@@ -584,7 +585,7 @@ mod tests {
         });
 
         let mut agent = AgentPipeline::new(request, None, StreamRelay::detached(), None);
-        let registry = build_tool_registry(&mut agent, &exec_ctx, &ExecutorResponseBudget::new(), None)
+        let registry = build_tool_registry(&mut agent, &exec_ctx, &test_budget(), None)
             .await
             .expect("registry with a discovered MCP tool");
         assert!(registry.lookup("mcp__counter__read").is_some());
@@ -775,7 +776,7 @@ mod tests {
             "stream": true,
             "store": true,
             "input": "short input",
-            "instructions": "x".repeat(MAX_EXECUTOR_RESPONSE_BYTES),
+            "instructions": "x".repeat(DEFAULT_MAX_RETAINED_RESPONSE_BYTES),
         }))
         .expect("valid oversized request");
         let Either::Right(stream) = ExecuteRequest::new(payload, Arc::new(exec_ctx))

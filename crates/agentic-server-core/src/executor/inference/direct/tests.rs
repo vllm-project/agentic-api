@@ -9,7 +9,7 @@ use super::*;
 use crate::events::WireEvent;
 use crate::executor::pipeline::AgentPipeline;
 use crate::executor::relay::StreamRelay;
-use crate::executor::response_budget::ExecutorResponseBudget;
+use crate::executor::response_budget::test_support::test_budget;
 use crate::executor::response_events::ResponseEventSink;
 use crate::executor::upstream::{fetch_stream_payload, tests::request_context};
 use crate::executor::{ExecuteRequest, ResponseSession};
@@ -312,15 +312,9 @@ async fn native_steering_waits_for_a_completed_item_and_cancels_the_generation()
     steering.request_steering_boundary();
     let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
     agent.steering = Some(steering);
-    let payload = fetch_stream_payload(
-        &mut agent,
-        &context,
-        &ToolRegistry::default(),
-        0,
-        &ExecutorResponseBudget::new(),
-    )
-    .await
-    .unwrap();
+    let payload = fetch_stream_payload(&mut agent, &context, &ToolRegistry::default(), 0, &test_budget())
+        .await
+        .unwrap();
     assert_eq!(payload.status, "incomplete");
     assert_eq!(payload.incomplete_details.unwrap().reason.as_deref(), Some("steered"));
     assert_eq!(payload.output.len(), 1);

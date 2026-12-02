@@ -1,4 +1,4 @@
-//! Throughput benchmarks for the executor agentic loop (`execute`).
+//! Throughput benchmarks for the executor agentic loop (`ExecuteRequest::run`).
 //!
 //! Measures wall-clock time per turn across chain depths 1–N, for both
 //! blocking (non-streaming) and streaming execution paths.
@@ -38,7 +38,7 @@ use criterion::{BatchSize, BenchmarkId, Criterion, black_box, criterion_group};
 use either::Either;
 use futures::StreamExt;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler, execute, rehydrate};
+use agentic_core::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler, rehydrate};
 use agentic_core::storage::{ConversationStore, DbPool, ResponseStore, create_pool_with_schema};
 use agentic_core::test_support::TestContext;
 use agentic_core::types::io::{ResponsesInput, ToolChoice};
@@ -175,7 +175,11 @@ async fn seed_chain(exec_ctx: &Arc<ExecutionContext>, depth: usize) -> Option<St
     let mut prev_id: Option<String> = None;
     for i in 0..depth.saturating_sub(1) {
         let req = make_request(&format!("seed {i}"), false, prev_id.take());
-        if let Either::Left(p) = execute(req, Arc::clone(exec_ctx)).await.expect("seed") {
+        if let Either::Left(p) = ExecuteRequest::new(req, Arc::clone(exec_ctx))
+            .run()
+            .await
+            .expect("seed")
+        {
             prev_id = Some(p.id);
         }
     }
@@ -202,7 +206,7 @@ fn bench_execute_blocking(c: &mut Criterion, exec_ctx: &Arc<ExecutionContext>) {
                     let exec_ctx = Arc::clone(exec_ctx);
                     async move {
                         let req = make_request("bench turn", false, black_box(prev_id));
-                        execute(req, exec_ctx).await.expect("execute")
+                        ExecuteRequest::new(req, exec_ctx).run().await.expect("execute")
                     }
                 },
                 BatchSize::SmallInput,
@@ -227,7 +231,7 @@ fn bench_execute_streaming(c: &mut Criterion, exec_ctx: &Arc<ExecutionContext>) 
                     let exec_ctx = Arc::clone(exec_ctx);
                     async move {
                         let req = make_request("bench turn", true, black_box(prev_id));
-                        let result = execute(req, exec_ctx).await.expect("execute");
+                        let result = ExecuteRequest::new(req, exec_ctx).run().await.expect("execute");
                         if let Either::Right(stream) = result {
                             let mut stream = Box::pin(stream);
                             while stream.next().await.is_some() {}
@@ -256,7 +260,11 @@ fn bench_rehydrate_only(c: &mut Criterion, exec_ctx: &Arc<ExecutionContext>) {
             if depth == 1 || !has_tip {
                 let prev_id = chain_tip.lock().unwrap().clone();
                 let req = make_request("seed", false, prev_id);
-                if let Either::Left(p) = execute(req, Arc::clone(exec_ctx)).await.expect("seed") {
+                if let Either::Left(p) = ExecuteRequest::new(req, Arc::clone(exec_ctx))
+                    .run()
+                    .await
+                    .expect("seed")
+                {
                     *chain_tip.lock().unwrap() = Some(p.id);
                 }
             }

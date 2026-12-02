@@ -80,17 +80,12 @@ pub struct AgentRegistry {
 }
 
 impl AgentRegistry {
-    /// Create the root and its first activation with an independent budget.
-    /// Engine integration uses `with_budget` to share the response ceiling.
+    /// Create the root and its first activation, charging `budget`, which the engine shares with the response.
     /// The byte ceiling is cumulative: draining mail transfers its reservation
     /// to the receiving context rather than refunding retained bytes.
     ///
     /// # Errors
     /// Fails if the byte budget cannot retain root metadata.
-    pub fn new(limits: RegistryLimits, max_retained_bytes: usize) -> Result<Self, RegistryError> {
-        Self::with_budget(limits, ExecutorResponseBudget::with_limit(max_retained_bytes))
-    }
-
     pub(in crate::executor) fn with_budget(
         limits: RegistryLimits,
         budget: ExecutorResponseBudget,
@@ -497,7 +492,8 @@ mod tests {
 
     #[test]
     fn registry_preserves_parentage_and_rejects_duplicate_or_excess_agents() {
-        let mut registry = AgentRegistry::new(limits(3, 4), 16_384).unwrap();
+        let mut registry =
+            AgentRegistry::with_budget(limits(3, 4), ExecutorResponseBudget::with_limit(16_384)).unwrap();
         let root = root(&registry);
         let child = registry.register_child(&root, "review", "review code").unwrap();
         let nested = registry.register_child(&child, "tests", "check tests").unwrap();
@@ -521,7 +517,8 @@ mod tests {
 
     #[test]
     fn idle_mail_does_not_start_a_turn_and_followup_preserves_queued_input() {
-        let mut registry = AgentRegistry::new(limits(2, 4), 16_384).unwrap();
+        let mut registry =
+            AgentRegistry::with_budget(limits(2, 4), ExecutorResponseBudget::with_limit(16_384)).unwrap();
         let root = root(&registry);
         let child = registry.register_child(&root, "review", "first").unwrap();
         registry.take_mailbox(&child).unwrap();
@@ -555,7 +552,8 @@ mod tests {
 
     #[test]
     fn mail_waits_wake_without_new_turns_and_mail_is_only_taken_at_safe_boundaries() {
-        let mut registry = AgentRegistry::new(limits(2, 5), 16_384).unwrap();
+        let mut registry =
+            AgentRegistry::with_budget(limits(2, 5), ExecutorResponseBudget::with_limit(16_384)).unwrap();
         let root = root(&registry);
         let child = registry.register_child(&root, "review", "task").unwrap();
         // Do not lose a wakeup when mail arrived before the wait was registered.
@@ -594,7 +592,8 @@ mod tests {
 
     #[test]
     fn settlement_and_followup_rejections_leave_state_unchanged() {
-        let mut registry = AgentRegistry::new(limits(2, 1), 16_384).unwrap();
+        let mut registry =
+            AgentRegistry::with_budget(limits(2, 1), ExecutorResponseBudget::with_limit(16_384)).unwrap();
         let root = root(&registry);
         let child = registry.register_child(&root, "review", "task").unwrap();
         registry.take_mailbox(&child).unwrap();
@@ -659,7 +658,7 @@ mod tests {
         );
         assert_eq!(budget.used(), 4096);
         assert!(matches!(
-            AgentRegistry::new(limits(1, 1), 0),
+            AgentRegistry::with_budget(limits(1, 1), ExecutorResponseBudget::with_limit(0)),
             Err(RegistryError::Budget(_))
         ));
     }
