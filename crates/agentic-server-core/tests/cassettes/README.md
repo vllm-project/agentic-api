@@ -54,6 +54,7 @@ than assuming that OpenAI and the gateway accept the same requests.
 | `background` | 25 (24 when continuing a cancelled response is refused) | `background: true`: a completed response (retrieval, input items, cancel, continuation, cancelling a foreground response); a long response cancelled while it runs (input items and continuation before and after, a second cancel, an unknown ID); the same in a conversation, with its items while running, after the cancel, and after a turn completes; and `store: false`. Status polls go to the provider directly and are not recorded. JSON only. |
 | `background-edges` | 33 (32 when the foreground turn sent during a background one is refused without an ID) | Background mode against other writers: deleting a response just created and one running (then retrieval, input items, cancel); a foreground turn in a conversation while a background turn on it runs (items while running and after, each turn's input items); and two turns answering one pending call, once with the foreground turn finishing first and once with the background turn finishing first (the conversation's items, also when the background turn has finished and the foreground turn has not, and a follow-up). Each request carries its case in `x-run-id`. JSON only. |
 | `background-stream` | 11 (6 when the streamed create is refused) | `stream=true` and `starting_after` on a foreground response's retrieval, then a streamed background response: its create, a replay from the start, and a resume from `starting_after`, each dropped after a few events while it runs, then a cancel and plain retrievals. Each request carries its case in `x-run-id`. |
+| `background-store-false` | 20 (19 when continuing the completed response is refused) | `background: true` with `store: false`: a turn in a conversation (the conversation's items once the provider lists them, retrieval, input items); a long response while it runs (retrieval, input items, a stored continuation) and after a cancel; a completed one (retrieval, input items, a stored continuation and its input items, cancel); and one deleted then retrieved. Status polls go to the provider directly and are not recorded. Each request carries its case in `x-run-id`. JSON only. |
 
 From the worktree root, with an inference server already running:
 
@@ -161,14 +162,14 @@ before that tolerate their absence while checking other values. Function, custom
 and statuses. Stored results use `fc_`, `ctco_`, and `sho_` IDs respectively.
 Explicit statuses are kept.
 
-The `background` replay mocks inference by prompt: each prompt gets its recorded
-completion, and the long prompt stays open until a cancel drops it. After a short
-background create, the replay polls the gateway until the response finishes, as
-the recorder polled the provider. Both recordings are replayed, and the gateway's
-status codes and errors are checked against OpenAI's turn at the same position. The
-final `store: false` turn is not replayed: OpenAI queues it, and the gateway returns `400`.
-The `background-edges` and `background-stream` replays pair turns by their `x-run-id`
-case instead. The streamed background turns are not replayed: OpenAI streams them,
+The `background` and `background-store-false` replays mock inference by prompt: each
+prompt gets its recorded completion, and the long prompt stays open until a cancel
+drops it. After a background create, the replay polls the gateway as the recorder
+polled the provider: until the long prompt runs, or until any other response
+finishes. Both recordings are replayed, and the gateway's status codes and errors are
+checked against OpenAI's turn at the same position or, with an `x-run-id`, in the same
+case. The `background-edges` and `background-stream` replays pair turns by their
+`x-run-id` case too. The streamed background turns are not replayed: OpenAI streams them,
 and the gateway returns `400` until the follow-up tracked from its `stream` error.
 
 The proxy records a retrieval sent with `stream=true` as an event stream, and keeps a

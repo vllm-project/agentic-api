@@ -1536,6 +1536,83 @@ def _record_background_stream(client: httpx.Client, proxy_url: str, upstream_url
     request("streamed/get-starting-after", "GET", path, params={"starting_after": "10"})
 
 
+def _conversation_wait_items(client: httpx.Client, upstream_url: str, conversation: str, timeout: float = 60) -> None:
+    """Poll the provider directly, outside the cassette, until a conversation lists an item: the provider adds a
+    `store: false` background turn's items some time after the response reports `completed`. Returns at the
+    timeout either way, so an empty listing is recorded as it is.
+    """
+    started = time.monotonic()
+    while time.monotonic() - started < timeout:
+        response = client.get(f"{upstream_url}/v1/conversations/{conversation}/items", timeout=_http_timeout())
+        _raise_recording_http_error(response)
+        if response.json().get("data"):
+            print(f"[{conversation} listed items {time.monotonic() - started:.1f}s after the turn completed]")
+            return
+        time.sleep(0.5)
+    print(f"[{conversation} listed no items within {timeout:.0f}s]")
+
+
+def _record_background_store_false(client: httpx.Client, proxy_url: str, upstream_url: str, model: str) -> None:
+    """Background mode with `store: false`: a turn in a conversation, a response cancelled while it runs, a
+    completed one continued with `previous_response_id`, and a deleted one. Status polls go straight to the
+    provider. Every request is labelled in `x-run-id`; its status is recorded, not asserted. 20 turns, or 19 when
+    continuing the completed response is refused.
+    """
+    def request(case: str, method: str, path: str, **kwargs: Any) -> dict:
+        return _item_request(client, proxy_url, method, path, headers={"x-run-id": case},
+                             expected_status=None, **kwargs)
+
+    def user(text: str) -> list[dict]:
+        return [{"role": "user", "content": text}]
+
+    def create(case: str, prompt: str, **body: Any) -> dict:
+        return request(case, "POST", "/v1/responses", body={
+            "model": model, "background": True, "store": False, "input": user(prompt), **body})
+
+    def follow(case: str, parent: str, prompt: str) -> dict:
+        return request(case, "POST", "/v1/responses", body={
+            "model": model, "store": True, "previous_response_id": parent, "input": user(prompt)})
+
+    ascending = {"order": "asc"}
+
+    # In a conversation: whether the unstored turn's items join it.
+    conversation = request("conversation/create", "POST", "/v1/conversations", body={})["id"]
+    items_path = f"/v1/conversations/{conversation}/items"
+    in_conversation = create("conversation/background", "Reply with only OPAL.", conversation=conversation)
+    _background_wait(client, upstream_url, in_conversation["id"])
+    _conversation_wait_items(client, upstream_url, conversation)
+    request("conversation/items", "GET", items_path, params=ascending)
+    request("conversation/get", "GET", f"/v1/responses/{in_conversation['id']}")
+    request("conversation/input-items", "GET", f"/v1/responses/{in_conversation['id']}/input_items")
+
+    # While it runs: retrieval, its input, continuing it, and cancelling it.
+    running = create("running/create", BACKGROUND_LONG_PROMPT, max_output_tokens=4000)
+    running_path = f"/v1/responses/{running['id']}"
+    _background_wait_running(client, upstream_url, running["id"])
+    request("running/get", "GET", running_path)
+    request("running/input-items", "GET", f"{running_path}/input_items")
+    follow("running/continue", running["id"], "Reply with only TOPAZ.")
+    _background_cancel_running(client, proxy_url, running["id"], headers={"x-run-id": "running/cancel"})
+    request("running/get-cancelled", "GET", running_path)
+
+    # Once it completes: retrieval, its input, a stored continuation and that child's input, and cancelling it.
+    done = create("done/create", "Reply with only SAPPHIRE.")
+    done_path = f"/v1/responses/{done['id']}"
+    _background_wait(client, upstream_url, done["id"])
+    request("done/get", "GET", done_path)
+    request("done/input-items", "GET", f"{done_path}/input_items")
+    child = follow("done/continue", done["id"], "What did you reply? Reply with only that word.")
+    if child.get("id"):
+        request("done/child-input-items", "GET", f"/v1/responses/{child['id']}/input_items")
+    request("done/cancel", "POST", f"{done_path}/cancel")
+
+    # Deleting one before the retention passes.
+    deleted = create("delete/create", "Reply with only GARNET.")
+    _background_wait(client, upstream_url, deleted["id"])
+    request("delete/delete", "DELETE", f"/v1/responses/{deleted['id']}")
+    request("delete/get", "GET", f"/v1/responses/{deleted['id']}")
+
+
 def run_items(
     client: httpx.Client, proxy_url: str, model: str, scenario: str, stream: bool,
     *, max_output_tokens: int | None = None, upstream_url: str | None = None,
@@ -1545,6 +1622,7 @@ def run_items(
         "response-background": _record_background,
         "response-background-edges": _record_background_edges,
         "response-background-stream": _record_background_stream,
+        "response-background-store-false": _record_background_store_false,
     }
     if scenario in background:
         if stream or upstream_url is None:
@@ -3871,7 +3949,7 @@ def run_responses(
 )
 @click.option(
     "--items-scenario",
-    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
+    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream", "response-background-store-false"]),
     default="continuation",
     help="Fixed Conversation Items or Responses API scenario (for --mode items).",
 )
@@ -4160,6 +4238,7 @@ def main(
                           25 if items_scenario == "response-background" else
                           33 if items_scenario == "response-background-edges" else
                           11 if items_scenario == "response-background-stream" else
+                          20 if items_scenario == "response-background-store-false" else
                           10 if items_scenario == "pagination" else
                           6 if items_scenario == "branch" else
                           24 if items_scenario == "edge-cases" else
