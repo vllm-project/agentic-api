@@ -121,8 +121,8 @@ The gateway adapts the shared tool contract to SpecStream:
 
 - Every query is one `speed=fast` search, the tier that returns the engines' results with their snippets and no
   written answer, so all hits land in `results.web` and `results.news` is always empty.
-- `count` is sent as `num` (1 to 100); without `count` the gateway asks for 10 results, because SpecStream otherwise
-  returns every result it read and charges per started block of 10.
+- `count` is sent as `num` (1 to 100), and without `count` the gateway asks for 10 results, so the result count and
+  the price of a call are fixed (SpecStream charges per started block of 10 results).
 - `allowed_domains` / `blocked_domains` (and the model's `include_domains` / `exclude_domains`) are forwarded to
   SpecStream's native `include_domains` / `exclude_domains` and re-checked by the gateway on the response as defense
   in depth, so a filtered search can return fewer than `count` results. `boost_domains` is forwarded as SpecStream's
