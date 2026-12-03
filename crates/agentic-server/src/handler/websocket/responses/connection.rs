@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, header};
 use futures::{SinkExt, StreamExt, stream::SplitSink};
 use tokio::{
     sync::mpsc,
@@ -19,6 +19,7 @@ use crate::rate_limit::RateLimitCharge;
 
 fn websocket_upstream_headers(headers: &HeaderMap, config: &agentic_core::config::Config) -> HeaderMap {
     let mut filtered = upstream_request_headers(headers, config, ProxyAuth::OpenAiBearer);
+    filtered.remove(header::COOKIE);
     let handshake_headers: Vec<_> = filtered
         .keys()
         .filter(|name| name.as_str().starts_with("sec-websocket-"))
@@ -271,6 +272,8 @@ mod tests {
             HeaderValue::from_static("openai-beta.realtime-v1"),
         );
         headers.insert("authorization", HeaderValue::from_static("bearer caller-key"));
+        headers.append(header::COOKIE, HeaderValue::from_static("session=placeholder-a"));
+        headers.append(header::COOKIE, HeaderValue::from_static("prefs=placeholder-b"));
         headers.insert("x-custom-tenant", HeaderValue::from_static("acme"));
 
         let filtered = websocket_upstream_headers(&headers, &test_config(Some("server-key")));
@@ -280,13 +283,17 @@ mod tests {
         assert!(!filtered.contains_key("sec-websocket-version"));
         assert!(!filtered.contains_key("sec-websocket-extensions"));
         assert!(!filtered.contains_key("sec-websocket-protocol"));
+        assert!(!filtered.contains_key(header::COOKIE));
         assert_eq!(filtered.get("authorization").unwrap(), "bearer caller-key");
         assert_eq!(filtered.get("x-custom-tenant").unwrap(), "acme");
     }
 
     #[test]
     fn websocket_upstream_headers_fall_back_to_configured_api_key() {
-        let filtered = websocket_upstream_headers(&HeaderMap::new(), &test_config(Some("server-key")));
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, HeaderValue::from_static("session=placeholder-cookie"));
+        let filtered = websocket_upstream_headers(&headers, &test_config(Some("server-key")));
+        assert!(!filtered.contains_key(header::COOKIE));
         assert_eq!(filtered.get("authorization").unwrap(), "Bearer server-key");
     }
 }
