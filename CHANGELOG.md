@@ -44,6 +44,9 @@ All notable changes to Agentic API are documented here.
   reaches the upstream unchanged. With neither header, `vllm_xargs.session_id` in the body is scoped the same way.
 - Added Sofya as a selectable `web_search` provider with `AGENTIC_WEB_SEARCH_PROVIDER=sofya` and `SOFYA_API_KEY`.
   Domain filters and `freshness` (including date ranges) are forwarded to Sofya's own parameters.
+- Added SpecStream as a selectable `web_search` provider with `AGENTIC_WEB_SEARCH_PROVIDER=specstream` and
+  `SPECSTREAM_API_KEY`. Domain filters, `boost_domains`, `country`, `language`, and `safesearch` are forwarded to
+  SpecStream's own parameters; `freshness` is ignored.
 
 ### Changed
 

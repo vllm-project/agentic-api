@@ -6,9 +6,9 @@ every provider.
 | Setting | Environment variable | `config.toml` key | Default |
 | :--- | :--- | :--- | :--- |
 | Provider | `AGENTIC_WEB_SEARCH_PROVIDER` | `[web_search] provider` | `you` |
-| API key | variable named by `api_key_env` | `[web_search] api_key_env` | `YOU_API_KEY` / `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SERPLY_API_KEY` / `KEENABLE_API_KEY` (optional) / `SOFYA_API_KEY` / `SEARXNG_API_KEY` (optional) |
-| Endpoint | `AGENTIC_WEB_SEARCH_BASE_URL` (or `YOU_API_BASE_URL` for You.com) | `[web_search] base_url` | none for You.com; `https://api.search.brave.com` for Brave; `https://api.tavily.com` for Tavily; `https://api.serply.io` for Serply; `https://api.keenable.ai` for Keenable; `https://sofya.co` for Sofya; **required** for SearXNG |
-| Concurrent queries | `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES` | `[web_search] max_concurrent_queries` | You.com, Tavily, Serply, Keenable, Sofya and SearXNG inherit `max_concurrent_gateway_calls`; Brave `1` |
+| API key | variable named by `api_key_env` | `[web_search] api_key_env` | `YOU_API_KEY` / `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SERPLY_API_KEY` / `KEENABLE_API_KEY` (optional) / `SOFYA_API_KEY` / `SPECSTREAM_API_KEY` / `SEARXNG_API_KEY` (optional) |
+| Endpoint | `AGENTIC_WEB_SEARCH_BASE_URL` (or `YOU_API_BASE_URL` for You.com) | `[web_search] base_url` | none for You.com; `https://api.search.brave.com` for Brave; `https://api.tavily.com` for Tavily; `https://api.serply.io` for Serply; `https://api.keenable.ai` for Keenable; `https://sofya.co` for Sofya; `https://api.specstream.ai` for SpecStream; **required** for SearXNG |
+| Concurrent queries | `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES` | `[web_search] max_concurrent_queries` | You.com, Tavily, Serply, Keenable, Sofya, SpecStream and SearXNG inherit `max_concurrent_gateway_calls`; Brave `1` |
 
 **You.com** (`provider = "you"`) is the default and behaves exactly as before: domain filters are applied by the
 provider, `count` accepts 1–100, and the You.com-specific `livecrawl`, `livecrawl_formats`, `crawl_timeout`, and
@@ -114,7 +114,32 @@ gateway adapts the shared tool contract to Sofya:
   of credits, or the key reached its spending limit) and a rate-limited request (HTTP 429, reported with its
   `Retry-After` value) fail that `web_search_call` without an automatic retry.
 
-If you switch an existing deployment to Brave, Tavily, Serply, or Sofya, update `api_key_env` if an older `config.toml` pins
+**SpecStream** (`provider = "specstream"`) needs only `SPECSTREAM_API_KEY`
+([get a key](https://specstream.ai/signup?src=agentic-api)); its [Search API](https://specstream.ai/search-api) is
+metered per request. Requests are `GET https://api.specstream.ai/v1/web-search` with the key sent as a bearer token.
+The gateway adapts the shared tool contract to SpecStream:
+
+- Every query is one `speed=fast` search, the tier that returns the engines' results with their snippets and no
+  written answer, so all hits land in `results.web` and `results.news` is always empty.
+- `count` is sent as `num` (1 to 100); without `count` the gateway asks for 10 results, because SpecStream otherwise
+  returns every result it read and charges per started block of 10.
+- `allowed_domains` / `blocked_domains` (and the model's `include_domains` / `exclude_domains`) are forwarded to
+  SpecStream's native `include_domains` / `exclude_domains` and re-checked by the gateway on the response as defense
+  in depth, so a filtered search can return fewer than `count` results. `boost_domains` is forwarded as SpecStream's
+  `boost_domains`. SpecStream takes at most 20 host names per list: entries with a scheme or path, and entries past
+  the 20th, are applied by the gateway alone.
+- `country` (or the tool's `user_location.country`) and `language` are sent as two-letter codes (`en-GB` becomes
+  `en`), and `safesearch` (`off`, `moderate`, `strict`) as `safe`; other values are not sent.
+- `freshness` is ignored (logged at debug level): SpecStream reads dates only as `after:` / `before:` operators in
+  the query text, which the gateway does not rewrite. The You.com-specific arguments are ignored too.
+- A result's description is SpecStream's `snippet`, and `page_age` carries `published` when the page has a date.
+- Each per-query `metadata[]` entry carries `"provider": "specstream"` plus the reply's `request_id` as `search_uuid`
+  and its `took_ms` as `latency` (in seconds).
+- Batched queries inherit the gateway concurrency limit. A 401/403 names `SPECSTREAM_API_KEY`; a 402 (the balance is
+  empty, or the monthly spending limit is reached) and a rate-limited request (HTTP 429, reported with its
+  `Retry-After` value) fail that `web_search_call` without an automatic retry.
+
+If you switch an existing deployment to Brave, Tavily, Serply, Sofya, or SpecStream, update `api_key_env` if an older `config.toml` pins
 it (or remove it) and drop a You.com `base_url`; a mismatched key variable is reported in the failed `web_search_call`
 message. Example:
 
