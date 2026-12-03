@@ -16,18 +16,18 @@ pub use conversations::{
 };
 
 pub use io::{
-    AllowedTool, AllowedToolsMode, CodeInterpreterCall, CodeInterpreterCallOutput, CodeInterpreterCallStatus,
-    CodeInterpreterCallStreamEvent, CompactionItem, CustomToolCall, CustomToolCallOutputMessage, FunctionTool,
-    FunctionToolCall, FunctionToolResultMessage, FunctionToolType, GatewayCallStatus, InOutItem, InputContent,
-    InputFileContent, InputFunctionToolCall, InputImageContent, InputItem, InputMessage, InputMessageContent,
-    InputTextContent, InputTokenDetails, InputToolSearchCall, McpCall, McpCallError, McpCallStatus,
-    McpToolExecutionError, McpToolExecutionErrorContent, OpaqueReasoning, OpaqueReasoningError, OutputItem,
-    OutputMessage, OutputTextContent, OutputTokenDetails, ReasoningOutput, ReasoningStatus, ReasoningSummaryContent,
-    ReasoningSummaryKind, ReasoningTextContent, ReasoningTextKind, RefusalContent, ResponseUsage, ResponsesInput,
-    ShellCall, ShellCallAction, ShellCallOutcome, ShellCallOutputContent, ShellCallOutputMessage, ShellCallStatus,
-    ToolCallOutput, ToolChoice, ToolOutputContent, ToolSearchCall, ToolSearchOutputMessage, WebSearchAction,
-    WebSearchActionError, WebSearchActionFindInPage, WebSearchActionOpenPage, WebSearchActionSearch, WebSearchCall,
-    WebSearchCallStatus, WebSearchSource,
+    AllowedTool, AllowedToolType, AllowedToolsMode, CodeInterpreterCall, CodeInterpreterCallOutput,
+    CodeInterpreterCallStatus, CodeInterpreterCallStreamEvent, CompactionItem, CustomToolCall,
+    CustomToolCallOutputMessage, FunctionTool, FunctionToolCall, FunctionToolResultMessage, FunctionToolType,
+    GatewayCallStatus, InOutItem, InputContent, InputFileContent, InputFunctionToolCall, InputImageContent, InputItem,
+    InputMessage, InputMessageContent, InputTextContent, InputTokenDetails, InputToolSearchCall, McpCall, McpCallError,
+    McpCallStatus, McpToolExecutionError, McpToolExecutionErrorContent, OpaqueReasoning, OpaqueReasoningError,
+    OutputItem, OutputMessage, OutputTextContent, OutputTokenDetails, ReasoningOutput, ReasoningStatus,
+    ReasoningSummaryContent, ReasoningSummaryKind, ReasoningTextContent, ReasoningTextKind, RefusalContent,
+    ResponseUsage, ResponsesInput, ShellCall, ShellCallAction, ShellCallOutcome, ShellCallOutputContent,
+    ShellCallOutputMessage, ShellCallStatus, ToolCallOutput, ToolChoice, ToolOutputContent, ToolSearchCall,
+    ToolSearchOutputMessage, UnknownAllowedToolType, WebSearchAction, WebSearchActionError, WebSearchActionFindInPage,
+    WebSearchActionOpenPage, WebSearchActionSearch, WebSearchCall, WebSearchCallStatus, WebSearchSource,
 };
 pub use io::{DeletedResponse, ListItemsResponse};
 pub use request_response::{

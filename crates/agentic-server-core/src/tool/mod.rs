@@ -42,7 +42,7 @@ pub use web_fetch::WebFetchHandler;
 pub use web_search::WebSearchHandler;
 pub use web_search::searxng::{SEARXNG_BASE_URL_HINT, validate_searxng_base_url};
 
-use crate::types::io::ToolChoice;
+use crate::types::io::{AllowedToolType, ToolChoice};
 
 /// Validate a `web_search` `tool_choice` against the effective declarations.
 ///
@@ -57,7 +57,7 @@ pub(crate) fn validate_web_search_tool_choice(
 ) -> Result<(), ToolError> {
     let selected = match choice {
         ToolChoice::WebSearch => true,
-        ToolChoice::AllowedTools { tools, .. } => tools.iter().any(|tool| tool.type_.as_str() == "web_search"),
+        ToolChoice::AllowedTools { tools, .. } => tools.iter().any(|tool| tool.type_ == AllowedToolType::WebSearch),
         _ => false,
     };
     if selected

@@ -42,6 +42,8 @@ pub use shell::{
     ShellCall, ShellCallAction, ShellCallLimit, ShellCallOutcome, ShellCallOutputContent, ShellCallOutputMessage,
     ShellCallStatus,
 };
-pub use tools::{AllowedTool, AllowedToolsMode, FunctionTool, FunctionToolType, ToolChoice};
+pub use tools::{
+    AllowedTool, AllowedToolType, AllowedToolsMode, FunctionTool, FunctionToolType, ToolChoice, UnknownAllowedToolType,
+};
 pub(crate) use tools::{resolve_tool_choice, resolve_tools};
 pub use usage::{InputTokenDetails, OutputTokenDetails, ResponseUsage};

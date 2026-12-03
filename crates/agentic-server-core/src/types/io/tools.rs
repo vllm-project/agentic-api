@@ -4,6 +4,10 @@ use serde_json::Value;
 use crate::types::tools::names::{FILE_SEARCH_TOOL_NAME, SHELL_FUNCTION_NAME, WEB_SEARCH_TOOL_NAME};
 use crate::types::tools::{NonEmptyToolName, ResponsesTool};
 
+mod allowed_type;
+
+pub use allowed_type::{AllowedToolType, UnknownAllowedToolType};
+
 /// The `type` tag of a [`FunctionTool`]: always `"function"`, the only tool type
 /// the gateway sends upstream (`UpstreamTool::Function`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +59,7 @@ pub enum ToolChoice {
 /// A named tool selector, or the built-in file-search selector with its canonical internal name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllowedTool {
-    pub type_: NonEmptyToolName,
+    pub type_: AllowedToolType,
     pub name: NonEmptyToolName,
 }
 
@@ -64,7 +68,7 @@ impl Serialize for AllowedTool {
     where
         S: Serializer,
     {
-        let built_in = self.type_.as_str() == "file_search";
+        let built_in = self.type_ == AllowedToolType::FileSearch;
         if built_in && self.name.as_str() != FILE_SEARCH_TOOL_NAME {
             return Err(serde::ser::Error::custom(
                 "file_search selector has a noncanonical name",
@@ -87,11 +91,11 @@ impl<'de> Deserialize<'de> for AllowedTool {
         #[derive(Deserialize)]
         struct Fields {
             #[serde(rename = "type")]
-            type_: NonEmptyToolName,
+            type_: AllowedToolType,
             name: Option<NonEmptyToolName>,
         }
         let fields = Fields::deserialize(deserializer)?;
-        let name = if fields.type_.as_str() == "file_search" {
+        let name = if fields.type_ == AllowedToolType::FileSearch {
             if fields.name.is_some() {
                 return Err(de::Error::custom("file_search selector does not accept a name"));
             }
@@ -450,11 +454,11 @@ fn web_search_name() -> NonEmptyToolName {
 }
 
 fn normalize_allowed_tool(mut tool: AllowedTool) -> AllowedTool {
-    if tool.type_.as_str() == "file_search" {
+    if tool.type_ == AllowedToolType::FileSearch {
         tool.name = file_search_name();
     }
-    if matches!(tool.type_.as_str(), "custom" | "file_search") {
-        tool.type_ = NonEmptyToolName::try_from("function").expect("function is a non-empty tool type");
+    if matches!(tool.type_, AllowedToolType::Custom | AllowedToolType::FileSearch) {
+        tool.type_ = AllowedToolType::Function;
     }
     tool
 }
@@ -562,7 +566,7 @@ mod tests {
     #[test]
     fn file_search_allowed_selector_rejects_noncanonical_internal_name() {
         let selector = AllowedTool {
-            type_: NonEmptyToolName::try_from("file_search").unwrap(),
+            type_: AllowedToolType::FileSearch,
             name: NonEmptyToolName::try_from("other").unwrap(),
         };
         assert!(serde_json::to_value(selector).is_err());

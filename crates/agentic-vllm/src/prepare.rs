@@ -7,7 +7,7 @@ mod tests;
 use crate::Result;
 use agentic_core::executor::error::ExecutorError;
 use agentic_core::types::ServiceTier;
-use agentic_core::types::io::{AllowedToolsMode, ToolChoice};
+use agentic_core::types::io::{AllowedToolType, AllowedToolsMode, ToolChoice};
 use agentic_core::types::request_response::{
     ResponseTextConfig, ResponseTextFormat, UnsupportedParameterError, UpstreamRequest, UpstreamTool,
 };
@@ -184,7 +184,7 @@ fn tool_choice(choice: &ToolChoice) -> Result<ChatToolChoice> {
             let names = tools
                 .into_iter()
                 .map(|tool| {
-                    if tool.type_.as_str() != "function" {
+                    if tool.type_ != AllowedToolType::Function {
                         return Err(unsupported("non-function allowed tool").into());
                     }
                     Ok(tool.name.as_str().to_owned())

@@ -18,7 +18,7 @@ use crate::types::io::output::{
     OutputMessageContent, OutputTextContent,
 };
 use crate::types::io::{
-    FunctionTool, FunctionToolType, InputItem, OutputItem, ResponsesInput, ToolCallOutput, ToolChoice,
+    AllowedToolType, FunctionTool, FunctionToolType, InputItem, OutputItem, ResponsesInput, ToolCallOutput, ToolChoice,
 };
 use crate::types::tools::FileSearchToolParam;
 use crate::types::tools::names::FILE_SEARCH_TOOL_NAME;
@@ -54,7 +54,9 @@ impl FileSearchHandler {
     ) -> Result<(), ToolError> {
         let selected = match choice {
             ToolChoice::FileSearch => true,
-            ToolChoice::AllowedTools { tools, .. } => tools.iter().any(|tool| tool.type_.as_str() == "file_search"),
+            ToolChoice::AllowedTools { tools, .. } => {
+                tools.iter().any(|tool| tool.type_ == AllowedToolType::FileSearch)
+            }
             _ => false,
         };
         if selected

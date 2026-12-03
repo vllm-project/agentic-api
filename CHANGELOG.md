@@ -4,6 +4,11 @@ All notable changes to Agentic API are documented here.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Public `agentic_core` types changed in the #548 cleanup, for example `FunctionTool.type_` and
+  `AllowedTool.type_`; when embedding `agentic-server-core`, read the `agentic_core` entries under Changed.
+
 ### Added
 
 - Added normalized `EventFrame` ingestion through the existing response accumulator
@@ -115,6 +120,13 @@ All notable changes to Agentic API are documented here.
   non-object as "MCP tool arguments must be a JSON object".
 - `agentic_core`: `ToolSearchHandler::request_has_state` and `WebSearchAction::as_search` are removed (#550); only
   tests called them. Match `WebSearchAction::Search(search)` instead of `as_search`.
+- `agentic_core`: `AllowedTool.type_` is now `AllowedToolType` (#550): `Function`, `Custom`, `FileSearch`,
+  `WebSearch`, or `Other(UnknownAllowedToolType)` for any other type, kept as sent. It is read through
+  `NonEmptyToolName`, so accepted values, error texts and the serialized JSON are unchanged;
+  `AllowedToolType::as_str` gives the wire string. The enum is `#[non_exhaustive]`, so a `match` outside the crate
+  needs a wildcard arm. Compare with the variants instead of `type_.as_str()`; build a known type with its variant
+  (`type_: AllowedToolType::Function`) and any type with `AllowedToolType::from(NonEmptyToolName)`, which is the
+  only way to get `Other`.
 - `agentic_core`: unused helpers (`utils::common::deserialize_from_str_or_default`,
   `deserialize_from_string_opt_or_default`, `deserialize_from_string_opt`, `proxy::proxy_request`,
   `McpClientPool::from_params`, `StorageError::is_conversation_conflict`) and test-only storage helpers
