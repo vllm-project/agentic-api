@@ -120,15 +120,21 @@ async fn enqueue(
     owner: &str,
     lease_expires_at: i64,
 ) {
+    let claim = Claim {
+        owner,
+        lease_expires_at,
+        retention_ms: None,
+    };
+    enqueue_claimed(store, snapshot, items, claim).await;
+}
+
+async fn enqueue_claimed(store: &ResponseStore, snapshot: &ResponsePayload, items: Vec<InOutItem>, claim: Claim<'_>) {
     let turn = QueuedTurn {
         response_id: &snapshot.id,
         items,
         snapshot,
         metadata: &ResponseMetadata::default(),
-        claim: Claim {
-            owner,
-            lease_expires_at,
-        },
+        claim,
     };
     store.enqueue_background(None, turn).await.unwrap();
 }
@@ -336,4 +342,83 @@ async fn a_turn_that_lost_its_row_stores_none_of_its_items() {
         "the item insert rolled back"
     );
     assert_eq!(status(&store, "resp_lost").await, "cancelled");
+}
+
+#[tokio::test]
+async fn a_store_false_row_is_retained_from_its_terminal_status_through_its_deadline() {
+    const RETENTION: i64 = 60_000;
+    let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
+    let store = ResponseStore::new(Arc::clone(&pool));
+    let deadline = async |id: &str| -> Option<i64> {
+        sqlx::query_scalar("SELECT background_retained_until FROM responses WHERE id = $1")
+            .bind(id.to_owned())
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap()
+    };
+    let claim = |retention_ms| Claim {
+        owner: "bgo_live",
+        lease_expires_at: 1_000,
+        retention_ms,
+    };
+    for (id, retention_ms) in [
+        ("resp_unstored", Some(RETENTION)),
+        ("resp_stored", None),
+        ("resp_lost", Some(RETENTION)),
+    ] {
+        enqueue_claimed(&store, &snapshot(id, "queued"), Vec::new(), claim(retention_ms)).await;
+    }
+    let move_to = async |id: &str, writer: Writer<'_>, to: BackgroundStatus| {
+        assert!(
+            store
+                .transition_background(id, &BackgroundStatus::ACTIVE, writer, to, &snapshot(id, to.as_str()))
+                .await
+                .unwrap(),
+            "{id} to {to:?}"
+        );
+    };
+
+    // Running does not start the retention; a terminal status does, from the moment it is reached.
+    move_to("resp_unstored", Writer::Client, BackgroundStatus::InProgress).await;
+    assert_eq!(deadline("resp_unstored").await, None);
+    let before = now_millis();
+    move_to("resp_unstored", Writer::Client, BackgroundStatus::Cancelled).await;
+    let cancelled_until = deadline("resp_unstored").await.unwrap();
+    assert!((before + RETENTION..=now_millis() + RETENTION).contains(&cancelled_until));
+    move_to("resp_stored", Writer::Client, BackgroundStatus::Cancelled).await;
+    assert_eq!(deadline("resp_stored").await, None, "a stored row is kept");
+    move_to("resp_lost", Writer::Recovery { now: 5_000 }, BackgroundStatus::Failed).await;
+    assert_eq!(deadline("resp_lost").await, Some(5_000 + RETENTION));
+
+    // Deletion takes a row at its deadline, not before, and never a stored row.
+    assert_eq!(
+        store.delete_past_retention(5_000 + RETENTION - 1, 100).await.unwrap(),
+        0
+    );
+    assert_eq!(store.delete_past_retention(5_000 + RETENTION, 100).await.unwrap(), 1);
+    assert!(matches!(
+        store.get_snapshot("resp_lost").await,
+        Err(StorageError::ResponseNotFound { .. })
+    ));
+    assert!(store.get_snapshot("resp_unstored").await.unwrap().is_some());
+
+    // Reads treat a row past its deadline as gone before maintenance deletes it.
+    for (until, found) in [(now_millis() + RETENTION, true), (now_millis() - 1, false)] {
+        sqlx::query("UPDATE responses SET background_retained_until = $1 WHERE id = $2")
+            .bind(until)
+            .bind("resp_unstored")
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(store.get_snapshot("resp_unstored").await.is_ok(), found, "{until}");
+        assert_eq!(store.get_input_items("resp_unstored").await.is_ok(), found, "{until}");
+        assert_eq!(store.rehydrate("resp_unstored").await.is_ok(), found, "{until}");
+    }
+    assert!(matches!(
+        store.delete("resp_unstored").await,
+        Err(StorageError::ResponseNotFound { .. })
+    ));
+    assert_eq!(store.delete_past_retention(now_millis(), 100).await.unwrap(), 1);
+    assert!(store.get_snapshot("resp_stored").await.unwrap().is_some());
+    assert_eq!(store.delete_past_retention(i64::MAX, 100).await.unwrap(), 0);
 }

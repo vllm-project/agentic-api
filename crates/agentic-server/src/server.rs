@@ -154,6 +154,9 @@ async fn serve_gateway(
             if let Err(error) = messages_threads.maintain().await {
                 tracing::error!(%error, "Messages thread maintenance failed");
             }
+            if let Err(error) = background_jobs.delete_past_retention().await {
+                tracing::error!(%error, "deleting store: false background responses past their retention failed");
+            }
         }
     };
     let result = tokio::select! {

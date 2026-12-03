@@ -54,7 +54,9 @@ pub(crate) async fn persist(
     tool_search_metadata: Option<ToolSearchMetadata>,
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<()> {
-    if !matches!(output, TurnOutput::Compaction) && !should_persist(&ctx) {
+    // A background turn finishes the row it was queued in, whatever `store` says: a `store: false` one is kept for
+    // its retention.
+    if !matches!(output, TurnOutput::Compaction | TurnOutput::Background(..)) && !should_persist(&ctx) {
         return Ok(());
     }
     if let TurnOutput::Response(payload) | TurnOutput::Background(payload, _) = output

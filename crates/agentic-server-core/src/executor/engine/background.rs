@@ -101,6 +101,7 @@ async fn enqueue(
     let claim = Claim {
         owner: job.owner(),
         lease_expires_at: job.lease_deadline(),
+        retention_ms: (!turn.ctx.original_request.store).then(|| job.store_false_retention_ms()),
     };
     if let Err(error) = enqueue_background(&mut turn.ctx, &queued, claim, &turn.exec_ctx).await {
         return Err(not_started(execution, error));

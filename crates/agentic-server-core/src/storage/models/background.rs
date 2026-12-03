@@ -7,6 +7,7 @@
 
 use super::super::pool::{DbPool, DbResult, DbTransaction};
 use super::super::types::BackgroundStatus;
+use crate::utils::common::utcnow_millis;
 
 /// The writer of a status change, which decides the rows it may change.
 #[derive(Debug, Clone, Copy)]
@@ -26,6 +27,8 @@ pub enum Writer<'a> {
 pub struct Claim<'a> {
     pub owner: &'a str,
     pub lease_expires_at: i64,
+    /// For a `store: false` response, how many milliseconds it is kept once it reaches a terminal status.
+    pub retention_ms: Option<i64>,
 }
 
 /// Mark the response row just inserted in `tx` as a `queued` background response for `claim`'s owner.
@@ -34,17 +37,21 @@ pub struct Claim<'a> {
 /// Returns an error if the update fails.
 pub async fn claim_in_tx(tx: &mut DbTransaction<'_>, id: &str, claim: Claim<'_>) -> DbResult<()> {
     sqlx::query(
-        "UPDATE responses SET background_status = $1, background_owner = $2, background_lease_expires_at = $3 \
-         WHERE id = $4",
+        "UPDATE responses SET background_status = $1, background_owner = $2, background_lease_expires_at = $3, \
+         background_retention_ms = $4 WHERE id = $5",
     )
     .bind(BackgroundStatus::Queued.as_str())
     .bind(claim.owner)
     .bind(claim.lease_expires_at)
+    .bind(claim.retention_ms)
     .bind(id)
     .execute(&mut **tx)
     .await?;
     Ok(())
 }
+
+/// Starts a `store: false` row's retention when it reaches a terminal status; `NULL` for every other row.
+const START_RETENTION: &str = "background_retained_until = background_retention_ms + ";
 
 /// Move a row in one of the `from` statuses to `to`, replacing its snapshot.
 /// Returns whether the row matched.
@@ -64,13 +71,19 @@ pub async fn transition(
         [first, second] => (*first, *second),
         _ => return Err(sqlx::Error::Protocol("a transition leaves one or two statuses".into())),
     };
+    // A terminal status starts the retention from `$6`; the writer's own parameter follows it.
+    let (retention, writer_parameter) = if to.is_active() {
+        (String::new(), 6)
+    } else {
+        (format!(", {START_RETENTION}$6"), 7)
+    };
     let writer_clause = match writer {
-        Writer::Owner(_) => " AND background_owner = $6",
-        Writer::Client => "",
-        Writer::Recovery { .. } => " AND background_lease_expires_at < $6",
+        Writer::Owner(_) => format!(" AND background_owner = ${writer_parameter}"),
+        Writer::Client => String::new(),
+        Writer::Recovery { .. } => format!(" AND background_lease_expires_at < ${writer_parameter}"),
     };
     let sql = format!(
-        "UPDATE responses SET background_status = $1, snapshot = $2 \
+        "UPDATE responses SET background_status = $1, snapshot = $2{retention} \
          WHERE id = $3 AND background_status IN ($4, $5){writer_clause}"
     );
     let query = sqlx::query(&sql)
@@ -79,6 +92,11 @@ pub async fn transition(
         .bind(id)
         .bind(first.as_str())
         .bind(second.as_str());
+    let query = match (to.is_active(), writer) {
+        (true, _) => query,
+        (false, Writer::Recovery { now }) => query.bind(now),
+        (false, _) => query.bind(utcnow_millis()),
+    };
     let query = match writer {
         Writer::Owner(owner) => query.bind(owner),
         Writer::Client => query,
@@ -120,14 +138,15 @@ pub struct FinishedRow<'a> {
 /// # Errors
 /// Returns an error if the update fails.
 pub async fn finish_in_tx(tx: &mut DbTransaction<'_>, row: FinishedRow<'_>, to: BackgroundStatus) -> DbResult<()> {
-    sqlx::query(
-        "UPDATE responses SET background_status = $1, history_item_ids = $2, snapshot = $3, metadata = $4 \
-         WHERE id = $5",
-    )
+    sqlx::query(&format!(
+        "UPDATE responses SET background_status = $1, history_item_ids = $2, snapshot = $3, metadata = $4, \
+         {START_RETENTION}$5 WHERE id = $6"
+    ))
     .bind(to.as_str())
     .bind(row.history_item_ids)
     .bind(row.snapshot)
     .bind(row.metadata)
+    .bind(utcnow_millis())
     .bind(row.id)
     .execute(&mut **tx)
     .await?;

@@ -30,18 +30,16 @@ use crate::executor::modes::ResponseHandler;
 use crate::storage::BackgroundStatus;
 use crate::storage::models::background::Writer;
 use crate::types::request_response::{RequestPayload, ResponsePayload};
+use crate::utils::common::utcnow_millis;
 
 /// Wall-clock milliseconds, the unit of stored lease expiries. Instances that
 /// share a database compare these, so their clocks must agree to well within a lease.
 pub(crate) fn now_millis() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    utcnow_millis()
 }
 
 /// Reject request options background mode does not run in this version.
 pub(crate) fn validate_request(request: &RequestPayload) -> Result<(), BackgroundError> {
-    if !request.store {
-        return Err(BackgroundError::RequiresStore);
-    }
     if request.stream {
         return Err(BackgroundError::Streaming);
     }

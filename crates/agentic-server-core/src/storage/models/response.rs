@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use super::super::pool::{DbResult, DbTransaction};
+use super::super::pool::{DbPool, DbResult, DbTransaction};
 use crate::storage::types::response::encode_history;
-use crate::utils::common::utcnow_str;
+use crate::utils::common::{utcnow_millis, utcnow_str};
 
 /// LLM API response stored in the database.
 ///
@@ -64,7 +64,8 @@ pub async fn create_in_tx(
     .await
 }
 
-/// Get a response by ID through a pool or the caller's transaction.
+/// Get a response by ID through a pool or the caller's transaction. A `store: false` background response past its
+/// retention is missing, as it is once maintenance deletes it.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
@@ -72,10 +73,14 @@ pub async fn get<'e, E>(executor: E, id: &str) -> DbResult<Option<Response>>
 where
     E: sqlx::Executor<'e, Database = sqlx::Any>,
 {
-    sqlx::query_as::<_, Response>("SELECT * FROM responses WHERE id = $1")
-        .bind(id)
-        .fetch_optional(executor)
-        .await
+    sqlx::query_as::<_, Response>(
+        "SELECT * FROM responses WHERE id = $1 \
+         AND (background_retained_until IS NULL OR background_retained_until > $2)",
+    )
+    .bind(id)
+    .bind(utcnow_millis())
+    .fetch_optional(executor)
+    .await
 }
 
 /// Delete a response and remove its inherited context from response-chain descendants.
@@ -88,6 +93,45 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: &str) -> DbResult<bool
     let Some(root) = get(&mut **tx, id).await? else {
         return Ok(false);
     };
+    delete_row_in_tx(tx, root).await?;
+    Ok(true)
+}
+
+/// Up to `limit` `store: false` background responses whose retention ended at or before `now`, oldest first.
+///
+/// # Errors
+/// Returns an error if the query fails.
+pub async fn past_retention(pool: &DbPool, now: i64, limit: i64) -> DbResult<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT id FROM responses WHERE background_retained_until <= $1 \
+         ORDER BY background_retained_until, id LIMIT $2",
+    )
+    .bind(now)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// Delete a response [`past_retention`] listed, as [`delete_in_tx`] deletes one. Returns whether it was still there.
+///
+/// # Errors
+/// Returns an error if history is malformed or the transaction fails.
+pub async fn delete_past_retention_in_tx(tx: &mut DbTransaction<'_>, id: &str, now: i64) -> DbResult<bool> {
+    let row =
+        sqlx::query_as::<_, Response>("SELECT * FROM responses WHERE id = $1 AND background_retained_until <= $2")
+            .bind(id)
+            .bind(now)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let Some(root) = row else {
+        return Ok(false);
+    };
+    delete_row_in_tx(tx, root).await?;
+    Ok(true)
+}
+
+async fn delete_row_in_tx(tx: &mut DbTransaction<'_>, root: Response) -> DbResult<()> {
+    let id = root.id.clone();
     let inherited: HashSet<String> = root
         .history_item_ids_vec()
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?
@@ -119,7 +163,7 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: &str) -> DbResult<bool
         .bind(id)
         .execute(&mut **tx)
         .await?;
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(test)]
