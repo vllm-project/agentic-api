@@ -7,7 +7,6 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 
-use futures::StreamExt;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +14,7 @@ use super::args::WebSearchArguments;
 use crate::config::WebSearchProviderKind;
 use crate::tool::handler::{MAX_GATEWAY_TOOL_OUTPUT_BYTES, ToolError};
 use crate::types::tools::WebSearchToolParam;
+use crate::utils::{BoundedBodyError, read_bounded_body};
 
 /// Provider credential whose `Debug` output never contains the secret.
 #[derive(Clone)]
@@ -222,17 +222,15 @@ pub(super) async fn read_response_limited(
     resp: reqwest::Response,
     provider: WebSearchProviderKind,
 ) -> Result<String, ToolError> {
-    let mut stream = resp.bytes_stream();
-    let mut body = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk
-            .map_err(|error| ToolError::Execution(format!("failed to read {provider} search response: {error}")))?;
-        if chunk.len() > MAX_GATEWAY_TOOL_OUTPUT_BYTES.saturating_sub(body.len()) {
-            return Err(ToolError::Execution(format!(
+    let body = read_bounded_body(resp, MAX_GATEWAY_TOOL_OUTPUT_BYTES)
+        .await
+        .map_err(|error| match error {
+            BoundedBodyError::TooLarge => ToolError::Execution(format!(
                 "{provider} search response exceeded {MAX_GATEWAY_TOOL_OUTPUT_BYTES} bytes"
-            )));
-        }
-        body.extend_from_slice(&chunk);
-    }
+            )),
+            BoundedBodyError::Transport(error) => {
+                ToolError::Execution(format!("failed to read {provider} search response: {error}"))
+            }
+        })?;
     String::from_utf8(body).map_err(|_| ToolError::Execution(format!("{provider} search response was not valid UTF-8")))
 }
