@@ -22,6 +22,9 @@ agentic-api/
     agentic-server/        # axum HTTP/WS gateway + the `agentic` CLI launcher
     agentic-llm-d/         # split-execution state backend for the llm-d coordinator
     agentic-praxis/        # placeholder: future Praxis gateway adapter
+    agentic-vllm/          # unpublished direct inference adapter for vLLM EngineCore
+    agentic-server-native/ # unpublished gateway composition with a managed engine
+    agentic-cli-docs/      # unpublished generator for the Rust CLI reference
 ```
 
 - **`agentic-server-core`** (library crate name `agentic_core`) is where all domain
@@ -75,9 +78,10 @@ Client ──HTTP/WS──▶ agentic-server (handler/*)
 ```
 
 Persistence uses `sqlx` against a driver-agnostic `Any` pool backed by SQLite or
-Postgres (`storage::pool`). The upstream inference call targets vLLM's own stateless
-Responses API — this project owns the state, vLLM owns tokenization and generation
-(see ADR-01 §1.1).
+Postgres (`storage::pool`). The HTTP inference backend targets an upstream's stateless
+Responses API. The direct backend prepares input through the shared vLLM Rust frontend
+and calls EngineCore without an inference HTTP hop. Both use the same orchestration
+and response assembly; vLLM owns model preparation and generation.
 
 One Responses turn may contain several inference rounds, but it is exposed and
 persisted as one response. The single-agent path is:

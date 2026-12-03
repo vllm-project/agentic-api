@@ -107,10 +107,18 @@ Initial and expected tool areas include:
 - Function tools owned by the gateway.
 
 Status: web search runs on selectable providers, including Serply
-([#420](https://github.com/vllm-project/agentic-api/pull/420)) and Keenable ([#507](https://github.com/vllm-project/agentic-api/pull/507)); hosted tool search
+([#420](https://github.com/vllm-project/agentic-api/pull/420)), Keenable
+([#507](https://github.com/vllm-project/agentic-api/pull/507)) and Sofya
+([#560](https://github.com/vllm-project/agentic-api/pull/560)); hosted tool search
 executes over deferred functions, namespaces, and MCP servers
 ([#472](https://github.com/vllm-project/agentic-api/pull/472)); and file search ships with the Files and vector-store
 APIs (see below).
+
+Messages MCP connectors now execute explicit `mcp_toolset` declarations through the
+shared MCP registry, with JSON/SSE output, client-tool handoff, and thread continuation
+([#425](https://github.com/vllm-project/agentic-api/pull/425)). Deferred loading still
+requires upstream-hosted Anthropic tool search; live provider-parity recordings remain
+outstanding. See the [Messages server-tools guide](docs/guides/messages-server-tools.md).
 
 ### 4. Messages API
 
@@ -145,6 +153,22 @@ remaining stateful APIs needed by core agentic applications.
 This should be driven by concrete client needs and vLLM core integration points,
 not by adding broad abstractions ahead of use. Each new API should reuse the
 common storage, continuation, and tool-execution foundations wherever possible.
+
+## Direct vLLM Inference
+
+Source builds can use the shared vLLM Rust frontend and a managed headless EngineCore
+alongside the HTTP upstream backend ([#382](https://github.com/vllm-project/agentic-api/pull/382)).
+Both reuse the Responses executor for tools, history, streaming, continuation, and compaction.
+Native `json_object` / `json_schema` output and capability admission are implemented
+([#592](https://github.com/vllm-project/agentic-api/pull/592),
+[#606](https://github.com/vllm-project/agentic-api/pull/606)).
+
+The native adapter and composition binary remain unpublished source-build components.
+Qualification covers the documented CUDA and Metal model/parser profiles; the pinned
+engine client's output queue still prevents an end-to-end memory bound under slow
+consumers. Distributed inference/session protocols remain proposed work, distinct from
+the implemented direct backend. See [setup and limits](docs/guides/configuration.md#direct-inference-in-source-builds)
+and [shared inference contracts](docs/design/shared-responses-library.md).
 
 ## Near-Term Focus
 
@@ -214,6 +238,12 @@ Provider-specific replay is conditional on a supported deployment need.
 
 ### Interactive Execution
 
+- **Background responses:** implemented for stored, non-streaming, single-agent HTTP
+  requests, with polling, cancellation, bounded admission, and cross-instance job leases
+  ([#496](https://github.com/vllm-project/agentic-api/pull/496)). Streaming/resumption and
+  `store: false` remain follow-ups
+  ([#608](https://github.com/vllm-project/agentic-api/issues/608)); see
+  [Background mode](docs/api/index.md#background-mode).
 - **Async function and custom tools:** shipped
   ([#428](https://github.com/vllm-project/agentic-api/pull/428), closing [#332](https://github.com/vllm-project/agentic-api/issues/332)). Async declarations
   and calls are preserved, pending call identity survives across responses, and

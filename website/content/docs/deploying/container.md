@@ -52,6 +52,22 @@ CI also records the workflow name and run URL in the vLLM-compatible image label
 
 Pass `--build-arg CARGO_BUILD_JOBS=<n>` if the builder needs a different concurrency limit. For multi-platform publishing, use a Buildx builder with native workers where available; emulation is slower.
 
+### Build with PDF ingestion
+
+Published release and nightly images can store and download PDFs. Attaching a PDF to a vector store
+requires the optional PDF ingestion feature, which those images do not include.
+
+To enable it, pass the `CARGO_FEATURES` argument when building from the repository root.
+
+```console
+DOCKER_BUILDKIT=1 docker build \
+  --build-arg CARGO_FEATURES=agentic-server/file-search-pdf \
+  --tag agentic-api:pdf \
+  .
+```
+
+Use `agentic-api:pdf` in the run command below.
+
 ## Configure the gateway
 
 The image starts `agentic-server` in standalone mode. At minimum, set `LLM_API_BASE` to an external OpenAI-compatible or vLLM endpoint. Production deployments should also set `DATABASE_URL` to an external PostgreSQL database.
@@ -203,6 +219,11 @@ ALTER TABLE responses
     ALTER COLUMN created_at TYPE BIGINT USING created_at::BIGINT;
 COMMIT;
 ```
+
+Background responses also require the `responses.background_status`, `background_owner`, and
+`background_lease_expires_at` columns, so the compatibility check fails until migration
+`0014_background_responses.sql` is applied. The migration only adds nullable columns and a partial index; apply it
+with the migration role before rolling out this release.
 
 Enable automated backups and point-in-time recovery in the managed database service according to the deployment's recovery-point and recovery-time requirements. Test restores separately; gateway replicas do not create database backups.
 

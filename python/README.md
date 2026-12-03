@@ -7,6 +7,11 @@ models with your applications and coding clients.
 The `agentic-api` Python package includes the Rust gateway, the `agentic` CLI, and a Python launcher. The base
 installation does not install vLLM or GPU dependencies.
 
+Direct inference through a managed headless vLLM EngineCore is also available from
+[source builds](https://github.com/vllm-project/agentic-api/blob/main/docs/guides/configuration.md#direct-inference-in-source-builds).
+It requires the unpublished `agentic-server-native` binary, which these wheels do not bundle.
+The packaged workflows below use the HTTP inference backend.
+
 ## Install
 
 Requires Python 3.10 or newer. Prebuilt wheels are available for Linux x86_64 (glibc 2.17 or newer), macOS Intel,

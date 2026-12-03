@@ -38,6 +38,24 @@ and serves the Anthropic Messages API for Claude Code. We validate the Responses
 
 See the [API reference](api/index.md) for the full endpoint list.
 
+## Inference backends
+
+Responses execution supports two inference backends through the same state, tool,
+streaming, and compaction pipeline:
+
+| Backend | How to select it | Availability |
+| --- | --- | --- |
+| HTTP upstream | `agentic serve --upstream http://127.0.0.1:8000` | Published gateway and source builds; connects to a separately served inference API |
+| Direct vLLM | `agentic serve` with `model.config` | Source builds with `agentic-server-native`; the shared Rust frontend calls a managed headless EngineCore without an intermediate inference HTTP server |
+
+Direct mode supports text Responses, reasoning, client and gateway-executed tools,
+JSON/SSE/WebSocket delivery, continuation, compaction, and structured output through
+`json_object` or `json_schema`. Clients still use the gateway's normal API endpoints.
+Messages and other HTTP-only inference endpoints require the HTTP backend. Native
+capability limits and qualification depend on the engine and model; follow
+[Direct inference in source builds](guides/configuration.md#direct-inference-in-source-builds)
+for the pinned engine, model recipe, and build commands.
+
 ## Python Distribution
 
 The `agentic-api` wheel packages the Rust gateway and a small Python launcher. Use the base package for proxy-only
