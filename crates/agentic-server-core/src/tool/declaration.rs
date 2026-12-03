@@ -293,20 +293,9 @@ pub(crate) fn web_search_config(tool: &ToolParam) -> WebSearchToolParam {
     let Some(fields) = tool.fields() else {
         return WebSearchToolParam::default();
     };
-    let allowed_domains = fields
-        .extra
-        .get("allowed_domains")
-        .cloned()
-        .and_then(deserialize_from_value_opt);
-    let blocked_domains = fields
-        .extra
-        .get("blocked_domains")
-        .cloned()
-        .and_then(deserialize_from_value_opt);
-    let filters = (allowed_domains.is_some() || blocked_domains.is_some()).then_some(DomainFilters {
-        allowed_domains,
-        blocked_domains,
-    });
+    // A list that is not an array of strings is dropped here, not rejected.
+    let list = |name: &str| fields.extra.get(name).and_then(DomainFilters::list);
+    let filters = DomainFilters::from_lists(list("allowed_domains"), list("blocked_domains"));
     let user_location = fields
         .extra
         .get("user_location")
@@ -536,6 +525,18 @@ mod tests {
             );
             assert!(filters.allowed_domains.is_none(), "{}", version.type_name);
         }
+
+        // Each list is read on its own: one that is not an array of strings is dropped.
+        let tools = tools_of(json!({
+            "model": "m", "max_tokens": 10, "messages": [],
+            "tools": [{"type": NATIVE_WEB_SEARCH_VERSIONS[0].type_name, "name": "web_search",
+                       "allowed_callers": ["direct"], "allowed_domains": "example.com",
+                       "blocked_domains": ["b.example"]}]
+        }));
+        let param = web_search_config(&tools.unwrap()[0]);
+        let filters = param.filters.expect("the blocked list is kept");
+        assert!(filters.allowed_domains.is_none());
+        assert_eq!(filters.blocked_domains, Some(vec!["b.example".to_owned()]));
 
         // A plain function named web_search has no native settings to read.
         let plain = tools_of(json!({

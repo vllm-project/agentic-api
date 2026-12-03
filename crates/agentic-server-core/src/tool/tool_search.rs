@@ -3,7 +3,7 @@ mod validation;
 
 pub(crate) use upstream_output::{SearchOutputRules, validate_blocking_response};
 pub(crate) use validation::ensure_request_prepared;
-use validation::{input_contains_tool_search_state, request_contains_tool_search_state, validate_tool_search_request};
+use validation::{input_contains_tool_search_state, validate_tool_search_request};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -46,14 +46,6 @@ tool's name";
 pub struct ToolSearchHandler;
 
 impl ToolSearchHandler {
-    /// Whether this request carries a tool-search declaration, deferred
-    /// definition, or replayed tool-search item and therefore needs the
-    /// executor's preparation path.
-    #[must_use]
-    pub fn request_has_state<T: ?Sized, C>(request: &RequestPayload<T, C>) -> bool {
-        request_contains_tool_search_state(request, &request.input)
-    }
-
     /// Prepare the private inference view from fully rehydrated public state.
     ///
     /// # Errors
@@ -658,6 +650,8 @@ pub(crate) fn strict_started_function(item: &Value) -> Result<FunctionToolCall, 
     Ok(function)
 }
 
+/// An upstream search call as sent, before it becomes a [`FunctionToolCall`]. That type defaults a missing
+/// `id`, `call_id`, `name`, `arguments` or `status`; an upstream search call must carry each of them.
 #[derive(Debug, Deserialize)]
 struct StrictFunctionToolCall {
     #[serde(default)]

@@ -546,14 +546,6 @@ impl WebSearchAction {
             Self::FindInPage(_) => "find_in_page",
         }
     }
-
-    #[must_use]
-    pub const fn as_search(&self) -> Option<&WebSearchActionSearch> {
-        match self {
-            Self::Search(action) => Some(action),
-            Self::OpenPage(_) | Self::FindInPage(_) => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
