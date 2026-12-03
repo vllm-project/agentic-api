@@ -195,19 +195,7 @@ fn sqlite_is_busy_or_locked(error: &sqlx::Error) -> bool {
 /// - Authentication fails
 ///
 pub async fn create_pool(db_url: Option<&str>) -> DbResult<Arc<DbPool>> {
-    create_pool_with_sqlite_config(db_url, SqliteConfig::default()).await
-}
-
-/// Creates a connection pool for the database with explicit `SQLite` tuning.
-///
-/// # Errors
-///
-/// Returns [`sqlx::Error`] if pool creation or connection initialization fails.
-pub async fn create_pool_with_sqlite_config(
-    db_url: Option<&str>,
-    sqlite_config: SqliteConfig,
-) -> DbResult<Arc<DbPool>> {
-    create_pool_with_configs(db_url, sqlite_config, PostgresConfig::default()).await
+    create_pool_with_configs(db_url, SqliteConfig::default(), PostgresConfig::default()).await
 }
 
 /// Creates a connection pool with explicit database-specific tuning.
@@ -248,19 +236,7 @@ pub async fn create_pool_with_configs(
 ///
 /// Returns error if pool creation or schema initialization fails.
 pub async fn create_pool_with_schema(db_url: Option<&str>) -> DbResult<Arc<DbPool>> {
-    create_pool_with_schema_and_sqlite_config(db_url, SqliteConfig::default()).await
-}
-
-/// Creates a connection pool with explicit `SQLite` tuning and initializes the database schema.
-///
-/// # Errors
-///
-/// Returns error if pool creation or schema initialization fails.
-pub async fn create_pool_with_schema_and_sqlite_config(
-    db_url: Option<&str>,
-    sqlite_config: SqliteConfig,
-) -> DbResult<Arc<DbPool>> {
-    create_pool_with_schema_and_configs(db_url, sqlite_config, PostgresConfig::default()).await
+    create_pool_with_schema_and_configs(db_url, SqliteConfig::default(), PostgresConfig::default()).await
 }
 
 /// Creates a connection pool with explicit database-specific tuning and initializes the database schema.
@@ -526,7 +502,7 @@ mod tests {
             mmap_size_bytes: 1_048_576,
             recreate_outdated_schema: false,
         };
-        let pool = create_pool_with_sqlite_config(Some(&db_url), config)
+        let pool = create_pool_with_configs(Some(&db_url), config, PostgresConfig::default())
             .await
             .expect("failed to create pool");
 
@@ -608,7 +584,7 @@ mod tests {
             max_connections: 3,
             ..SqliteConfig::default()
         };
-        let pool = create_pool_with_sqlite_config(Some("sqlite://?mode=memory"), config)
+        let pool = create_pool_with_configs(Some("sqlite://?mode=memory"), config, PostgresConfig::default())
             .await
             .expect("failed to create pool");
 
