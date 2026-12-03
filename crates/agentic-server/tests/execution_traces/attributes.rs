@@ -60,7 +60,7 @@ fn allowed_attributes(name: &str) -> &'static [&'static str] {
 
 fn enum_values(key: &str) -> Option<&'static [&'static str]> {
     Some(match key {
-        "agentic.api" => &["responses", "messages"],
+        "agentic.api" => &["responses", "messages", "chat_completions", "completions", "embeddings"],
         "agentic.route" => &["executor", "proxy"],
         "agentic.execution.outcome" => &["completed", "incomplete", "failed", "cancelled"],
         "agentic.delivery.outcome" => &["delivered", "disconnected", "not_started"],

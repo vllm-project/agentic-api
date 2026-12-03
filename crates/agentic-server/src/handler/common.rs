@@ -98,7 +98,7 @@ fn body_too_large(auth: ProxyAuth) -> Response {
 ///
 /// For the stateless endpoints the gateway does not own: no translation, no state, no
 /// gateway tool loop. Streaming responses are relayed as they arrive.
-pub(super) async fn passthrough(state: &AppState, req: Request, path: &'static str) -> Response {
+pub(super) async fn passthrough(state: &AppState, req: Request, path: &'static str, api: Api) -> Response {
     let (parts, body) = req.into_parts();
     let body = match read_bytes(body, state.max_request_body_size).await {
         Ok(body) => body,
@@ -106,7 +106,7 @@ pub(super) async fn passthrough(state: &AppState, req: Request, path: &'static s
     };
     convert_response(
         crate::telemetry::proxy::trace_proxy_request(
-            Api::Responses,
+            api,
             ProxyRequest {
                 headers: parts.headers,
                 body,
