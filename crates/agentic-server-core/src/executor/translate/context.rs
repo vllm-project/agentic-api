@@ -9,6 +9,7 @@ use crate::types::io::ToolChoice;
 use crate::types::io::{FunctionToolCall, OutputItem, OutputMessage, ReasoningOutput};
 use crate::types::request_response::{RequestPayload, ResponsePayload, StandardResponseFields};
 use crate::types::tools::ResponsesTool;
+use crate::types::tools::names::{FILE_SEARCH_TOOL_NAME, TOOL_SEARCH_NAME};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -120,7 +121,7 @@ impl TranslationContext {
         // Validate only the gateway's model-facing search results. Native upstream
         // citations have their own evidence and must survive unrelated execution.
         self.file_search_citations = self
-            .is_gateway_owned("file_search")
+            .is_gateway_owned(FILE_SEARCH_TOOL_NAME)
             .then(|| FileSearchCitations::from_input(input));
         self
     }
@@ -261,7 +262,7 @@ impl TranslationContext {
     }
 
     pub(in crate::executor) fn tool_type(&self, name: &str) -> ToolType {
-        if self.tool_search_active && name == crate::tool::tool_search::TOOL_SEARCH_NAME {
+        if self.tool_search_active && name == TOOL_SEARCH_NAME {
             ToolType::ToolSearch
         } else {
             self.tool_types.get(name).copied().unwrap_or(ToolType::Function)

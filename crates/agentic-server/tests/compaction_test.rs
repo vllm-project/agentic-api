@@ -20,10 +20,10 @@ use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_s
 use agentic_core::test_support::TestContext;
 use agentic_core::tool::web_search;
 use agentic_core::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput, ToolType};
-use agentic_core::types::io::FunctionTool;
 use agentic_core::types::io::OutputItem;
 use agentic_core::types::io::ResponsesInput;
 use agentic_core::types::io::output::{FunctionToolCall, GatewayCallStatus};
+use agentic_core::types::io::{FunctionTool, FunctionToolType};
 use agentic_core::types::tools::WebSearchToolParam;
 
 use common::{spawn_gateway, test_config, test_state};
@@ -46,7 +46,7 @@ impl ToolHandler for TestWebSearchExecutor {
 
     fn normalize(&self, _params: &WebSearchToolParam) -> Vec<FunctionTool> {
         vec![FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: "web_search".to_owned(),
             description: Some("Search the web.".to_owned()),
             parameters: Some(serde_json::json!({

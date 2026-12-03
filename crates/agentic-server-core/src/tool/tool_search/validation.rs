@@ -1,8 +1,8 @@
-use super::TOOL_SEARCH_NAME;
 use crate::tool::ToolError;
 use crate::tool::declaration::responses_declarations;
 use crate::types::io::{InOutItem, InputItem, ResponsesInput};
 use crate::types::request_response::RequestPayload;
+use crate::types::tools::names::TOOL_SEARCH_NAME;
 use crate::types::tools::{CodexNamespaceMember, ResponsesTool, ToolSearchExecution};
 
 pub(super) fn validate_tool_search_request(

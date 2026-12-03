@@ -1,12 +1,11 @@
 //! Gateway-executed Python code interpreter and backend-independent public projection.
 
 use super::declaration::ToolDeclaration;
-use crate::types::io::FunctionTool;
+use crate::types::io::{FunctionTool, FunctionToolType};
 use crate::types::tools::CodeInterpreterToolParam;
+use crate::types::tools::names::CODE_INTERPRETER_FUNCTION_NAME;
 
 use super::{ToolError, ToolHandler, ToolType};
-
-pub(crate) const CODE_INTERPRETER_FUNCTION_NAME: &str = "code_interpreter";
 
 /// Declaration handler used by request validation and normalization.
 #[derive(Debug)]
@@ -44,7 +43,7 @@ impl CodeInterpreterHandler {
     #[must_use]
     fn function_tool() -> FunctionTool {
         FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
             description: Some(
                 "Execute Python in a fresh, network-isolated sandbox. Use print(...) to return text.".to_owned(),

@@ -1,13 +1,23 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser::SerializeMap};
 use serde_json::Value;
 
+use crate::types::tools::names::{FILE_SEARCH_TOOL_NAME, SHELL_FUNCTION_NAME, WEB_SEARCH_TOOL_NAME};
 use crate::types::tools::{NonEmptyToolName, ResponsesTool};
+
+/// The `type` tag of a [`FunctionTool`]: always `"function"`, the only tool type
+/// the gateway sends upstream (`UpstreamTool::Function`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum FunctionToolType {
+    #[serde(rename = "function")]
+    Function,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct FunctionTool {
     #[serde(rename = "type")]
-    pub type_: String,
+    pub type_: FunctionToolType,
     pub name: String,
     pub description: Option<String>,
     pub parameters: Option<Value>,
@@ -55,7 +65,7 @@ impl Serialize for AllowedTool {
         S: Serializer,
     {
         let built_in = self.type_.as_str() == "file_search";
-        if built_in && self.name.as_str() != "file_search" {
+        if built_in && self.name.as_str() != FILE_SEARCH_TOOL_NAME {
             return Err(serde::ser::Error::custom(
                 "file_search selector has a noncanonical name",
             ));
@@ -405,8 +415,7 @@ impl ToolChoice {
         match self {
             Self::Shell => Self::Function {
                 namespace: None,
-                name: NonEmptyToolName::try_from(crate::tool::shell::SHELL_FUNCTION_NAME)
-                    .expect("shell is a non-empty tool name"),
+                name: NonEmptyToolName::try_from(SHELL_FUNCTION_NAME).expect("shell is a non-empty tool name"),
             },
             Self::FileSearch => Self::Function {
                 namespace: None,
@@ -433,11 +442,11 @@ impl ToolChoice {
 }
 
 fn file_search_name() -> NonEmptyToolName {
-    NonEmptyToolName::try_from("file_search").expect("file_search is a non-empty tool name")
+    NonEmptyToolName::try_from(FILE_SEARCH_TOOL_NAME).expect("file_search is a non-empty tool name")
 }
 
 fn web_search_name() -> NonEmptyToolName {
-    NonEmptyToolName::try_from("web_search").expect("web_search is a non-empty tool name")
+    NonEmptyToolName::try_from(WEB_SEARCH_TOOL_NAME).expect("web_search is a non-empty tool name")
 }
 
 fn normalize_allowed_tool(mut tool: AllowedTool) -> AllowedTool {
@@ -485,6 +494,29 @@ pub(crate) fn resolve_tool_choice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_tool_serializes_its_type_tag_first() {
+        let tool = FunctionTool {
+            type_: FunctionToolType::Function,
+            name: "lookup".to_owned(),
+            description: Some("Find a record".to_owned()),
+            parameters: Some(serde_json::json!({"type": "object"})),
+            strict: Some(true),
+        };
+        assert_eq!(
+            serde_json::to_string(&tool).unwrap(),
+            r#"{"type":"function","name":"lookup","description":"Find a record","parameters":{"type":"object"},"strict":true}"#
+        );
+    }
+
+    #[test]
+    fn function_tool_rejects_a_type_other_than_function() {
+        let error = serde_json::from_str::<FunctionTool>(r#"{"type":"custom","name":"lookup"}"#).unwrap_err();
+        assert!(error.to_string().contains("unknown variant `custom`"), "{error}");
+        let tool: FunctionTool = serde_json::from_str(r#"{"type":"function","name":"lookup"}"#).unwrap();
+        assert_eq!(tool.type_, FunctionToolType::Function);
+    }
 
     #[test]
     fn file_search_tool_choice_round_trips_and_normalizes() {

@@ -13,7 +13,7 @@ use super::super::declaration::{ToolDeclaration, responses_declarations};
 use super::super::executors::GatewayExecutors;
 use super::super::handler::{GatewayExecutor, GatewayToolEventPlan, PlannedResult, ToolOutput};
 use super::super::ownership::{GatewayBinding, ToolOwnership};
-use super::super::tool_search::{TOOL_SEARCH_NAME, ToolSearchHandler, offered_tools};
+use super::super::tool_search::{ToolSearchHandler, offered_tools};
 use super::super::{CodexNamespaceHandler, ToolError, model_visible_namespace_member_name};
 use super::{CustomHandler, ToolEntry, ToolRegistry, ToolType};
 use crate::types::io::OutputItem;
@@ -22,6 +22,7 @@ use crate::types::io::output::{FunctionToolCall, GatewayCallStatus};
 use crate::types::io::{ToolSearchCall, ToolSearchOutputMessage};
 use crate::types::request_response::RequestPayload;
 use crate::types::tools::ResponsesTool;
+use crate::types::tools::names::TOOL_SEARCH_NAME;
 use crate::types::tools::{ToolSearchStatus, ToolSearchToolParam};
 
 /// The request's tool catalog as the registry owns it, with the synthetic search declaration the offered tools carry.

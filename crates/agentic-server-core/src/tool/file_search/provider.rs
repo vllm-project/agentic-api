@@ -4,6 +4,7 @@
 use futures::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
 
+use super::ranking::rank;
 use crate::storage::file_search::{
     Collection, FilePublicationFailure, FileSearchStorage, MAX_CORPUS_BYTES, PreparedAttachment, StoredVectorStore,
     UploadedFile,
@@ -409,7 +410,7 @@ pub(super) async fn exact_search(
     let queries = queries.to_vec();
     let vectors = query_embeddings.to_vec();
     let request = request.clone();
-    tokio::task::spawn_blocking(move || super::ranking::rank(chunks, &queries, &vectors, options.mode, &request))
+    tokio::task::spawn_blocking(move || rank(chunks, &queries, &vectors, options.mode, &request))
         .await
         .map_err(Into::into)
 }

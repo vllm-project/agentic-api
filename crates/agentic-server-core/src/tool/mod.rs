@@ -42,6 +42,8 @@ pub use web_fetch::WebFetchHandler;
 pub use web_search::WebSearchHandler;
 pub use web_search::searxng::{SEARXNG_BASE_URL_HINT, validate_searxng_base_url};
 
+use crate::types::io::ToolChoice;
+
 /// Validate a `web_search` `tool_choice` against the effective declarations.
 ///
 /// A client function named `web_search` is a [`ToolDeclaration::Function`], not
@@ -51,9 +53,8 @@ pub use web_search::searxng::{SEARXNG_BASE_URL_HINT, validate_searxng_base_url};
 /// large `web_search` module to stay within the production-line limit.
 pub(crate) fn validate_web_search_tool_choice(
     declarations: Option<&[ToolDeclaration]>,
-    choice: &crate::types::io::ToolChoice,
+    choice: &ToolChoice,
 ) -> Result<(), ToolError> {
-    use crate::types::io::ToolChoice;
     let selected = match choice {
         ToolChoice::WebSearch => true,
         ToolChoice::AllowedTools { tools, .. } => tools.iter().any(|tool| tool.type_.as_str() == "web_search"),

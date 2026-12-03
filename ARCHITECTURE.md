@@ -771,6 +771,10 @@ goes through it, so it lowers the public records the model never read (search it
   declaration's behavior — `validate()` and `to_function_tools()` — is implemented on
   that one internal type in `tool/normalize.rs`, which delegates to per-type handlers.
   Types own the shape; tool owns what it means.
+- **`types/tools/names.rs`** — the one constant for each built-in tool's model-visible name
+  (`web_search`, `web_fetch`, `file_search`, `tool_search`, `shell`, `code_interpreter`). The same
+  name is the registry key and, on `/v1/messages`, the gateway executor key; the tool layer and the
+  Messages adapter import it from here. A declaration's wire tag can differ (`web_search_preview`).
 - **`types/messages/`** — a separate, parallel type layer for the Anthropic Messages
   API (`MessagesRequest`, `ContentBlock`, etc.). `tools.rs` classifies declarations
   as function tools, supported native web search/fetch tools, or opaque provider

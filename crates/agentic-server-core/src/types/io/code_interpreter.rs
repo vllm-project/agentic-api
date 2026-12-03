@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use super::input::{FunctionToolResultMessage, InputFunctionToolCall};
 use super::multi_agent::AgentAttribution;
-use crate::tool::code_interpreter::CODE_INTERPRETER_FUNCTION_NAME;
 use crate::tool::code_interpreter::provider::{ExecutionOutput, ExecutionStatus};
 use crate::types::event::MessageStatus;
+use crate::types::tools::names::CODE_INTERPRETER_FUNCTION_NAME;
 
 /// One code-interpreter call exposed in a response.
 ///
