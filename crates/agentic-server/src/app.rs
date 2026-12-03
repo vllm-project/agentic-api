@@ -344,18 +344,12 @@ pub fn build_router_with_auth(
     server_config: &ServerConfig,
     authenticator: Option<OidcAuthenticator>,
 ) -> Router {
-    let api_key = authenticator
-        .is_none()
-        .then(|| {
-            state
-                .proxy_state
-                .config
-                .openai_api_key
-                .as_deref()
-                .filter(|key| !key.is_empty())
-                .map(str::to_owned)
-        })
-        .flatten();
+    let api_key = state
+        .proxy_state
+        .config
+        .openai_api_key
+        .as_deref()
+        .filter(|key| authenticator.is_none() && !key.is_empty());
     let public_routes = Router::new().route("/health", get(health)).route("/ready", get(ready));
     #[cfg(feature = "openapi")]
     let public_routes = if server_config.enable_openapi_docs {
@@ -363,21 +357,6 @@ pub fn build_router_with_auth(
     } else {
         public_routes
     };
-    // Retrieval, cancellation, and deletion act on local storage, so they cannot rely on upstream
-    // credential validation.
-    let mut retrieval_route = get(retrieve_response).delete(delete_response);
-    let mut cancel_route = post(cancel_response);
-    let mut input_items_route = get(list_input_items);
-    if let Some(key) = &api_key {
-        retrieval_route = retrieval_route.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
-        cancel_route = cancel_route.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
-        input_items_route = input_items_route.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
-    }
-    let mut file_search_routes = file_search::router(state.max_request_body_size.get());
-    if let Some(key) = &api_key {
-        file_search_routes =
-            file_search_routes.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
-    }
     let upstream_routes = Router::new()
         .route("/v1/chat/completions", post(chat_completions))
         .route("/v1/completions", post(completions))
@@ -391,7 +370,10 @@ pub fn build_router_with_auth(
     } else {
         upstream_routes
     };
-    let mut conversation_routes = Router::new()
+    // Local storage routes cannot rely on upstream credential validation, so require the
+    // configured API key directly when neither OIDC nor direct-mode outer auth is active.
+    let mut local_routes = Router::new()
+        .merge(file_search::router(state.max_request_body_size.get()))
         .route("/v1/conversations", post(create_conversation))
         .route(
             "/v1/conversations/{conversation_id}",
@@ -406,23 +388,26 @@ pub fn build_router_with_auth(
         .route(
             "/v1/conversations/{conversation_id}/items/{item_id}",
             get(retrieve_item).delete(delete_item),
-        );
-    if let Some(key) = &api_key {
-        conversation_routes =
-            conversation_routes.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
+        )
+        .route(
+            "/v1/responses/{response_id}",
+            get(retrieve_response).delete(delete_response),
+        )
+        .route("/v1/responses/{response_id}/cancel", post(cancel_response))
+        .route("/v1/responses/{response_id}/input_items", get(list_input_items));
+    if state.direct_status.is_none()
+        && let Some(key) = api_key
+    {
+        local_routes = local_routes.route_layer(middleware::from_fn_with_state(key.to_owned(), require_api_key));
     }
     let protected_routes = Router::new()
         .merge(upstream_routes)
-        .merge(file_search_routes)
-        .merge(conversation_routes)
+        .merge(local_routes)
         .route("/v1/models", get(models))
         // A wildcard, because model IDs such as `org/name` contain slashes.
         .route("/v1/models/{*model}", get(retrieve_model))
         .route("/v1/responses", post(responses).get(responses_ws_with_auth))
-        .route("/v1/responses/compact", post(compact_response))
-        .route("/v1/responses/{response_id}", retrieval_route)
-        .route("/v1/responses/{response_id}/cancel", cancel_route)
-        .route("/v1/responses/{response_id}/input_items", input_items_route);
+        .route("/v1/responses/compact", post(compact_response));
     // Layered before authentication, so it runs after it and sees the principal.
     let protected_routes = match server_config.rate_limit {
         Some(config) => protected_routes.route_layer(middleware::from_fn_with_state(
@@ -431,14 +416,12 @@ pub fn build_router_with_auth(
         )),
         None => protected_routes,
     };
-    let protected_routes = match authenticator {
-        Some(authenticator) => {
-            protected_routes.route_layer(middleware::from_fn_with_state(authenticator, require_oidc))
-        }
-        None => match (state.direct_status.as_ref(), api_key) {
-            (Some(_), Some(key)) => protected_routes.route_layer(middleware::from_fn_with_state(key, require_api_key)),
-            _ => protected_routes,
-        },
+    let protected_routes = if let Some(authenticator) = authenticator {
+        protected_routes.route_layer(middleware::from_fn_with_state(authenticator, require_oidc))
+    } else if let (Some(_), Some(key)) = (&state.direct_status, api_key) {
+        protected_routes.route_layer(middleware::from_fn_with_state(key.to_owned(), require_api_key))
+    } else {
+        protected_routes
     };
 
     public_routes

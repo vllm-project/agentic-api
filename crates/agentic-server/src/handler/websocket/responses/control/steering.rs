@@ -55,7 +55,7 @@ impl SteeringTarget {
         &self,
         payload: &RequestPayload,
         execution_context: Arc<agentic_core::executor::ExecutionContext>,
-        upstream_headers: http::HeaderMap,
+        upstream_headers: &http::HeaderMap,
         max_event_bytes: usize,
         span: agentic_core::executor::telemetry::ExecutionSpan,
     ) -> Result<

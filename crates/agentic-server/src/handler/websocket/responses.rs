@@ -245,9 +245,8 @@ struct RequestExecution<'a> {
     register: &'a mpsc::Sender<Registration>,
 }
 
-async fn handle_ws_request(request: WsRequest, context: RequestExecution<'_>) -> Result<(), WsError> {
+async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>) -> Result<(), WsError> {
     let state = context.state;
-    let upstream_headers = context.upstream_headers.clone();
     let outbound_tx = context.outbound_tx;
     let session = context.session;
     let event_limit = context.event_limit;
@@ -296,7 +295,7 @@ async fn handle_ws_request(request: WsRequest, context: RequestExecution<'_>) ->
             .prepare_successor(
                 &payload,
                 Arc::clone(&state.exec_ctx),
-                upstream_headers,
+                &context.upstream_headers,
                 event_limit.executor_limit(stream_id.as_ref()),
                 execution,
             )
@@ -304,7 +303,7 @@ async fn handle_ws_request(request: WsRequest, context: RequestExecution<'_>) ->
     } else {
         let prepared = ExecuteRequest::new(payload, Arc::clone(&state.exec_ctx))
             .with_execution_span(execution)
-            .with_upstream_headers(upstream_headers)
+            .with_upstream_headers(std::mem::take(&mut context.upstream_headers))
             .with_session(session, None)?
             .with_max_stream_event_bytes(event_limit.executor_limit(stream_id.as_ref()))
             .prepare_retained()
