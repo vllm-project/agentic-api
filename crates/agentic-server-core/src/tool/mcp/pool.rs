@@ -86,10 +86,6 @@ pub struct McpClientPool {
 }
 
 impl McpClientPool {
-    pub async fn from_params(params: &[McpToolParam]) -> Self {
-        Self::from_params_with_allowed_hosts(params, &allowed_hosts_from_env()).await
-    }
-
     pub async fn from_params_with_allowed_hosts(params: &[McpToolParam], allowed_hosts: &[String]) -> Self {
         let servers: HashMap<String, McpServerEntry> = params
             .iter()

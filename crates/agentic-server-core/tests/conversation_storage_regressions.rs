@@ -10,24 +10,51 @@ use agentic_core::executor::{ConversationHandler, ExecutorError};
 use agentic_core::storage::models::{
     conversation as conversation_model, item as item_model, response as response_model,
 };
-use agentic_core::storage::{ConversationStore, Item, ResponseMetadata, ResponseStore, create_pool_with_schema};
+use agentic_core::storage::{
+    ConversationStore, DbPool, Item, ResponseMetadata, ResponseStore, create_pool_with_schema,
+};
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::io::ItemOrder;
 use serde_json::json;
+use std::ops::Deref;
 use support::persist_turn;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-async fn test_store() -> ConversationStore {
+struct TestStore {
+    store: ConversationStore,
+    pool: Arc<DbPool>,
+}
+
+impl TestStore {
+    fn pool(&self) -> &DbPool {
+        self.pool.as_ref()
+    }
+
+    fn pool_arc(&self) -> Arc<DbPool> {
+        Arc::clone(&self.pool)
+    }
+}
+
+impl Deref for TestStore {
+    type Target = ConversationStore;
+
+    fn deref(&self) -> &Self::Target {
+        &self.store
+    }
+}
+
+async fn test_store() -> TestStore {
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let url = format!("sqlite:file:conversation_storage_regression_{id}?mode=memory&cache=shared");
     let pool = create_pool_with_schema(Some(&url)).await.unwrap();
-    ConversationStore::new(pool)
+    let store = ConversationStore::new(Arc::clone(&pool));
+    TestStore { store, pool }
 }
 
 /// Stored rows of a conversation in sequence order, for checks below the public item API.
-async fn conversation_rows(store: &ConversationStore, conversation_id: &str) -> Vec<Item> {
-    conversation_model::get_with_items(store.pool().unwrap(), conversation_id)
+async fn conversation_rows(store: &TestStore, conversation_id: &str) -> Vec<Item> {
+    conversation_model::get_with_items(store.pool(), conversation_id)
         .await
         .unwrap()
         .expect("conversation exists")
@@ -35,22 +62,22 @@ async fn conversation_rows(store: &ConversationStore, conversation_id: &str) -> 
 }
 
 /// Stored history rows of a response in order, for checks below the public item API.
-async fn response_rows(store: &ConversationStore, response_id: &str) -> Vec<Item> {
-    let response = response_model::get(store.pool().unwrap(), response_id)
+async fn response_rows(store: &TestStore, response_id: &str) -> Vec<Item> {
+    let response = response_model::get(store.pool(), response_id)
         .await
         .unwrap()
         .expect("response exists");
     let ids = response.history_item_ids_vec().unwrap();
-    let mut rows = item_model::get_items(store.pool().unwrap(), &ids).await.unwrap();
+    let mut rows = item_model::get_items(store.pool(), &ids).await.unwrap();
     rows.sort_by_key(|row| ids.iter().position(|id| id == &row.id));
     rows
 }
 
 /// Whether an item row with this storage ID still exists.
-async fn item_row_exists(store: &ConversationStore, row_id: &str) -> bool {
+async fn item_row_exists(store: &TestStore, row_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM items WHERE id = $1")
         .bind(row_id)
-        .fetch_one(store.pool().unwrap())
+        .fetch_one(store.pool())
         .await
         .unwrap()
         == 1
@@ -118,19 +145,15 @@ async fn regression_cursor_follows_sequence() {
     assert!(earlier_id < later_id);
     // IDs are allocated before awaiting storage, so creation order can differ from insertion order.
     insert_with_ids(
-        store.pool().unwrap(),
+        store.pool(),
         &conv.conversation_id,
         vec![(later_id.clone(), data.clone())],
     )
     .await
     .unwrap();
-    insert_with_ids(
-        store.pool().unwrap(),
-        &conv.conversation_id,
-        vec![(earlier_id.clone(), data)],
-    )
-    .await
-    .unwrap();
+    insert_with_ids(store.pool(), &conv.conversation_id, vec![(earlier_id.clone(), data)])
+        .await
+        .unwrap();
     let page = store
         .list_items("default_tenant", &conv.conversation_id, 1, None, ItemOrder::Asc)
         .await
@@ -180,7 +203,7 @@ async fn regression_turn_after_an_item_deletion_appends() {
 #[tokio::test]
 async fn regression_concurrent_item_creation() {
     let store = test_store().await;
-    let pool = Arc::new(store.pool().unwrap().clone());
+    let pool = store.pool_arc();
     let conv = store
         .create("default_tenant", &ConversationMetadata::new(), &[])
         .await
@@ -253,7 +276,7 @@ async fn deletion_preserves_stored_response_history() {
         .delete_item("default_tenant", &conv.conversation_id, rows[0].id().unwrap())
         .await
         .unwrap();
-    let response_store = ResponseStore::new(Arc::new(store.pool().unwrap().clone()));
+    let response_store = ResponseStore::new(store.pool_arc());
     assert_eq!(response_store.rehydrate("resp_kept").await.unwrap().1, inputs);
     persist_turn(
         &store,
@@ -305,7 +328,7 @@ async fn response_checkpoint_preserves_manual_items_after_conversation_deletion(
         .await
         .unwrap();
 
-    let response_store = ResponseStore::new(Arc::new(store.pool().unwrap().clone()));
+    let response_store = ResponseStore::new(store.pool_arc());
     assert_eq!(
         response_store.rehydrate("resp_before_manual").await.unwrap().1,
         vec![first.clone()]
@@ -471,10 +494,7 @@ async fn regression_duplicate_initial_items_roll_back_conversation_creation() {
         .unwrap_err();
     assert!(matches!(error, StorageError::ItemConflict));
     for query in ["SELECT COUNT(*) FROM conversations", "SELECT COUNT(*) FROM items"] {
-        let count: i64 = sqlx::query_scalar(query)
-            .fetch_one(store.pool().unwrap())
-            .await
-            .unwrap();
+        let count: i64 = sqlx::query_scalar(query).fetch_one(store.pool()).await.unwrap();
         assert_eq!(count, 1, "{query}");
     }
 }
@@ -520,7 +540,7 @@ mod item_references;
 #[tokio::test]
 async fn response_history_keeps_each_occurrence_of_a_public_id() {
     let store = test_store().await;
-    let responses = ResponseStore::new(Arc::new(store.pool().unwrap().clone()));
+    let responses = ResponseStore::new(store.pool_arc());
     let original = message_with_id("msg_reused", "original");
     let updated = message_with_id("msg_reused", "updated");
     let metadata = ResponseMetadata::default();
@@ -576,7 +596,7 @@ async fn response_history_does_not_reuse_another_tenants_item() {
         )
         .await
         .unwrap();
-    let responses = ResponseStore::new(Arc::new(store.pool().unwrap().clone()));
+    let responses = ResponseStore::new(store.pool_arc());
     let supplied = message_with_id("msg_shared", "supplied content");
     responses
         .persist(
@@ -601,7 +621,7 @@ async fn response_history_does_not_reuse_another_tenants_item() {
 #[tokio::test]
 async fn response_history_batches_keep_order_and_roll_back_together() {
     let store = test_store().await;
-    let responses = ResponseStore::new(Arc::new(store.pool().unwrap().clone()));
+    let responses = ResponseStore::new(store.pool_arc());
     // More items than one INSERT permits, all sharing one public ID.
     let items: Vec<_> = (0..350)
         .map(|index| message_with_id("msg_repeated", &format!("position {index}")))
@@ -619,7 +639,7 @@ async fn response_history_batches_keep_order_and_roll_back_together() {
         .unwrap_err();
     assert!(error.is_unique_violation());
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items")
-        .fetch_one(store.pool().unwrap())
+        .fetch_one(store.pool())
         .await
         .unwrap();
     assert_eq!(count, 350, "a failed response insert must roll back every item batch");
