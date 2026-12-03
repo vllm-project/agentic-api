@@ -7,7 +7,7 @@ use super::output::{WebSearchAction, WebSearchCall};
 use crate::tool::web_search::output::{WebSearchResultSections, WebSearchToolOutput};
 use crate::tool::web_search::provider::WebSearchResult;
 use crate::types::event::MessageStatus;
-use crate::types::messages::tool_seam::WEB_SEARCH_EXECUTOR;
+use crate::types::tools::names::WEB_SEARCH_TOOL_NAME;
 
 /// The model-facing call a stored `web_search_call` stands for, under the item's id: one call carrying every query.
 impl From<&WebSearchCall> for InputFunctionToolCall {
@@ -24,7 +24,7 @@ impl From<&WebSearchCall> for InputFunctionToolCall {
             agent: call.agent.clone(),
             id: None,
             call_id: call.id.clone(),
-            name: WEB_SEARCH_EXECUTOR.to_owned(),
+            name: WEB_SEARCH_TOOL_NAME.to_owned(),
             namespace: None,
             arguments: arguments.to_string(),
             status: Some(MessageStatus::Completed),

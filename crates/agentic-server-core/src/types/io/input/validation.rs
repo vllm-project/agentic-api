@@ -4,6 +4,7 @@ use std::fmt;
 
 use thiserror::Error;
 
+use super::InputImageContent;
 use super::file_text::InputFileError;
 use super::window::expand_carried_windows;
 use super::{
@@ -292,7 +293,7 @@ impl InputMessageContent {
     }
 }
 
-fn validate_image(image: &super::InputImageContent, location: String) -> Result<(), MessageContentError> {
+fn validate_image(image: &InputImageContent, location: String) -> Result<(), MessageContentError> {
     if image.file_id.is_some() && image.image_url.is_some() {
         return Err(MessageContentError::MutuallyExclusive {
             location,

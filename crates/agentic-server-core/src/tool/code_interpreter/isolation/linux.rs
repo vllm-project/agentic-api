@@ -20,7 +20,8 @@ use crate::tool::ToolError;
 use super::super::eryx::run_worker_request;
 use super::super::provider::{ExecutionCancellation, ExecutionOutput, ExecutionStatus};
 use super::{
-    WorkerLimits, WorkerRequest, WorkerResponse, read_frame, worker_request_limit, worker_response_limit, write_frame,
+    WORKER_MARKER, WorkerLimits, WorkerRequest, WorkerResponse, read_frame, worker_request_limit,
+    worker_response_limit, write_frame,
 };
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -250,7 +251,7 @@ fn run_isolated_inner(
         command.arg0(server);
     }
     command
-        .arg(super::WORKER_MARKER)
+        .arg(WORKER_MARKER)
         .arg(&socket.path)
         .env_clear()
         .env("TMPDIR", temp_dir)

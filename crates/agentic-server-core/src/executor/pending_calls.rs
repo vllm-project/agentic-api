@@ -15,9 +15,10 @@ use indexmap::IndexMap;
 use std::borrow::Cow;
 
 use super::{ExecutorError, ExecutorResult};
-use crate::tool::{ToolError, shell::SHELL_FUNCTION_NAME};
+use crate::tool::ToolError;
 use crate::types::client_calls::{ClientCallId, ClientCallKind};
 use crate::types::io::InputItem;
+use crate::types::tools::names::SHELL_FUNCTION_NAME;
 use crate::types::tools::{ResponsesTool, ToolSearchExecution};
 use crate::types::websocket::SteeringRequiredInput;
 

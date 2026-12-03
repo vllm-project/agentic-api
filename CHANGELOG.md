@@ -101,6 +101,14 @@ All notable changes to Agentic API are documented here.
   turn with `ExecuteRequest::new(request, context).run()` and build an accumulator with
   `GatewayStreamAccumulator::with_max_stream_event_bytes`; only the executor constructs `AgentRegistry` and
   `PendingClientCalls`.
+- `agentic_core`: `FunctionTool.type_` is now `FunctionToolType`, a single-variant enum for `"function"`
+  (#550). The JSON it serializes to is unchanged; deserializing a `FunctionTool` now rejects any other `type`,
+  and the OpenAPI document gains a `FunctionToolType` component. Build one with
+  `type_: FunctionToolType::Function`.
+- `agentic_core`: `ResponsesTool::original_type` and the `types::messages::tool_seam` constants
+  `WEB_SEARCH_EXECUTOR` and `WEB_FETCH_EXECUTOR` are removed (#550); nothing outside the crate used them. A
+  tool's wire `type` is its `ResponsesTool` serde tag, and the built-in tool names are `"web_search"` and
+  `"web_fetch"`.
 - `agentic_core`: unused helpers (`utils::common::deserialize_from_str_or_default`,
   `deserialize_from_string_opt_or_default`, `deserialize_from_string_opt`, `proxy::proxy_request`,
   `McpClientPool::from_params`, `StorageError::is_conversation_conflict`) and test-only storage helpers

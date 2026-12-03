@@ -18,23 +18,17 @@ use serde_json::{Map, Value, json};
 
 use crate::types::event::MessageStatus;
 use crate::types::io::output::FunctionToolCall;
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
 use super::request::{GatewayToolResult, ToolParam};
+use super::tool_call::parse_input;
 
 // Preserve the public import paths for the shared version policy.
 pub use super::tools::{NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS, NativeToolVersion};
 
-/// The built-in gateway executor every `/v1/messages` request may name. The
-/// registry keys it under this exact name (`tool::web_search`).
-pub const WEB_SEARCH_EXECUTOR: &str = "web_search";
-
 /// Claude's basic native web-search server tool version. Every version the
 /// gateway executes is listed in [`NATIVE_WEB_SEARCH_VERSIONS`].
 pub use super::tools::NATIVE_WEB_SEARCH_TYPE;
-
-/// The second built-in gateway executor on `/v1/messages`, reachable only
-/// through a native `web_fetch_*` declaration (`tool::web_fetch`).
-pub const WEB_FETCH_EXECUTOR: &str = "web_fetch";
 
 /// Env var naming the native server-tool versions the upstream endpoint runs
 /// itself, e.g. `MESSAGES_UPSTREAM_SERVER_TOOLS=web_search_20250305`. Empty by
@@ -145,7 +139,7 @@ impl GatewayToolMap {
         let aliases = pairs
             .into_iter()
             .map(|(name, exec)| (name.trim(), exec.trim()))
-            .filter(|(name, exec)| !name.is_empty() && *exec == WEB_SEARCH_EXECUTOR)
+            .filter(|(name, exec)| !name.is_empty() && *exec == WEB_SEARCH_TOOL_NAME)
             .map(|(name, exec)| (name.to_owned(), exec.to_owned()))
             .collect();
         Self {
@@ -175,10 +169,10 @@ impl GatewayToolMap {
     /// gateway-owned: the built-in `web_search`, or a configured alias.
     #[must_use]
     pub fn canonical_executor(&self, name: &str) -> Option<&str> {
-        if name == WEB_SEARCH_EXECUTOR {
-            Some(WEB_SEARCH_EXECUTOR)
-        } else if self.web_fetch && name == WEB_FETCH_EXECUTOR {
-            Some(WEB_FETCH_EXECUTOR)
+        if name == WEB_SEARCH_TOOL_NAME {
+            Some(WEB_SEARCH_TOOL_NAME)
+        } else if self.web_fetch && name == WEB_FETCH_TOOL_NAME {
+            Some(WEB_FETCH_TOOL_NAME)
         } else {
             self.aliases.get(name).map(String::as_str)
         }
@@ -221,7 +215,7 @@ pub fn has_gateway_tool(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap, up
 #[must_use]
 pub fn tool_use_to_call(id: &str, name: &str, input: &Value, map: &GatewayToolMap) -> FunctionToolCall {
     let canonical = map.canonical_executor(name).unwrap_or(name);
-    let adapted = if canonical == WEB_SEARCH_EXECUTOR && name != WEB_SEARCH_EXECUTOR {
+    let adapted = if canonical == WEB_SEARCH_TOOL_NAME && name != WEB_SEARCH_TOOL_NAME {
         adapt_web_search_input(input)
     } else {
         input.clone()
@@ -280,7 +274,7 @@ pub fn tool_result_block(tool_use_id: &str, output: String, is_error: bool) -> G
 /// # Errors
 /// Returns a human-readable reason when the input is not a valid JSON object.
 pub fn parse_tool_input(input_json: &str) -> Result<Value, String> {
-    super::tool_call::parse_input(input_json)
+    parse_input(input_json)
         .map(Value::Object)
         .map_err(|error| error.to_string())
 }

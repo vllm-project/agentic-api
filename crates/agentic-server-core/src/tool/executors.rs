@@ -7,15 +7,15 @@ use super::code_interpreter::CodeInterpreterHandler;
 use super::declaration::ToolDeclaration;
 use super::file_search::handler::{FileSearchExecutor, FileSearchHandler};
 use super::mcp::handler::McpServerToolSet;
-use super::mcp::pool::server_entry_from_param;
-use super::mcp::{McpClientPool, McpDiscoveredHandler, McpHandler};
+use super::mcp::pool::{allowed_hosts_from_env, server_entry_from_param};
+use super::mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpHandler, McpServerEntry};
 use super::normalize::code_interpreter_unavailable_error;
 use super::web_fetch::{WebFetchExecutor, WebFetchHandler};
 use super::web_search::{WebSearchExecutor, WebSearchHandler};
 use super::{GatewayExecutor, ToolError, ToolHandler};
 use crate::config::ToolRuntimeConfig;
 use crate::types::io::output::McpListTools;
-use crate::types::tools::{McpToolParam, ResponsesTool};
+use crate::types::tools::{McpToolParam, ResponsesTool, WebSearchToolParam};
 
 use super::code_interpreter::CodeInterpreterExecutor;
 
@@ -35,10 +35,7 @@ pub enum GatewayExecutorRegistration {
 
 impl<T> From<Arc<T>> for GatewayExecutorRegistration
 where
-    T: GatewayExecutor<
-            ToolParams = crate::types::tools::WebSearchToolParam,
-            ExecutionParams = crate::types::tools::WebSearchToolParam,
-        >,
+    T: GatewayExecutor<ToolParams = WebSearchToolParam, ExecutionParams = WebSearchToolParam>,
 {
     fn from(executor: Arc<T>) -> Self {
         Self::WebSearch(executor)
@@ -59,8 +56,8 @@ impl From<Arc<WebSearchExecutor>> for GatewayExecutorRegistration {
 #[derive(Clone, Default)]
 pub struct GatewayExecutors {
     mcp: HashMap<String, Vec<McpDiscoveredHandler>>,
-    mcp_configs: HashMap<String, super::mcp::McpServerEntry>,
-    mcp_clients: Arc<RwLock<HashMap<String, Arc<super::mcp::McpClient>>>>,
+    mcp_configs: HashMap<String, McpServerEntry>,
+    mcp_clients: Arc<RwLock<HashMap<String, Arc<McpClient>>>>,
     mcp_discovered: Arc<RwLock<HashMap<String, Vec<McpDiscoveredHandler>>>>,
     mcp_allowed_hosts: Vec<String>,
     web_search: Option<Arc<WebSearchExecutor>>,
@@ -105,7 +102,7 @@ impl GatewayExecutors {
             mcp_clients: Arc::new(RwLock::new(HashMap::new())),
             mcp_discovered: Arc::new(RwLock::new(HashMap::new())),
             mcp_allowed_hosts: if config.mcp_allowed_hosts.is_empty() {
-                super::mcp::pool::allowed_hosts_from_env()
+                allowed_hosts_from_env()
             } else {
                 config.mcp_allowed_hosts.clone()
             },

@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 
-use crate::types::io::FunctionTool;
+use crate::types::io::{FunctionTool, FunctionToolType};
 use crate::types::tools::FunctionToolParam;
 
+use super::async_execution::async_description;
 use super::handler::{ToolError, ToolHandler};
 use super::registry::{ToolEntry, ToolType};
 
 impl From<&FunctionToolParam> for FunctionTool {
     fn from(p: &FunctionToolParam) -> Self {
         Self {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: p.name.as_str().to_owned(),
             description: p.description.clone(),
             parameters: p.parameters.clone(),
@@ -53,7 +54,7 @@ impl FunctionHandler {
     pub(crate) fn model_visible_tool(params: &FunctionToolParam) -> FunctionTool {
         let mut tool = FunctionTool::from(params);
         if params.is_async() {
-            tool.description = Some(super::async_execution::async_description(tool.description.as_deref()));
+            tool.description = Some(async_description(tool.description.as_deref()));
         }
         tool
     }

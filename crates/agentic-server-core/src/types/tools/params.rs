@@ -434,22 +434,6 @@ pub enum CodexNamespaceMember {
 }
 
 impl ResponsesTool {
-    #[must_use]
-    pub fn original_type(&self) -> Option<&str> {
-        match self {
-            Self::Function(_) => Some("function"),
-            Self::ToolSearch(_) => Some("tool_search"),
-            Self::Mcp(_) => Some("mcp"),
-            Self::WebSearch(_) => Some("web_search_preview"),
-            Self::FileSearch(_) => Some("file_search"),
-            Self::CodeInterpreter(_) => Some("code_interpreter"),
-            Self::Shell(_) => Some("shell"),
-            Self::Namespace(_) => Some("namespace"),
-            Self::Custom(_) => Some("custom"),
-            Self::Unknown => None,
-        }
-    }
-
     /// Removes request-scoped MCP state before a tool declaration is persisted
     /// as effective response metadata.
     pub(crate) fn sanitize_for_persistence(&mut self) {
@@ -615,7 +599,7 @@ mod tests {
         let tool: ResponsesTool = serde_json::from_value(declaration.clone()).expect("valid tool-search declaration");
         let normalized = crate::tool::ToolDeclaration::from(&tool);
 
-        assert_eq!(tool.original_type(), Some("tool_search"));
+        assert!(matches!(tool, ResponsesTool::ToolSearch(_)));
         assert_eq!(normalized.tool_type(), Some(crate::tool::ToolType::ToolSearch));
         assert!(
             !normalized.is_gateway_owned(),

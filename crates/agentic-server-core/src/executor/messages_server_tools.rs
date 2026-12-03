@@ -32,6 +32,7 @@ use crate::types::messages::content::KnownContentBlock;
 use crate::types::messages::{
     GatewayToolMap, GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock, ToolParam, UpstreamServerTools,
 };
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 use crate::utils::common::serialize_to_string;
 pub(super) use model_text::fetch_error_message;
 pub(super) use projection::{project_native_call, replayed_tool_result};
@@ -82,7 +83,8 @@ impl NativeServerTools {
             .flatten()
             .fold(Self::default(), |native, tool| match tool {
                 ToolParam::WebSearch(tool)
-                    if tool.fields.name == "web_search" && !upstream.contains(Some(tool.version().type_name)) =>
+                    if tool.fields.name == WEB_SEARCH_TOOL_NAME
+                        && !upstream.contains(Some(tool.version().type_name)) =>
                 {
                     Self {
                         web_search: true,
@@ -104,8 +106,8 @@ impl NativeServerTools {
     /// The native tool a gateway call to `name` runs, if the client declared it natively.
     pub(super) fn tool(self, name: &str) -> Option<NativeTool> {
         match name {
-            "web_search" if self.web_search => Some(NativeTool::WebSearch),
-            "web_fetch" if self.web_fetch => Some(NativeTool::WebFetch),
+            WEB_SEARCH_TOOL_NAME if self.web_search => Some(NativeTool::WebSearch),
+            WEB_FETCH_TOOL_NAME if self.web_fetch => Some(NativeTool::WebFetch),
             _ => None,
         }
     }

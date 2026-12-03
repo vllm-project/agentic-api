@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::io::FunctionToolType;
 use serde_json::json;
 
 // The pre-refactor wire shape is an independent compatibility oracle. Compare
@@ -230,7 +231,7 @@ fn mcp_toolset_preserves_an_opaque_name_extension() {
 #[test]
 fn normalized_function_uses_messages_fields_without_responses_only_metadata() {
     let function = FunctionTool {
-        type_: "function".to_owned(),
+        type_: FunctionToolType::Function,
         name: "echo".to_owned(),
         description: Some("Echo the input".to_owned()),
         parameters: Some(json!({"type":"object","properties":{}})),
