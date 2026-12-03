@@ -11,7 +11,7 @@ use crate::executor::translate::TranslationDispatcher;
 use crate::executor::upstream::tests::request_context;
 use crate::tool::ToolRegistry;
 use crate::types::event::MessageStatus;
-use crate::types::io::{McpCallError, McpCallStatus, WebSearchCallStatus};
+use crate::types::io::{McpCallError, McpCallStatus, WebSearchAction, WebSearchCallStatus};
 
 #[test]
 fn keepalive_passes_through_without_advancing_response_or_item_state() {
@@ -1479,7 +1479,10 @@ fn test_accumulator_reasoning_before_web_search_call_preserves_order() {
         panic!("expected web_search_call");
     };
     assert_eq!(call.status, WebSearchCallStatus::Completed);
-    assert_eq!(call.action.as_search().unwrap().query, "rust");
+    let WebSearchAction::Search(search) = &call.action else {
+        panic!("expected a search action");
+    };
+    assert_eq!(search.query, "rust");
 }
 
 #[test]

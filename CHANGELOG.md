@@ -109,6 +109,12 @@ All notable changes to Agentic API are documented here.
   `WEB_SEARCH_EXECUTOR` and `WEB_FETCH_EXECUTOR` are removed (#550); nothing outside the crate used them. A
   tool's wire `type` is its `ResponsesTool` serde tag, and the built-in tool names are `"web_search"` and
   `"web_fetch"`.
+- `agentic_core`: `McpClient::call_tool` takes its arguments as `Option<serde_json::Map<String, Value>>`, so a
+  non-object cannot be passed, and `McpError::InvalidArguments` is removed (#550). `McpError` is not
+  `#[non_exhaustive]`, so an exhaustive `match` on it must drop that arm. The MCP tool handler still reports a
+  non-object as "MCP tool arguments must be a JSON object".
+- `agentic_core`: `ToolSearchHandler::request_has_state` and `WebSearchAction::as_search` are removed (#550); only
+  tests called them. Match `WebSearchAction::Search(search)` instead of `as_search`.
 - `agentic_core`: unused helpers (`utils::common::deserialize_from_str_or_default`,
   `deserialize_from_string_opt_or_default`, `deserialize_from_string_opt`, `proxy::proxy_request`,
   `McpClientPool::from_params`, `StorageError::is_conversation_conflict`) and test-only storage helpers

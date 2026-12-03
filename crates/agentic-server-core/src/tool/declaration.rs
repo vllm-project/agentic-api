@@ -293,20 +293,9 @@ pub(crate) fn web_search_config(tool: &ToolParam) -> WebSearchToolParam {
     let Some(fields) = tool.fields() else {
         return WebSearchToolParam::default();
     };
-    let allowed_domains = fields
-        .extra
-        .get("allowed_domains")
-        .cloned()
-        .and_then(deserialize_from_value_opt);
-    let blocked_domains = fields
-        .extra
-        .get("blocked_domains")
-        .cloned()
-        .and_then(deserialize_from_value_opt);
-    let filters = (allowed_domains.is_some() || blocked_domains.is_some()).then_some(DomainFilters {
-        allowed_domains,
-        blocked_domains,
-    });
+    // A list that is not an array of strings is dropped here, not rejected.
+    let list = |name: &str| fields.extra.get(name).and_then(DomainFilters::list);
+    let filters = DomainFilters::from_lists(list("allowed_domains"), list("blocked_domains"));
     let user_location = fields
         .extra
         .get("user_location")
