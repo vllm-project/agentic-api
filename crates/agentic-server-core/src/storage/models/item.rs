@@ -5,12 +5,13 @@ use std::fmt::Write;
 
 use super::super::pool::{DbPool, DbResult, DbTransaction};
 use crate::storage::{StorageError, StoreResult};
+use crate::types::DEFAULT_TENANT_ID;
 use crate::types::io::ItemOrder;
 
 const ITEM_COLUMN_COUNT: usize = 6;
 const SEQUENCE_COLUMN_INDEX: usize = 5;
 const MAX_BIND_PARAMETERS: usize = 999;
-const MAX_ITEMS_PER_INSERT: usize = (MAX_BIND_PARAMETERS - 2) / (ITEM_COLUMN_COUNT + 1);
+const MAX_ITEMS_PER_INSERT: usize = (MAX_BIND_PARAMETERS - 3) / (ITEM_COLUMN_COUNT + 1);
 
 /// Conversation history item stored in the database.
 ///
@@ -116,7 +117,7 @@ async fn create_in_tx_without_conversation(tx: &mut DbTransaction<'_>, items: &[
     // Each occurrence has its own row ID; the public ID may repeat.
     let values_clause = (0..items.len())
         .map(|index| {
-            let first = 5 * index + 1;
+            let first = 5 * index + 2;
             format!(
                 "(${first}, ${}, ${}, ${}, ${})",
                 first + 1,
@@ -130,10 +131,10 @@ async fn create_in_tx_without_conversation(tx: &mut DbTransaction<'_>, items: &[
     let sql = format!(
         "WITH incoming (id, public_id, metadata, data, created_at) AS (VALUES {values_clause}) \
          INSERT INTO items (id, public_id, metadata, data, created_at, tenant_id) \
-         SELECT id, public_id, metadata, data, created_at, 'default_tenant' FROM incoming RETURNING *"
+         SELECT id, public_id, metadata, data, created_at, $1 FROM incoming RETURNING *"
     );
 
-    let mut query = sqlx::query_as::<_, Item>(&sql);
+    let mut query = sqlx::query_as::<_, Item>(&sql).bind(DEFAULT_TENANT_ID);
     for item in items {
         query = query
             .bind(&item.id)
@@ -155,7 +156,7 @@ async fn create_in_tx_with_next_conversation_seq(
     conversation_id: &str,
     first_inserted_sequence: Option<i64>,
 ) -> StoreResult<Vec<Item>> {
-    let values_clause = item_values_clause(items.len(), 3, true);
+    let values_clause = item_values_clause(items.len(), 4, true);
     // A repeated public ID resolves to the row whose own ID matches it, else the earliest one.
     let sql = format!(
         "WITH next_seq AS ( \
@@ -163,7 +164,7 @@ async fn create_in_tx_with_next_conversation_seq(
          ), incoming (id, metadata, data, created_at, conversation_id, seq, entry_id) AS ( \
              VALUES {values_clause} \
          ), owner AS ( \
-             SELECT COALESCE(tenant_id, 'default_tenant') AS tenant_id FROM conversations WHERE id = $1 \
+             SELECT COALESCE(tenant_id, $3) AS tenant_id FROM conversations WHERE id = $1 \
          ), source_rows AS ( \
              SELECT incoming.seq AS incoming_seq, \
                     COALESCE(MIN(CASE WHEN source.id = incoming.id THEN source.id END), MIN(source.id)) AS source_id \
@@ -195,7 +196,8 @@ async fn create_in_tx_with_next_conversation_seq(
 
     let mut query = sqlx::query_as::<_, Item>(&sql)
         .bind(conversation_id)
-        .bind(first_inserted_sequence);
+        .bind(first_inserted_sequence)
+        .bind(DEFAULT_TENANT_ID);
     #[allow(clippy::cast_possible_wrap)]
     for (idx, item) in items.iter().enumerate() {
         query = query
@@ -572,5 +574,42 @@ mod tests {
                 .collect::<Vec<_>>(),
             expected_sequences
         );
+    }
+
+    #[tokio::test]
+    async fn create_in_tx_assigns_default_tenant_and_preserves_explicit_conversation_tenant() {
+        let pool = crate::storage::create_pool_with_schema(Some("sqlite://?mode=memory"))
+            .await
+            .expect("create in-memory database");
+        let mut transaction = pool.begin().await.expect("begin transaction");
+        conversation::create_in_tx(&mut transaction, "conv_null_tenant", None, None)
+            .await
+            .expect("create conversation without tenant");
+        conversation::create_in_tx(&mut transaction, "conv_tenant_a", Some("tenant_a"), None)
+            .await
+            .expect("create conversation with explicit tenant");
+
+        let standalone = create_in_tx(&mut transaction, vec![row("msg_standalone".to_owned())], None)
+            .await
+            .expect("insert standalone item");
+        let fallback = create_in_tx(
+            &mut transaction,
+            vec![row("msg_fallback".to_owned())],
+            Some("conv_null_tenant"),
+        )
+        .await
+        .expect("insert fallback-tenant item");
+        let scoped = create_in_tx(
+            &mut transaction,
+            vec![row("msg_scoped".to_owned())],
+            Some("conv_tenant_a"),
+        )
+        .await
+        .expect("insert explicit-tenant item");
+        transaction.commit().await.expect("commit transaction");
+
+        assert_eq!(standalone[0].tenant_id.as_deref(), Some(DEFAULT_TENANT_ID));
+        assert_eq!(fallback[0].tenant_id.as_deref(), Some(DEFAULT_TENANT_ID));
+        assert_eq!(scoped[0].tenant_id.as_deref(), Some("tenant_a"));
     }
 }
