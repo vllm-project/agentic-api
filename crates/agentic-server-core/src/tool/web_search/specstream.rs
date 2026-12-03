@@ -11,9 +11,9 @@
 //!   engines' results with their snippets and skips the answer and rows the
 //!   gateway does not read, so every hit lands in the `web` section and `news`
 //!   stays empty;
-//! - `num` is always sent: without it SpecStream returns every result it read
-//!   and charges per started block of 10, so an unset `count` asks for
-//!   [`SPECSTREAM_DEFAULT_RESULTS`];
+//! - `num` is always sent, so the result count and the price of a call are
+//!   fixed (SpecStream charges per started block of 10 results); an unset
+//!   `count` asks for [`SPECSTREAM_DEFAULT_RESULTS`];
 //! - `include_domains`, `exclude_domains`, and `boost_domains` are applied
 //!   server-side, at most [`SPECSTREAM_MAX_DOMAINS`] host names per list, and
 //!   the first two are still enforced client-side through [`DomainFilter`];
