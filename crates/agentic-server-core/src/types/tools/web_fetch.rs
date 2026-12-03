@@ -39,29 +39,12 @@ impl WebFetchToolParam {
     ///
     /// Returns the field name and the shape it must have.
     pub fn from_declaration<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Result<Self, String> {
-        let domains = |name: &str| -> Result<Option<Vec<String>>, String> {
-            let Some(value) = field(name) else {
-                return Ok(None);
-            };
-            value
-                .as_array()
-                .ok_or_else(|| format!("{name} must be an array of strings"))?
-                .iter()
-                .map(|entry| {
-                    entry
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| format!("{name} must be an array of strings"))
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map(Some)
+        let domains = |name: &str| {
+            field(name)
+                .map(|value| DomainFilters::list(value).ok_or_else(|| format!("{name} must be an array of strings")))
+                .transpose()
         };
-        let allowed_domains = domains("allowed_domains")?;
-        let blocked_domains = domains("blocked_domains")?;
-        let filters = (allowed_domains.is_some() || blocked_domains.is_some()).then_some(DomainFilters {
-            allowed_domains,
-            blocked_domains,
-        });
+        let filters = DomainFilters::from_lists(domains("allowed_domains")?, domains("blocked_domains")?);
         let max_content_tokens = match field("max_content_tokens") {
             None => None,
             Some(value) => Some(

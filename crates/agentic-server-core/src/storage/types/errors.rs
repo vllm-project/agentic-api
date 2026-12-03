@@ -113,18 +113,6 @@ impl StorageError {
         )
     }
 
-    /// Returns `true` if this error is "not configured".
-    #[must_use]
-    pub fn is_not_configured(&self) -> bool {
-        matches!(self, Self::NotConfigured)
-    }
-
-    /// Returns `true` if this error is a conversation version conflict.
-    #[must_use]
-    pub fn is_conversation_conflict(&self) -> bool {
-        matches!(self, Self::ConversationConflict { .. })
-    }
-
     /// Returns `true` when the database rejected a duplicate unique key.
     #[must_use]
     pub fn is_unique_violation(&self) -> bool {
@@ -168,7 +156,7 @@ mod tests {
     fn test_not_found_error_creation() {
         let err = StorageError::not_found("Response", "resp_123");
         assert!(err.is_not_found());
-        assert!(!err.is_not_configured());
+        assert!(!matches!(err, StorageError::NotConfigured));
     }
 
     #[test]
@@ -185,7 +173,7 @@ mod tests {
     fn test_not_configured_error() {
         let err = StorageError::NotConfigured;
         assert!(!err.is_not_found());
-        assert!(err.is_not_configured());
+        assert!(matches!(err, StorageError::NotConfigured));
     }
 
     #[test]

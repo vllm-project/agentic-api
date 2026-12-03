@@ -123,15 +123,6 @@ pub fn deserialize_from_str<T: serde::de::DeserializeOwned>(json_str: &str) -> R
     serde_json::from_str(json_str)
 }
 
-/// Deserialize JSON string to any type with Default fallback.
-///
-/// Graceful deserialization - returns default value on error or empty string.
-/// Used in read operations where we accept corrupted data gracefully.
-#[must_use]
-pub fn deserialize_from_str_or_default<T: serde::de::DeserializeOwned + Default>(json_str: &str) -> T {
-    serde_json::from_str(json_str).unwrap_or_default()
-}
-
 /// Deserialize JSON string to any type, returning None on error.
 ///
 /// Optional deserialization - returns None if JSON is invalid.
@@ -139,27 +130,6 @@ pub fn deserialize_from_str_or_default<T: serde::de::DeserializeOwned + Default>
 #[must_use]
 pub fn deserialize_from_str_opt<T: serde::de::DeserializeOwned>(json_str: &str) -> Option<T> {
     serde_json::from_str(json_str).ok()
-}
-
-/// Deserialize optional JSON String to any type, returning default on error or if None.
-///
-/// Graceful optional deserialization - returns default value for T if missing or invalid.
-#[must_use]
-pub fn deserialize_from_string_opt_or_default<T: serde::de::DeserializeOwned + Default>(
-    json_str: &Option<String>,
-) -> T {
-    json_str
-        .as_ref()
-        .and_then(|s| deserialize_from_str_opt::<T>(s))
-        .unwrap_or_default()
-}
-
-/// Deserialize optional JSON String to any type, returning None on error or if None.
-///
-/// Optional deserialization - returns None if missing or invalid JSON.
-#[must_use]
-pub fn deserialize_from_string_opt<T: serde::de::DeserializeOwned>(json_str: &Option<String>) -> Option<T> {
-    json_str.as_ref().and_then(|s| deserialize_from_str_opt::<T>(s))
 }
 
 /// Deserialize a `serde_json::Value` into `T`.

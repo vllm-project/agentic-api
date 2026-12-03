@@ -98,7 +98,7 @@ impl McpClient {
     pub async fn call_tool(
         &self,
         name: &str,
-        arguments: Option<Value>,
+        arguments: Option<serde_json::Map<String, Value>>,
     ) -> Result<rmcp::model::CallToolResult, McpError>;
 }
 ```
