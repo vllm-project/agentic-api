@@ -15,9 +15,9 @@ use crate::{
         DbPool,
         file_search::{
             Collection, FilePublicationFailure, FileSearchStorage, PreparedAttachment, SQLITE_VEC_MAX_CORPUS_BYTES,
-            StoredVectorStore, UploadedFile, publish_attachment_sqlite, serialize_chunks_with_limit,
-            sqlite_vec_index::SqliteVecIndex, validate_capacity_with_limit,
+            StoredVectorStore, UploadedFile, serialize_chunks_with_limit, validate_capacity_with_limit,
         },
+        models::file_search::{insert_store_sqlite, publish_attachment_sqlite, sqlite_vec::SqliteVecIndex},
     },
     types::file_search::{
         FileObject, FileSearchError, ListParams, SearchMode, SearchRequest, SearchResult, VectorStoreFileObject,
@@ -68,13 +68,11 @@ impl SqliteVecRepository {
             .max_connections(4)
             .connect_with(options)
             .await?;
-        let _: String = sqlx::query_scalar("SELECT vec_version()").fetch_one(&index).await?;
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM file_search_chunks")
-            .fetch_one(&index)
-            .await?;
+        let index = SqliteVecIndex::new(index);
+        index.verify_extension().await?;
         let repository = Self {
             metadata: FileSearchStorage::new(pool),
-            index: SqliteVecIndex::new(index),
+            index,
         };
         repository.index.recover_orphans().await?;
         Ok(repository)
@@ -128,13 +126,14 @@ impl FileSearchRepository for SqliteVecRepository {
                 encoded.push(chunks);
             }
             let mut tx = self.index.pool().begin_with("BEGIN IMMEDIATE").await?;
-            sqlx::query("INSERT INTO file_search_stores (id, created_at, data, embedding_identity, embedding_dimensions) VALUES ($1, $2, $3, $4, 0)")
-                .bind(&object.id)
-                .bind(object.created_at)
-                .bind(serde_json::to_string(object)?)
-                .bind(embedding_identity)
-                .execute(&mut *tx)
-                .await?;
+            insert_store_sqlite(
+                &mut tx,
+                &object.id,
+                object.created_at,
+                &serde_json::to_string(object)?,
+                embedding_identity,
+            )
+            .await?;
             self.index.stage(&mut tx, &object.id, attachments).await?;
             for (attachment, (chunks, storage_bytes)) in attachments.iter().zip(encoded) {
                 publish_attachment_sqlite(
@@ -228,7 +227,7 @@ impl FileSearchRepository for SqliteVecRepository {
         owner_token: &'a str,
         lease_expires_at: i64,
     ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        Box::pin(self.metadata.stage_blob_cleanup(id, owner_token, lease_expires_at))
+        self.metadata.stage_blob_cleanup(id, owner_token, lease_expires_at)
     }
 
     fn refresh_blob_cleanup<'a>(
@@ -237,11 +236,11 @@ impl FileSearchRepository for SqliteVecRepository {
         owner_token: &'a str,
         lease_expires_at: i64,
     ) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        Box::pin(self.metadata.refresh_blob_cleanup(id, owner_token, lease_expires_at))
+        self.metadata.refresh_blob_cleanup(id, owner_token, lease_expires_at)
     }
 
     fn pending_blob_cleanup<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<String>, FileSearchError>> {
-        Box::pin(self.metadata.pending_blob_cleanup(id))
+        self.metadata.pending_blob_cleanup(id)
     }
 
     fn complete_blob_cleanup<'a>(
@@ -249,11 +248,11 @@ impl FileSearchRepository for SqliteVecRepository {
         id: &'a str,
         owner_token: &'a str,
     ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        Box::pin(self.metadata.complete_blob_cleanup(id, owner_token))
+        self.metadata.complete_blob_cleanup(id, owner_token)
     }
 
     fn blob_cleanup_batch(&self, limit: i64, now: i64) -> BoxFuture<'_, Result<Vec<String>, FileSearchError>> {
-        Box::pin(self.metadata.blob_cleanup_batch(limit, now))
+        self.metadata.blob_cleanup_batch(limit, now)
     }
 
     fn claim_blob_cleanup<'a>(
@@ -263,18 +262,18 @@ impl FileSearchRepository for SqliteVecRepository {
         now: i64,
         lease_expires_at: i64,
     ) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        Box::pin(self.metadata.claim_blob_cleanup(id, owner_token, now, lease_expires_at))
+        self.metadata.claim_blob_cleanup(id, owner_token, now, lease_expires_at)
     }
 
     fn list_files<'a>(&'a self, params: &'a ListParams) -> BoxFuture<'a, Result<Vec<FileObject>, FileSearchError>> {
-        Box::pin(self.metadata.list(Collection::Files, None, params))
+        self.metadata.list_files(params)
     }
 
     fn list_stores<'a>(
         &'a self,
         params: &'a ListParams,
     ) -> BoxFuture<'a, Result<Vec<VectorStoreObject>, FileSearchError>> {
-        Box::pin(self.metadata.list_stores(params))
+        FileSearchRepository::list_stores(&self.metadata, params)
     }
 
     fn list_attachments<'a>(
@@ -282,11 +281,11 @@ impl FileSearchRepository for SqliteVecRepository {
         store_id: &'a str,
         params: &'a ListParams,
     ) -> BoxFuture<'a, Result<Vec<VectorStoreFileObject>, FileSearchError>> {
-        Box::pin(self.metadata.list(Collection::Attachments, Some(store_id), params))
+        self.metadata.list_attachments(store_id, params)
     }
 
     fn has_chunks<'a>(&'a self, store_ids: &'a [String]) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        Box::pin(self.metadata.has_chunks(store_ids))
+        self.metadata.has_chunks(store_ids)
     }
 
     fn search<'a>(
