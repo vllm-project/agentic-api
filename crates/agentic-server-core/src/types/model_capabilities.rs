@@ -134,7 +134,7 @@ impl From<InputModalities> for Vec<Modality> {
 pub enum ReasoningLevelsError {
     /// The list held no levels.
     #[error(
-        "supported_reasoning_levels must list at least one level; expected one or more of [\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"]"
+        "supported_reasoning_levels must list at least one level; accepted configuration names are [\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"]; select only levels supported by the served model and its chat template"
     )]
     Empty,
     /// The list repeated a level.
