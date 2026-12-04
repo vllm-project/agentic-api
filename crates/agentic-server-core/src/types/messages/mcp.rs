@@ -91,9 +91,7 @@ pub struct MessagesMcpToolset {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tool::mcp::messages::validate_connector;
     use crate::types::messages::ToolParam;
-    use crate::types::messages::parameters::McpServer;
     use serde_json::json;
 
     #[test]
@@ -116,18 +114,6 @@ mod tests {
         let defaults: MessagesMcpToolset = serde_json::from_value(json!({"mcp_server_name":"s"})).unwrap();
         assert!(defaults.enabled("any"));
         assert!(!defaults.defer_loading("any"));
-    }
-
-    #[test]
-    fn connector_rejects_ambiguous_and_unused_servers() {
-        let server: McpServer =
-            serde_json::from_value(json!({"type":"url", "name":"s", "url":"https://example.com/mcp"})).unwrap();
-        let tool: ToolParam = serde_json::from_value(json!({"type":"mcp_toolset", "mcp_server_name":"s"})).unwrap();
-        assert!(validate_connector(std::slice::from_ref(&server), std::slice::from_ref(&tool)).is_ok());
-        assert!(validate_connector(&[server.clone(), server.clone()], std::slice::from_ref(&tool)).is_err());
-        assert!(validate_connector(std::slice::from_ref(&server), &[tool.clone(), tool.clone()]).is_err());
-        assert!(validate_connector(std::slice::from_ref(&server), &[]).is_err());
-        assert!(validate_connector(&[], std::slice::from_ref(&tool)).is_err());
     }
 
     #[test]

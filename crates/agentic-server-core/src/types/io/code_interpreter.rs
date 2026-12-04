@@ -4,9 +4,49 @@ use serde::{Deserialize, Serialize};
 
 use super::input::{FunctionToolResultMessage, InputFunctionToolCall};
 use super::multi_agent::AgentAttribution;
-use crate::tool::code_interpreter::provider::{ExecutionOutput, ExecutionStatus};
 use crate::types::event::MessageStatus;
 use crate::types::tools::names::CODE_INTERPRETER_FUNCTION_NAME;
+
+/// The status of one code-interpreter execution, as the model reads it.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ExecutionStatus {
+    Completed,
+    Failed,
+    Incomplete,
+}
+
+/// The model-facing output of one code-interpreter execution.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct ExecutionOutput {
+    pub(crate) status: ExecutionStatus,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+/// The public status of a finished execution.
+impl From<ExecutionStatus> for CodeInterpreterCallStatus {
+    fn from(status: ExecutionStatus) -> Self {
+        match status {
+            ExecutionStatus::Completed => Self::Completed,
+            ExecutionStatus::Failed => Self::Failed,
+            ExecutionStatus::Incomplete => Self::Incomplete,
+        }
+    }
+}
+
+/// The model-facing status of a stored call; a call that did not finish reads as incomplete.
+impl From<CodeInterpreterCallStatus> for ExecutionStatus {
+    fn from(status: CodeInterpreterCallStatus) -> Self {
+        match status {
+            CodeInterpreterCallStatus::Completed => Self::Completed,
+            CodeInterpreterCallStatus::Failed => Self::Failed,
+            CodeInterpreterCallStatus::InProgress
+            | CodeInterpreterCallStatus::Interpreting
+            | CodeInterpreterCallStatus::Incomplete => Self::Incomplete,
+        }
+    }
+}
 
 /// One code-interpreter call exposed in a response.
 ///
@@ -138,13 +178,7 @@ impl From<&CodeInterpreterCall> for InputFunctionToolCall {
 /// logs in that order, so the output joins them as stdout.
 impl From<&CodeInterpreterCall> for FunctionToolResultMessage {
     fn from(call: &CodeInterpreterCall) -> Self {
-        let status = match call.status {
-            CodeInterpreterCallStatus::Completed => ExecutionStatus::Completed,
-            CodeInterpreterCallStatus::Failed => ExecutionStatus::Failed,
-            CodeInterpreterCallStatus::InProgress
-            | CodeInterpreterCallStatus::Interpreting
-            | CodeInterpreterCallStatus::Incomplete => ExecutionStatus::Incomplete,
-        };
+        let status = ExecutionStatus::from(call.status);
         let stdout = call
             .outputs
             .iter()

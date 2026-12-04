@@ -9,11 +9,12 @@ use std::pin::Pin;
 
 use futures::StreamExt;
 use reqwest::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::args::WebSearchArguments;
 use crate::config::WebSearchProviderKind;
 use crate::tool::handler::{MAX_GATEWAY_TOOL_OUTPUT_BYTES, ToolError};
+use crate::types::io::web_search::WebSearchResult;
 use crate::types::tools::WebSearchToolParam;
 
 /// Provider credential whose `Debug` output never contains the secret.
@@ -148,41 +149,6 @@ pub(crate) trait WebSearchProvider: std::fmt::Debug + Send + Sync {
     fn max_concurrent_requests(&self) -> Option<NonZeroUsize> {
         None
     }
-}
-
-/// One normalized search hit. Serialized field names are the model-facing
-/// contract and reuse You.com's wire names; `url` is empty when the provider
-/// omitted it, and empty/`None` fields are not serialized. Fields outside this
-/// struct (cosmetic `thumbnail_url` / `favicon_url`, unknown keys) are dropped.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct WebSearchResult {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
-    pub snippets: Vec<String>,
-    /// Kept as `page_age` (You.com's wire name) so existing model-facing output
-    /// is unchanged; a provider-neutral name is deferred to the first provider
-    /// that needs it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub page_age: Option<String>,
-    /// Live-crawled page body, present when the provider fetched the page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub contents: Option<WebSearchPageContents>,
-}
-
-/// Live-crawled page body in the formats the provider returned.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct WebSearchPageContents {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub html: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub markdown: Option<String>,
-    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
-    pub highlights: Vec<String>,
 }
 
 /// Per-query provider metadata echoed to the model as `metadata[]`.

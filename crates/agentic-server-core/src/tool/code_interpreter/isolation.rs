@@ -16,9 +16,9 @@ use crate::config::{
 
 #[cfg(not(target_os = "linux"))]
 use super::provider::ExecutionCancellation;
-use super::provider::ExecutionOutput;
 #[cfg(not(target_os = "linux"))]
 use crate::tool::ToolError;
+use crate::types::io::code_interpreter::ExecutionOutput;
 
 pub(super) const WORKER_MARKER: &str = "--agentic-code-interpreter-worker";
 // 512 KiB of UTF-8 source can expand sixfold as JSON \u00xx escapes.
