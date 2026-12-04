@@ -121,12 +121,13 @@ use tokio::sync::{Semaphore, oneshot};
 
 use crate::config::CodeInterpreterRuntimeConfig;
 use crate::tool::{GatewayExecutor, ToolOutput};
+use crate::types::io::code_interpreter::{ExecutionOutput, ExecutionStatus};
 use crate::types::io::{
     CodeInterpreterCall, CodeInterpreterCallOutput, CodeInterpreterCallStatus, FunctionToolCall, GatewayCallStatus,
     OutputItem,
 };
 use crate::types::tools::CodeInterpreterCallArguments;
-use provider::{CodeInterpreterProvider, ExecutionCancellation, ExecutionOutput, ExecutionStatus};
+use provider::{CodeInterpreterProvider, ExecutionCancellation};
 
 pub(crate) struct CodeInterpreterExecutor {
     config: CodeInterpreterRuntimeConfig,
@@ -288,11 +289,7 @@ impl GatewayExecutor for CodeInterpreterExecutor {
         let parsed = serde_json::from_str::<ExecutionOutput>(&output.output).ok();
         let (status, outputs) = match (status, parsed) {
             (GatewayCallStatus::Completed, Some(execution)) => {
-                let status = match execution.status {
-                    ExecutionStatus::Completed => CodeInterpreterCallStatus::Completed,
-                    ExecutionStatus::Failed => CodeInterpreterCallStatus::Failed,
-                    ExecutionStatus::Incomplete => CodeInterpreterCallStatus::Incomplete,
-                };
+                let status = CodeInterpreterCallStatus::from(execution.status);
                 let outputs = [execution.stdout, execution.stderr]
                     .into_iter()
                     .filter(|logs| !logs.is_empty())

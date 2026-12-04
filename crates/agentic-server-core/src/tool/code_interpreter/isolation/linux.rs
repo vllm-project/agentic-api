@@ -16,9 +16,10 @@ use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 
 use crate::config::CodeInterpreterRuntimeConfig;
 use crate::tool::ToolError;
+use crate::types::io::code_interpreter::{ExecutionOutput, ExecutionStatus};
 
 use super::super::eryx::run_worker_request;
-use super::super::provider::{ExecutionCancellation, ExecutionOutput, ExecutionStatus};
+use super::super::provider::ExecutionCancellation;
 use super::{
     WORKER_MARKER, WorkerLimits, WorkerRequest, WorkerResponse, read_frame, worker_request_limit,
     worker_response_limit, write_frame,
