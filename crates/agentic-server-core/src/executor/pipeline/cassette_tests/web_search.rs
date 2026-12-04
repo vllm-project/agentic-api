@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::io::WebSearchAction;
 
 fn assert_completed_potato_web_search(output: &[OutputItem]) -> &WebSearchCall {
     assert_eq!(
@@ -14,7 +15,10 @@ fn assert_completed_potato_web_search(output: &[OutputItem]) -> &WebSearchCall {
         })
         .expect("cassette output should include a web_search_call item");
     assert_eq!(web_search.status.as_str(), "completed");
-    assert_eq!(web_search.action.as_search().unwrap().query, "potato");
+    let WebSearchAction::Search(search) = &web_search.action else {
+        panic!("expected a search action");
+    };
+    assert_eq!(search.query, "potato");
     assert_eq!(web_search.action.type_str(), "search");
     assert!(web_search.id.starts_with("ws_"));
     assert!(
@@ -47,8 +51,11 @@ fn assert_matching_web_search_output(openai: &[OutputItem], gateway: &[OutputIte
     assert_eq!(gateway_call.status, openai_call.status);
     assert_eq!(gateway_call.action.type_str(), openai_call.action.type_str());
 
-    let openai_action = openai_call.action.as_search().unwrap();
-    let gateway_action = gateway_call.action.as_search().unwrap();
+    let (WebSearchAction::Search(openai_action), WebSearchAction::Search(gateway_action)) =
+        (&openai_call.action, &gateway_call.action)
+    else {
+        panic!("expected search actions");
+    };
     assert_eq!(gateway_action.query, openai_action.query);
     assert_eq!(openai_action.queries, ["potato"]);
     assert!(

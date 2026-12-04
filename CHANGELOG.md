@@ -4,7 +4,7 @@ All notable changes to Agentic API are documented here.
 
 ## [Unreleased]
 
-## [0.11.0] - 2026-12-03
+## [0.11.0] - 2026-12-04
 
 ### Upgrade notes
 
@@ -13,6 +13,9 @@ All notable changes to Agentic API are documented here.
 - Back up persisted state before upgrading. Migrations `0013_file_search_purpose.sql` and
   `0014_background_responses.sql` extend file metadata and stored responses. The pre-migration-9 history
   restriction from 0.10.0 still applies when upgrading older databases.
+- Databases containing earlier model-facing file-search call/output pairs require fresh storage before upgrading.
+  That history is unsupported and is not migrated or automatically reset; the schema and minimum supported
+  migration are unchanged. See [container storage guidance](docs/deploying/container.md) (#619).
 - Create Conversations explicitly before referencing them, and send only new items when continuing a stored
   response. Unknown conversation IDs and duplicated stored-history items are now rejected before inference.
 - When OIDC is disabled and `OPENAI_API_KEY` is set, every Conversations route now requires that key as a bearer
@@ -95,6 +98,15 @@ All notable changes to Agentic API are documented here.
 - Non-null `programmatic_tool_calling` is rejected with `400 unsupported_parameter` rather than forwarded.
   Conflicting vLLM history extensions, `previous_input_messages` and `enable_response_messages`, are also rejected
   except for their documented empty/disabled forms (#570, #580).
+- Rust embedders constructing `FileSearchCall` must use `FileSearchCall::new(id, status, queries, results)`
+  instead of a struct literal because the presentation flag is private. Set `agent` on the returned call when
+  needed; use `ApplyInclude` on its `OutputItem` to select public results.
+- Canonical file-search history requires fresh storage when upgrading a database containing the earlier
+  model-facing file-search pairs. That old history is unsupported. The schema and minimum migration are unchanged.
+- Files API endpoints delegate upload, listing, retrieval, content download, and deletion to `FileHandler`.
+  `FileHandler::service` now returns `ExecutorResult` and reports unavailable persistence at that boundary (#619).
+- Storage and Conversations handlers share `DEFAULT_TENANT_ID`, and `ResponseStore` reads use one row lookup,
+  without changing wire behavior or error envelopes (#615).
 - `RequestPayload::to_upstream_request` now takes the per-request resolved-file lookup
   (`&ResolvedFiles`) built with `FileHandler::resolve`. Embedders calling it directly must resolve the
   payload's `file_id` references first, or pass an empty map when the payload has none.
@@ -157,6 +169,12 @@ All notable changes to Agentic API are documented here.
   `WEB_SEARCH_EXECUTOR` and `WEB_FETCH_EXECUTOR` are removed (#550); nothing outside the crate used them. A
   tool's wire `type` is its `ResponsesTool` serde tag, and the built-in tool names are `"web_search"` and
   `"web_fetch"`.
+- `agentic_core`: `McpClient::call_tool` takes its arguments as `Option<serde_json::Map<String, Value>>`, so a
+  non-object cannot be passed, and `McpError::InvalidArguments` is removed (#550). `McpError` is not
+  `#[non_exhaustive]`, so an exhaustive `match` on it must drop that arm. The MCP tool handler still reports a
+  non-object as "MCP tool arguments must be a JSON object" (#613).
+- `agentic_core`: `ToolSearchHandler::request_has_state` and `WebSearchAction::as_search` are removed (#550); only
+  tests called them. Match `WebSearchAction::Search(search)` instead of `as_search` (#613).
 - `agentic_core`: unused helpers (`utils::common::deserialize_from_str_or_default`,
   `deserialize_from_string_opt_or_default`, `deserialize_from_string_opt`, `proxy::proxy_request`,
   `McpClientPool::from_params`, `StorageError::is_conversation_conflict`) and test-only storage helpers
@@ -181,6 +199,10 @@ All notable changes to Agentic API are documented here.
 - Rejected web-search freshness date ranges whose end precedes their start (#526).
 - Treated the CORS wildcard origin as allow-any instead of panicking, and fixed Windows SQLite URL compilation
   (#584, #581).
+- File-search continuations keep each round's reasoning before its call and retrieved context, including stored
+  conversations and streamed responses (#619, #482).
+- File-search results require `include` in public output while remaining available for continuation and retrieval.
+  Missing or deleted vector stores return HTTP 404 before inference, including streaming requests (#619).
 - A streamed `compaction_trigger` turn's `response.created` and `response.in_progress` events no longer carry a
   `completed_at` time; it is `null` until the response completes, as on every other response (#549).
 - Multi-agent automatic compaction counts a compaction item that carries its window as that window, as
@@ -197,6 +219,8 @@ All notable changes to Agentic API are documented here.
 
 ### Testing
 
+- Added recorded file-search history and deletion scenarios against OpenAI and the gateway, with reasoning-order,
+  retained-passage, failed-call continuation, and missing-store regression coverage (#619).
 - Recorded OpenAI's handling of the `store: false` replays of hosted call items that the existing scenarios do not
   cover: an inline `code_interpreter_call`, and the `mcp_call`, `web_search_call` and `code_interpreter_call` items
   of a stored response sent back by `id`, as returned and as `item_reference` (`STORE_FALSE_SUITE=hosted-calls`,

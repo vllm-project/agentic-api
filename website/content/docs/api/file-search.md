@@ -225,9 +225,19 @@ across queries and selected stores.
 
 The model-facing declaration is normalized to a function and executed inside
 Agentic API. Public output contains `file_search_call`; retrieved passages appear
-there only when `file_search_call.results` is included. Private tool call outputs
-remain available for stored continuation. The tool works alongside client-executed
+there only when `file_search_call.results` is included; otherwise `results` is `null`.
+Stored file-search items retain the passages for continuation and retrieval with
+`include`. Continuation reconstructs the model-facing call and result at the item's
+original position, after its reasoning. The tool works alongside client-executed
 functions and supports `previous_response_id` continuation.
+
+Missing or deleted vector stores return HTTP 404 during request preparation,
+before inference or a successful streaming response begins.
+
+When upgrading a deployment with older model-facing file-search call/output pairs
+in its history, configure fresh storage first. That history is unsupported and is
+not migrated or automatically reset. The schema and minimum supported migration
+are unchanged; see [storage upgrade guidance](../deploying/container.md).
 
 Answers may include `【file-id】` citation markers. Valid markers produce typed
 `file_citation` annotations containing the uploaded file ID and filename. A source

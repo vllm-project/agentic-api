@@ -1,6 +1,6 @@
 mod annotation;
 mod apply_done;
-mod file_search;
+pub(crate) mod file_search;
 mod history;
 mod text;
 pub use annotation::OutputAnnotation;
@@ -544,14 +544,6 @@ impl WebSearchAction {
             Self::Search(_) => "search",
             Self::OpenPage(_) => "open_page",
             Self::FindInPage(_) => "find_in_page",
-        }
-    }
-
-    #[must_use]
-    pub const fn as_search(&self) -> Option<&WebSearchActionSearch> {
-        match self {
-            Self::Search(action) => Some(action),
-            Self::OpenPage(_) | Self::FindInPage(_) => None,
         }
     }
 }
@@ -1275,7 +1267,7 @@ mod tests {
         assert_eq!(item.id(), Some("fs_1"));
         assert_eq!(serde_json::to_value(&item).unwrap(), wire);
         assert!(!item.requires_client_action(&ToolRegistry::default()));
-        assert!(item.to_input_item().is_none());
+        assert_eq!(serde_json::to_value(item.to_input_item().unwrap()).unwrap(), wire);
     }
 
     #[test]

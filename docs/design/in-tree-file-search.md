@@ -39,8 +39,9 @@ executor and shared persistence layer.
   rank candidates in its own database. The default blob store uses local files,
   including a mounted PVC. Cross-system adapters own recovery for partial writes.
 - `tool/file_search/handler.rs` implements the existing typed tool interfaces.
-- HTTP handlers call core service methods through `ExecutionContext`; they do
-  not import the storage layer.
+- Files HTTP handlers delegate to `FileHandler`, which owns upload, listing,
+  retrieval, content download, and deletion through the shared file service.
+  Vector store HTTP handlers access that same service through `FileHandler`.
 
 ## Behavior
 

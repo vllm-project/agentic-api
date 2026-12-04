@@ -716,6 +716,11 @@ history-only APIs, return `409`. Request-scoped MCP credentials are stripped
 before storage. When OIDC is disabled and `OPENAI_API_KEY` is nonempty, callers
 must send that key as a bearer token.
 
+Retrieval selects its own optional file-search results. Add
+`?include=file_search_call.results` (or `include[]`) to return the retained
+passages; otherwise each `file_search_call.results` is `null`, regardless of the
+creation request's `include`. The passages remain stored for continuation.
+
 `stream=true` returns `400` with `param: "stream"` instead of a JSON body the
 client did not ask for. For a response created without `background: true`, the
 error is OpenAI's from the `background-stream` recording: `code:
@@ -774,10 +779,12 @@ response snapshot; it does not add metadata or change persistence.
 Pagination uses the Conversation API query parameters: `limit` (1–100,
 default 20), `order` (`asc` or `desc`, default `desc`), and `after` (a public
 item ID; unknown cursors return `404`). A repeated public ID resumes after
-its last occurrence in the requested order. `include` or `include[]` accepts
-`message.output_text.logprobs`, which stored items already contain; other
-expansions return `400`, as on conversation item listing. Malformed or repeated
-scalar query parameters return `400`.
+its last occurrence in the requested order. Use `include=file_search_call.results`
+or `include[]=file_search_call.results` to return retained passages on historical
+file-search items; without it their `results` is `null`. `message.output_text.logprobs`
+is also accepted and is already present in stored message items. Unknown include
+values and `reasoning.encrypted_content` return `400`. Malformed or repeated
+query parameters, including repeated `include` values, return `400`.
 
 Unknown or unstored responses return `404`. Legacy responses without a saved
 payload return `409`, as on response retrieval. A background response lists its
@@ -949,6 +956,11 @@ these local-storage routes require the configured `OPENAI_API_KEY` as a bearer
 token when OIDC is disabled and a key is set. They currently use the default
 tenant rather than deriving ownership from the authenticated principal
 ([#107](https://github.com/vllm-project/agentic-api/issues/107)).
+
+Item listing and individual item retrieval accept `include=file_search_call.results`
+or `include[]=file_search_call.results` to return retained file-search passages;
+otherwise `results` is `null`. Conversation item listing also accepts
+`message.output_text.logprobs`; other expansions return `400` on that listing route.
 
 ## Messages
 

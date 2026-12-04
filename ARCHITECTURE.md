@@ -1052,7 +1052,8 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   **any new CRUD operation
   beyond persist/rehydrate belongs here**, added as a new method that delegates to the corresponding store.
 - **`modes/files.rs`** — `FileHandler`, the access seam to the gateway file store, next to the conversation and
-  response handlers. It owns the executor's one file service. One `resolve` returns the lookup for the input the
+  response handlers. Files API upload, listing, retrieval, content download, and deletion delegate through it to
+  the executor's shared file service. One `resolve` returns the lookup for the input the
   model-facing request will lower; `upstream_request` calls it while building that body, and `execute.rs::prepare`
   builds the same body before tool preparation so a bad reference fails early. The lookup is used only by
   `normalized_model_input` and is never stored, checkpointed, or snapshotted. It reports a missing reference with
@@ -1280,7 +1281,7 @@ histories, phases, mailboxes, loaded tools and pending client calls.
 state is constructed or committed. `persist.rs` puts the tree in the turn's `ResponseMetadata` and calls the mode
 handler's `persist`; transport handlers do not write storage directly, and tree persistence uses the existing
 response/conversation stores. `ResponseMetadata.multi_agent_tree` restores execution state, while
-`responses.snapshot` retains the exact terminal public response for GET retrieval; continuation reads only the
+`responses.snapshot` retains the terminal public response with optional file-search results for GET retrieval; continuation reads only the
 former.
 
 With `store:false`, HTTP execution writes no response, item, conversation, or tree rows.
@@ -2103,7 +2104,7 @@ Retrieval reads by response ID with no principal check, like every stored-respon
   - `responses.metadata`: `TryFrom<&ResponseMetadata> for String` and `TryFrom<&str> for ResponseMetadata`
     (effective settings, tool-search loaded tools, and a versioned multi-agent tree checkpoint).
   - `responses.snapshot`: `TryFrom<&ResponsePayload> for String` and `TryFrom<&str> for ResponsePayload`, the
-    terminal response exactly as returned, for `GET /v1/responses/{id}`.
+    terminal response with full file-search results, for `GET /v1/responses/{id}`. Retrieval applies its own `include`.
   - typed conversation metadata on `ConversationData`.
 
   `ConversationSnapshot` carries a conversation's items and the `ResponseCheckpoint` a turn continues: the latest
@@ -2115,10 +2116,10 @@ Retrieval reads by response ID with no principal check, like every stored-respon
   `InOutItem::into_input_items` turns a full
   history into the `Vec<InputItem>` used for continuation processing: stored
   `InputItem`s pass through, while stored `OutputItem`s go through
-  `OutputItem::to_input_item()`. Every public item is retained in its public type, including `web_search_call`,
+  `OutputItem::to_input_item()`. Every public item is retained in its public type, including `file_search_call`, `web_search_call`,
   `mcp_call`, and `code_interpreter_call`; `ResponsesInput::normalized_model_input` lowers them for the model
-  ([What a turn persists](#what-a-turn-persists)). `file_search_call` is the one exception still recorded
-  through its model-facing call and output ([#482](https://github.com/vllm-project/agentic-api/issues/482)).
+  ([What a turn persists](#what-a-turn-persists)). File-search results retain their passages so continuation can
+  reconstruct the call and its evidence at the item's original position, after its reasoning.
 
   This conversion is **not** the model visibility boundary. The resulting enriched
   history still contains `InputItem::Compaction`, `InputItem::CompactionTrigger`, and
@@ -2160,9 +2161,11 @@ in that order. Model-facing shapes (the gateway's lowered `function_call` / `fun
 compaction item becomes, upstream-specific item forms) are never stored. They are built for each upstream request at the one
 lowering point, `ResponsesInput::normalized_model_input`. `input_items`, conversation items, and continuation all read
 the same rows, so they share one client-facing representation (`input_items` lists a turn's history without its own
-output). A change that stores a model-facing item, or a second
-copy of history in another shape, breaks that contract; the `file_search` path is the one leftover
-([#482](https://github.com/vllm-project/agentic-api/issues/482)).
+output). File-search items retain their optional `results` expansion, even when the client did not request it.
+`GatewayExecutor::public_output` selects its presentation on completion; stored-item retrieval uses the typed
+`ApplyInclude` implementations. The presentation flag is not persisted, and history keeps the passages in the
+same `FileSearchCall`. A change that stores a model-facing item, or a second copy of history in another shape,
+breaks that contract.
 
 One typed flow carries history through a turn:
 
@@ -2244,6 +2247,10 @@ other database (PostgreSQL, or an explicit `DATABASE_URL`) is rejected with an e
 it, including in supervisor mode. A database an earlier release migrated but never wrote to migrates normally. A
 migration at that version therefore always runs on empty tables.
 
+The canonical file-search history fix does not change the schema or minimum supported migration. Earlier
+file-search histories containing model-facing call/output pairs are unsupported; deployments with that history
+must use fresh storage. Those histories are not migrated to the canonical item format.
+
 **Column or metadata.** Each table has a typed JSON `metadata` column next to its ordinary columns. Decide where a
 new piece of data goes by who reads it:
 
@@ -2320,15 +2327,16 @@ the operator enables it, and Eryx runtime readiness succeeds.
   declarations make a tool async and which carry `async` where it is not accepted;
   `GatewayExecutors::validate_declarations` rejects the latter with its declared index.
 - **`file_search/`** — `FileSearchHandler` normalizes the built-in declaration and
-  projects typed call items and citations. Citation validation uses the registry's
+  projects typed call items and citations. Request preparation calls its `GatewayExecutor::prepare` hook to
+  reject missing vector stores before JSON or SSE success. Citation validation uses the registry's
   gateway ownership; native upstream annotations survive unrelated requests and
   client-owned functions named `file_search`. Its shared `FileSearchService` handles
   file ingestion and semantic, keyword, and hybrid retrieval against
   injected `FileSearchRepository` and `FileBlobStore` implementations. The default
   repository uses `storage::file_search`, while the default blob store uses local
   files. `ExecutionContext::from_config` initializes these defaults; embedders may
-  install a service with alternate providers. The Files and vector
-  store HTTP handlers call this same service. See [file search](docs/api/file-search.md) for configuration,
+  install a service with alternate providers. Files HTTP handlers delegate through `FileHandler`; vector
+  store HTTP handlers access that handler's same service. See [file search](docs/api/file-search.md) for configuration,
   resource limits, and optional PDF ingestion.
 - **`async_execution.rs`** — the model-visible hints for async client tools. A vLLM-served
   model stops at a call, so the gateway continues the response with the call pending.

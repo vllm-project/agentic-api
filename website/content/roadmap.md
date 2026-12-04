@@ -283,7 +283,7 @@ independent WebSocket lanes, async calls, and steering have distinct semantics.
   citations ([#486](https://github.com/vllm-project/agentic-api/pull/486), [#513](https://github.com/vllm-project/agentic-api/pull/513)),
   and Responses `input_image`/`input_file` `file_id` reference resolution against the same file store
   ([#356](https://github.com/vllm-project/agentic-api/issues/356)).
-  Remaining: keep reasoning before a file search on `previous_response_id` continuations
+  Continuations preserve the reasoning before each file search and its retrieved context
   ([#482](https://github.com/vllm-project/agentic-api/issues/482)).
 - **Computer use:** add typed computer calls, ordered actions, screenshots, and
   explicit execution-location handling through the existing feature issue

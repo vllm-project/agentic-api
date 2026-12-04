@@ -229,6 +229,14 @@ pub trait GatewayExecutor: ToolHandler + 'static {
     /// [`McpDiscoveredToolParam`](crate::types::tools::McpDiscoveredToolParam).
     type ExecutionParams: Clone + Send + Sync + 'static;
 
+    /// Validate request-scoped resources before inference starts.
+    fn prepare<'a>(
+        &'a self,
+        params: &'a Self::ToolParams,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ToolError>> + Send + 'a>> {
+        Box::pin(async move { self.validate(params) })
+    }
+
     /// The discovered MCP parameters bound to this executable tool, when applicable.
     #[must_use]
     fn mcp_tool<'a>(&self, _params: &'a Self::ExecutionParams) -> Option<&'a McpDiscoveredToolParam> {
