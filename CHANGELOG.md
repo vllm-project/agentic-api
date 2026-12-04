@@ -20,6 +20,14 @@ All notable changes to Agentic API are documented here.
   `#[non_exhaustive]`. The built-in tools (`types::tools::BuiltInTool`) carry their wire type and model-visible name
   in one definition, which the built-in tool name constants and the selectable entry types derive from.
   `ToolChoice::is_supported` is no longer `const`: it also rejects an `allowed_tools` selector with an `mcp` entry.
+- `agentic_core`: the request's upstream lowering is defined in the tool layer (#550).
+  `RequestPayload::to_upstream_request` and `tool_declarations` keep their names and signatures;
+  `UpstreamRequestError` moves from `types::request_response` to `tool::UpstreamRequestError` (`tool::upstream`).
+  `UpstreamRequest.tool_choice` now holds the choice already lowered for the upstream (shell, file search, web search
+  and custom selectors, and the custom and built-in entries of `allowed_tools`, as function selectors), so a
+  `DirectInferenceBackend` receives it lowered; serializing it no longer lowers it, and
+  `ToolChoice::normalized_for_upstream` is removed. `tool::declares_async(&ResponsesTool)` becomes
+  `ResponsesTool::declares_async(&self)`.
 
 ### Fixed
 

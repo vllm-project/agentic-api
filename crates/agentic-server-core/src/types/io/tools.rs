@@ -1,7 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser::SerializeMap};
 use serde_json::Value;
 
-use crate::types::tools::names::{FILE_SEARCH_TOOL_NAME, SHELL_FUNCTION_NAME, WEB_SEARCH_TOOL_NAME};
 use crate::types::tools::{NonEmptyToolName, ResponsesTool};
 
 mod allowed;
@@ -353,65 +352,6 @@ impl ToolChoice {
             | Self::Custom { .. } => true,
         }
     }
-
-    /// Converts client-facing custom, shell, and file-search selectors to the function-tool shape
-    /// used by the normalized upstream tool declarations.
-    ///
-    /// # Panics
-    /// Panics only if the built-in shell function name is changed to an empty string.
-    #[must_use]
-    pub fn normalized_for_upstream(&self) -> Self {
-        match self {
-            Self::Shell => Self::Function {
-                namespace: None,
-                name: NonEmptyToolName::try_from(SHELL_FUNCTION_NAME).expect("shell is a non-empty tool name"),
-            },
-            Self::FileSearch => Self::Function {
-                namespace: None,
-                name: file_search_name(),
-            },
-            Self::WebSearch => Self::Function {
-                namespace: None,
-                name: web_search_name(),
-            },
-            Self::Custom { name } => Self::Function {
-                namespace: None,
-                name: name.clone(),
-            },
-            Self::AllowedTools { mode, tools } => Self::AllowedTools {
-                mode: *mode,
-                tools: tools.iter().cloned().map(normalize_allowed_tool).collect(),
-            },
-            // An MCP selector never reaches inference: admission rejects it.
-            choice @ (Self::Auto | Self::None | Self::Required | Self::Function { .. } | Self::Mcp { .. }) => {
-                choice.clone()
-            }
-        }
-    }
-}
-
-fn file_search_name() -> NonEmptyToolName {
-    NonEmptyToolName::try_from(FILE_SEARCH_TOOL_NAME).expect("file_search is a non-empty tool name")
-}
-
-fn web_search_name() -> NonEmptyToolName {
-    NonEmptyToolName::try_from(WEB_SEARCH_TOOL_NAME).expect("web_search is a non-empty tool name")
-}
-
-/// The entry as the upstream receives it: custom tools and built-in tools are function tools upstream, so their
-/// entries name those functions.
-fn normalize_allowed_tool(tool: AllowedTool) -> AllowedTool {
-    match tool {
-        AllowedTool::Custom { name } => AllowedTool::Function { name },
-        AllowedTool::BuiltIn(selector) => AllowedTool::Function {
-            name: NonEmptyToolName::try_from(selector.tool().model_visible_name())
-                .expect("a built-in tool's model-visible name is non-empty"),
-        },
-        tool @ (AllowedTool::Function { .. }
-        | AllowedTool::Mcp { .. }
-        | AllowedTool::ImageGeneration
-        | AllowedTool::Other(_)) => tool,
-    }
 }
 
 /// Returns the effective tool list, preferring `request_tools` when explicitly
@@ -474,26 +414,18 @@ mod tests {
     }
 
     #[test]
-    fn file_search_tool_choice_round_trips_and_normalizes() {
+    fn file_search_tool_choice_round_trips() {
         let public = serde_json::json!({"type":"file_search"});
         let choice: ToolChoice = serde_json::from_value(public.clone()).unwrap();
         assert_eq!(serde_json::to_value(&choice).unwrap(), public);
-        assert_eq!(
-            serde_json::to_value(choice.normalized_for_upstream()).unwrap(),
-            serde_json::json!({"type":"function","name":"file_search"})
-        );
     }
 
     #[test]
-    fn web_search_tool_choice_round_trips_and_normalizes() {
+    fn web_search_tool_choice_round_trips() {
         let public = serde_json::json!({"type":"web_search"});
         let choice: ToolChoice = serde_json::from_value(public.clone()).unwrap();
         assert_eq!(serde_json::to_value(&choice).unwrap(), public);
         assert!(choice.is_supported());
-        assert_eq!(
-            serde_json::to_value(choice.normalized_for_upstream()).unwrap(),
-            serde_json::json!({"type":"function","name":"web_search"})
-        );
     }
 
     #[test]
@@ -504,14 +436,10 @@ mod tests {
     }
 
     #[test]
-    fn file_search_allowed_selector_needs_no_name_and_normalizes() {
+    fn file_search_allowed_selector_needs_no_name() {
         let public = serde_json::json!({"type":"allowed_tools","mode":"required","tools":[{"type":"file_search"},{"type":"function","name":"weather"}]});
         let choice: ToolChoice = serde_json::from_value(public.clone()).unwrap();
         assert_eq!(serde_json::to_value(&choice).unwrap(), public);
-        assert_eq!(
-            serde_json::to_value(choice.normalized_for_upstream()).unwrap(),
-            serde_json::json!({"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"file_search"},{"type":"function","name":"weather"}]})
-        );
     }
 
     #[test]
@@ -598,28 +526,6 @@ mod tests {
             }))
             .is_err()
         );
-    }
-
-    #[test]
-    fn built_in_allowed_tool_entries_lower_to_their_functions() {
-        for (entry, function) in [
-            ("shell", "shell"),
-            ("code_interpreter", "code_interpreter"),
-            ("file_search", "file_search"),
-            ("web_search", "web_search"),
-            ("web_search_preview", "web_search"),
-            ("web_search_preview_2025_03_11", "web_search"),
-        ] {
-            let choice: ToolChoice = serde_json::from_value(
-                serde_json::json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": entry}]}),
-            )
-            .unwrap();
-            assert_eq!(
-                serde_json::to_value(choice.normalized_for_upstream()).unwrap()["tools"],
-                serde_json::json!([{"type": "function", "name": function}]),
-                "{entry}"
-            );
-        }
     }
 
     #[test]

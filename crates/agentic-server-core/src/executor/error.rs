@@ -3,14 +3,12 @@ use thiserror::Error;
 
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
-use crate::tool::ToolError;
+use crate::tool::{ToolError, UpstreamRequestError};
 use crate::types::file_search::FileSearchError;
 use crate::types::io::ClientItemError;
 use crate::types::io::input::InputValidationError;
 use crate::types::io::output::McpListTools;
-use crate::types::request_response::{
-    MAX_TOOL_CALLS_PARAM, MaxToolCallsError, UnsupportedParameterError, UpstreamRequestError,
-};
+use crate::types::request_response::{MAX_TOOL_CALLS_PARAM, MaxToolCallsError, UnsupportedParameterError};
 use crate::utils::common::serialize_to_vec_or_default;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
