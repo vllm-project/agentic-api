@@ -12,7 +12,7 @@ use crate::tool::handler::MAX_GATEWAY_TOOL_OUTPUT_BYTES;
 use crate::tool::ownership::GatewayBinding;
 use crate::tool::registry::{ToolEntry, ToolType};
 use crate::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput};
-use crate::types::file_search::{SearchQuery, SearchRequest, SearchResult};
+use crate::types::file_search::{SearchQuery, SearchRequest};
 use crate::types::io::output::file_search::FileSearchToolOutput;
 use crate::types::io::output::{
     FileCitation, FileSearchCall, FileSearchCallResult, FunctionToolCall, GatewayCallStatus, OutputAnnotation,
@@ -247,25 +247,6 @@ fn search_request(params: &FileSearchToolParam, queries: Vec<String>) -> SearchR
 
 fn public_call_id(call: &FunctionToolCall) -> String {
     format!("fs_{}", call.id)
-}
-
-impl From<SearchResult> for FileSearchCallResult {
-    fn from(result: SearchResult) -> Self {
-        Self {
-            file_id: Some(result.file_id),
-            filename: Some(result.filename),
-            score: Some(result.score),
-            attributes: Some(result.attributes),
-            text: Some(
-                result
-                    .content
-                    .into_iter()
-                    .map(|content| content.text)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-        }
-    }
 }
 
 pub(crate) fn insert_file_search_entry(

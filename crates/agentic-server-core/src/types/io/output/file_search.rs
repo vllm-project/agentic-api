@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use super::{AgentAttribution, GatewayCallStatus};
 use crate::types::event::MessageStatus;
-use crate::types::file_search::FileAttributes;
+use crate::types::file_search::{FileAttributes, SearchResult};
 use crate::types::io::input::{FunctionToolResultMessage, InputFunctionToolCall};
 use crate::types::tools::names::FILE_SEARCH_TOOL_NAME;
 
@@ -45,6 +45,26 @@ pub struct FileSearchCallResult {
     pub attributes: Option<FileAttributes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+}
+
+/// The passage a vector store search returned, with its content parts joined by newlines.
+impl From<SearchResult> for FileSearchCallResult {
+    fn from(result: SearchResult) -> Self {
+        Self {
+            file_id: Some(result.file_id),
+            filename: Some(result.filename),
+            score: Some(result.score),
+            attributes: Some(result.attributes),
+            text: Some(
+                result
+                    .content
+                    .into_iter()
+                    .map(|content| content.text)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
