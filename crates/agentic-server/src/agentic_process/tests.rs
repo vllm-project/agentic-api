@@ -509,20 +509,13 @@ fn claude_always_receives_a_compatible_effort() {
 
 #[test]
 fn claude_environment_pins_effort_without_yolo() {
-    let options = crate::agentic_cli::HarnessOptions {
-        source: SourceOptions {
-            upstream: Some("http://127.0.0.1:8000".to_owned()),
-            model: None,
-        },
-        common: CommonOptions::default(),
-        harness_args: Vec::new(),
-    };
     let root = std::env::temp_dir().join(format!("agentic-api-effort-test-{}", std::process::id()));
     let state_root = std::env::temp_dir().join(format!("agentic-api-state-test-{}", std::process::id()));
-    let environment = super::harness_environment(
+    let environment = super::prepare_harness_environment(
         &HarnessModel::Claude("served-discovered".to_owned()),
         "http://127.0.0.1:3000",
-        &options,
+        None,
+        true,
         &root,
         &state_root,
     )
@@ -547,18 +540,11 @@ fn integrated_claude_preserves_inherited_auth_token() {
     if std::env::var_os(CHILD_MARKER).is_some() {
         let settings_root = tempfile::tempdir().expect("settings root");
         let state_root = tempfile::tempdir().expect("state root");
-        let options = crate::agentic_cli::HarnessOptions {
-            source: SourceOptions {
-                upstream: Some("http://127.0.0.1:8000".to_owned()),
-                model: None,
-            },
-            common: CommonOptions::default(),
-            harness_args: Vec::new(),
-        };
-        let environment = super::harness_environment(
+        let environment = super::prepare_harness_environment(
             &HarnessModel::Claude("served-discovered".to_owned()),
             "http://127.0.0.1:3000",
-            &options,
+            None,
+            true,
             settings_root.path(),
             state_root.path(),
         )
@@ -605,7 +591,7 @@ fn claude_rejects_passthrough_that_can_replace_isolated_configuration() {
 #[test]
 fn attached_codex_uses_an_isolated_responses_provider() {
     let root = std::env::temp_dir().join(format!("agentic-api-attached-codex-test-{}", std::process::id()));
-    let environment = super::prepare_attached_harness_environment(
+    let environment = super::prepare_harness_environment(
         &HarnessModel::Codex(CodexModelSelection {
             model: "Qwen/Qwen3-8B".to_owned(),
             capabilities: CodexModelCapabilities {
@@ -615,10 +601,11 @@ fn attached_codex_uses_an_isolated_responses_provider() {
                 supported_reasoning_levels: Vec::new(),
             },
         }),
-        &root,
-        &root,
         "http://127.0.0.1:9000",
         None,
+        false,
+        &root,
+        &root,
     )
     .expect("Codex environment");
     let config = std::fs::read_to_string(root.join("config.toml")).expect("Codex config");
@@ -647,12 +634,13 @@ fn attached_codex_uses_an_isolated_responses_provider() {
 fn attached_claude_uses_persistent_state_root() {
     let session_root = tempfile::tempdir().expect("session root");
     let state_root = tempfile::tempdir().expect("state root");
-    let environment = super::prepare_attached_harness_environment(
+    let environment = super::prepare_harness_environment(
         &HarnessModel::Claude("Qwen/Qwen3-8B".to_owned()),
-        session_root.path(),
-        state_root.path(),
         "http://127.0.0.1:9000",
         None,
+        false,
+        session_root.path(),
+        state_root.path(),
     )
     .expect("Claude environment");
 
@@ -668,12 +656,13 @@ fn attached_claude_ignores_inherited_anthropic_auth_token() {
     if std::env::var_os(CHILD_MARKER).is_some() {
         let session_root = tempfile::tempdir().expect("session root");
         let state_root = tempfile::tempdir().expect("state root");
-        let environment = super::prepare_attached_harness_environment(
+        let environment = super::prepare_harness_environment(
             &HarnessModel::Claude("Qwen/Qwen3-8B".to_owned()),
-            session_root.path(),
-            state_root.path(),
             "http://127.0.0.1:9000",
             None,
+            false,
+            session_root.path(),
+            state_root.path(),
         )
         .expect("Claude environment");
 
@@ -813,8 +802,7 @@ async fn readiness_timeout_redacts_gateway_password() {
     let error = super::wait_for_gateway(
         &reqwest::Client::new(),
         "https://agentic:gateway-secret@example.com",
-        std::time::Duration::ZERO,
-        std::time::Duration::from_millis(1),
+        super::PollSchedule::new(std::time::Duration::ZERO, std::time::Duration::from_millis(1)),
         false,
     )
     .await
@@ -833,8 +821,7 @@ async fn readiness_timeout_bounds_retry_sleep() {
     let result = super::wait_for_gateway(
         &super::gateway_client().expect("gateway client"),
         "http://[invalid",
-        timeout,
-        std::time::Duration::from_secs(60),
+        super::PollSchedule::new(timeout, std::time::Duration::from_secs(60)),
         false,
     )
     .await;
@@ -872,8 +859,7 @@ async fn check_readiness_timeout_interrupts_probe(stalled_path: &'static str, sk
     let readiness = super::wait_for_gateway(
         &client,
         &gateway_url,
-        timeout,
-        std::time::Duration::from_secs(1),
+        super::PollSchedule::new(timeout, std::time::Duration::from_secs(1)),
         skip_llm_ready_check,
     );
     tokio::pin!(readiness);
@@ -927,7 +913,7 @@ async fn readiness_rejects_success_observed_after_deadline() {
         .timeout(timeout * 2)
         .build()
         .expect("gateway client");
-    let readiness = super::wait_for_gateway(&client, &gateway_url, timeout, timeout, false);
+    let readiness = super::wait_for_gateway(&client, &gateway_url, super::PollSchedule::new(timeout, timeout), false);
     tokio::pin!(readiness);
     tokio::select! {
         biased;
@@ -966,8 +952,7 @@ async fn readiness_accepts_healthy_gateway_and_skips_only_upstream_probe() {
         let result = super::wait_for_gateway(
             &super::gateway_client().expect("gateway client"),
             &gateway_url,
-            std::time::Duration::from_secs(60),
-            std::time::Duration::from_secs(1),
+            super::PollSchedule::new(std::time::Duration::from_secs(60), std::time::Duration::from_secs(1)),
             skip_llm_ready_check,
         )
         .await;
@@ -1042,8 +1027,10 @@ async fn readiness_rejects_redirected_login_pages() {
     let result = super::wait_for_gateway(
         &super::gateway_client().expect("gateway client"),
         &format!("http://{address}"),
-        std::time::Duration::from_millis(100),
-        std::time::Duration::from_millis(1),
+        super::PollSchedule::new(
+            std::time::Duration::from_millis(100),
+            std::time::Duration::from_millis(1),
+        ),
         false,
     )
     .await;
@@ -1082,22 +1069,12 @@ async fn resolve_model_discovers_first_upstream_model() {
 
 #[test]
 fn yolo_claude_environment_overrides_inherited_effort() {
-    let options = crate::agentic_cli::HarnessOptions {
-        source: SourceOptions {
-            upstream: Some("http://127.0.0.1:8000".to_owned()),
-            model: Some("served-test".to_owned()),
-        },
-        common: CommonOptions {
-            yolo: true,
-            ..CommonOptions::default()
-        },
-        harness_args: Vec::new(),
-    };
     let root = std::env::temp_dir().join(format!("agentic-api-yolo-test-{}", std::process::id()));
-    let environment = super::harness_environment(
+    let environment = super::prepare_harness_environment(
         &HarnessModel::Claude("served-test".to_owned()),
         "http://127.0.0.1:3000",
-        &options,
+        None,
+        true,
         &root,
         &root,
     )
