@@ -6,17 +6,17 @@
 > **As-built note.** This document began as a proposal and now reflects what
 > shipped. The framework landed across several PRs and diverged from the
 > original sketch in a few deliberate ways — most notably the `ToolHandler`
-> trait split, explicit ownership plus round execution, a trimmed `LoopDecision`,
+> trait split, explicit ownership plus round execution, typed round decisions,
 > and a new `CodexNamespace` tool type. Those changes are called out inline and mapped to
 > their PRs in [Implementation Status](#implementation-status). Sections that
 > capture rationale (Principles, Alternatives Considered, Design Decisions) are
-> preserved as-designed; the type/trait definitions below match the shipped code.
+> preserved as-designed; the type/trait excerpts below describe the shipped code. The complete interfaces live in `tool/handler.rs` and `tool/registry.rs`.
 
 ---
 
 ## Problem
 
-Clients send heterogeneous tool types (`function`, `custom`, `namespace`, `mcp`, `web_search`, `file_search`, `code_interpreter`). vLLM only speaks function calling — it produces `function_call` output items regardless of tool origin. The gateway must bridge both directions: normalize supported inbound tools for inference, and route outbound calls to their correct owners.
+Clients send heterogeneous tool types (`function`, `custom`, `shell`, `namespace`, `tool_search`, `mcp`, `web_search`, `file_search`, `code_interpreter`). vLLM only speaks function calling — it produces `function_call` output items regardless of tool origin. The gateway must bridge both directions: normalize supported inbound tools for inference, and route outbound calls to their correct owners.
 
 The original implementation used `ResponsesTool = FunctionTool`. The shipped type-aware framework handles the lifecycle through one pipeline while retaining public tool identity outside the model-facing representation.
 
@@ -27,7 +27,7 @@ The original implementation used `ResponsesTool = FunctionTool`. The shipped typ
 1. **One pipeline, many types.** The tool lifecycle is the same for all types. What varies is the behavior at each stage.
 2. **vLLM is function-only.** Model-visible declarations normalize to `type: "function"` before inference. Types without a model-facing implementation are omitted; public tool identity is restored after inference.
 3. **Routing by registry, not heuristics.** After inference, `function_call` items are looked up in a request-scoped registry that maps names back to origin type and config.
-4. **Ownership decides execution.** Each registry entry has explicit `ToolOwnership`; `ToolType::is_gateway_owned()` supplies the declaration-level default. Client-owned types (`function`, `custom`, `codex namespace`) are never gateway-executed — their calls are returned for the client to resolve. Gateway-owned types (`web_search`, `mcp`, `file_search`, `code_interpreter`) are handled by the gateway. Web search, MCP, and the opt-in code interpreter ship executable bindings; a gateway-owned entry without an implementation produces an error tool result for the next inference round rather than silently dropping the call.
+4. **Ownership decides execution.** Each registry entry has explicit `ToolOwnership`; `ToolType::is_gateway_owned()` supplies the declaration-level default. Client-owned types (`function`, `custom`, `codex namespace`) are never gateway-executed — their calls are returned for the client to resolve. Gateway-owned types (`web_search`, `mcp`, `file_search`, `code_interpreter`) are handled by the gateway. Web search, file search, MCP, hosted tool search, Messages web fetch, and the opt-in code interpreter ship executable bindings; a gateway-owned entry without an implementation produces an error tool result for the next inference round rather than silently dropping the call.
 5. **Additive.** New tool types implement a trait and register. The executor loop doesn't change.
 
 ---
@@ -78,7 +78,7 @@ graph TD
 
 ## Pipeline Stages
 
-Every request with tools passes through 7 stages. Stages 1–4 run once at request start. Stages 5–7 repeat per inference iteration.
+Every request with tools passes through 7 stages. Initial preparation builds the request registry; hosted tool search can load definitions and rebuild it between rounds. Stages 5–7 repeat per inference iteration. Both HTTP and direct vLLM use these same stages.
 
 | # | Stage | Generic (framework) | Type-Specific (handler) |
 |---|-------|---------------------|-------------------------|
@@ -104,19 +104,23 @@ Stages 1–4 produce two artifacts:
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolType {
     Function,
+    ToolSearch,      // ownership follows the declaration
     Custom,
+    Shell,
     CodexNamespace,   // added by codex integration (#84): a namespaced group of
                       // client-owned function tools (e.g. `mcp__shell.run`).
     Mcp,
     WebSearch,        // internal routing discriminant; serializes as "web_search"
                       // while the wire tag is "web_search_preview".
+    WebFetch,        // Messages-only gateway page fetch
     FileSearch,
     CodeInterpreter,
 }
 
 impl ToolType {
     /// Gateway-owned types are handled server-side; everything else
-    /// (`Function`, `Custom`, `CodexNamespace`) is client-owned and handed back.
+    /// (`Function`, `ToolSearch`, `Custom`, `Shell`, `CodexNamespace`) defaults to client execution.
+    /// Hosted tool search overrides that default through the registry binding.
     pub const fn is_gateway_owned(self) -> bool { /* ... */ }
 }
 ```
@@ -139,6 +143,9 @@ pub enum ResponsesTool {
     #[serde(rename = "function")]
     Function(FunctionToolParam),
 
+    #[serde(rename = "tool_search")]
+    ToolSearch(ToolSearchToolParam),
+
     #[serde(rename = "mcp")]
     Mcp(McpToolParam),
 
@@ -155,6 +162,9 @@ pub enum ResponsesTool {
 
     #[serde(rename = "code_interpreter")]
     CodeInterpreter(CodeInterpreterToolParam),
+
+    #[serde(rename = "shell")]
+    Shell(ShellToolParam),
 
     // Codex namespace group of client-owned function tools (#84).
     #[serde(rename = "namespace")]
@@ -180,15 +190,17 @@ unknown declarations. The `web_search` aliases accept the dated OpenAI variants.
 ### Tool Registry
 
 ```rust
+// Selected registry fields and methods; other internal state is omitted.
 pub struct ToolEntry {
     pub tool_type: ToolType,
     pub server_label: Option<String>,  // MCP: which server this tool belongs to
     pub ownership: ToolOwnership,
+    pub async_execution: bool,
 }
 
 pub struct ToolRegistry {
     entries: HashMap<String, ToolEntry>,
-    mcp_list_tools_items: HashMap<String, Vec<McpListTools>>,
+    mcp_list_tools_items: IndexMap<String, Vec<McpListTools>>,
 }
 
 impl ToolRegistry {
@@ -196,7 +208,7 @@ impl ToolRegistry {
     pub fn gateway_owned<'a>(&self, calls: &'a [FunctionToolCall]) -> Vec<&'a FunctionToolCall>;
     pub fn client_owned<'a>(&self, calls: &'a [FunctionToolCall]) -> Vec<&'a FunctionToolCall>;
 
-    /// Per-call dispatch retained for the Messages executor.
+    /// Direct routing helper; production schedulers resolve the binding themselves.
     pub async fn dispatch(&self, call: &FunctionToolCall) -> Option<GatewayDispatchResult>;
 
     pub(crate) fn mcp_list_tool_items(&self) -> impl Iterator<Item = &McpListTools>;
@@ -209,54 +221,25 @@ impl ToolRegistry {
 > typed pair is erased only after binding so the heterogeneous registry needs no
 > `serde_json::Value` config or downcast. `None` represents a gateway-owned type
 > without an implementation. Responses resolves bindings inside `GatewayScheduler`;
-> `ToolRegistry::dispatch` remains the per-call path used by Messages. The registry
+> Messages resolves the same binding through `executor/messages_tools.rs`, with shared permits and timeout policy. The registry
 > also caches MCP list-tools history for lifecycle suppression.
 
-### Loop Decision
+### Round decisions
 
-```rust
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum LoopDecision {
-    /// Gateway-owned calls were resolved this round; loop again with their
-    /// outputs appended to the conversation.
-    Continue,
+`executor/engine/agent_turn.rs` owns the internal `RoundDecision`:
 
-    /// No gateway work remains — the turn is final and the loop terminates.
-    Done,
+| Decision | Meaning |
+| --- | --- |
+| `Continue` | Run another inference round with canonical tool-call history. |
+| `Done` | Finalize a completed turn. |
+| `RequiresClientAction` | Return unresolved synchronous client calls. |
+| `Incomplete(String)` | Finish with the recorded incomplete reason, including round limits or steering. |
+| `UpstreamTerminal` | Preserve the upstream failed/incomplete outcome without another inference round. |
 
-    /// One or more calls are client-owned (`function`, `custom`, or Codex
-    /// `namespace` tools); hand the turn back to the caller to execute.
-    RequiresClientAction,
-
-    /// The round cap was hit while the model was still requesting tools. The
-    /// response is returned with `status: "incomplete"` rather than as an error.
-    Incomplete(String),
-}
-
-fn classify_round(
-    client_calls: ClientCalls,
-    gateway_results: &[GatewayCallResult],
-    round: usize,
-    max_rounds: usize,
-    continuations: &mut AsyncContinuations,
-) -> LoopDecision;
-```
-
-`ClientCalls` separates synchronous from async client calls: a synchronous call
-hands the turn back, while async-only calls continue the loop with the calls
-pending, up to two consecutive continuations.
-
-> **Drift from proposal:** the shipped enum has **four** variants, not five.
-> `ContinuePartial` and a payload-carrying `RequiresAction(Vec<..>)` were
-> dropped. The mixed gateway+client turn (the case `ContinuePartial` existed
-> for) is handled by **precedence in `classify_round`**, not a dedicated
-> variant: client-owned calls take priority, so a turn with both executes its
-> gateway calls, records their outputs, and still returns `RequiresClientAction`
-> in a single round — the client gets the resolved gateway result and the
-> pending client call together. The variants are unit (no payloads); accumulated
-> output lives on the payload, not the decision. `RequiresAction` was renamed
-> `RequiresClientAction` to name *who* acts.
+`classify_round` in `engine/agent_turn/round_policy.rs` separates synchronous and async client calls.
+A mixed gateway/client round still executes its gateway calls before returning unresolved synchronous client calls.
+Async-only calls can continue with calls pending, up to two consecutive continuations. `AgentTurn` returns a
+`RoundResult`; `EngineOrchestration` owns the response-wide budget, output, usage and finalization.
 
 ### Routing and orchestration layers
 
@@ -266,8 +249,8 @@ round execution, and loop control have separate responsibilities:
 ```mermaid
 graph LR
     subgraph L2["Multi-round orchestration (executor/engine.rs, #83)"]
-        CR["classify_round → LoopDecision"]
-        LOOP["run_until_gateway_tools_complete<br/>loops until Done / RequiresClientAction / Incomplete"]
+        CR["classify_round → RoundDecision"]
+        LOOP["run_until_gateway_tools_complete<br/>loops until a terminal RoundDecision"]
     end
     subgraph ROUND["Responses round execution (executor/gateway.rs, #181)"]
         EXEC["GatewayScheduler<br/>one plan per call + ordered results"]
@@ -302,9 +285,9 @@ graph LR
   the turn continues, is done, hands back to the client, or exhausts the round
   budget, then re-infers when gateway results require another round.
 
-`ToolRegistry::dispatch` is still used by the Messages path; Responses resolves
-the same binding directly so `GatewayScheduler` can apply concurrency, timeout, and
-public-lifecycle hooks together.
+`ToolRegistry::dispatch` is a direct routing helper. The Responses scheduler and Messages dispatcher
+resolve typed bindings themselves and apply the shared concurrency and timeout policy. The Responses scheduler
+also owns public lifecycle ordering.
 
 ---
 
@@ -331,6 +314,12 @@ pub trait ToolHandler: Send + Sync {
 // object-safe adapter then erases that valid pair for heterogeneous storage.
 pub trait GatewayExecutor: ToolHandler + 'static {
     type ExecutionParams: Clone + Send + Sync + 'static;
+
+    // Validate request resources before inference (for example, vector stores).
+    fn prepare<'a>(
+        &'a self,
+        params: &'a Self::ToolParams,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ToolError>> + Send + 'a>>;
 
     fn execute(
         &self,
@@ -362,7 +351,7 @@ type (like `CodexNamespace`) implements only `ToolHandler`. Registration wraps a
 gateway executor in `GatewayBinding`, including a same-tool semaphore when the
 handler does not opt into parallel execution. Lifecycle shaping remains handler-owned:
 every handler implements `started_output` and `public_output`, so every gateway
-call has a public item.
+Responses call has a public item. Messages-only web fetch returns its own native content blocks and does not construct a Responses output item.
 
 > **Drift from proposal:** (1) trait split `ToolHandler` / `GatewayExecutor`;
 > (2) `Pin<Box<dyn Future>>` instead of `#[async_trait]`, for `dyn`
@@ -380,15 +369,25 @@ call has a public item.
 |-------|------------|----------|-------------------|-------|--------------|---------------|--------------------|
 | Validate | name required | name and supported format | member names required | server identity, policy, and allowed tools | typed configuration | vector_store_ids required | typed configuration |
 | Discover | no-op | no-op | no-op | `tools/list` on server | no-op | no-op | no-op |
-| Normalize | passthrough | freeform input → function parameter | flatten members → `FunctionTool` | discovered schema → `FunctionTool` | synthetic `web_search(query)` | omitted (not implemented) | synthetic `code_interpreter(code)` when enabled |
-| Route | → client | → client (restore custom shape) | → client (restore `{namespace, name}`) | → gateway binding | → gateway binding | → gateway without binding | → opt-in gateway binding |
-| Execute | N/A | N/A | N/A | JSON-RPC `tools/call` | HTTP search API | error tool result if called | fresh Eryx Python guest |
-| SSE events | upstream function-call lifecycle | restored custom-call lifecycle | restored namespace call lifecycle | gateway-generated `mcp_call.*` | gateway-generated `web_search_call.*` | none | gateway-generated `code_interpreter_call*` lifecycle |
-| Call handling | returned to client | returned to client | returned to client | gateway executes | gateway executes | error tool result (no handler yet) | gateway executes when feature and runtime are enabled |
+| Normalize | passthrough | freeform input → function parameter | flatten members → `FunctionTool` | discovered schema → `FunctionTool` | synthetic `web_search(query)` | synthetic `file_search(queries)` | synthetic `code_interpreter(code)`; admission checks runtime |
+| Route | → client | → client (restore custom shape) | → client (restore `{namespace, name}`) | → gateway binding | → gateway binding | → gateway binding | → opt-in gateway binding |
+| Execute | N/A | N/A | N/A | JSON-RPC `tools/call` | HTTP search API | shared file-search retrieval service | fresh Eryx Python guest |
+| SSE events | upstream function-call lifecycle | restored custom-call lifecycle | restored namespace call lifecycle | gateway-generated `mcp_call.*` | gateway-generated `web_search_call.*` | gateway-generated `file_search_call.*` | gateway-generated `code_interpreter_call*` lifecycle |
+| Call handling | returned to client | returned to client | returned to client | gateway executes | gateway executes | gateway executes | gateway executes when feature and runtime are enabled |
 
-`codex namespace`, `web_search`, and `mcp` ship today. `code_interpreter` has an opt-in executor: the binary must
-include the `embedded-code-interpreter` Cargo feature and the operator must enable a ready Eryx runtime. `file_search`
-remains a declared gateway-owned `ToolType` without an executor.
+`codex namespace`, `web_search`, `mcp`, and `file_search` ship today. `code_interpreter` has an opt-in executor: the binary must
+include the `embedded-code-interpreter` Cargo feature and the operator must enable a ready Eryx runtime. File search checks store existence before inference, retains full passages in canonical history,
+and applies `include: ["file_search_call.results"]` only to client presentation.
+
+Additional supported types share this framework:
+
+- `shell` is client-executed and lowers to a function for inference.
+- `tool_search` uses `execution: "client"` for client discovery or the hosted registry catalog for gateway discovery.
+- `web_fetch` is a Messages-only gateway tool; native server-tool configuration can instead select upstream execution.
+
+The model-facing web-search and interpreter output shapes live in `types/io/web_search.rs` and
+`types/io/code_interpreter.rs`. Their conversions rebuild model input from public items at
+`ResponsesInput::normalized_model_input`; no model-facing call/output pair is stored alongside the public item.
 
 ---
 
@@ -423,7 +422,7 @@ Client executes locally, submits `function_call_output`, inference continues.
 > does not need an extra iteration. The gateway call executes and its output is
 > recorded, and because a client-owned call is present the turn returns that
 > unresolved call in the same round — see the `classify_round` precedence
-> under [Loop Decision](#loop-decision).
+> under [Round decisions](#round-decisions).
 
 ---
 
@@ -440,31 +439,32 @@ explicit ownership, Responses round execution, and loop control. Actual PRs:
 | Codex integration → `CodexNamespace` client-owned type + flatten/restore | **#84** | ✅ merged |
 | Codex namespace invariant tightening (collision reject) | **#91** | ✅ merged |
 | Bounded parallel Responses gateway rounds + per-handler same-tool safety | **#181** | ✅ implemented |
-| Multi-turn loop: `classify_round` + `LoopDecision` | **#83** | ✅ implemented |
+| Multi-turn loop: `AgentTurn`, `classify_round` and `RoundDecision` | **#83**, **#574** | ✅ implemented |
 | Remote MCP gateway (`read_resource`, `tools/call`) | **#89** | ✅ implemented |
-| `file_search` handler | — | declared `ToolType`, no handler yet |
+| `file_search` handler and canonical continuation history | **#486**, **#619** | ✅ implemented |
+| Hosted/client tool search | **#472** | ✅ implemented |
+| Messages MCP connectors | **#425** | ✅ implemented |
 | Opt-in Eryx `code_interpreter` handler | current embedded-code-interpreter work | ✅ implemented |
 
 The trait split, `Pin<Box>` async, `CodexNamespace`, explicit ownership and round
-execution, and the four-variant `LoopDecision` are the substantive divergences
+execution, and typed round decisions are the substantive divergences
 from this doc's original sketch — each is annotated inline above.
 
 ## Future Work
 
 - **Layering ADR.** Record the relationship between request-scoped ownership,
   Responses `GatewayScheduler`, the Messages per-call dispatch path, and multi-round
-  `LoopDecision`, so later APIs reuse the same primitives instead of forking.
-- **`GatewayAccumulator` (streaming).** Today the "hide gateway-owned calls,
-  emit the synthetic public frame" logic exists twice — once for blocking
-  (`public_output_items`) and once for streaming (`emit_gateway_*_events`). A
-  `GatewayAccumulator` stage (Raw → Gateway → Public, mirroring
-  `ResponseAccumulator`) would classify once and let both paths consume it.
+  `RoundDecision`, so later APIs reuse the same primitives instead of forking.
+Streaming ingestion and delivery already have separate owners: `RoundIngestion`, `ResponseAccumulator`,
+`StreamRelay`, and `GatewayStreamAccumulator`. See the
+[current pipeline](https://github.com/vllm-project/agentic-api/blob/main/ARCHITECTURE.md#responses-pipeline-and-ownership-boundaries).
+Further changes must extend those paths.
+
 - **Per-tool-type execution config.** The `ExecutionContext`-owned concurrency
   window is configurable through `tools.max_concurrent_gateway_calls`, while
   `GATEWAY_TOOL_TIMEOUT` remains a shared 60-second per-call constant. Tool types
   with materially different latency profiles may eventually need individual
   timeout policies.
-- **`file_search` handler.** It remains a declared `ToolType` awaiting a `GatewayExecutor` implementation.
 - **Code-interpreter output variants.** The embedded executor currently returns log output only. Image artifacts,
   persistent containers, and file outputs remain future work; the OpenAI-compatible code-interpreter streaming
   lifecycle is implemented through the shared gateway event and delivery path.
@@ -478,7 +478,7 @@ from this doc's original sketch — each is annotated inline above.
 | D1 | Registry-based routing | Name prefixes leak implementation into the model's tool namespace. Registry is invisible to inference. |
 | D2 | Request-scoped registry | Different requests may target different MCP servers. Global state would require sync and conflict resolution. |
 | D3 | `function` never gateway-executed | Matches OpenAI spec. Enables agent clients (Codex, etc.) that own their tool implementations. "No client delegation" means the gateway doesn't punt *its* work — not that function tools can't exist. |
-| D4 | Mixed turns resolved by `classify_round` precedence, not a `ContinuePartial` variant | The proposal added `ContinuePartial` for turns with both gateway and client calls. As built, `classify_round` gives client-owned calls precedence: gateway calls still execute and their outputs are recorded, and the internal decision returns `RequiresClientAction` in one round. Fewer variants, no payloads on the decision, same behavior. |
+| D4 | Mixed turns resolved by `classify_round` precedence, not a `ContinuePartial` variant | The proposal added `ContinuePartial` for turns with both gateway and client calls. As built, `classify_round` gives client-owned calls precedence: gateway calls still execute and their outputs are recorded, and the internal decision returns `RequiresClientAction` in one round. The current decision is `RoundDecision`; `Incomplete` carries a reason and `UpstreamTerminal` preserves provider failure or incompleteness. |
 | D5 | MCP transport | The proposal called for a stateless client (fresh connection per request). The shipped MCP integration pools clients and discovered handlers for configured servers rather than reconnecting on every call. |
 | D6 | `ResponsesTool` uses `#[serde(tag = "type")]` | Wire-compatible with existing `{"type":"function",...}` — no client migration needed. |
 | D7 | `ToolHandler` split into `ToolHandler` + `GatewayExecutor` with associated parameter types | `execute()` only applies to gateway-owned types. `ToolParams` types declaration validation/normalization; `ExecutionParams` types one executable registry entry. `GatewayBinding` pairs executor and parameters generically, then erases the checked pair for heterogeneous storage. |
@@ -511,5 +511,5 @@ Several of these were resolved as the framework shipped; resolutions noted.
 | Q1 | What if a discovered/namespaced tool name collides with another declared tool? | **Partially resolved (#91):** a Codex-namespace member that would flatten onto an already-declared name is a hard `ToolError` at registry-build time, through the tool catalog's name rule (`ToolCatalog::validate_declared_names`, which tool search also applies to its whole catalog, deferred definitions included). Plain duplicate `function` names (and duplicate namespace *members*) remain last-write-wins with a `warn!` log — not a hard error. Tightening the plain-duplicate case is open. |
 | Q2 | How does a mixed gateway+client turn look to the streaming client? | **Resolved (#83):** gateway tool events stream in output order during the round; the response returns the unresolved client-owned calls in that same round (`RequiresClientAction` precedence in `classify_round`). No `ContinuePartial`. |
 | Q3 | Should `tool_choice: {function: {name: "x"}}` work for discovered/namespaced tools? | **Resolved (#84/#91):** yes. vLLM sees all normalized functions; a forced namespaced name resolves through the namespace map. `tool_choice` names are validated as non-empty. |
-| Q4 | Should `prepare_tools` be a Praxis filter or part of `execute_loop`? | **As built:** part of the core loop (`run_until_gateway_tools_complete`), not a per-stage Praxis filter. Praxis wraps the whole loop (ADR-03). |
+| Q4 | Should `prepare_tools` be a Praxis filter or part of `execute_loop`? | **As built:** part of the core loop (`run_until_gateway_tools_complete`), not a per-stage Praxis filter. Praxis remains a placeholder integration; ADR-03 records the intended wrapping model. |
 | Q5 | Should the routing, round-execution, and loop-control layers be recorded as an ADR? | **Open.** The implementation has shipped; the standalone architecture decision is still worth recording. See [Future Work](#future-work). |

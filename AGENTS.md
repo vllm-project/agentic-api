@@ -38,6 +38,8 @@ This repository is Rust-first under the `vllm-project` GitHub organization.
 ├── crates/agentic-llm-d/        # Split-execution state backend for the llm-d coordinator
 ├── crates/agentic-cli-docs/     # Build-time generator for the CLI reference docs
 ├── crates/agentic-praxis/       # Praxis integration
+├── crates/agentic-vllm/         # Unpublished direct vLLM inference adapter
+├── crates/agentic-server-native/ # Unpublished managed EngineCore composition
 ├── python/agentic_api/          # Python distribution, diagnostics, and launcher
 ├── tests/python/                # Python package and CLI tests
 ├── .agents/skills/              # Engineering, Rust, and focused review skills
@@ -132,13 +134,14 @@ lifecycle, module-by-module walkthrough, and contribution guide.
 
 #### Executor streaming change rules
 
-Read [the target streaming pipeline](ARCHITECTURE.md#target-streaming-pipeline-and-ownership-boundaries) before changing
+Read [the streaming pipeline](ARCHITECTURE.md#responses-pipeline-and-ownership-boundaries) before changing
 streaming code in `events/` or `executor/`. RFC [#241](https://github.com/vllm-project/agentic-api/issues/241) is split
 into synchronous ingestion [#243](https://github.com/vllm-project/agentic-api/issues/243), client delivery
 [#244](https://github.com/vllm-project/agentic-api/issues/244), and execution-placement measurement
 [#245](https://github.com/vllm-project/agentic-api/issues/245). New work must converge on those boundaries:
 
-- Assign every responsibility to one stage: `inference.rs` owns HTTP/SSE framing, `events/` owns normalization, the
+- Assign every responsibility to one stage: `inference/http/` owns HTTP/SSE framing, `inference/direct/` accepts
+  normalized events from an injected runtime, `events/` owns HTTP event normalization, the
   synchronous ingestion state machine owns semantic-event validation and output-item assembly, the stream relay owns
   ordered client delivery, and `engine.rs` owns inference rounds, the tool loop, and persistence.
 - Extend the single ingestion path. Do not add a second parser, lifecycle validator, delta folder, finalizer,

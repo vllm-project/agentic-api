@@ -12,7 +12,7 @@ provider configured to federate GitHub identities; the gateway does not add GitH
 
 ## Configuration and startup
 
-Authentication is disabled unless both `OIDC_ISSUER` and `OIDC_AUDIENCE` are set. Supplying only one is a startup
+OIDC authentication is disabled unless both `OIDC_ISSUER` and `OIDC_AUDIENCE` are set. Supplying only one is a startup
 error. When enabled, the gateway:
 
 1. fetches the issuer's `/.well-known/openid-configuration` document without following redirects;
@@ -68,5 +68,6 @@ Anthropic-compatible requests may continue to supply an upstream `x-api-key`; ot
 This separation prevents an OIDC identity token from being mistaken for an inference-provider credential. Deployments
 that do not enable OIDC retain the existing pass-through behavior for client credentials on executor routes. Routes
 that read or write local persisted state instead require the configured `OPENAI_API_KEY` as a bearer token: stored
-response retrieval and deletion, response `input_items`, conversations and their items, and file/vector-store routes.
-These routes cannot delegate credential validation to the inference service.
+response retrieval, deletion and cancellation, response `input_items`, conversations and their items, and file/vector-store routes.
+These routes cannot delegate credential validation to the inference service. Direct inference validates the configured
+key locally on all protected routes when OIDC is disabled, because there is no inference HTTP hop.
