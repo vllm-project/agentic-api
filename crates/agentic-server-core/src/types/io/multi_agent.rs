@@ -138,7 +138,6 @@ mod tests {
 
     #[test]
     fn public_items_roundtrip_and_stay_out_of_model_context() {
-        use crate::tool::ToolRegistry;
         use crate::types::io::{InputItem, OutputItem, ResponsesInput};
         let items = [
             serde_json::json!({"type": "multi_agent_call", "id": "mac_test", "call_id": "call_test",
@@ -154,7 +153,6 @@ mod tests {
         for wire in items {
             let output: OutputItem = serde_json::from_value(wire.clone()).unwrap();
             assert_eq!(output.id(), wire["id"].as_str());
-            assert!(!output.requires_client_action(&ToolRegistry::default()));
             assert_eq!(serde_json::to_value(&output).unwrap(), wire);
             let input: InputItem = serde_json::from_value(wire.clone()).unwrap();
             assert_eq!(serde_json::to_value(&input).unwrap(), wire);

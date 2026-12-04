@@ -28,10 +28,10 @@ pub use multi_agent::{
 };
 pub use output::{
     ApplyDone, CustomToolCall, FunctionToolCall, GatewayCallStatus, McpCall, McpCallError, McpCallStatus, McpListTool,
-    McpListTools, McpToolExecutionError, McpToolExecutionErrorContent, MessagePhase, OutputItem, OutputMessage,
-    OutputMessageContent, OutputTextContent, OutputTextLogprob, ReasoningOutput, ReasoningTextContent, ToolSearchCall,
-    TopLogprob, WebSearchAction, WebSearchActionError, WebSearchActionFindInPage, WebSearchActionOpenPage,
-    WebSearchActionSearch, WebSearchCall, WebSearchCallStatus, WebSearchSource,
+    McpListTools, McpToolExecutionError, McpToolExecutionErrorContent, MessagePhase, OutputItem,
+    OutputItemPayloadError, OutputMessage, OutputMessageContent, OutputTextContent, OutputTextLogprob, ReasoningOutput,
+    ReasoningTextContent, ToolSearchCall, TopLogprob, WebSearchAction, WebSearchActionError, WebSearchActionFindInPage,
+    WebSearchActionOpenPage, WebSearchActionSearch, WebSearchCall, WebSearchCallStatus, WebSearchSource,
 };
 pub use output::{FileCitation, FileSearchCall, FileSearchCallResult, FileSearchCallStatus, OutputAnnotation};
 pub use reasoning::{

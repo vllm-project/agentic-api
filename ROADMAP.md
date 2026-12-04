@@ -188,11 +188,14 @@ extend.
   ownership rules are subtle.
 
 Recent cleanup centralizes MCP argument typing and domain-list parsing, the default tenant and response-row lookup,
-model-facing web-search/interpreter output types, and bounded HTTP body reading
+model-facing web-search/interpreter output types, bounded HTTP body reading, output-item conversion errors,
+and file-search result conversion. The tool registry now owns client-action decisions
 ([#613](https://github.com/vllm-project/agentic-api/pull/613),
 [#615](https://github.com/vllm-project/agentic-api/pull/615),
 [#618](https://github.com/vllm-project/agentic-api/pull/618),
-[#612](https://github.com/vllm-project/agentic-api/pull/612)). These preserve API behavior and keep
+[#612](https://github.com/vllm-project/agentic-api/pull/612),
+[#620](https://github.com/vllm-project/agentic-api/pull/620),
+[#621](https://github.com/vllm-project/agentic-api/pull/621)). These preserve wire behavior and keep
 shared data in `types/`, execution in `tool/`, and transport helpers in `utils/`.
 
 ### Open Responses compatibility follow-ups

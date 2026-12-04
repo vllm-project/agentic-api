@@ -755,6 +755,10 @@ goes through it, so it lowers the public records the model never read (search it
   These crate-private types serve execution and replay without importing tool providers into `types/`.
   Web-search output is generic over optional provider metadata, which stays in the tool layer.
 
+- **`types/io/output.rs`** owns `OutputItemPayloadError`, the error returned by output-item
+  `TryFrom<&EventPayload>` conversions. `types/io/output/file_search.rs` owns the
+  `SearchResult` to `FileSearchCallResult` conversion alongside the public result type.
+
 - **`types/io/item.rs`** — `InOutItem` is the shared input/output union used by
   `ResponsesInput::Items`, conversation requests/resources, and retained history.
   Submitted history is decoded through the derived `InputItem` decoder, including
@@ -2476,6 +2480,9 @@ the operator enables it, and Eryx runtime readiness succeeds.
   The Responses `GatewayScheduler` resolves that binding into one call plan so
   execution, self-exclusion, item position, and lifecycle hooks cannot drift apart.
   `ToolRegistry::dispatch(call)` remains a direct, unscheduled routing helper.
+  `ToolRegistry::requires_client_action(&OutputItem)`, implemented in `registry/client_action.rs`,
+  decides whether a round must wait for the client. This ownership decision belongs to the registry;
+  output-item types do not depend on the tool registry.
   After construction, consumers query this catalog for
   classification, ownership, and gateway bindings. `upstream.rs` snapshots its
   classification facts into a per-round `TranslationContext`, which translators use

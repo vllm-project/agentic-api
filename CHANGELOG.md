@@ -113,6 +113,8 @@ All notable changes to Agentic API are documented here.
 - OIDC discovery/JWKS, Codex model catalogs, web-search providers, and file-search embeddings share
   `utils::http::read_bounded_body` with caller-specific decoding and error mapping; body limits and wire behavior
   are unchanged (#612).
+- The `SearchResult` to `FileSearchCallResult` conversion lives beside the result type in
+  `types/io/output/file_search.rs`; file-search result content and wire behavior are unchanged (#621).
 - `RequestPayload::to_upstream_request` now takes the per-request resolved-file lookup
   (`&ResolvedFiles`) built with `FileHandler::resolve`. Embedders calling it directly must resolve the
   payload's `file_id` references first, or pass an empty map when the payload has none.
@@ -181,6 +183,11 @@ All notable changes to Agentic API are documented here.
   non-object as "MCP tool arguments must be a JSON object" (#613).
 - `agentic_core`: `ToolSearchHandler::request_has_state` and `WebSearchAction::as_search` are removed (#550); only
   tests called them. Match `WebSearchAction::Search(search)` instead of `as_search` (#613).
+- `agentic_core`: the `TryFrom<&EventPayload>` conversions of output items (`OutputMessage`, `FunctionToolCall`,
+  `ToolSearchCall`, `CustomToolCall`, `CompactionItem`, `ShellCall`, `McpListTools`, `McpCall`, `ReasoningOutput`)
+  fail with `types::io::output::OutputItemPayloadError` instead of `ExecutorError`; the message is unchanged
+  ("parse error: …"). `OutputItem::requires_client_action(&ToolRegistry)` becomes
+  `ToolRegistry::requires_client_action(&OutputItem)` (#550, #620).
 - `agentic_core`: unused helpers (`utils::common::deserialize_from_str_or_default`,
   `deserialize_from_string_opt_or_default`, `deserialize_from_string_opt`, `proxy::proxy_request`,
   `McpClientPool::from_params`, `StorageError::is_conversation_conflict`) and test-only storage helpers
