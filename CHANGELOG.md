@@ -47,6 +47,9 @@ All notable changes to Agentic API are documented here.
 
 ### Changed
 
+- Rust embedders constructing `FileSearchCall` must use `FileSearchCall::new(id, status, queries, results)`
+  instead of a struct literal because the presentation flag is private. Set `agent` on the returned call when
+  needed; use `ApplyInclude` on its `OutputItem` to select public results.
 - Canonical file-search history requires fresh storage when upgrading a database containing the earlier
   model-facing file-search pairs. That old history is unsupported. The schema and minimum migration are unchanged.
 - Files API endpoints delegate upload, listing, retrieval, content download, and deletion to `FileHandler`.

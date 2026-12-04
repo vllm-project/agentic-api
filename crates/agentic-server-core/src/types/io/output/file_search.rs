@@ -61,6 +61,39 @@ pub struct FileSearchCall {
     pub(crate) omit_results: bool,
 }
 
+impl FileSearchCall {
+    /// Construct a call with visible results and no agent attribution.
+    /// Set `agent` on the returned call when attribution is needed, and use
+    /// [`ApplyInclude`](crate::types::io::ApplyInclude) on its output item to select public results.
+    ///
+    /// ```
+    /// use agentic_core::types::io::{ApplyInclude, FileSearchCall, FileSearchCallStatus, ItemInclude, OutputItem};
+    ///
+    /// let call = FileSearchCall::new("fs_1", FileSearchCallStatus::Completed, vec!["policy".into()], Some(vec![]));
+    /// let mut item = OutputItem::FileSearchCall(call);
+    /// item.apply_include(&[]);
+    /// assert!(serde_json::to_value(&item).unwrap()["results"].is_null());
+    /// item.apply_include(&[ItemInclude::FileSearchCallResults]);
+    /// assert_eq!(serde_json::to_value(&item).unwrap()["results"], serde_json::json!([]));
+    /// ```
+    #[must_use]
+    pub fn new(
+        id: impl Into<String>,
+        status: FileSearchCallStatus,
+        queries: Vec<String>,
+        results: Option<Vec<FileSearchCallResult>>,
+    ) -> Self {
+        Self {
+            agent: None,
+            id: id.into(),
+            status,
+            queries,
+            results,
+            omit_results: false,
+        }
+    }
+}
+
 impl Serialize for FileSearchCall {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut item = serializer.serialize_struct("FileSearchCall", 4 + usize::from(self.agent.is_some()))?;
