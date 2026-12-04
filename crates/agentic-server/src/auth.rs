@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use agentic_core::utils::{BoundedBodyError, read_bounded_body};
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
@@ -446,34 +447,20 @@ async fn fetch_json<T>(
 where
     T: serde::de::DeserializeOwned,
 {
-    let mut response = client
+    let response = client
         .get(uri)
         .send()
         .await
         .map_err(|error| request_kind.error(error))?
         .error_for_status()
         .map_err(|error| request_kind.error(error))?;
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_PROVIDER_RESPONSE_BYTES as u64)
-    {
-        return Err(OidcAuthError::ProviderResponseTooLarge);
-    }
-
     let headers = response.headers().clone();
-    let mut body = Vec::with_capacity(
-        response
-            .content_length()
-            .and_then(|length| usize::try_from(length).ok())
-            .unwrap_or_default()
-            .min(MAX_PROVIDER_RESPONSE_BYTES),
-    );
-    while let Some(chunk) = response.chunk().await.map_err(|error| request_kind.error(error))? {
-        if body.len().saturating_add(chunk.len()) > MAX_PROVIDER_RESPONSE_BYTES {
-            return Err(OidcAuthError::ProviderResponseTooLarge);
-        }
-        body.extend_from_slice(&chunk);
-    }
+    let body = read_bounded_body(response, MAX_PROVIDER_RESPONSE_BYTES)
+        .await
+        .map_err(|error| match error {
+            BoundedBodyError::TooLarge => OidcAuthError::ProviderResponseTooLarge,
+            BoundedBodyError::Transport(error) => request_kind.error(error),
+        })?;
 
     let value = serde_json::from_slice(&body).map_err(OidcAuthError::InvalidProviderJson)?;
     Ok((value, headers))
