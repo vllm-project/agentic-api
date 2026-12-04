@@ -2867,6 +2867,117 @@ def _record_files_search(
     _files_request(client, proxy_url, "DELETE", f"/v1/files/{tagged_id}")
 
 
+def _record_files_search_history(
+    client: httpx.Client,
+    proxy_url: str,
+    target: str,
+    model: str,
+    max_output_tokens: int | None,
+) -> None:
+    """Omitted search results: retrieval with include, stored history, and recall of unquoted facts."""
+    file_id = None
+    store_id = None
+    conversations = []
+    responses = []
+    include = {"include[]": "file_search_call.results"}
+    request = _files_request
+
+    def get(path: str, **kwargs: Any) -> Any:
+        return request(client, proxy_url, "GET", path, **kwargs).json()
+
+    def post(path: str, body: dict[str, Any]) -> Any:
+        return request(client, proxy_url, "POST", path, json=body).json()
+
+    def ask(prompt: str, **fields: Any) -> Any:
+        _, response = _files_response(
+            client, proxy_url, _files_response_body(model, prompt, max_output_tokens, **fields)
+        )
+        if isinstance(response, dict) and response.get("id"):
+            responses.append(response["id"])
+        return response
+
+    try:
+        uploaded = _files_upload(
+            client, proxy_url, "notes.txt", FILES_TEXT_FIXTURE.read_bytes(), "text/plain", "assistants"
+        )
+        file_id = uploaded["id"]
+        store_id = post(
+            "/v1/vector_stores", {"name": "agentic-file-search-history-probe", "file_ids": [file_id]}
+        )["id"]
+        _wait_for_store_file(client, target, store_id, file_id)
+        for conversation in [False, True]:
+            fields = {}
+            if conversation:
+                cid = post("/v1/conversations", {})["id"]
+                conversations.append(cid)
+                fields["conversation"] = cid
+            first = ask(
+                "Search the deployment notes and read the full checklist. "
+                "Reply only READY, without quoting any facts from the notes.",
+                tools=[{"type": "file_search", "vector_store_ids": [store_id]}],
+                tool_choice={"type": "file_search"},
+                **fields,
+            )
+            rid = first["id"]
+            get(f"/v1/responses/{rid}")
+            get(f"/v1/responses/{rid}", params=include)
+            if conversation:
+                get(f"/v1/conversations/{cid}/items")
+                get(f"/v1/conversations/{cid}/items", params=include)
+            else:
+                fields["previous_response_id"] = rid
+            second = ask(
+                "Using only the notes you already retrieved, what is the release codeword and who owns the deployment? "
+                "Reply only with those two values. If you cannot see the notes, reply UNKNOWN.",
+                tools=[],
+                **fields,
+            )
+            get(f"/v1/responses/{second['id']}/input_items")
+            get(f"/v1/responses/{second['id']}/input_items", params=include)
+    finally:
+        for response in responses:
+            request(client, proxy_url, "DELETE", f"/v1/responses/{response}")
+        for conversation in conversations:
+            request(client, proxy_url, "DELETE", f"/v1/conversations/{conversation}")
+        if store_id:
+            request(client, proxy_url, "DELETE", f"/v1/vector_stores/{store_id}")
+        if file_id:
+            request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
+
+
+def _record_files_search_deletion(client: httpx.Client, proxy_url: str, target: str) -> None:
+    """Observe vector-store membership after deleting its underlying upload."""
+    file_id = _payload_id(_files_upload(
+        client, proxy_url, "notes.txt", FILES_TEXT_FIXTURE.read_bytes(), "text/plain", "assistants"
+    ))
+    if not file_id:
+        raise click.ClickException("deletion probe upload failed")
+    store_id = None
+    try:
+        store_id = _payload_id(_files_json(
+            client, proxy_url, "POST", "/v1/vector_stores", json={"file_ids": [file_id]}
+        ))
+        if not store_id:
+            raise click.ClickException("deletion probe vector store creation failed")
+        _wait_for_store_file(client, target, store_id, file_id)
+        store = f"/v1/vector_stores/{store_id}"
+        _files_request(client, proxy_url, "GET", f"{store}/files/{file_id}")
+        _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}").raise_for_status()
+        for delay in (0, 1, 2, 4, 8, 15, 30):
+            if delay:
+                time.sleep(delay)
+            response = _files_request(client, proxy_url, "GET", f"{store}/files/{file_id}")
+            if response.status_code == 404:
+                break
+            response.raise_for_status()
+        _files_request(client, proxy_url, "GET", f"{store}/files")
+        _files_request(client, proxy_url, "POST", f"{store}/search", json={"query": "release codeword"})
+    finally:
+        if store_id:
+            _files_request(client, proxy_url, "DELETE", f"/v1/vector_stores/{store_id}")
+        _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
+
+
 def run_files(
     client: httpx.Client,
     proxy_url: str,
@@ -2887,6 +2998,10 @@ def run_files(
         _record_files_input(client, proxy_url, model, max_output_tokens)
     if scenario in {"search", "all"}:
         _record_files_search(client, proxy_url, target, model, max_output_tokens)
+    if scenario in {"search-history", "all"}:
+        _record_files_search_history(client, proxy_url, target, model, max_output_tokens)
+    if scenario in {"search-deletion", "all"}:
+        _record_files_search_deletion(client, proxy_url, target)
     if scenario in {"compact", "all"}:
         _record_files_compact(client, proxy_url, model, max_output_tokens)
 
@@ -3693,7 +3808,7 @@ def run_responses(
 )
 @click.option(
     "--files-scenario",
-    type=click.Choice(["text", "image", "errors", "api", "input", "search", "compact", "all"]),
+    type=click.Choice(["text", "image", "errors", "api", "input", "search", "search-history", "search-deletion", "compact", "all"]),
     default="all",
     show_default=True,
     help="Fixed Files API scenario (for --mode files).",

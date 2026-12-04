@@ -1,14 +1,40 @@
 //! Shared HTTP query handling for item listings.
 
-use agentic_core::types::io::{ItemInclude, ItemLimit, ItemOrder, ItemPage};
+use agentic_core::types::io::{ApplyInclude, ItemInclude, ItemLimit, ItemOrder, ItemPage};
 use std::collections::HashSet;
 
 use agentic_core::executor::ExecutorError;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Serialize};
 
 use super::super::common::executor_error_response;
+
+/// Optional item fields requested when retrieving a stored response or item.
+#[derive(Default)]
+pub(super) struct IncludeQuery(Vec<ItemInclude>);
+
+impl IncludeQuery {
+    pub(super) fn parse(raw: Option<&str>) -> Self {
+        Self(
+            url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes())
+                .filter(|(key, _)| matches!(key.as_ref(), "include" | "include[]"))
+                .filter_map(|(_, value)| value.parse().ok())
+                .collect(),
+        )
+    }
+
+    pub(super) fn response<T: ApplyInclude + Serialize>(self, mut payload: T) -> Response {
+        payload.apply_include(&self.0);
+        axum::Json(payload).into_response()
+    }
+}
+
+impl From<Option<ItemInclude>> for IncludeQuery {
+    fn from(include: Option<ItemInclude>) -> Self {
+        Self(include.into_iter().collect())
+    }
+}
 
 /// Shared query parameters for conversation and response input item listings.
 #[derive(Debug, Default, Serialize, Deserialize)]

@@ -38,7 +38,8 @@ use super::{InOutItem, OutputItem};
 use super::code_interpreter::CodeInterpreterCall;
 use super::multi_agent::{AgentAttribution, InputAgentMessage, InputMultiAgentCall, InputMultiAgentCallOutput};
 use super::output::{
-    CustomToolCall, FunctionToolCall, McpCall, McpListTools, MessagePhase, ReasoningOutput, WebSearchCall,
+    CustomToolCall, FileSearchCall, FunctionToolCall, McpCall, McpListTools, MessagePhase, ReasoningOutput,
+    WebSearchCall,
 };
 use super::shell::{ShellCall, ShellCallOutputMessage, ShellCallStatus};
 
@@ -302,6 +303,9 @@ pub enum InputItem {
     ShellCallOutput(ShellCallOutputMessage),
     #[serde(rename = "reasoning")]
     Reasoning(ReasoningOutput),
+    /// A public file-search call supplied as request history.
+    #[serde(rename = "file_search_call")]
+    FileSearchCall(FileSearchCall),
     /// A public web-search call supplied as request history.
     #[serde(rename = "web_search_call")]
     WebSearchCall(WebSearchCall),

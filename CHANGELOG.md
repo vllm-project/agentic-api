@@ -47,6 +47,13 @@ All notable changes to Agentic API are documented here.
 
 ### Changed
 
+- Rust embedders constructing `FileSearchCall` must use `FileSearchCall::new(id, status, queries, results)`
+  instead of a struct literal because the presentation flag is private. Set `agent` on the returned call when
+  needed; use `ApplyInclude` on its `OutputItem` to select public results.
+- Canonical file-search history requires fresh storage when upgrading a database containing the earlier
+  model-facing file-search pairs. That old history is unsupported. The schema and minimum migration are unchanged.
+- Files API endpoints delegate upload, listing, retrieval, content download, and deletion to `FileHandler`.
+  `FileHandler::service` now returns `ExecutorResult` and reports unavailable persistence at that boundary.
 - `RequestPayload::to_upstream_request` now takes the per-request resolved-file lookup
   (`&ResolvedFiles`) built with `FileHandler::resolve`. Embedders calling it directly must resolve the
   payload's `file_id` references first, or pass an empty map when the payload has none.
@@ -125,6 +132,10 @@ All notable changes to Agentic API are documented here.
 
 ### Fixed
 
+- File-search continuations keep each round's reasoning before its call and retrieved context, including stored
+  conversations and streamed responses (#482).
+- File-search results require `include` in public output while remaining available for continuation and retrieval.
+  Missing or deleted vector stores return HTTP 404 before inference, including streaming requests.
 - A streamed `compaction_trigger` turn's `response.created` and `response.in_progress` events no longer carry a
   `completed_at` time; it is `null` until the response completes, as on every other response (#549).
 - Multi-agent automatic compaction counts a compaction item that carries its window as that window, as

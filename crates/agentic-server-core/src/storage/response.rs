@@ -68,7 +68,7 @@ impl ResponseStore {
         self.fetch_row(response_id).await.and_then(ResponseData::try_from)
     }
 
-    /// Retrieves the snapshot of a response: the response exactly as returned, or `None` when it was stored
+    /// Retrieves the response snapshot with optional result expansions, or `None` when it was stored
     /// without one (a `store: false` session checkpoint).
     ///
     /// # Errors
