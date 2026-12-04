@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -197,7 +198,7 @@ async fn file_search_blocking_and_streaming_preserve_context_include_and_citatio
             let output = serde_json::to_value(&response.output).unwrap();
             assert_eq!(output[0]["type"], "file_search_call");
             assert_eq!(output[0]["status"], "completed");
-            assert_eq!(output[0].get("results").is_some(), include_results);
+            assert_eq!(!output[0]["results"].is_null(), include_results);
             if include_results {
                 assert_eq!(output[0]["results"][0]["file_id"], file_id);
                 assert_eq!(output[0]["results"][0]["filename"], "policy.txt");
@@ -248,6 +249,128 @@ async fn file_search_blocking_and_streaming_preserve_context_include_and_citatio
     }
 }
 
+fn assert_search_continuation(live: &[Value], continued: &[Value], output: &[Value]) {
+    assert_eq!(continued[0], live[0]);
+    for round in 0..2 {
+        let index = 1 + round * 3;
+        assert_eq!(continued[index], live[index], "reasoning precedes its search");
+        assert_eq!(continued[index + 1]["name"], "file_search");
+        assert_eq!(continued[index + 1]["arguments"], live[index + 1]["arguments"]);
+        let call_id = &output[round * 2 + 1]["id"];
+        assert_eq!(&continued[index + 1]["call_id"], call_id);
+        assert_eq!(&continued[index + 2]["call_id"], call_id);
+        let actual: Value = serde_json::from_str(continued[index + 2]["output"].as_str().unwrap()).unwrap();
+        let mut expected: Value = serde_json::from_str(live[index + 2]["output"].as_str().unwrap()).unwrap();
+        // JSON round-tripping a score can differ by one ULP; evidence must remain exact.
+        let score = actual["retrieved_passages"][0]["score"].as_f64().unwrap();
+        assert!((score - expected["retrieved_passages"][0]["score"].as_f64().unwrap()).abs() < 1e-12);
+        expected["retrieved_passages"][0]["score"] = json!(score);
+        assert_eq!(actual, expected);
+    }
+    assert_eq!(
+        continued.len(),
+        live.len() + 2,
+        "the answer and new user message follow the searches"
+    );
+}
+
+#[tokio::test]
+async fn file_search_continuations_keep_each_rounds_reasoning_before_its_call() {
+    for streaming in [false, true] {
+        for conversation in [false, true] {
+            let (service, store_id, file_id, _files) = fixture().await;
+            let rounds = (0..2).map(|round| {
+                let reasoning = json!({"type":"reasoning","id":format!("rs_{round}"),"summary":[],
+                    "content":[{"type":"reasoning_text","text":format!("search the policy, round {round}")}]});
+                let mut call = search_call();
+                call["id"] = json!(format!("fc_search_{round}"));
+                call["call_id"] = json!(format!("call_search_{round}"));
+                upstream(vec![reasoning, call], streaming)
+            });
+            let mut follow_up = answer(&file_id);
+            follow_up["id"] = json!("msg_follow_up");
+            let llm = support::MockServer::start_deque(
+                rounds
+                    .chain([
+                        upstream(vec![answer(&file_id)], streaming),
+                        upstream(vec![follow_up], false),
+                    ])
+                    .collect(),
+            )
+            .await;
+            let ctx = context(service, llm.url()).await;
+            let conversation_id = if conversation {
+                Some(
+                    ctx.conv_handler
+                        .create("default_tenant", &BTreeMap::new(), &[])
+                        .await
+                        .unwrap()
+                        .conversation_id,
+                )
+            } else {
+                None
+            };
+            let mut request =
+                support::make_request("Find the coral policy", true, streaming, None, conversation_id.clone());
+            request.tools =
+                Some(serde_json::from_value(json!([{"type":"file_search","vector_store_ids":[store_id]}])).unwrap());
+            let (response, _) = collect(ExecuteRequest::new(request, Arc::clone(&ctx)).run().await.unwrap()).await;
+            let output = serde_json::to_value(&response.output).unwrap();
+            assert_eq!(
+                output
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item["type"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                [
+                    "reasoning",
+                    "file_search_call",
+                    "reasoning",
+                    "file_search_call",
+                    "message"
+                ]
+            );
+            for item in output
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["type"] == "file_search_call")
+            {
+                assert!(item["results"].is_null(), "results are null unless requested");
+            }
+            let continuation = support::make_request(
+                "Explain that policy",
+                true,
+                false,
+                (!conversation).then_some(response.id),
+                conversation_id,
+            );
+            collect(ExecuteRequest::new(continuation, ctx).run().await.unwrap()).await;
+
+            let requests = llm.request_bodies().await;
+            assert_eq!(requests.len(), 4);
+            let live = requests[2]["input"].as_array().unwrap();
+            assert_eq!(
+                live.iter()
+                    .map(|item| item["type"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                [
+                    "message",
+                    "reasoning",
+                    "function_call",
+                    "function_call_output",
+                    "reasoning",
+                    "function_call",
+                    "function_call_output"
+                ]
+            );
+            let continued = requests[3]["input"].as_array().unwrap();
+            assert_search_continuation(live, continued, output.as_array().unwrap());
+        }
+    }
+}
+
 #[tokio::test]
 async fn file_search_mixed_client_call_waits_and_preserves_private_search_output() {
     let (service, store_id, file_id, _files) = fixture().await;
@@ -281,7 +404,7 @@ async fn file_search_mixed_client_call_waits_and_preserves_private_search_output
             .unwrap()
             .iter()
             .any(|item| item["type"] == "function_call_output"
-                && item["call_id"] == "call_search"
+                && item["call_id"] == "fs_fc_search"
                 && item["output"].as_str().unwrap().contains("coral reefs"))
     );
 }
@@ -309,16 +432,16 @@ async fn file_search_empty_results_never_create_citations() {
 
 #[tokio::test]
 async fn file_search_failure_is_a_failed_call_with_a_complete_stream_lifecycle() {
-    let (service, _, file_id, _files) = fixture().await;
-    let llm = support::MockServer::start_deque(vec![
-        upstream(vec![search_call()], true),
-        upstream(vec![answer(&file_id)], true),
-    ])
-    .await;
+    let (service, store_id, file_id, _files) = fixture().await;
+    let mut call = search_call();
+    call["arguments"] = json!("{\"queries\":[]}");
+    let llm =
+        support::MockServer::start_deque(vec![upstream(vec![call], true), upstream(vec![answer(&file_id)], true)])
+            .await;
     let ctx = context(service, llm.url()).await;
-    let mut request = support::make_request("Search missing store", false, true, None, None);
+    let mut request = support::make_request("Search the policy", false, true, None, None);
     request.tools =
-        Some(serde_json::from_value(json!([{"type":"file_search","vector_store_ids":["vs_missing"]}])).unwrap());
+        Some(serde_json::from_value(json!([{"type":"file_search","vector_store_ids":[store_id]}])).unwrap());
     let (response, events) = collect(ExecuteRequest::new(request, ctx).run().await.unwrap()).await;
     let wire = serde_json::to_value(response).unwrap();
     assert_eq!(wire["output"][0]["status"], "failed");
@@ -340,7 +463,30 @@ async fn file_search_failure_is_a_failed_call_with_a_complete_stream_lifecycle()
         .iter()
         .find(|item| item["type"] == "function_call_output")
         .unwrap();
-    assert!(output["output"].as_str().unwrap().contains("Vector store not found"));
+    assert!(output["output"].as_str().unwrap().contains("query"));
+}
+
+#[tokio::test]
+async fn file_search_missing_and_deleted_stores_return_http_404_before_inference() {
+    for streaming in [false, true] {
+        let (service, deleted_id, _, _files) = fixture().await;
+        service.delete_vector_store(&deleted_id).await.unwrap();
+        let llm = support::MockServer::start_deque(vec![]).await;
+        let ctx = context(service, llm.url()).await;
+        for store_id in ["vs_missing", &deleted_id] {
+            let mut request = support::make_request("Search the policy", false, streaming, None, None);
+            request.tools =
+                Some(serde_json::from_value(json!([{"type":"file_search","vector_store_ids":[store_id]}])).unwrap());
+            let error = ExecuteRequest::new(request, Arc::clone(&ctx))
+                .run_http()
+                .await
+                .err()
+                .expect("a missing store must fail before HTTP success");
+            assert_eq!(error.http_status().as_u16(), 404);
+            assert!(error.error_message().contains("Vector store not found"));
+        }
+        assert!(llm.request_bodies().await.is_empty());
+    }
 }
 
 #[tokio::test]

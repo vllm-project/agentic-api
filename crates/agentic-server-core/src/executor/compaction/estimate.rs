@@ -181,6 +181,17 @@ impl InputTokenEstimate {
                     self.add_json_value(&action);
                 }
             }
+            InputItem::FileSearchCall(call) => {
+                self.add_text(&call.id);
+                for query in &call.queries {
+                    self.add_text(query);
+                }
+                if let Some(results) = &call.results
+                    && let Ok(results) = serialize_to_value(results)
+                {
+                    self.add_json_value(&results);
+                }
+            }
             InputItem::McpCall(call) => {
                 self.add_text(&call.id);
                 self.add_text(&call.server_label);

@@ -2825,7 +2825,8 @@ fn file_search_lifecycle_preserves_typed_output() {
 
 #[test]
 fn file_search_incomplete_done_closes_the_item() {
-    let call = serde_json::json!({"type":"file_search_call","id":"fs_1","status":"incomplete","queries":["policy"]});
+    let mut call =
+        serde_json::json!({"type":"file_search_call","id":"fs_1","status":"incomplete","queries":["policy"]});
     let mut acc = ResponseAccumulator::with_validation(Validation::Strict);
     for frame in [
         serde_json::json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
@@ -2839,6 +2840,7 @@ fn file_search_incomplete_done_closes_the_item() {
         acc.process_line(SseLine::parse(&format!("data: {frame}"))).unwrap();
     }
     let output = serde_json::to_value(acc.finalize("test", None).output).unwrap();
+    call["results"] = serde_json::Value::Null;
     assert_eq!(output, serde_json::json!([call]));
 }
 

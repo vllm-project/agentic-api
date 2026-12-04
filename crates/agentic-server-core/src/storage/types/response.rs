@@ -9,7 +9,7 @@ use super::super::models::Response as StorageDbResponse;
 use super::super::models::conversation::LatestTurn;
 use super::errors::StorageError;
 use crate::types::agent_tree::StoredTreeSnapshot;
-use crate::types::io::{InputItem, ToolChoice};
+use crate::types::io::{ApplyInclude, InputItem, ItemInclude, ToolChoice};
 use crate::types::request_response::ResponsePayload;
 use crate::types::tools::ResponsesTool;
 use crate::utils::common::serialize_to_string;
@@ -169,12 +169,13 @@ impl TryFrom<&ResponseMetadata> for String {
     }
 }
 
-/// Encode the `responses.snapshot` column: the response exactly as returned, without request-scoped MCP secrets.
+/// Encode `responses.snapshot` with optional result expansions, without request-scoped MCP secrets.
 impl TryFrom<&ResponsePayload> for String {
     type Error = StorageError;
 
     fn try_from(snapshot: &ResponsePayload) -> Result<Self, Self::Error> {
         let mut persisted = snapshot.clone();
+        persisted.apply_include(&[ItemInclude::FileSearchCallResults]);
         if let Some(tools) = persisted.tools.as_mut() {
             for tool in tools {
                 tool.sanitize_for_persistence();

@@ -144,6 +144,7 @@ impl CallLedger {
                 | InputItem::MultiAgentCall(_)
                 | InputItem::MultiAgentCallOutput(_)
                 | InputItem::AgentMessage(_)
+                | InputItem::FileSearchCall(_)
                 | InputItem::WebSearchCall(_)
                 | InputItem::McpCall(_) => {}
             }
