@@ -19,10 +19,10 @@ use crate::types::io::output::{
     OutputMessageContent, OutputTextContent,
 };
 use crate::types::io::{
-    AllowedToolType, FunctionTool, FunctionToolType, InputItem, OutputItem, ResponsesInput, ToolCallOutput, ToolChoice,
+    FunctionTool, FunctionToolType, InputItem, OutputItem, ResponsesInput, ToolCallOutput, ToolChoice,
 };
-use crate::types::tools::FileSearchToolParam;
 use crate::types::tools::names::FILE_SEARCH_TOOL_NAME;
+use crate::types::tools::{BuiltInTool, FileSearchToolParam};
 
 pub type FileSearchExecutor =
     dyn GatewayExecutor<ToolParams = FileSearchToolParam, ExecutionParams = FileSearchExecutionParams>;
@@ -55,9 +55,7 @@ impl FileSearchHandler {
     ) -> Result<(), ToolError> {
         let selected = match choice {
             ToolChoice::FileSearch => true,
-            ToolChoice::AllowedTools { tools, .. } => {
-                tools.iter().any(|tool| tool.type_ == AllowedToolType::FileSearch)
-            }
+            ToolChoice::AllowedTools { tools, .. } => tools.iter().any(|tool| tool.selects(BuiltInTool::FileSearch)),
             _ => false,
         };
         if selected

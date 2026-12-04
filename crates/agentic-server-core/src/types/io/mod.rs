@@ -43,7 +43,7 @@ pub use shell::{
     ShellCallStatus,
 };
 pub use tools::{
-    AllowedTool, AllowedToolType, AllowedToolsMode, FunctionTool, FunctionToolType, ToolChoice, UnknownAllowedToolType,
+    AllowedTool, AllowedToolsMode, BuiltInSelector, FunctionTool, FunctionToolType, ToolChoice, UnknownAllowedTool,
 };
 pub(crate) use tools::{resolve_tool_choice, resolve_tools};
 pub use usage::{InputTokenDetails, OutputTokenDetails, ResponseUsage};

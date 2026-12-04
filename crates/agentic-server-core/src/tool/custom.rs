@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::async_execution::async_description;
 use super::declaration::ToolDeclaration;
 use crate::types::io::{
-    AllowedToolType, CustomToolCall, FunctionTool, FunctionToolCall, FunctionToolType, OutputItem, ToolChoice,
+    AllowedTool, CustomToolCall, FunctionTool, FunctionToolCall, FunctionToolType, OutputItem, ToolChoice,
 };
 use crate::types::tools::CustomToolParam;
 
@@ -58,8 +58,8 @@ impl CustomHandler {
             ToolChoice::Custom { name } => validate_custom_selector(map.as_ref(), name.as_str()),
             ToolChoice::AllowedTools { tools, .. } => {
                 for tool in tools {
-                    if tool.type_ == AllowedToolType::Custom {
-                        validate_custom_selector(map.as_ref(), tool.name.as_str())?;
+                    if let AllowedTool::Custom { name } = tool {
+                        validate_custom_selector(map.as_ref(), name.as_str())?;
                     }
                 }
                 Ok(())
