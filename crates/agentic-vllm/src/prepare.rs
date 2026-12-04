@@ -173,7 +173,7 @@ fn invalid_text_format(error: impl std::error::Error + Send + Sync + 'static) ->
 }
 
 fn tool_choice(choice: &ToolChoice) -> Result<ChatToolChoice> {
-    match choice.normalized_for_upstream() {
+    match choice {
         ToolChoice::Auto => Ok(ChatToolChoice::Auto),
         ToolChoice::None => Ok(ChatToolChoice::None),
         ToolChoice::Required => Ok(ChatToolChoice::Required),
@@ -182,7 +182,7 @@ fn tool_choice(choice: &ToolChoice) -> Result<ChatToolChoice> {
         }),
         ToolChoice::AllowedTools { mode, tools } => {
             let names = tools
-                .into_iter()
+                .iter()
                 .map(|tool| match tool {
                     AllowedTool::Function { name } => Ok(name.as_str().to_owned()),
                     _ => Err(unsupported("non-function allowed tool").into()),
