@@ -104,8 +104,9 @@ only; the session and individual executions have separate traces described below
 
 #### Execution span
 
-Every HTTP request the executor runs — Responses or Messages, streaming or not —
-produces one `agentic.execute` span as a child of the HTTP server span. It
+Every HTTP request the executor runs or proxies with tracing — Responses, Messages,
+Chat Completions, Completions, or Embeddings, streaming or not — produces one
+`agentic.execute` span as a child of the HTTP server span. It
 opens when the executor accepts the request and closes when the response
 payload has been handed back or, for a stream, when the last frame has been
 yielded or the client dropped the stream. Work done while streaming (later
@@ -113,7 +114,7 @@ inference rounds, persistence after the last round) is attributed to it.
 
 | Attribute | Value |
 | --- | --- |
-| `agentic.api` | `responses` \| `messages` |
+| `agentic.api` | `responses` \| `messages` \| `chat_completions` \| `completions` \| `embeddings` |
 | `agentic.route` | `executor` \| `proxy` |
 | `agentic.stream` | Whether the client asked for a stream |
 | `agentic.queue.wait` | WebSocket only: seconds between admission and dispatch, or discard while queued |

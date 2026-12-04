@@ -47,9 +47,6 @@ async fn test_state_with_storage(llm_url: &str, api_key: Option<&str>) -> AppSta
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token: tokio_util::sync::CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base.clone(),
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key.clone(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     }
 }

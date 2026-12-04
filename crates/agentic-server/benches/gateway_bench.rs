@@ -45,7 +45,9 @@ use agentic_core::proxy::ProxyState;
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
 use agentic_core::test_support::TestContext;
 use agentic_core::types::model_capabilities::ModelCapabilities;
-use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ServerConfig, WebSocketTracker, build_router};
+use agentic_server::app::{
+    AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ServerConfig, WebSocketTracker, build_router_with_auth,
+};
 
 fn bench_turns() -> usize {
     std::env::var("BENCH_TURNS")
@@ -185,13 +187,10 @@ async fn spawn_gateway(llm_url: &str) -> (Arc<reqwest::Client>, String) {
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base,
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key,
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
 
-    let router = build_router(state, &ServerConfig::from_env());
+    let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { serve(listener, router).await.unwrap() });

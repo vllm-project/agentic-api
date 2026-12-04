@@ -85,9 +85,6 @@ async fn build_state(
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token,
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base.clone(),
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key.clone(),
         max_request_body_size,
     })
 }

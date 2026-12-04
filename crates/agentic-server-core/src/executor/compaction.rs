@@ -248,9 +248,9 @@ pub(super) async fn maybe_compact_context(
 pub async fn compact_response(
     request: CompactRequest,
     exec_ctx: &ExecutionContext,
-    auth: Option<&str>,
+    upstream_headers: Option<http::HeaderMap>,
 ) -> ExecutorResult<CompactedResponse> {
-    let auth = auth.map(|token| Arc::new(UpstreamHeaders::Bearer(token.to_owned())));
+    let auth = upstream_headers.map(|headers| Arc::new(UpstreamHeaders::Forwarded(headers)));
     if request.input.is_none() && request.previous_response_id.is_none() {
         return Err(ExecutorError::UnsupportedValue {
             param: None,

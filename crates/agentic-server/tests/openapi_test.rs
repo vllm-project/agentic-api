@@ -4,7 +4,7 @@
 mod common;
 
 use agentic_core::types::RequestPayload;
-use agentic_server::app::{AppState, ServerConfig, build_router};
+use agentic_server::app::{AppState, ServerConfig, build_router_with_auth};
 use common::{spawn_mock_llm, test_config, test_state};
 use tokio::net::TcpListener;
 
@@ -13,7 +13,7 @@ async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinH
         enable_openapi_docs: true,
         ..ServerConfig::from_env()
     };
-    let router = build_router(state, &config);
+    let router = build_router_with_auth(state, &config, None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

@@ -9,5 +9,4 @@ pub use http::{
     models, ready, responses, retrieve_conversation, retrieve_item, retrieve_model, retrieve_response, transcriptions,
     translations, update_conversation,
 };
-pub use websocket::responses_ws;
 pub(crate) use websocket::responses_ws_with_auth;
