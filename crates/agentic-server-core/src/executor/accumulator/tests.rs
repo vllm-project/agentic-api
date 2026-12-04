@@ -353,11 +353,12 @@ fn collaboration_snapshots_and_encrypted_parts_use_the_shared_ingestion_path() {
         let response = acc.finish("model", None).unwrap();
         assert_eq!(serde_json::to_value(&response.output).unwrap(), json!(items));
         assert_eq!(items[0]["call_id"], items[1]["call_id"]);
+        let registry = ToolRegistry::default();
         assert!(
             response
                 .output
                 .iter()
-                .all(|item| !item.requires_client_action(&crate::tool::ToolRegistry::default()))
+                .all(|item| !registry.requires_client_action(item))
         );
         let mut json_acc = ResponseAccumulator::with_validation(validation);
         json_acc

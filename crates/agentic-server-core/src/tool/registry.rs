@@ -1,3 +1,4 @@
+mod client_action;
 mod hosted_search;
 mod mcp_listing;
 

@@ -150,7 +150,7 @@ impl AgentExecutionState {
         output
     }
     pub(super) fn requires_client_action(&self, item: &OutputItem) -> bool {
-        item.requires_client_action(&self.registry)
+        self.registry.requires_client_action(item)
     }
     pub(super) fn restart(&mut self) {
         self.next_round = 0;
