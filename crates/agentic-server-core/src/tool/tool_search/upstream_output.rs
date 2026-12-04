@@ -5,14 +5,15 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::{
-    TOOL_SEARCH_NAME, invalid_upstream_search_call, invalid_upstream_withheld_function_call, native_call_id,
-    public_item_id, strict_function_call, strict_native_call,
+    invalid_upstream_search_call, invalid_upstream_withheld_function_call, native_call_id, public_item_id,
+    strict_function_call, strict_native_call,
 };
 use crate::tool::handler::ToolError;
 use crate::types::event::{MessageStatus, ResponseStatus};
 use crate::types::io::ToolSearchCall;
 use crate::types::io::output::FunctionToolCall;
 use crate::types::tools::ToolSearchStatus;
+use crate::types::tools::names::TOOL_SEARCH_NAME;
 use crate::utils::common::deserialize_from_str;
 
 /// Validates a complete JSON body's search calls and withheld-function calls. `is_client_search` and

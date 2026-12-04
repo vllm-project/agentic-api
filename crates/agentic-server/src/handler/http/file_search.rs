@@ -40,11 +40,11 @@ pub(crate) fn router(max_request_body_size: usize) -> Router<AppState> {
 }
 
 fn service(state: &AppState) -> Result<&FileSearchService, Box<Response>> {
-    state.exec_ctx.file_handler.service().ok_or_else(|| {
-        Box::new(error(FileSearchError::Unavailable(
-            "File search requires configured persistence".into(),
-        )))
-    })
+    state
+        .exec_ctx
+        .file_handler
+        .service()
+        .map_err(|error| Box::new(executor_error_response(error)))
 }
 
 fn error(error: FileSearchError) -> Response {
@@ -71,10 +71,10 @@ fn required(field: &str) -> Response {
     rejected(format!("'{field}' is a required property"))
 }
 
-fn result<T: Serialize>(value: Result<T, FileSearchError>) -> Response {
+fn result<T: Serialize>(value: Result<T, impl Into<ExecutorError>>) -> Response {
     match value {
         Ok(value) => Json(value).into_response(),
-        Err(failure) => error(failure),
+        Err(failure) => executor_error_response(failure.into()),
     }
 }
 
@@ -106,10 +106,6 @@ pub(crate) async fn upload_file(
     State(state): State<AppState>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
     let mut multipart = match multipart {
         Ok(multipart) => multipart,
         Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => return payload_too_large(),
@@ -165,10 +161,13 @@ pub(crate) async fn upload_file(
     let Some((filename, content_type, bytes)) = uploaded else {
         return required("file");
     };
-    match search.upload_file(&filename, &content_type, &purpose, bytes).await {
-        Ok(file) => Json(file).into_response(),
-        Err(failure) => error(failure),
-    }
+    result(
+        state
+            .exec_ctx
+            .file_handler
+            .upload(&filename, &content_type, &purpose, bytes)
+            .await,
+    )
 }
 
 fn multipart_error(failure: &MultipartError) -> Response {
@@ -189,15 +188,11 @@ pub(crate) async fn list_files(
     State(state): State<AppState>,
     params: Result<Query<ListParams>, QueryRejection>,
 ) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
     let params = match query(params) {
         Ok(params) => params,
         Err(error) => return *error,
     };
-    result(search.list_files(&params).await)
+    result(state.exec_ctx.file_handler.list(&params).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -207,11 +202,7 @@ pub(crate) async fn list_files(
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
 pub(crate) async fn get_file(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    result(search.get_file(&id).await)
+    result(state.exec_ctx.file_handler.retrieve(&id).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -221,18 +212,7 @@ pub(crate) async fn get_file(State(state): State<AppState>, Path(id): Path<Strin
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
 pub(crate) async fn file_content(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    let file = match search.get_file(&id).await {
-        Ok(file) => file,
-        Err(failure) => return error(failure),
-    };
-    if file.purpose != "vision" {
-        return rejected(format!("Not allowed to download files of purpose: {}", file.purpose));
-    }
-    match search.file_content(&id).await {
+    match state.exec_ctx.file_handler.content(&id).await {
         Ok(bytes) => (
             [
                 (header::CONTENT_TYPE, "application/octet-stream"),
@@ -241,7 +221,7 @@ pub(crate) async fn file_content(State(state): State<AppState>, Path(id): Path<S
             bytes,
         )
             .into_response(),
-        Err(failure) => error(failure),
+        Err(failure) => executor_error_response(failure),
     }
 }
 
@@ -252,11 +232,7 @@ pub(crate) async fn file_content(State(state): State<AppState>, Path(id): Path<S
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
 pub(crate) async fn delete_file(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    result(search.delete_file(&id).await)
+    result(state.exec_ctx.file_handler.delete(&id).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(

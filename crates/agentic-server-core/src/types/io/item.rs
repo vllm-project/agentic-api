@@ -16,6 +16,7 @@ use utoipa::{
 
 use super::{InputContent, InputItem, InputMessageContent, InputTextContent, InputToolSearchCall, OutputItem};
 use crate::types::event::MessageStatus;
+use crate::types::request_response::ResponsePayload;
 use crate::utils::common::serialize_to_value;
 
 /// An input or output item retained in request, response, or conversation history.
@@ -289,6 +290,47 @@ impl FromStr for ItemInclude {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::deserialize(value.into_deserializer())
+    }
+}
+
+/// Select optional fields for serialization; retained history keeps the underlying evidence.
+pub trait ApplyInclude {
+    fn apply_include(&mut self, include: &[ItemInclude]);
+}
+
+impl ApplyInclude for OutputItem {
+    fn apply_include(&mut self, include: &[ItemInclude]) {
+        if let Self::FileSearchCall(call) = self {
+            call.omit_results = !include.contains(&ItemInclude::FileSearchCallResults);
+        }
+    }
+}
+
+impl ApplyInclude for InOutItem {
+    fn apply_include(&mut self, include: &[ItemInclude]) {
+        match self {
+            Self::Input(InputItem::FileSearchCall(call)) => {
+                call.omit_results = !include.contains(&ItemInclude::FileSearchCallResults);
+            }
+            Self::Output(item) => item.apply_include(include),
+            Self::Input(_) => {}
+        }
+    }
+}
+
+impl ApplyInclude for ListItemsResponse {
+    fn apply_include(&mut self, include: &[ItemInclude]) {
+        for item in &mut self.data {
+            item.apply_include(include);
+        }
+    }
+}
+
+impl ApplyInclude for ResponsePayload {
+    fn apply_include(&mut self, include: &[ItemInclude]) {
+        for item in &mut self.output {
+            item.apply_include(include);
+        }
     }
 }
 

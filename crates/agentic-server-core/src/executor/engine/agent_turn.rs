@@ -28,8 +28,7 @@ use crate::executor::telemetry::metrics::Stage;
 use crate::executor::telemetry::stages::inference_round;
 use crate::executor::upstream::{fetch_blocking_payload, fetch_stream_payload};
 use crate::tool::{ToolRegistry, record_discovered_mcp_tools, responses_declarations};
-use crate::types::io::input::InputFunctionToolCall;
-use crate::types::io::{InOutItem, InputItem, OutputItem, ResponseUsage, ResponsesInput};
+use crate::types::io::{OutputItem, ResponseUsage, ResponsesInput};
 use crate::types::request_response::ResponsePayload;
 
 /// Outcome of inspecting one inference round's output, deciding whether the
@@ -294,7 +293,7 @@ impl<'a> AgentTurn<'a> {
             self.append_round_input(&current_output, &payload.output, multi_agent);
         }
         let hosted_loads = hosted_search::hosted_search_loads(&gateway_results);
-        self.record_gateway_results(&current_output, gateway_results);
+        self.record_gateway_results(gateway_results);
         // Loads persist with the response whatever this round decided.
         self.load_hosted_tools(&hosted_loads).await?;
         Ok(RoundResult { payload, decision })
@@ -405,24 +404,9 @@ impl<'a> AgentTurn<'a> {
         }
     }
 
-    /// Give the model each built-in tool's output. File-search calls and their outputs also stay in item history so
-    /// a later turn can use the same retrieved context, even when the public item omits `results`.
-    fn record_gateway_results(&mut self, output: &[OutputItem], results: Vec<GatewayCallResult>) {
+    /// Give the model each built-in tool's output; history keeps the public output items.
+    fn record_gateway_results(&mut self, results: Vec<GatewayCallResult>) {
         for result in results {
-            if matches!(&result.public_output, Some(OutputItem::FileSearchCall(_)))
-                && let Some(OutputItem::FunctionCall(call)) = output.get(result.item_index)
-            {
-                self.pipeline
-                    .request
-                    .new_input_items
-                    .push(InOutItem::Input(InputItem::FunctionCall(InputFunctionToolCall::from(
-                        call.clone(),
-                    ))));
-                self.pipeline
-                    .request
-                    .new_input_items
-                    .extend(result.input.iter().cloned().map(InOutItem::Input));
-            }
             self.pipeline.request.enriched_request.input.extend(result.input);
         }
     }

@@ -10,8 +10,7 @@ use serde_json::Value;
 
 use crate::tool::web_fetch::{WebFetchToolOutput, failure_output};
 use crate::tool::web_search::args::WebSearchArguments;
-use crate::tool::web_search::output::{WebSearchResultSections, WebSearchToolOutput};
-use crate::tool::web_search::provider::WebSearchResult;
+use crate::types::io::web_search::{WebSearchResult, WebSearchResultSections, WebSearchToolOutput};
 use crate::types::messages::{
     GatewayToolResult, ServerToolResultBlock, WebFetchErrorCode, WebFetchResult, WebFetchToolResultContent,
     WebSearchErrorCode, WebSearchToolResultContent, tool_result_block,
@@ -107,7 +106,7 @@ pub(super) fn search_text(queries: &[String], payloads: &[Vec<u8>]) -> Option<St
             SearchSection::News => results.news.push(sealed.result),
         }
     }
-    serde_json::to_string(&WebSearchToolOutput {
+    serde_json::to_string(&WebSearchToolOutput::<()> {
         query: Cow::Borrowed(queries.first()?),
         queries: Cow::Borrowed(queries),
         results,

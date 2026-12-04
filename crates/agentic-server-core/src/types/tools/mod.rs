@@ -8,6 +8,8 @@ pub mod code_interpreter;
 pub mod domain;
 /// The `require_approval` policy of an MCP declaration.
 pub mod mcp_approval;
+/// The model-visible name of each built-in tool.
+pub(crate) mod names;
 /// This module contains only serde shapes (serialization/deserialization types).
 pub mod params;
 /// Tool-search declaration parameters.

@@ -169,6 +169,10 @@ persistence tables or SQLx migration history. This prevents an earlier empty sch
 capturing runtime queries. Startup fails instead of guessing when persistence objects exist in more than one
 `search_path` schema. Do not grant untrusted roles `CREATE` on any schema in the gateway role's `search_path`.
 
+The canonical file-search history fix does not change the schema or minimum supported migration. Old file-search
+history containing model-facing call/output pairs is unsupported. Deployments with that history must configure a
+fresh database before upgrading; no automatic reset or history migration is performed for this change.
+
 This release does not read data stored by earlier releases. Before migrating, startup checks whether a database
 migrated by an earlier release holds any conversations, items, or responses. A database without such rows migrates
 normally; one with them is handled as follows:

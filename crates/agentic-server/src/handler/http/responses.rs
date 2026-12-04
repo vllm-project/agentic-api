@@ -12,7 +12,7 @@ use agentic_core::types::io::DeletedResponse;
 use agentic_core::types::request_response::{CompactRequest, RequestPayload};
 
 use super::super::common::{executor_error_response, read_json, sse_response};
-use super::items::ListItemsQuery;
+use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
 
 async fn execute_responses(state: &AppState, parts: Parts, payload: RequestPayload) -> Response {
@@ -124,7 +124,7 @@ pub async fn retrieve_response(
         Ok(payload) if streamed_retrieval(query.as_deref()) => {
             executor_error_response(BackgroundError::streamed_retrieval(&payload).into())
         }
-        Ok(payload) => axum::Json(payload).into_response(),
+        Ok(payload) => IncludeQuery::parse(query.as_deref()).response(payload),
         Err(error) => executor_error_response(error),
     }
 }
@@ -216,7 +216,7 @@ pub async fn list_input_items(
         .list_input_items(&response_id, query.page())
         .await
     {
-        Ok(page) => axum::Json(page).into_response(),
+        Ok(page) => IncludeQuery::from(query.include).response(page),
         Err(error) => executor_error_response(error),
     }
 }

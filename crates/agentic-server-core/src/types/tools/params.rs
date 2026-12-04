@@ -434,22 +434,6 @@ pub enum CodexNamespaceMember {
 }
 
 impl ResponsesTool {
-    #[must_use]
-    pub fn original_type(&self) -> Option<&str> {
-        match self {
-            Self::Function(_) => Some("function"),
-            Self::ToolSearch(_) => Some("tool_search"),
-            Self::Mcp(_) => Some("mcp"),
-            Self::WebSearch(_) => Some("web_search_preview"),
-            Self::FileSearch(_) => Some("file_search"),
-            Self::CodeInterpreter(_) => Some("code_interpreter"),
-            Self::Shell(_) => Some("shell"),
-            Self::Namespace(_) => Some("namespace"),
-            Self::Custom(_) => Some("custom"),
-            Self::Unknown => None,
-        }
-    }
-
     /// Removes request-scoped MCP state before a tool declaration is persisted
     /// as effective response metadata.
     pub(crate) fn sanitize_for_persistence(&mut self) {
@@ -613,29 +597,8 @@ mod tests {
         });
 
         let tool: ResponsesTool = serde_json::from_value(declaration.clone()).expect("valid tool-search declaration");
-        let normalized = crate::tool::ToolDeclaration::from(&tool);
 
-        assert_eq!(tool.original_type(), Some("tool_search"));
-        assert_eq!(normalized.tool_type(), Some(crate::tool::ToolType::ToolSearch));
-        assert!(
-            !normalized.is_gateway_owned(),
-            "client-executed tool search must bypass gateway dispatch"
-        );
-        assert_eq!(
-            serde_json::to_value(normalized.to_function_tools()).unwrap(),
-            serde_json::json!([{
-                "type": "function",
-                "name": "tool_search",
-                "description": "Find a tool for the requested task",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"query": {"type": "string"}},
-                    "required": ["query"]
-                },
-                "strict": false
-            }]),
-            "the upstream-normalization boundary lowers tool search exactly once"
-        );
+        assert!(matches!(tool, ResponsesTool::ToolSearch(_)));
         assert_eq!(serde_json::to_value(tool).expect("tool serializes"), declaration);
     }
 
@@ -648,9 +611,6 @@ mod tests {
 
         let tool: ResponsesTool = serde_json::from_value(declaration.clone()).expect("valid minimal declaration");
 
-        crate::tool::ToolDeclaration::from(&tool)
-            .validate()
-            .expect("omitted optional fields are valid");
         assert_eq!(serde_json::to_value(tool).expect("tool serializes"), declaration);
     }
 
@@ -689,13 +649,6 @@ mod tests {
         let tool: ResponsesTool = serde_json::from_value(declaration.clone()).expect("wire value is retained");
 
         assert_eq!(serde_json::to_value(&tool).expect("tool serializes"), declaration);
-        assert!(
-            crate::tool::ToolDeclaration::from(&tool)
-                .validate()
-                .expect_err("private function lowering requires an object schema")
-                .to_string()
-                .contains("parameters must be a JSON object")
-        );
     }
 
     #[test]
@@ -705,17 +658,13 @@ mod tests {
             ("Find a tool", serde_json::json!({})),
             ("Find a tool", serde_json::json!({"type": "array"})),
         ] {
-            let tool: ResponsesTool = serde_json::from_value(serde_json::json!({
+            serde_json::from_value::<ResponsesTool>(serde_json::json!({
                 "type": "tool_search",
                 "execution": "client",
                 "description": description,
                 "parameters": parameters
             }))
             .expect("structurally valid declaration");
-
-            crate::tool::ToolDeclaration::from(&tool)
-                .validate()
-                .expect("typed public values are normalized only when building the private synthetic function");
         }
     }
 

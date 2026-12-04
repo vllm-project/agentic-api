@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use rmcp::model::{Tool, ToolAnnotations};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::tool::declaration::ToolDeclaration;
 use crate::tool::handler::MAX_GATEWAY_TOOL_OUTPUT_BYTES;
@@ -15,7 +15,7 @@ use crate::types::io::input::internal_mcp_tool_name;
 use crate::types::io::output::{
     FunctionToolCall, GatewayCallStatus, McpCall, McpCallError, McpCallStatus, McpListTool, McpListTools, OutputItem,
 };
-use crate::types::io::{FunctionTool, ResponsesInput};
+use crate::types::io::{FunctionTool, FunctionToolType, ResponsesInput};
 use crate::types::tools::{McpApprovalMode, McpApprovalPolicy, McpDiscoveredToolParam, McpToolParam};
 use crate::utils::common::{deserialize_from_str, deserialize_from_str_opt, serialize_to_string, stable_name_hash};
 use crate::utils::uuid7_str;
@@ -384,14 +384,14 @@ async fn execute_tool_call(
     mcp_tool_result_text(&result)
 }
 
-fn parse_tool_arguments(arguments: &str) -> Result<Value, ToolError> {
-    let arguments = deserialize_from_str::<Value>(arguments)
-        .map_err(|error| ToolError::Execution(format!("invalid MCP tool arguments: {error}")))?;
-    if !arguments.is_object() {
+fn parse_tool_arguments(arguments: &str) -> Result<Map<String, Value>, ToolError> {
+    let Value::Object(arguments) = deserialize_from_str::<Value>(arguments)
+        .map_err(|error| ToolError::Execution(format!("invalid MCP tool arguments: {error}")))?
+    else {
         return Err(ToolError::Execution(
             "MCP tool arguments must be a JSON object".to_owned(),
         ));
-    }
+    };
     Ok(arguments)
 }
 
@@ -453,7 +453,7 @@ fn mcp_tool_to_function_tool(name: &str, tool: &rmcp::model::Tool) -> FunctionTo
     }
 
     FunctionTool {
-        type_: "function".to_owned(),
+        type_: FunctionToolType::Function,
         name: name.to_owned(),
         description: tool.description.as_ref().map(ToString::to_string),
         parameters: Some(parameters),
@@ -679,7 +679,7 @@ mod tests {
     #[test]
     fn mcp_tool_arguments_require_valid_json_object() {
         assert_eq!(
-            parse_tool_arguments(r#"{"amount":1}"#).unwrap(),
+            Value::Object(parse_tool_arguments(r#"{"amount":1}"#).unwrap()),
             serde_json::json!({"amount": 1})
         );
 

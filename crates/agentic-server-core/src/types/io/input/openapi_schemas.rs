@@ -161,6 +161,7 @@ impl utoipa::PartialSchema for InputItem {
                     )
                     .required("type"),
             )
+            .item(tagged_ref("file_search_call", "FileSearchCall"))
             .item(tagged_ref("web_search_call", "WebSearchCall"))
             .item(tagged_ref("mcp_call", "McpCall"))
             .into()

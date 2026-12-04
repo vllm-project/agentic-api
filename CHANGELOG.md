@@ -47,6 +47,13 @@ All notable changes to Agentic API are documented here.
 
 ### Changed
 
+- Rust embedders constructing `FileSearchCall` must use `FileSearchCall::new(id, status, queries, results)`
+  instead of a struct literal because the presentation flag is private. Set `agent` on the returned call when
+  needed; use `ApplyInclude` on its `OutputItem` to select public results.
+- Canonical file-search history requires fresh storage when upgrading a database containing the earlier
+  model-facing file-search pairs. That old history is unsupported. The schema and minimum migration are unchanged.
+- Files API endpoints delegate upload, listing, retrieval, content download, and deletion to `FileHandler`.
+  `FileHandler::service` now returns `ExecutorResult` and reports unavailable persistence at that boundary.
 - `RequestPayload::to_upstream_request` now takes the per-request resolved-file lookup
   (`&ResolvedFiles`) built with `FileHandler::resolve`. Embedders calling it directly must resolve the
   payload's `file_id` references first, or pass an empty map when the payload has none.
@@ -101,9 +108,34 @@ All notable changes to Agentic API are documented here.
   turn with `ExecuteRequest::new(request, context).run()` and build an accumulator with
   `GatewayStreamAccumulator::with_max_stream_event_bytes`; only the executor constructs `AgentRegistry` and
   `PendingClientCalls`.
+- `agentic_core`: `FunctionTool.type_` is now `FunctionToolType`, a single-variant enum for `"function"`
+  (#550). The JSON it serializes to is unchanged; deserializing a `FunctionTool` now rejects any other `type`,
+  and the OpenAPI document gains a `FunctionToolType` component. Build one with
+  `type_: FunctionToolType::Function`.
+- `agentic_core`: `ResponsesTool::original_type` and the `types::messages::tool_seam` constants
+  `WEB_SEARCH_EXECUTOR` and `WEB_FETCH_EXECUTOR` are removed (#550); nothing outside the crate used them. A
+  tool's wire `type` is its `ResponsesTool` serde tag, and the built-in tool names are `"web_search"` and
+  `"web_fetch"`.
+- `agentic_core`: `McpClient::call_tool` takes its arguments as `Option<serde_json::Map<String, Value>>`, so a
+  non-object cannot be passed, and `McpError::InvalidArguments` is removed (#550). `McpError` is not
+  `#[non_exhaustive]`, so an exhaustive `match` on it must drop that arm. The MCP tool handler still reports a
+  non-object as "MCP tool arguments must be a JSON object".
+- `agentic_core`: `ToolSearchHandler::request_has_state` and `WebSearchAction::as_search` are removed (#550); only
+  tests called them. Match `WebSearchAction::Search(search)` instead of `as_search`.
+- `agentic_core`: unused helpers (`utils::common::deserialize_from_str_or_default`,
+  `deserialize_from_string_opt_or_default`, `deserialize_from_string_opt`, `proxy::proxy_request`,
+  `McpClientPool::from_params`, `StorageError::is_conversation_conflict`) and test-only storage helpers
+  (`StorageError::is_not_configured`, `ConversationStore::pool`, `storage::create_pool_with_sqlite_config`,
+  `storage::create_pool_with_schema_and_sqlite_config`) are removed (#551). Use `proxy_request_with_path`,
+  `McpClientPool::from_params_with_allowed_hosts`, `create_pool_with_configs`, and
+  `create_pool_with_schema_and_configs` directly, and match `StorageError::NotConfigured`.
 
 ### Fixed
 
+- File-search continuations keep each round's reasoning before its call and retrieved context, including stored
+  conversations and streamed responses (#482).
+- File-search results require `include` in public output while remaining available for continuation and retrieval.
+  Missing or deleted vector stores return HTTP 404 before inference, including streaming requests.
 - A streamed `compaction_trigger` turn's `response.created` and `response.in_progress` events no longer carry a
   `completed_at` time; it is `null` until the response completes, as on every other response (#549).
 - Multi-agent automatic compaction counts a compaction item that carries its window as that window, as

@@ -49,11 +49,7 @@ impl ConversationStore {
     }
 
     /// Returns a reference to the database pool.
-    ///
-    /// # Errors
-    ///
-    /// Returns error if store is disabled (no pool configured).
-    pub fn pool(&self) -> StoreResult<&DbPool> {
+    fn pool(&self) -> StoreResult<&DbPool> {
         self.pool.as_deref().ok_or(StorageError::NotConfigured)
     }
 

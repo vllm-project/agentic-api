@@ -33,6 +33,7 @@ use crate::types::messages::content::KnownContentBlock;
 use crate::types::messages::tool_call::MessagesToolCall;
 use crate::types::messages::{GatewayToolResult, tool_seam};
 use crate::types::tools::McpDiscoveredToolParam;
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
 #[cfg(test)]
 mod tests;
@@ -109,7 +110,7 @@ pub(super) fn request_gateway_map(
     registry: &ToolRegistry,
 ) -> tool_seam::GatewayToolMap {
     let web_fetch_owned = registry
-        .lookup(tool_seam::WEB_FETCH_EXECUTOR)
+        .lookup(WEB_FETCH_TOOL_NAME)
         .is_some_and(|entry| entry.tool_type == ToolType::WebFetch && entry.ownership.is_gateway());
     operator.clone().with_web_fetch_owned(web_fetch_owned)
 }
@@ -214,14 +215,14 @@ fn admit(
         native => native,
     };
     let admitted = match call.name.as_str() {
-        tool_seam::WEB_SEARCH_EXECUTOR => {
+        WEB_SEARCH_TOOL_NAME => {
             if ctx.admit_searches(requested_searches(&call.arguments)) {
                 Ok(())
             } else {
                 Err((Refusal::MaxUsesExceeded, web_search_budget_exhausted_result(&id)))
             }
         }
-        tool_seam::WEB_FETCH_EXECUTOR => admit_fetch(&id, &call.arguments, ctx),
+        WEB_FETCH_TOOL_NAME => admit_fetch(&id, &call.arguments, ctx),
         _ => Ok(()),
     };
     match admitted {

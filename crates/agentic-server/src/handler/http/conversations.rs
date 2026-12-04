@@ -4,14 +4,11 @@ use axum::response::{IntoResponse, Response};
 use agentic_core::executor::ExecutorError;
 use agentic_core::storage::ConversationData;
 use agentic_core::types::{
-    ConversationResponse, CreateConversationRequest, DeletedResponse, UpdateConversationRequest,
+    ConversationResponse, CreateConversationRequest, DEFAULT_TENANT_ID, DeletedResponse, UpdateConversationRequest,
 };
 
 use super::super::common::{executor_error_response, extract_json, extract_store, read_bytes};
 use crate::app::AppState;
-
-// These routes are wired into the local-storage API-key layer in `app.rs`.
-pub(super) const DEFAULT_TENANT_ID: &str = "default_tenant";
 
 /// Create a new conversation with optional metadata and initial items.
 #[cfg_attr(feature = "openapi", utoipa::path(

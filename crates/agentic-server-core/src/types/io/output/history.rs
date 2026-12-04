@@ -19,6 +19,11 @@ impl OutputItem {
             Self::ToolSearchOutput(output) => Some(InputItem::ToolSearchOutput(output.clone())),
             Self::CustomToolCall(call) => Some(InputItem::CustomToolCall(call.clone())),
             Self::ShellCall(call) => Some(InputItem::ShellCall(call.clone())),
+            Self::FileSearchCall(call) => {
+                let mut call = call.clone();
+                call.omit_results = false;
+                Some(InputItem::FileSearchCall(call))
+            }
             Self::WebSearchCall(call) => Some(InputItem::WebSearchCall(call.clone())),
             Self::McpCall(call) => Some(InputItem::McpCall(call.clone())),
             Self::CodeInterpreterCall(call) => Some(InputItem::CodeInterpreterCall(call.clone())),
@@ -27,7 +32,7 @@ impl OutputItem {
             Self::MultiAgentCall(item) => Some(InputItem::MultiAgentCall(item.clone().into())),
             Self::MultiAgentCallOutput(item) => Some(InputItem::MultiAgentCallOutput(item.clone().into())),
             Self::AgentMessage(item) => Some(InputItem::AgentMessage(item.clone().into())),
-            Self::FileSearchCall(_) | Self::Unknown { .. } => None,
+            Self::Unknown { .. } => None,
         }
     }
 }

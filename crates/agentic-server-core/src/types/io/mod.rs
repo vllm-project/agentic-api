@@ -2,8 +2,8 @@ pub mod code_interpreter;
 pub mod input;
 mod item;
 pub use item::{
-    ClientItemError, DeletedResponse, InOutItem, InvalidItemLimit, ItemInclude, ItemLimit, ItemOrder, ItemPage,
-    ListItemsResponse,
+    ApplyInclude, ClientItemError, DeletedResponse, InOutItem, InvalidItemLimit, ItemInclude, ItemLimit, ItemOrder,
+    ItemPage, ListItemsResponse,
 };
 pub mod multi_agent;
 pub mod output;
@@ -42,6 +42,6 @@ pub use shell::{
     ShellCall, ShellCallAction, ShellCallLimit, ShellCallOutcome, ShellCallOutputContent, ShellCallOutputMessage,
     ShellCallStatus,
 };
-pub use tools::{AllowedTool, AllowedToolsMode, FunctionTool, ToolChoice};
+pub use tools::{AllowedTool, AllowedToolsMode, FunctionTool, FunctionToolType, ToolChoice};
 pub(crate) use tools::{resolve_tool_choice, resolve_tools};
 pub use usage::{InputTokenDetails, OutputTokenDetails, ResponseUsage};

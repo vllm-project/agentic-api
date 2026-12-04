@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::types::agent::AgentIdentity;
 use crate::types::agent_commands::AgentCommand;
-use crate::types::io::{AgentAttribution, FunctionTool, MultiAgentAction};
+use crate::types::io::{AgentAttribution, FunctionTool, FunctionToolType, MultiAgentAction};
 use crate::types::request_response::UpstreamTool;
 use crate::utils::common::serialize_to_string;
 
@@ -128,7 +128,7 @@ pub(in crate::executor) fn tools() -> Vec<UpstreamTool> {
     .into_iter()
     .map(|(name, description, properties, required)| {
         UpstreamTool::Function(FunctionTool {
-            type_: "function".into(),
+            type_: FunctionToolType::Function,
             name: name.to_owned(),
             description: Some(description.to_owned()),
             parameters: Some(
