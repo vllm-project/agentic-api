@@ -10,6 +10,7 @@ pub(crate) mod args;
 pub(crate) mod brave;
 pub(crate) mod keenable;
 pub(crate) mod provider;
+mod query_timeout;
 pub(crate) mod searxng;
 pub(crate) mod serply;
 pub(crate) mod sofya;
@@ -36,6 +37,7 @@ use self::provider::{
     ApiKey, WebSearchProvider, WebSearchProviderMetadata, WebSearchProviderResponse, clean_base_url, null_as_default,
     read_response_limited,
 };
+use self::query_timeout::WEB_SEARCH_QUERY_TIMEOUT;
 use self::searxng::SearxngSearchProvider;
 use self::serply::SerplySearchProvider;
 use self::sofya::SofyaSearchProvider;
@@ -76,13 +78,6 @@ impl Write for CountingWriter {
 
 pub(crate) type WebSearchExecutor =
     dyn GatewayExecutor<ToolParams = WebSearchToolParam, ExecutionParams = WebSearchToolParam>;
-
-/// Deadline for a single provider search, including the full response body.
-///
-/// The shared client only bounds connection setup and the tool scheduler uses a
-/// much larger 60s budget, so without this a slow/half-open provider can hold a
-/// tool call (and a concurrency permit) open far beyond the useful latency.
-const WEB_SEARCH_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) fn insert_web_search_entry(
     entries: &mut HashMap<String, ToolEntry>,
@@ -319,15 +314,6 @@ impl WebSearchHandler {
         }
     }
 
-    /// Test-only handler with a custom per-query deadline so the timeout path
-    /// can be exercised without waiting for the production 10s budget.
-    #[cfg(test)]
-    fn with_query_timeout(provider: Arc<dyn WebSearchProvider>, query_timeout: Duration) -> Self {
-        let mut handler = Self::with_provider(provider);
-        handler.query_timeout = query_timeout;
-        handler
-    }
-
     async fn execute_search(
         &self,
         call_id: &str,
@@ -351,13 +337,8 @@ impl WebSearchHandler {
                         let _permit = query_permits.acquire_owned().await.map_err(|error| {
                             ToolError::Execution(format!("web_search query scheduler closed: {error}"))
                         })?;
-                        match tokio::time::timeout(query_timeout, provider.search(&query, args_ref, params)).await {
-                            Ok(result) => result,
-                            Err(_) => Err(ToolError::Execution(format!(
-                                "web_search query timed out after {}s",
-                                query_timeout.as_secs()
-                            ))),
-                        }
+                        query_timeout::with_query_timeout(query_timeout, provider.search(&query, args_ref, params))
+                            .await?
                     }
                 })
                 .buffered(self.max_concurrent_queries.get()),
@@ -532,6 +513,14 @@ mod tests {
             search_uuid: None,
             latency: None,
         }
+    }
+
+    /// Handler with a custom per-query deadline so the timeout path can be
+    /// exercised without waiting for the production 10s budget.
+    fn with_query_timeout(provider: Arc<dyn WebSearchProvider>, query_timeout: Duration) -> WebSearchHandler {
+        let mut handler = WebSearchHandler::with_provider(provider);
+        handler.query_timeout = query_timeout;
+        handler
     }
 
     #[derive(Debug)]
@@ -713,7 +702,7 @@ mod tests {
         }
 
         let deadline = Duration::from_secs(3);
-        let handler = WebSearchHandler::with_query_timeout(Arc::new(HangingProvider), deadline);
+        let handler = with_query_timeout(Arc::new(HangingProvider), deadline);
         let error = handler
             .execute(
                 "call_search",
