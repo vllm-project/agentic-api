@@ -152,11 +152,12 @@ PDF ingestion is an optional build feature:
 cargo build -p agentic-server --features file-search-pdf
 ```
 
-This feature requires Rust 1.88 or newer for the parser's decompression limits.
+Use the workspace's Rust 1.98.1 or newer toolchain; the PDF parser's bounded decompression APIs are available there.
 PDFs must contain extractable text; scanned PDFs require OCR before ingestion.
 Encrypted PDFs and documents exceeding parsing, decompression, or extracted-text
-limits are rejected. The default build can store and download PDFs, but returns
-an actionable error when a PDF is attached for ingestion.
+limits are rejected. The default build can store PDFs, but returns an actionable error when a PDF is attached
+for ingestion. The feature changes ingestion only: `/v1/files/{file_id}/content` still serves only `vision`
+uploads, which accept image media types rather than PDFs.
 
 ## Reference uploads from Responses input
 

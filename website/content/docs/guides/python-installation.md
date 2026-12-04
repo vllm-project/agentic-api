@@ -96,8 +96,8 @@ tested vLLM runtime and executable are available.
 The Python package does not replace the Rust CLI. It complements it.
 
 ```bash
-agentic run codex --model MODEL_ID
-agentic run claude --model SERVED_MODEL_ALIAS
+agentic run codex --upstream http://127.0.0.1:8000 --model MODEL_ID
+agentic run claude --upstream http://127.0.0.1:8000 --model SERVED_MODEL_ALIAS
 ```
 
 ## Known-good model profiles

@@ -1,6 +1,6 @@
 # Design: `agentic-server-core` Public API
 
-> Status: Active — implementation in progress
+> Status: Historical implementation proposal; current entry points are summarized below.
 > References: [ADR-03](../adr/ADR-03_gateway_integration.md), [Issue #42](https://github.com/vllm-project/agentic-api/issues/42), [Praxis #354](https://github.com/praxis-proxy/praxis/issues/354)
 > Owner: @ashwing (tool dispatch, loop control, streaming tee) + @maralbahari (base loop, store integration)
 
@@ -16,6 +16,26 @@
 > exec, session)`, and `ResponseAccumulator::{new, from_stream, from_sse_lines}` are removed; `decode_upstream`
 > decodes a complete upstream body. `executor::execute` is removed; run a turn with
 > `ExecuteRequest::new(request, exec).run()`. The PR #46 sections below keep their original names.
+
+## Current implementation
+
+The phase plan and example traits below preserve the original proposal. They are not the current public interface.
+Use these existing owners when embedding the library:
+
+| Operation | Current owner |
+| --- | --- |
+| Construct shared services | `ExecutionContext::from_config`; inject direct inference with `with_direct_inference` |
+| Run a Responses turn | `ExecuteRequest::new(request, exec).run()`; HTTP uses `run_http` for admission and background jobs |
+| Split hydration and persistence | `rehydrate`, `upstream_request`, `decode_upstream`, and `commit` |
+| Continue a retained session | `ResponseSession`, `ResponseSessionGroup`, and retained-response APIs |
+| Normalize and execute tools | `ToolDeclaration`, `ToolHandler`, `GatewayExecutor`, and `ToolRegistry` |
+| Ingest and deliver Responses events | `RoundIngestion`/`ResponseAccumulator`, then `StreamRelay`/`GatewayStreamAccumulator` |
+| Access persisted resources | `ConversationHandler`, `ResponseHandler`, and `FileHandler` |
+
+HTTP and direct vLLM share the Responses executor. The old `ToolContext`, `StreamTee`, and proposed provider traits
+below were not adopted as public extension points. See the maintained
+[architecture](https://github.com/vllm-project/agentic-api/blob/main/ARCHITECTURE.md),
+[tool framework](tool-framework.md), and [inference contracts](shared-responses-library.md).
 
 ## Foundation: PR #46
 

@@ -9,7 +9,6 @@
 pub(crate) mod args;
 pub(crate) mod brave;
 pub(crate) mod keenable;
-pub(crate) mod output;
 pub(crate) mod provider;
 pub(crate) mod searxng;
 pub(crate) mod serply;
@@ -32,10 +31,9 @@ use tokio::sync::Semaphore;
 use self::args::{MAX_WEB_SEARCH_QUERIES, WebSearchArguments};
 use self::brave::BraveSearchProvider;
 use self::keenable::KeenableSearchProvider;
-use self::output::{WebSearchResultSections, WebSearchToolOutput};
 use self::provider::{
-    ApiKey, WebSearchProvider, WebSearchProviderMetadata, WebSearchProviderResponse, WebSearchResult, clean_base_url,
-    null_as_default, read_response_limited,
+    ApiKey, WebSearchProvider, WebSearchProviderMetadata, WebSearchProviderResponse, clean_base_url, null_as_default,
+    read_response_limited,
 };
 use self::searxng::SearxngSearchProvider;
 use self::serply::SerplySearchProvider;
@@ -50,6 +48,7 @@ use crate::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, WebSearchProviderConfi
 use crate::types::io::output::{
     FunctionToolCall, GatewayCallStatus, WebSearchCall, WebSearchCallStatus, WebSearchSource,
 };
+use crate::types::io::web_search::{WebSearchResult, WebSearchResultSections, WebSearchToolOutput};
 use crate::types::io::{FunctionTool, FunctionToolType, OutputItem};
 use crate::types::tools::WebSearchToolParam;
 use crate::types::tools::names::WEB_SEARCH_TOOL_NAME;
@@ -827,5 +826,58 @@ mod tests {
         first.expect("first batched call");
         second.expect("second batched call");
         assert_eq!(provider.max_active.load(Ordering::SeqCst), 1);
+    }
+
+    fn sections() -> WebSearchResultSections {
+        WebSearchResultSections {
+            web: vec![WebSearchResult {
+                url: "https://example.com/potato".to_owned(),
+                title: Some("Potato".to_owned()),
+                description: Some("A tuber".to_owned()),
+                snippets: vec!["Starchy.".to_owned()],
+                page_age: None,
+                contents: None,
+            }],
+            news: vec![WebSearchResult::default()],
+        }
+    }
+
+    #[test]
+    fn web_search_output_serializes_in_wire_order() {
+        let queries = ["potato".to_owned()];
+        let output = WebSearchToolOutput {
+            query: Cow::Borrowed("potato"),
+            queries: Cow::Borrowed(&queries),
+            results: sections(),
+            metadata: Some(vec![WebSearchProviderMetadata {
+                provider: WebSearchProviderKind::You,
+                query: "potato".to_owned(),
+                search_uuid: Some("s1".to_owned()),
+                latency: Some(0.12),
+            }]),
+        };
+        let text = serde_json::to_string(&output).unwrap();
+        assert_eq!(
+            text,
+            concat!(
+                r#"{"query":"potato","queries":["potato"],"#,
+                r#""results":{"web":[{"url":"https://example.com/potato","title":"Potato","#,
+                r#""description":"A tuber","snippets":["Starchy."]}],"news":[{}]},"#,
+                r#""metadata":[{"query":"potato","search_uuid":"s1","latency":0.12}]}"#
+            )
+        );
+
+        // Read back without its metadata, it serializes as a native call shows it.
+        let read: WebSearchToolOutput<'_> = serde_json::from_str(&text).unwrap();
+        assert!(read.metadata.is_none());
+        assert_eq!(read.queries.as_ref(), ["potato".to_owned()]);
+        assert_eq!(
+            serde_json::to_string(&read).unwrap(),
+            concat!(
+                r#"{"query":"potato","queries":["potato"],"#,
+                r#""results":{"web":[{"url":"https://example.com/potato","title":"Potato","#,
+                r#""description":"A tuber","snippets":["Starchy."]}],"news":[{}]}}"#
+            )
+        );
     }
 }

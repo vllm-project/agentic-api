@@ -30,8 +30,9 @@ and serves the Anthropic Messages API for Claude Code. We validate the Responses
 [Open Responses](https://www.openresponses.org/) compatibility test suite.
 
 - **Stateful conversations** — The server manages conversation history via `previous_response_id` or the Conversations API, eliminating client-side message tracking
-- **Server-side tool execution** — Web search, MCP tools, and an opt-in embedded code interpreter run inside the gateway, with the model automatically executing multi-step tool chains
-- **Multi-agent orchestration** — Stored HTTP Responses requests can spawn and coordinate subagents server-side
+- **Server-side tool execution** — Web search, file search, MCP tools, Messages web fetch, and an opt-in embedded code interpreter run inside the gateway
+- **Multi-agent orchestration** — HTTP and WebSocket Responses requests can spawn and coordinate subagents, with durable storage or complete replayed history
+- **Background responses** — Stored, non-streaming, single-agent HTTP requests support polling and cancellation
 - **Streaming** — Server-sent events and WebSocket transports with structured lifecycle events
 - **Compaction** — Automatic and explicit context compaction for long-running sessions
 - **Compatibility tested** — Validated against the open Responses API compatibility test suite and replay recordings of vLLM, SGLang, and NVIDIA Dynamo traffic

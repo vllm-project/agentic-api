@@ -140,10 +140,9 @@ and tool outputs instead of forking a Responses-specific execution loop.
 
 Core work:
 
-- Define the Messages API state model.
-- Map Messages state into the shared execution and storage primitives.
-- Preserve compatibility with Responses where the APIs overlap.
-- Add tests that cover continuation and tool-call behavior through Messages.
+- Messages threads already provide durable checkpoints, leases, and continuation through shared storage.
+- Continue consolidating shared execution primitives while preserving Messages-native content and lifecycle rules.
+- Qualify native tools, MCP connectors, and continuation with provider recordings and client tests.
 
 ### 5. Broader Stateful Agentic APIs
 
@@ -187,6 +186,14 @@ extend.
   streaming, and continuation.
 - Document behavior as it stabilizes, especially where compatibility or tool
   ownership rules are subtle.
+
+Recent cleanup centralizes MCP argument typing and domain-list parsing, the default tenant and response-row lookup,
+model-facing web-search/interpreter output types, and bounded HTTP body reading
+([#613](https://github.com/vllm-project/agentic-api/pull/613),
+[#615](https://github.com/vllm-project/agentic-api/pull/615),
+[#618](https://github.com/vllm-project/agentic-api/pull/618),
+[#612](https://github.com/vllm-project/agentic-api/pull/612)). These preserve API behavior and keep
+shared data in `types/`, execution in `tool/`, and transport helpers in `utils/`.
 
 ### Open Responses compatibility follow-ups
 
@@ -284,7 +291,9 @@ independent WebSocket lanes, async calls, and steering have distinct semantics.
   and Responses `input_image`/`input_file` `file_id` reference resolution against the same file store
   ([#356](https://github.com/vllm-project/agentic-api/issues/356)).
   Continuations preserve the reasoning before each file search and its retrieved context
-  ([#482](https://github.com/vllm-project/agentic-api/issues/482)).
+  as a canonical public `file_search_call`, with full passages retained independently of client `include`
+  ([#619](https://github.com/vllm-project/agentic-api/pull/619)). Missing vector stores fail before inference.
+  Older model-facing file-search histories require fresh storage; see the [upgrade guidance](docs/api/file-search.md).
 - **Computer use:** add typed computer calls, ordered actions, screenshots, and
   explicit execution-location handling through the existing feature issue
   ([#171](https://github.com/vllm-project/agentic-api/issues/171)).

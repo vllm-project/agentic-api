@@ -54,8 +54,10 @@ Pass `--build-arg CARGO_BUILD_JOBS=<n>` if the builder needs a different concurr
 
 ### Build with PDF ingestion
 
-Published release and nightly images can store and download PDFs. Attaching a PDF to a vector store
-requires the optional PDF ingestion feature, which those images do not include.
+Published release and nightly images can store PDFs. Attaching a PDF to a vector store
+requires the optional PDF ingestion feature, which those images do not include. Files content downloads
+are limited to `vision` uploads, which accept only image media types; enabling PDF ingestion does not change
+download eligibility.
 
 To enable it, pass the `CARGO_FEATURES` argument when building from the repository root.
 
@@ -173,16 +175,16 @@ The canonical file-search history fix does not change the schema or minimum supp
 history containing model-facing call/output pairs is unsupported. Deployments with that history must configure a
 fresh database before upgrading; no automatic reset or history migration is performed for this change.
 
-This release does not read data stored by earlier releases. Before migrating, startup checks whether a database
-migrated by an earlier release holds any conversations, items, or responses. A database without such rows migrates
-normally; one with them is handled as follows:
+The separate legacy-history cutoff is migration **9**. Before migrating, startup checks whether a database's latest
+successful migration is below 9 and it holds conversations, items, or responses. A database without such rows
+migrates normally; one below that cutoff with rows is handled as follows:
 
 - The default SQLite database (`$AGENTIC_API_HOME/agentic_api.db`, used when `DATABASE_URL` is not set) is dropped and
   recreated at the latest schema. Its stored conversations and responses are discarded, and a warning is logged.
 - Any other database, including PostgreSQL and an explicit SQLite `DATABASE_URL`, is rejected. Startup fails with an
   error asking the operator to reset the database or configure a new one; the stored data is left unchanged.
 
-To upgrade a deployment that uses PostgreSQL or an explicit `DATABASE_URL`, stop every replica of the earlier release,
+To reset a deployment that meets this legacy-history condition and uses PostgreSQL or an explicit `DATABASE_URL`, stop every replica,
 then either point `DATABASE_URL` at a new empty database or drop all of the gateway's tables (`responses`, `items`,
 `conversations`, `message_threads`, the `file_search_*` tables, and `_sqlx_migrations`), according to the deployment's data-retention
 policy. Back up the database first if its contents must be kept.
@@ -202,18 +204,22 @@ writable storage for the Files API, including PostgreSQL deployments. Replicas
 serving the same files must share that directory. See [file search](../api/file-search.md).
 
 `AGENTIC_API_SCHEMA_READY` keeps schema changes under supervisor control. Startup performs a read-only compatibility
-check and fails if the database was created by an earlier release, if required persistence columns, types,
+check and fails for populated databases below the migration-9 cutoff, if required persistence columns, types,
 nullability, primary/foreign-key/CHECK constraints, or the conversation sequence index are missing, or if persistence integer
 columns still need widening. Every startup requires `message_threads` from migration `0012_message_threads.sql`,
 including its state/checkpoint/lease CHECK constraints and SELECT/INSERT/UPDATE/DELETE privileges, even when clients
-send no thread requests. Apply the repository migrations through `0011_file_search_vec_map.sql` to an empty schema
-with a DDL-capable migration role, then apply `0012_message_threads.sql` and widen the integer columns in one transaction
-before starting the DML-only gateway role. Run the example below from the repository root with
+send no thread requests. It also requires the `file_search_files.purpose` column from migration 0013 and the
+background-response columns from migration 0014. Apply the repository migrations through
+`0011_file_search_vec_map.sql` to an empty schema with a DDL-capable migration role, then apply migrations 0012–0014
+in order and widen the integer columns in one transaction before starting the DML-only gateway role. For an existing
+compatible schema, apply only the migrations not already installed. Run the example below from the repository root with
 `psql -v ON_ERROR_STOP=1` so any statement failure stops the script:
 
 ```sql
 BEGIN;
 \i crates/agentic-server-core/migrations/0012_message_threads.sql
+\i crates/agentic-server-core/migrations/0013_file_search_purpose.sql
+\i crates/agentic-server-core/migrations/0014_background_responses.sql
 ALTER TABLE conversations
     ALTER COLUMN created_at TYPE BIGINT USING created_at::BIGINT;
 ALTER TABLE items
@@ -224,10 +230,9 @@ ALTER TABLE responses
 COMMIT;
 ```
 
-Background responses also require the `responses.background_status`, `background_owner`, and
-`background_lease_expires_at` columns, so the compatibility check fails until migration
-`0014_background_responses.sql` is applied. The migration only adds nullable columns and a partial index; apply it
-with the migration role before rolling out this release.
+Migration 0013 adds and backfills `file_search_files.purpose` as `TEXT NOT NULL`. Migration 0014 adds the nullable
+`responses.background_status`, `background_owner`, and `background_lease_expires_at` columns and a partial index.
+The compatibility check requires both migrations before rollout, even when background jobs are unused.
 
 Enable automated backups and point-in-time recovery in the managed database service according to the deployment's recovery-point and recovery-time requirements. Test restores separately; gateway replicas do not create database backups.
 

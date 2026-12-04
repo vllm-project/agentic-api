@@ -107,6 +107,12 @@ All notable changes to Agentic API are documented here.
   `FileHandler::service` now returns `ExecutorResult` and reports unavailable persistence at that boundary (#619).
 - Storage and Conversations handlers share `DEFAULT_TENANT_ID`, and `ResponseStore` reads use one row lookup,
   without changing wire behavior or error envelopes (#615).
+- Model-facing web-search and code-interpreter output shapes now live in `types/io`, shared by execution and
+  canonical-history lowering without a dependency from those shapes on tool providers. These types remain
+  crate-private and wire output is unchanged (#618).
+- OIDC discovery/JWKS, Codex model catalogs, web-search providers, and file-search embeddings share
+  `utils::http::read_bounded_body` with caller-specific decoding and error mapping; body limits and wire behavior
+  are unchanged (#612).
 - `RequestPayload::to_upstream_request` now takes the per-request resolved-file lookup
   (`&ResolvedFiles`) built with `FileHandler::resolve`. Embedders calling it directly must resolve the
   payload's `file_id` references first, or pass an empty map when the payload has none.

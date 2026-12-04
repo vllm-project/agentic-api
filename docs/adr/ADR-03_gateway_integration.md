@@ -1,5 +1,12 @@
 # ADR-03 — Layered Crate Architecture
 
+> **Implementation note:** This ADR preserves the proposed Praxis integration. `agentic-praxis` remains a placeholder;
+> the shipped gateway is Axum-based. Core now supports shared HTTP/direct Responses execution, and `agentic-llm-d`
+> provides separate hydrate/persist services. The function signatures and filter examples below are historical.
+> See the maintained [architecture](https://github.com/vllm-project/agentic-api/blob/main/ARCHITECTURE.md) and
+> [current core entry points](../design/core-public-api.md#current-implementation).
+
+
 > **Status:** Draft
 > **Related:** [ADR-01 — Core Architecture](ADR-01_core.md), [ADR-02 — Response Store](ADR-02_response_store.md), [PR #24](https://github.com/vllm-project/agentic-api/pull/24), [PR #27](https://github.com/vllm-project/agentic-api/pull/27)
 

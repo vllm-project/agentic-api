@@ -1300,8 +1300,7 @@ recording, how a model server continues around a pending call with and without t
 
 ### Shell (gateway and OpenAI)
 
-See [the shell recording guide](shell/README.md) for branch build, gateway startup,
-and recording commands. Each scenario records two requests: a shell call, then
+Use `record_shell_cassettes.sh` from this directory with the gateway configured as described above. Each scenario records two requests: a shell call, then
 matching structured `shell_call_output` and a follow-up user message chained with
 `previous_response_id`. The cases cover successful output, stderr with a nonzero
 exit code, timeout, and multiple commands with ordered outputs. Both streaming
@@ -1320,7 +1319,9 @@ preserves the structured stdout/stderr/outcome entries.
 
 ### Codex custom tools (gateway, vLLM, and OpenAI)
 
-The custom fixture uses a Lark grammar and records two turns: the model returns raw `custom_tool_call.input`, then the
+These captures preserve an earlier native custom-tool experiment. Its grammar-constrained declaration is rejected
+by the current gateway normalization path; use the unformatted [custom-tool recorder](#custom-tool-gateway-and-openai)
+for current gateway qualification. The historical custom fixture uses a Lark grammar and records two turns: the model returns raw `custom_tool_call.input`, then the
 recorder submits the matching `custom_tool_call_output` before the follow-up user message.
 
 ```bash
