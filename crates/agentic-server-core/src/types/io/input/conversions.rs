@@ -214,7 +214,7 @@ impl ResponsesInput {
     }
 
     /// The model-facing copy of canonical history; the public history is unchanged. Every tool reaches the model as a
-    /// function tool (MCP, web search and code interpreter records as a call and its output, MCP with the discovery
+    /// function tool (MCP, file search, web search and code interpreter records as a call and its output, MCP with the discovery
     /// naming rule), message files become `input_text` parts and images without a detail get `auto`. Reasoning keeps
     /// only its plaintext, joined into one part: vLLM's generic conversion reads the first part and its Harmony
     /// conversion joins them all, and neither can use a summary or provider-encrypted state, so a summary-only item
@@ -240,6 +240,10 @@ impl ResponsesInput {
         for item in Vec::<InputItem>::from(input) {
             match item {
                 InputItem::McpCall(call) => model.extend(self.mcp_call_input(call, tools)),
+                InputItem::FileSearchCall(call) => model.extend([
+                    InputItem::FunctionCall((&call).into()),
+                    InputItem::FunctionCallOutput((&call).into()),
+                ]),
                 InputItem::WebSearchCall(call) => model.extend([
                     InputItem::FunctionCall((&call).into()),
                     InputItem::FunctionCallOutput((&call).into()),

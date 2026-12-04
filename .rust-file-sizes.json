@@ -3,8 +3,8 @@
   "baseline": {
     "crates/agentic-server-core/src/tool/registry.rs": 515,
     "crates/agentic-server-core/src/tool/tool_search.rs": 1016,
-    "crates/agentic-server-core/src/types/io/output.rs": 1036,
-    "crates/agentic-server/src/auth.rs": 727
+    "crates/agentic-server-core/src/types/io/output.rs": 1015,
+    "crates/agentic-server/src/auth.rs": 714
   },
   "exceptions": {
     "crates/agentic-server-core/src/config.rs": {

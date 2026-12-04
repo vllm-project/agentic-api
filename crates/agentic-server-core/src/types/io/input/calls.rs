@@ -16,6 +16,7 @@ impl InputItem {
             | Self::MultiAgentCallOutput(_)
             | Self::AgentMessage(_)
             | Self::Message(_)
+            | Self::FileSearchCall(_)
             | Self::WebSearchCall(_)
             | Self::McpCall(_)
             | Self::CodeInterpreterCall(_)
@@ -40,7 +41,8 @@ impl InputItem {
             Self::CustomToolCallOutput(output) => Some(&output.call_id),
             Self::ShellCallOutput(output) => Some(&output.call_id),
             // Multi-agent outputs belong to the coordinator, not to a client call.
-            Self::WebSearchCall(_)
+            Self::FileSearchCall(_)
+            | Self::WebSearchCall(_)
             | Self::McpCall(_)
             | Self::MultiAgentCall(_)
             | Self::MultiAgentCallOutput(_)
@@ -79,6 +81,7 @@ impl InputItem {
             | Self::McpListTools(_)
             | Self::Compaction(_)
             | Self::CompactionTrigger
+            | Self::FileSearchCall(_)
             | Self::WebSearchCall(_)
             | Self::McpCall(_) => false,
         }

@@ -3,6 +3,11 @@
 Install vLLM Agentic API, connect it to a running vLLM server, and send your first Responses API request.
 These commands use the [0.10.0 release on PyPI](https://pypi.org/project/agentic-api/0.10.0/).
 
+Source builds also support [direct vLLM inference](configuration.md#direct-inference-in-source-builds)
+through a managed headless EngineCore. That path uses `agentic-server-native` and
+`model.config`; it does not require a separately served inference HTTP endpoint.
+The native binary is not bundled in published wheels. The steps below use the HTTP backend.
+
 ## Before you start
 
 - Use Python 3.10 or newer on Linux x86_64 (glibc 2.17 or newer) or macOS (Intel or Apple Silicon).

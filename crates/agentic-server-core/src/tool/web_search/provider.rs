@@ -7,14 +7,15 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 
-use futures::StreamExt;
 use reqwest::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::args::WebSearchArguments;
 use crate::config::WebSearchProviderKind;
 use crate::tool::handler::{MAX_GATEWAY_TOOL_OUTPUT_BYTES, ToolError};
+use crate::types::io::web_search::WebSearchResult;
 use crate::types::tools::WebSearchToolParam;
+use crate::utils::{BoundedBodyError, read_bounded_body};
 
 /// Provider credential whose `Debug` output never contains the secret.
 #[derive(Clone)]
@@ -150,41 +151,6 @@ pub(crate) trait WebSearchProvider: std::fmt::Debug + Send + Sync {
     }
 }
 
-/// One normalized search hit. Serialized field names are the model-facing
-/// contract and reuse You.com's wire names; `url` is empty when the provider
-/// omitted it, and empty/`None` fields are not serialized. Fields outside this
-/// struct (cosmetic `thumbnail_url` / `favicon_url`, unknown keys) are dropped.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct WebSearchResult {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
-    pub snippets: Vec<String>,
-    /// Kept as `page_age` (You.com's wire name) so existing model-facing output
-    /// is unchanged; a provider-neutral name is deferred to the first provider
-    /// that needs it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub page_age: Option<String>,
-    /// Live-crawled page body, present when the provider fetched the page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub contents: Option<WebSearchPageContents>,
-}
-
-/// Live-crawled page body in the formats the provider returned.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct WebSearchPageContents {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub html: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub markdown: Option<String>,
-    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
-    pub highlights: Vec<String>,
-}
-
 /// Per-query provider metadata echoed to the model as `metadata[]`.
 ///
 /// `provider` is serialized for every backend except the default You.com, so
@@ -222,17 +188,15 @@ pub(super) async fn read_response_limited(
     resp: reqwest::Response,
     provider: WebSearchProviderKind,
 ) -> Result<String, ToolError> {
-    let mut stream = resp.bytes_stream();
-    let mut body = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk
-            .map_err(|error| ToolError::Execution(format!("failed to read {provider} search response: {error}")))?;
-        if chunk.len() > MAX_GATEWAY_TOOL_OUTPUT_BYTES.saturating_sub(body.len()) {
-            return Err(ToolError::Execution(format!(
+    let body = read_bounded_body(resp, MAX_GATEWAY_TOOL_OUTPUT_BYTES)
+        .await
+        .map_err(|error| match error {
+            BoundedBodyError::TooLarge => ToolError::Execution(format!(
                 "{provider} search response exceeded {MAX_GATEWAY_TOOL_OUTPUT_BYTES} bytes"
-            )));
-        }
-        body.extend_from_slice(&chunk);
-    }
+            )),
+            BoundedBodyError::Transport(error) => {
+                ToolError::Execution(format!("failed to read {provider} search response: {error}"))
+            }
+        })?;
     String::from_utf8(body).map_err(|_| ToolError::Execution(format!("{provider} search response was not valid UTF-8")))
 }

@@ -3,6 +3,12 @@
 See [Files, vector stores, and file search](file-search.md) for document ingestion,
 retrieval, and the Responses `file_search` built-in tool.
 
+Inference can use an HTTP upstream or the source-built
+[direct vLLM backend](../guides/configuration.md#direct-inference-in-source-builds).
+Direct mode keeps the same Responses API and local state/tool services. HTTP
+pass-through inference routes (Chat Completions, completions, embeddings, audio,
+and Messages) return `501 unsupported_endpoint` in direct mode.
+
 ## Authentication
 
 Inbound authentication is optional. When the gateway starts with both `OIDC_ISSUER` and `OIDC_AUDIENCE`, every
@@ -62,8 +68,9 @@ Each request is charged to a caller the gateway can verify:
 2. otherwise the connection's peer address. An IPv6 address counts as its /64 network, since one host commonly holds a
    whole /64.
 
-A bearer token or `x-api-key` never chooses the bucket. Without OIDC the gateway does not verify them, and on executor
-routes it may call the upstream with its own key, so a client could send a fresh made-up credential with every request.
+A bearer token or `x-api-key` never chooses the bucket. A shared API key does not identify individual callers,
+and HTTP executor routes may call the upstream with the gateway's own key. Rate limiting therefore uses the
+verified connection identity when OIDC is disabled, regardless of the supplied credential.
 Forwarded-for headers are not trusted either, since any client can set them. Behind a proxy or ingress, every request
 arrives from the proxy's address, so all callers share one bucket. Enable OIDC to enforce per-caller limits against
 untrusted clients. A WebSocket's `response.create` messages are charged to the caller of its upgrade request.
@@ -119,7 +126,7 @@ to every other `/v1/*` route; the configured upstream credential is injected onl
 
 ### `GET /v1/models` · `GET /v1/models/{model}`
 
-`GET /v1/models` returns the upstream model list unchanged. Codex clients, which send `client_version`, receive
+With HTTP inference, `GET /v1/models` returns the upstream model list unchanged. Codex clients, which send `client_version`, receive
 it in the Codex catalog shape instead.
 
 `GET /v1/models/{model}` returns one entry of that list exactly as the upstream wrote it. vLLM serves no
@@ -127,6 +134,10 @@ per-model route, so the gateway answers from `/v1/models` instead of forwarding 
 contain `/`, such as `meta-llama/Llama-3.1-8B-Instruct`, work with the slash encoded or not. A model the upstream
 does not list returns 404 with the error code `model_not_found`, and an upstream error is returned unchanged.
 Both routes are stateless and use the same authentication as every other `/v1/*` route.
+
+In direct mode, the model list and individual entry come from the configured native
+runtime instead of an upstream HTTP request. The Codex catalog applies the native
+adapter's capability profile, including text-only input and no reasoning summaries.
 
 ## Audio
 
@@ -151,13 +162,25 @@ item history; the gateway neither rehydrates nor persists the turn. A stored
 but `store:false` does not store the response or append conversation items. An
 unstored response ID cannot be retrieved or used for HTTP continuation.
 
-Unmodeled top-level provider parameters, such as `chat_template_kwargs` and `top_k`,
+Create a conversation with `POST /v1/conversations` before using its ID. An unknown
+`conversation` returns `404` for both stored and unstored turns; it is not created
+implicitly. When continuing with `conversation` or `previous_response_id`, send
+only the new input and required client tool outputs. With `store: true`, resending
+an item whose ID is already in that history returns `400 invalid_request_error`
+with `param: "input"` before inference. This duplicate-history check does not
+apply to `store: false` turns.
+
+With the HTTP inference backend, unmodeled top-level provider parameters, such as `chat_template_kwargs` and `top_k`,
 are forwarded unchanged on each inference round. Their interpretation belongs to
 the upstream provider. Known request fields still use the gateway's validation and
 normalization rules. `store:false` is also forwarded to the upstream on every
 inference round. Caller authentication and end-to-end routing headers are preserved;
 hop-by-hop headers are filtered. An upstream HTTP error before the first streaming
 event retains its status, body, and headers, including `Retry-After`.
+
+Direct inference instead validates against its
+[supported native profile](../guides/configuration.md#direct-inference-in-source-builds);
+unrecognized upstream extension fields are rejected before engine submission.
 
 Full upstream body compatibility remains a separate capability: typed execution
 rejects unsupported file/audio input and text formats, prepares plaintext reasoning
@@ -190,6 +213,16 @@ the same error with `store: false` as after a `previous_response_id`, and the mo
 and output it saw live. Replayed `mcp_call`, `web_search_call`, and `code_interpreter_call` items, sent inline or by
 `id`, are lowered from the public item into the function call and output the model sees on a `previous_response_id`
 continuation.
+
+#### Selecting web search
+
+Declare `{"type": "web_search"}` in `tools` and set
+`tool_choice: {"type": "web_search"}` to force the gateway-executed search tool.
+The gateway translates that selector to the model-facing `web_search` function
+and returns public `web_search_call` items. The selector accepts only `type`;
+extra fields are rejected. The configured search provider must be available, and
+the upstream model must support function tool selection. See
+[Web search providers](../guides/web-search.md) for provider configuration.
 
 #### Hosted tool search
 
@@ -609,6 +642,11 @@ check runs before history lookup, tool discovery, storage, or inference. None of
 these members is forwarded to the upstream. `background_options` is rejected on
 every path when it is not `null`, with `code: "unsupported_parameter"`.
 
+`programmatic_tool_calling` is also unsupported. Any non-null value returns
+`400`, `code: "unsupported_parameter"`, and `param: "programmatic_tool_calling"`
+before history lookup or inference. It is not forwarded to the upstream;
+omission and `null` are accepted.
+
 | Path | `background` | `prompt` | `tool_choice` of type `mcp` |
 | --- | --- | --- | --- |
 | HTTP `POST /v1/responses` | `true` runs in [background mode](#background-mode); absent, `null`, or `false` runs in the foreground; any other value returns `code: "invalid_type"`, `param: "background"` | Absent or `null` accepted; any other value returns `code: "unsupported_parameter"`, `param: "prompt"` | `code: "unsupported_value"`, `param: "tool_choice"` |
@@ -627,7 +665,7 @@ OpenAI's WebSocket mode ignores `background`; the gateway rejects `true` on that
 transport instead. This matrix contributes to
 [#314](https://github.com/vllm-project/agentic-api/issues/314).
 
-Members the gateway does not model, including `user`, `stream_options`, and vLLM sampling extensions such as
+With the HTTP inference backend, members the gateway does not model, including `user`, `stream_options`, and vLLM sampling extensions such as
 `top_k`, `min_p`, `seed`, and `stop`, are forwarded upstream unchanged. The
 upstream decides whether it honors them; reporting the effective parameters is
 tracked in [#434](https://github.com/vllm-project/agentic-api/issues/434).
@@ -677,6 +715,11 @@ Unknown IDs return `404`. Records created before snapshot storage, or through
 history-only APIs, return `409`. Request-scoped MCP credentials are stripped
 before storage. When OIDC is disabled and `OPENAI_API_KEY` is nonempty, callers
 must send that key as a bearer token.
+
+Retrieval selects its own optional file-search results. Add
+`?include=file_search_call.results` (or `include[]`) to return the retained
+passages; otherwise each `file_search_call.results` is `null`, regardless of the
+creation request's `include`. The passages remain stored for continuation.
 
 `stream=true` returns `400` with `param: "stream"` instead of a JSON body the
 client did not ask for. For a response created without `background: true`, the
@@ -736,10 +779,12 @@ response snapshot; it does not add metadata or change persistence.
 Pagination uses the Conversation API query parameters: `limit` (1–100,
 default 20), `order` (`asc` or `desc`, default `desc`), and `after` (a public
 item ID; unknown cursors return `404`). A repeated public ID resumes after
-its last occurrence in the requested order. `include` or `include[]` accepts
-`message.output_text.logprobs`, which stored items already contain; other
-expansions return `400`, as on conversation item listing. Malformed or repeated
-scalar query parameters return `400`.
+its last occurrence in the requested order. Use `include=file_search_call.results`
+or `include[]=file_search_call.results` to return retained passages on historical
+file-search items; without it their `results` is `null`. `message.output_text.logprobs`
+is also accepted and is already present in stored message items. Unknown include
+values and `reasoning.encrypted_content` return `400`. Malformed or repeated
+query parameters, including repeated `include` values, return `400`.
 
 Unknown or unstored responses return `404`. Legacy responses without a saved
 payload return `409`, as on response retrieval. A background response lists its
@@ -902,14 +947,20 @@ Invalid requests are returned as JSON WebSocket error events:
 | `/v1/conversations/{conversation_id}/items` | `POST` add items, `GET` list items with cursor pagination and `order` |
 | `/v1/conversations/{conversation_id}/items/{item_id}` | `GET` retrieve, `DELETE` delete |
 
-Pass `conversation` to `POST /v1/responses` to continue a conversation; Responses
-persistence appends each turn's items. Deleting an item detaches it from the
+Create the conversation first, then pass its ID as `conversation` to
+`POST /v1/responses`; an unknown ID returns `404`. Responses persistence appends
+each stored turn's items. Deleting an item detaches it from the
 conversation without removing stored response history. Conversation creation and
 its initial items commit atomically. Like response retrieval and file routes,
 these local-storage routes require the configured `OPENAI_API_KEY` as a bearer
 token when OIDC is disabled and a key is set. They currently use the default
 tenant rather than deriving ownership from the authenticated principal
 ([#107](https://github.com/vllm-project/agentic-api/issues/107)).
+
+Item listing and individual item retrieval accept `include=file_search_call.results`
+or `include[]=file_search_call.results` to return retained file-search passages;
+otherwise `results` is `null`. Conversation item listing also accepts
+`message.output_text.logprobs`; other expansions return `400` on that listing route.
 
 ## Messages
 
@@ -924,8 +975,27 @@ the tool loop itself: it executes each gateway call, appends the result, and
 returns the content of every round. Every upstream round must be a
 complete, well-formed Messages stream; a truncated or malformed round ends the
 response with an Anthropic `api_error` event before any gateway tool runs.
-Messages requests are not persisted. See
+Messages requests are stateless unless [message threads](#message-threads) are
+explicitly enabled. See
 [Claude Code integration](../design/claude-code-integration.md).
+
+For an upstream that executes native web search or web fetch itself, configure
+`MESSAGES_UPSTREAM_SERVER_TOOLS` with the exact tool versions to pass through.
+Those declarations, calls, and result blocks remain upstream-hosted; other
+supported native versions still run on the gateway. See
+[upstream-hosted server tools](../guides/messages-server-tools.md#upstream-hosted-server-tools).
+
+The `mcp-client-2025-11-20` connector is supported through explicit `mcp_toolset`
+declarations on both Messages routes. The gateway discovers and executes enabled
+remote tools and returns `mcp_tool_use` / `mcp_tool_result` blocks over JSON and SSE.
+See the [MCP connector example](../guides/messages-server-tools.md#mcp-connectors)
+for transport, credentials, and continuation requirements.
+
+If a JSON gateway tool loop ends with an upstream error or exhausts its round
+budget, the error body's `usage` contains the token counters observed so far,
+including available usage from the failing round. Treat them as partial totals;
+counters absent from every round remain absent. A streamed round ending without
+`message_stop` returns an error and is recorded as failed in execution telemetry.
 
 `x-claude-code-session-id` and the provider-neutral `X-Session-ID` name the
 same session. One non-empty value, or equal values, give one session id.

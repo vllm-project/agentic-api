@@ -280,8 +280,10 @@ By default, every new pod applies the embedded SQLx migrations before starting t
 locking serializes concurrent migration attempts, and a failed migration keeps the pod out of service. Keep migrations
 backward-compatible with the previous gateway version so a rolling update can run old and new replicas together.
 
-Upgrading from a release before this one is an exception: this release rejects a database created by an earlier
-release instead of migrating it, so old and new replicas cannot share a database. During a maintenance window:
+Two history formats require fresh storage: populated databases whose latest successful migration is below **9**,
+and databases containing the older model-facing file-search call/output pairs. PostgreSQL startup rejects the
+first condition; the file-search history change has no automatic reset or data migration. For these deployments,
+use a maintenance window:
 
 1. stop or drain inbound writers, scale every older gateway replica to zero, and verify that no old pod remains;
 2. back up the database if its contents must be kept, then point `DATABASE_URL` at a new empty database or drop the
@@ -292,7 +294,8 @@ Ordinary rolling updates are appropriate only after every migration in the targe
 expand/contract compatible with the previously deployed gateway.
 
 The background-response migration (`0014_background_responses.sql`) only adds three nullable columns and a partial
-index to `responses`, so a rolling update from the previous release is safe. Until every pod runs the new release,
+index to `responses`; migration 0013 adds and backfills the file-purpose column. These schema additions permit a
+rolling update only when the history-format conditions above do not apply. Until every pod runs the new release,
 the older pods reject `background: true`, answer `POST /v1/responses/{response_id}/cancel` as an unknown route, and
 continue from a running background response as if it had no history; finish the rollout before clients rely on
 background mode.
@@ -305,7 +308,8 @@ must agree to within a few seconds. See [background mode](../api/index.md#backgr
 
 For a supervisor-managed schema:
 
-1. apply the repository migrations in a release job before updating the Deployment;
+1. apply all missing repository migrations in order through `0014_background_responses.sql`, including
+   `0013_file_search_purpose.sql`, in a release job before updating the Deployment;
 2. verify the target schema and any required compatibility upgrades;
 3. set `AGENTIC_API_SCHEMA_READY=1` in the gateway ConfigMap; and
 4. roll out the gateway only after the release job succeeds.

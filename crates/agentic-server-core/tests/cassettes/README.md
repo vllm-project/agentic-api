@@ -1237,7 +1237,13 @@ bytes and boundary.
 | `files-api` | text model | every upload purpose with text, image, PDF (`notes.pdf`), empty, and binary content; listing with `limit`, `after`, and `purpose` plus invalid list parameters; metadata and content retrieval; repeated deletion |
 | `files-input` | text model | `input_file` by `file_id` (text, PDF, image), inline PDF `file_data`, `file_url`, `file_id` with `filename` or `file_data`, `input_image` by `file_id` (image with `detail`, PDF, with `image_url`), a missing file, `store: false`, streaming, then continuing after deleting the response, the file, or a conversation item's file |
 | `files-search` | text model | vector store creation with `file_ids`, retrieval and listing, attaching a file with `attributes`, search with filters, ranking, list queries, and invalid parameters, then the Responses `file_search` tool with `include`, streaming, `tool_choice`, filters, continuation, missing or empty `vector_store_ids`, and after detaching, deleting a file, and deleting the store |
+| `files-search-history` | text model | search without including results and answer only `READY`; retrieve the response and history with and without `include`; recall the unquoted codeword and deployment owner with no tools, using both `previous_response_id` and a conversation; delete the recorded resources (24 HTTP exchanges) |
+| `files-search-deletion` | no inference | upload and ingest a file, delete the upload, poll its vector-store attachment for up to 60 seconds, then inspect listing and search before cleanup; captures eventual deletion without assuming immediate disappearance |
 | `files-compact` | text model | client-facing `/v1/responses/compact` over a file by `file_id`, inline `file_data`, `previous_response_id`, and a conversation, a turn continuing each window, then the window and compaction again after the files are deleted |
+
+The `files-search-deletion` captures preserve a timing difference: OpenAI still returned the attachment and its
+search passage after 60 seconds of polling; the gateway removed both immediately. The captures do not establish
+an upper bound for OpenAI's eventual deletion and are not normalized to claim identical status codes.
 
 **Recorded configuration.** vLLM 0.33.0 (`vllm/vllm-openai:latest`) serving `Qwen/Qwen2.5-3B-Instruct` for
 `files-text`/`files-errors` and `Qwen/Qwen2.5-VL-3B-Instruct` for `files-image`, with the gateway on port 9000. On a
@@ -1261,7 +1267,9 @@ OPENAI_API_KEY=sk-... bash crates/agentic-server-core/tests/cassettes/record_tex
 The script validates each recording before promoting it: every successful reference answer must contain `PAPAYA-7`
 (text) or `red` and `blue` (image), the text and image gateway recordings must contain both the reference answer and
 its continuation, every `files-errors` turn must be an error, and `files-input`, `files-search`, and `files-compact`
-must each contain at least one answer with `PAPAYA-7`. `file_id_reference_replay_test.rs` replays the gateway Files
+must each contain at least one answer with `PAPAYA-7`. `files-search-history` requires all 24 exchanges to succeed,
+both first answers to contain only `READY`, and both continuations to recall `PAPAYA-7` and `platform team`.
+`file_id_reference_replay_test.rs` replays the gateway Files
 rows and compares them with the `OpenAI` reference rows: upload rules, download-by-purpose, `purpose`-filtered
 listing, unknown IDs, and the deleted object must match. Other list-parameter validation messages stay
 gateway-specific. Vector store ingestion is polled directly against the provider, outside the cassette, so the recorded turns stay fixed. Error status, code, and message are recorded verbatim as the evidence;
@@ -1292,8 +1300,7 @@ recording, how a model server continues around a pending call with and without t
 
 ### Shell (gateway and OpenAI)
 
-See [the shell recording guide](shell/README.md) for branch build, gateway startup,
-and recording commands. Each scenario records two requests: a shell call, then
+Use `record_shell_cassettes.sh` from this directory with the gateway configured as described above. Each scenario records two requests: a shell call, then
 matching structured `shell_call_output` and a follow-up user message chained with
 `previous_response_id`. The cases cover successful output, stderr with a nonzero
 exit code, timeout, and multiple commands with ordered outputs. Both streaming
@@ -1312,7 +1319,9 @@ preserves the structured stdout/stderr/outcome entries.
 
 ### Codex custom tools (gateway, vLLM, and OpenAI)
 
-The custom fixture uses a Lark grammar and records two turns: the model returns raw `custom_tool_call.input`, then the
+These captures preserve an earlier native custom-tool experiment. Its grammar-constrained declaration is rejected
+by the current gateway normalization path; use the unformatted [custom-tool recorder](#custom-tool-gateway-and-openai)
+for current gateway qualification. The historical custom fixture uses a Lark grammar and records two turns: the model returns raw `custom_tool_call.input`, then the
 recorder submits the matching `custom_tool_call_output` before the follow-up user message.
 
 ```bash

@@ -107,10 +107,18 @@ Initial and expected tool areas include:
 - Function tools owned by the gateway.
 
 Status: web search runs on selectable providers, including Serply
-([#420](https://github.com/vllm-project/agentic-api/pull/420)) and Keenable ([#507](https://github.com/vllm-project/agentic-api/pull/507)); hosted tool search
+([#420](https://github.com/vllm-project/agentic-api/pull/420)), Keenable
+([#507](https://github.com/vllm-project/agentic-api/pull/507)) and Sofya
+([#560](https://github.com/vllm-project/agentic-api/pull/560)); hosted tool search
 executes over deferred functions, namespaces, and MCP servers
 ([#472](https://github.com/vllm-project/agentic-api/pull/472)); and file search ships with the Files and vector-store
 APIs (see below).
+
+Messages MCP connectors now execute explicit `mcp_toolset` declarations through the
+shared MCP registry, with JSON/SSE output, client-tool handoff, and thread continuation
+([#425](https://github.com/vllm-project/agentic-api/pull/425)). Deferred loading still
+requires upstream-hosted Anthropic tool search; live provider-parity recordings remain
+outstanding. See the [Messages server-tools guide](docs/guides/messages-server-tools.md).
 
 ### 4. Messages API
 
@@ -132,10 +140,9 @@ and tool outputs instead of forking a Responses-specific execution loop.
 
 Core work:
 
-- Define the Messages API state model.
-- Map Messages state into the shared execution and storage primitives.
-- Preserve compatibility with Responses where the APIs overlap.
-- Add tests that cover continuation and tool-call behavior through Messages.
+- Messages threads already provide durable checkpoints, leases, and continuation through shared storage.
+- Continue consolidating shared execution primitives while preserving Messages-native content and lifecycle rules.
+- Qualify native tools, MCP connectors, and continuation with provider recordings and client tests.
 
 ### 5. Broader Stateful Agentic APIs
 
@@ -145,6 +152,22 @@ remaining stateful APIs needed by core agentic applications.
 This should be driven by concrete client needs and vLLM core integration points,
 not by adding broad abstractions ahead of use. Each new API should reuse the
 common storage, continuation, and tool-execution foundations wherever possible.
+
+## Direct vLLM Inference
+
+Source builds can use the shared vLLM Rust frontend and a managed headless EngineCore
+alongside the HTTP upstream backend ([#382](https://github.com/vllm-project/agentic-api/pull/382)).
+Both reuse the Responses executor for tools, history, streaming, continuation, and compaction.
+Native `json_object` / `json_schema` output and capability admission are implemented
+([#592](https://github.com/vllm-project/agentic-api/pull/592),
+[#606](https://github.com/vllm-project/agentic-api/pull/606)).
+
+The native adapter and composition binary remain unpublished source-build components.
+Qualification covers the documented CUDA and Metal model/parser profiles; the pinned
+engine client's output queue still prevents an end-to-end memory bound under slow
+consumers. Distributed inference/session protocols remain proposed work, distinct from
+the implemented direct backend. See [setup and limits](docs/guides/configuration.md#direct-inference-in-source-builds)
+and [shared inference contracts](docs/design/shared-responses-library.md).
 
 ## Near-Term Focus
 
@@ -163,6 +186,17 @@ extend.
   streaming, and continuation.
 - Document behavior as it stabilizes, especially where compatibility or tool
   ownership rules are subtle.
+
+Recent cleanup centralizes MCP argument typing and domain-list parsing, the default tenant and response-row lookup,
+model-facing web-search/interpreter output types, bounded HTTP body reading, output-item conversion errors,
+and file-search result conversion. The tool registry now owns client-action decisions
+([#613](https://github.com/vllm-project/agentic-api/pull/613),
+[#615](https://github.com/vllm-project/agentic-api/pull/615),
+[#618](https://github.com/vllm-project/agentic-api/pull/618),
+[#612](https://github.com/vllm-project/agentic-api/pull/612),
+[#620](https://github.com/vllm-project/agentic-api/pull/620),
+[#621](https://github.com/vllm-project/agentic-api/pull/621)). These preserve wire behavior and keep
+shared data in `types/`, execution in `tool/`, and transport helpers in `utils/`.
 
 ### Open Responses compatibility follow-ups
 
@@ -214,6 +248,12 @@ Provider-specific replay is conditional on a supported deployment need.
 
 ### Interactive Execution
 
+- **Background responses:** implemented for stored, non-streaming, single-agent HTTP
+  requests, with polling, cancellation, bounded admission, and cross-instance job leases
+  ([#496](https://github.com/vllm-project/agentic-api/pull/496)). Streaming/resumption and
+  `store: false` remain follow-ups
+  ([#608](https://github.com/vllm-project/agentic-api/issues/608)); see
+  [Background mode](docs/api/index.md#background-mode).
 - **Async function and custom tools:** shipped
   ([#428](https://github.com/vllm-project/agentic-api/pull/428), closing [#332](https://github.com/vllm-project/agentic-api/issues/332)). Async declarations
   and calls are preserved, pending call identity survives across responses, and
@@ -253,8 +293,10 @@ independent WebSocket lanes, async calls, and steering have distinct semantics.
   citations ([#486](https://github.com/vllm-project/agentic-api/pull/486), [#513](https://github.com/vllm-project/agentic-api/pull/513)),
   and Responses `input_image`/`input_file` `file_id` reference resolution against the same file store
   ([#356](https://github.com/vllm-project/agentic-api/issues/356)).
-  Remaining: keep reasoning before a file search on `previous_response_id` continuations
-  ([#482](https://github.com/vllm-project/agentic-api/issues/482)).
+  Continuations preserve the reasoning before each file search and its retrieved context
+  as a canonical public `file_search_call`, with full passages retained independently of client `include`
+  ([#619](https://github.com/vllm-project/agentic-api/pull/619)). Missing vector stores fail before inference.
+  Older model-facing file-search histories require fresh storage; see the [upgrade guidance](docs/api/file-search.md).
 - **Computer use:** add typed computer calls, ordered actions, screenshots, and
   explicit execution-location handling through the existing feature issue
   ([#171](https://github.com/vllm-project/agentic-api/issues/171)).

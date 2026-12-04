@@ -3,6 +3,12 @@
 The gateway-owned `web_search` tool runs against one configured backend; the model-facing tool schema is the same for
 every provider.
 
+On the Responses API, declare `{"type": "web_search"}` in `tools` and set
+`tool_choice: {"type": "web_search"}` to force search. The gateway normalizes the
+selector to its model-facing function and returns `web_search_call` items; the
+upstream model must support function tool selection. See
+[Selecting web search](../api/index.md#selecting-web-search).
+
 | Setting | Environment variable | `config.toml` key | Default |
 | :--- | :--- | :--- | :--- |
 | Provider | `AGENTIC_WEB_SEARCH_PROVIDER` | `[web_search] provider` | `you` |

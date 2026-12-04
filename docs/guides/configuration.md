@@ -6,6 +6,18 @@ configuration, or set `DATABASE_URL`/`--db-url` to select a different database.
 
 ## Direct inference in source builds
 
+The direct backend calls vLLM EngineCore through the shared Rust frontend instead
+of sending inference HTTP requests. It reuses the Responses executor's history,
+tools, streaming, persistence, and compaction; clients still connect to the
+gateway's HTTP/SSE or WebSocket endpoints. The HTTP backend remains available for
+separately served vLLM or other compatible inference servers.
+
+| Launcher | Inference path |
+| --- | --- |
+| `agentic serve --upstream URL` / `agentic run codex --upstream URL` | HTTP upstream |
+| `agentic serve` / `agentic run codex` without `--upstream` | Direct vLLM via `agentic-server-native` and `model.config` |
+| `agentic-api serve --model MODEL` | Python launcher's existing managed HTTP mode |
+
 `agentic serve` and `agentic run codex` select HTTP when `--upstream URL` is supplied. Without it, they start
 `agentic-server-native`, which loads `$AGENTIC_API_HOME/model.config` (default `~/.agentic-api/model.config`) and
 owns a headless vLLM engine. An inherited `LLM_API_BASE` or a saved `config.toml` upstream URL does not change that
@@ -138,6 +150,11 @@ max_upstream_sse_line_bytes = 16777216
 # Defaults to 16 MiB (16777216).
 max_stream_event_bytes = 16777216
 
+# HTTP background responses: per-instance running and waiting job limits.
+background_max_concurrent = 16
+background_max_queued = 64
+background_timeout_seconds = 1800
+
 [models."Qwen/Qwen3-VL-8B-Instruct"]
 # Input modalities to advertise for this served model ID.
 # Accepted values are "text" and "text" + "image"; text is always required.
@@ -264,6 +281,31 @@ With that file in place, inject only the secret when starting the server:
 ```bash
 YOU_API_KEY="<your-you.com-api-key>" agentic-server
 ```
+
+## Background responses
+
+The `[responses]` background settings above bound HTTP `background: true` requests.
+`AGENTIC_BACKGROUND_MAX_CONCURRENT`, `AGENTIC_BACKGROUND_MAX_QUEUED`, and
+`AGENTIC_BACKGROUND_TIMEOUT_SECONDS` override the corresponding file values.
+Concurrency and timeout must be at least one; a zero queue admits only running jobs.
+A full instance returns `503 background_capacity_exceeded`. The timeout starts when
+the job enters `in_progress`, and expired jobs become `failed`.
+
+Jobs require storage and currently support non-streaming, single-agent HTTP requests.
+Replicas sharing a database coordinate through renewable job leases; keep their
+clocks synchronized. Shutdown fails pending jobs, and jobs are not resumed after
+a restart. See [Background mode](../api/index.md#background-mode) for polling,
+cancellation, and the complete limitations.
+
+## Messages server-tool execution
+
+`[messages_gateway] upstream_server_tools` is a comma-separated string of exact
+native web search/fetch versions for the upstream to execute. Its environment override
+is `MESSAGES_UPSTREAM_SERVER_TOOLS`; the default is empty. For example,
+`upstream_server_tools = "web_search_20250305"` passes that version through without
+running the gateway's search provider. Unknown versions fail configuration validation.
+See [Messages server tools](messages-server-tools.md#upstream-hosted-server-tools)
+for mixed execution and MCP connector setup.
 
 ## MCP servers and secrets
 

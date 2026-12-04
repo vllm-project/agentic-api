@@ -64,6 +64,15 @@ To test a wheel before publication, download the artifact for your platform from
 python -m pip install /absolute/path/to/agentic_api-PLATFORM.whl
 ```
 
+## Source builds: direct inference
+
+The source CLI adds `agentic-api run`: an explicit `--upstream` uses HTTP, and omitting it selects direct inference
+from `model.config`. This requires the unpublished `agentic-server-native` binary beside the installed Rust launcher
+and a matching vLLM engine. Existing 0.10.0 wheels do not include this path. See
+[direct inference setup](configuration.md#direct-inference-in-source-builds).
+
+`agentic-api serve` retains the local/remote HTTP workflows documented above.
+
 ## Check the install
 
 `doctor` reports whether the packaged Rust executable is present, whether the tested local vLLM wheel is installed, and
@@ -87,8 +96,8 @@ tested vLLM runtime and executable are available.
 The Python package does not replace the Rust CLI. It complements it.
 
 ```bash
-agentic run codex --model MODEL_ID
-agentic run claude --model SERVED_MODEL_ALIAS
+agentic run codex --upstream http://127.0.0.1:8000 --model MODEL_ID
+agentic run claude --upstream http://127.0.0.1:8000 --model SERVED_MODEL_ALIAS
 ```
 
 ## Known-good model profiles

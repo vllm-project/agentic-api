@@ -12,7 +12,7 @@ pub mod request_response;
 pub mod tools;
 
 pub use conversations::{
-    ConversationResponse, CreateConversationRequest, CreateItemRequest, UpdateConversationRequest,
+    ConversationResponse, CreateConversationRequest, CreateItemRequest, DEFAULT_TENANT_ID, UpdateConversationRequest,
 };
 
 pub use io::{
