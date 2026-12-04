@@ -22,9 +22,9 @@ use crate::types::tools::names::{
     CODE_INTERPRETER_FUNCTION_NAME, FILE_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
 };
 use crate::types::tools::{
-    CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam, CustomToolParam, DomainFilters,
-    FileSearchToolParam, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpToolFilter, McpToolParam,
-    ResponsesTool, ShellToolParam, ToolSearchToolParam, WebFetchToolParam, WebSearchToolParam, WebSearchUserLocation,
+    CodeInterpreterToolParam, CodexNamespaceToolParam, CustomToolParam, DomainFilters, FileSearchToolParam,
+    FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpToolFilter, McpToolParam, ResponsesTool, ShellToolParam,
+    ToolSearchToolParam, WebFetchToolParam, WebSearchToolParam, WebSearchUserLocation,
 };
 use crate::utils::common::deserialize_from_value_opt;
 
@@ -158,32 +158,6 @@ impl TryFrom<(&McpServer, &MessagesMcpToolset)> for ToolDeclaration {
 #[must_use]
 pub fn responses_declarations(tools: &[ResponsesTool]) -> Vec<ToolDeclaration> {
     tools.iter().map(ToolDeclaration::from).collect()
-}
-
-/// Whether a declared Responses tool makes any model-visible tool async: an async function or
-/// custom tool, or a namespace with an async member function.
-#[must_use]
-pub fn declares_async(tool: &ResponsesTool) -> bool {
-    match tool {
-        ResponsesTool::Function(param) => param.is_async(),
-        ResponsesTool::Custom(param) => param.is_async(),
-        ResponsesTool::Namespace(param) => namespace_declares_async(param),
-        ResponsesTool::ToolSearch(_)
-        | ResponsesTool::Mcp(_)
-        | ResponsesTool::WebSearch(_)
-        | ResponsesTool::FileSearch(_)
-        | ResponsesTool::CodeInterpreter(_)
-        | ResponsesTool::Shell(_)
-        | ResponsesTool::Unknown => false,
-    }
-}
-
-/// Whether any member function of a namespace is async.
-pub(crate) fn namespace_declares_async(param: &CodexNamespaceToolParam) -> bool {
-    param.tools.iter().any(|member| match member {
-        CodexNamespaceMember::Function(function) => function.is_async(),
-        CodexNamespaceMember::Unknown => false,
-    })
 }
 
 /// Record what MCP discovery found back into a Responses request's wire

@@ -434,6 +434,27 @@ pub enum CodexNamespaceMember {
 }
 
 impl ResponsesTool {
+    /// Whether this declaration makes any model-visible tool async: an async function or custom tool, or a
+    /// namespace with an async member function.
+    #[must_use]
+    pub fn declares_async(&self) -> bool {
+        match self {
+            Self::Function(param) => param.is_async(),
+            Self::Custom(param) => param.is_async(),
+            Self::Namespace(param) => param.tools.iter().any(|member| match member {
+                CodexNamespaceMember::Function(function) => function.is_async(),
+                CodexNamespaceMember::Unknown => false,
+            }),
+            Self::ToolSearch(_)
+            | Self::Mcp(_)
+            | Self::WebSearch(_)
+            | Self::FileSearch(_)
+            | Self::CodeInterpreter(_)
+            | Self::Shell(_)
+            | Self::Unknown => false,
+        }
+    }
+
     /// Removes request-scoped MCP state before a tool declaration is persisted
     /// as effective response metadata.
     pub(crate) fn sanitize_for_persistence(&mut self) {

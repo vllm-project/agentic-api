@@ -163,7 +163,7 @@ impl UnsupportedParameterError {
 }
 
 impl RequestPayload {
-    pub(super) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
+    pub(crate) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
         if self.extra.contains_key("top_logprobs") {
             return Err(UnsupportedParameterError::TopLogprobsExtension);
         }
