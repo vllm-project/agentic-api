@@ -122,6 +122,11 @@ All notable changes to Agentic API are documented here.
   non-object as "MCP tool arguments must be a JSON object".
 - `agentic_core`: `ToolSearchHandler::request_has_state` and `WebSearchAction::as_search` are removed (#550); only
   tests called them. Match `WebSearchAction::Search(search)` instead of `as_search`.
+- `agentic_core`: the `TryFrom<&EventPayload>` conversions of output items (`OutputMessage`, `FunctionToolCall`,
+  `ToolSearchCall`, `CustomToolCall`, `CompactionItem`, `ShellCall`, `McpListTools`, `McpCall`, `ReasoningOutput`)
+  fail with `types::io::output::OutputItemPayloadError` instead of `ExecutorError`; the message is unchanged
+  ("parse error: …"). `OutputItem::requires_client_action(&ToolRegistry)` becomes
+  `ToolRegistry::requires_client_action(&OutputItem)` (#550).
 - `agentic_core`: unused helpers (`utils::common::deserialize_from_str_or_default`,
   `deserialize_from_string_opt_or_default`, `deserialize_from_string_opt`, `proxy::proxy_request`,
   `McpClientPool::from_params`, `StorageError::is_conversation_conflict`) and test-only storage helpers
