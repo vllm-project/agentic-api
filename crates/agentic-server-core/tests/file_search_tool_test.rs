@@ -435,15 +435,20 @@ async fn file_search_failure_is_a_failed_call_with_a_complete_stream_lifecycle()
     let (service, store_id, file_id, _files) = fixture().await;
     let mut call = search_call();
     call["arguments"] = json!("{\"queries\":[]}");
-    let llm =
-        support::MockServer::start_deque(vec![upstream(vec![call], true), upstream(vec![answer(&file_id)], true)])
-            .await;
+    let mut follow_up = answer(&file_id);
+    follow_up["id"] = json!("msg_follow_up");
+    let llm = support::MockServer::start_deque(vec![
+        upstream(vec![call], true),
+        upstream(vec![answer(&file_id)], true),
+        upstream(vec![follow_up], false),
+    ])
+    .await;
     let ctx = context(service, llm.url()).await;
-    let mut request = support::make_request("Search the policy", false, true, None, None);
+    let mut request = support::make_request("Search the policy", true, true, None, None);
     request.tools =
         Some(serde_json::from_value(json!([{"type":"file_search","vector_store_ids":[store_id]}])).unwrap());
-    let (response, events) = collect(ExecuteRequest::new(request, ctx).run().await.unwrap()).await;
-    let wire = serde_json::to_value(response).unwrap();
+    let (response, events) = collect(ExecuteRequest::new(request, Arc::clone(&ctx)).run().await.unwrap()).await;
+    let wire = serde_json::to_value(&response).unwrap();
     assert_eq!(wire["output"][0]["status"], "failed");
     assert_eq!(wire["output"][1]["content"][0]["annotations"], json!([]));
     let done = events
@@ -456,7 +461,10 @@ async fn file_search_failure_is_a_failed_call_with_a_complete_stream_lifecycle()
             .iter()
             .any(|event| event["type"] == "response.file_search_call.completed")
     );
+    let continuation = support::make_request("Explain that failure", true, false, Some(response.id), None);
+    collect(ExecuteRequest::new(continuation, ctx).run().await.unwrap()).await;
     let requests = llm.request_bodies().await;
+    assert_eq!(requests.len(), 3);
     let output = requests[1]["input"]
         .as_array()
         .unwrap()
@@ -464,6 +472,14 @@ async fn file_search_failure_is_a_failed_call_with_a_complete_stream_lifecycle()
         .find(|item| item["type"] == "function_call_output")
         .unwrap();
     assert!(output["output"].as_str().unwrap().contains("query"));
+    let continued_output = requests[2]["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .unwrap();
+    let continued_output: Value = serde_json::from_str(continued_output["output"].as_str().unwrap()).unwrap();
+    assert_eq!(continued_output, json!({"error": "file_search failed"}));
 }
 
 #[tokio::test]

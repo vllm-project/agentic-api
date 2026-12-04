@@ -2243,6 +2243,10 @@ other database (PostgreSQL, or an explicit `DATABASE_URL`) is rejected with an e
 it, including in supervisor mode. A database an earlier release migrated but never wrote to migrates normally. A
 migration at that version therefore always runs on empty tables.
 
+The canonical file-search history fix does not change the schema or minimum supported migration. Earlier
+file-search histories containing model-facing call/output pairs are unsupported; deployments with that history
+must use fresh storage. Those histories are not migrated to the canonical item format.
+
 **Column or metadata.** Each table has a typed JSON `metadata` column next to its ordinary columns. Decide where a
 new piece of data goes by who reads it:
 

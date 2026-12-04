@@ -47,6 +47,8 @@ All notable changes to Agentic API are documented here.
 
 ### Changed
 
+- Canonical file-search history requires fresh storage when upgrading a database containing the earlier
+  model-facing file-search pairs. That old history is unsupported. The schema and minimum migration are unchanged.
 - Files API endpoints delegate upload, listing, retrieval, content download, and deletion to `FileHandler`.
   `FileHandler::service` now returns `ExecutorResult` and reports unavailable persistence at that boundary.
 - `RequestPayload::to_upstream_request` now takes the per-request resolved-file lookup

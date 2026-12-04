@@ -93,12 +93,22 @@ impl From<&FileSearchCall> for InputFunctionToolCall {
 
 impl From<&FileSearchCall> for FunctionToolResultMessage {
     fn from(call: &FileSearchCall) -> Self {
-        let output = FileSearchToolOutput::new(call.queries.clone(), call.results.clone().unwrap_or_default());
+        let output = match call.status {
+            FileSearchCallStatus::Completed => serde_json::to_string(&FileSearchToolOutput::new(
+                call.queries.clone(),
+                call.results.clone().unwrap_or_default(),
+            ))
+            .unwrap_or_default(),
+            FileSearchCallStatus::Failed => serde_json::json!({"error": "file_search failed"}).to_string(),
+            FileSearchCallStatus::InProgress | FileSearchCallStatus::Searching | FileSearchCallStatus::Incomplete => {
+                serde_json::json!({"error": "file_search did not complete"}).to_string()
+            }
+        };
         Self {
             id: None,
             status: Some(MessageStatus::Completed),
             call_id: call.id.clone(),
-            output: serde_json::to_string(&output).unwrap_or_default().into(),
+            output: output.into(),
         }
     }
 }
