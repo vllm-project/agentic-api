@@ -137,25 +137,25 @@ postgresql://...` for a shared session. See the [quickstart guide](docs/guides/q
 
 ## 🐍 Python installation
 
-The [`agentic-api` package on PyPI](https://pypi.org/project/agentic-api/0.10.0/) bundles the Rust gateway, the
+The [`agentic-api` package on PyPI](https://pypi.org/project/agentic-api/0.11.0/) bundles the Rust gateway, the
 `agentic` CLI, and a small Python launcher. Wheels cover Linux x86_64 (glibc 2.17+), macOS Intel, and macOS Apple
 Silicon on Python 3.10+.
 
 ```bash
-uvx --from agentic-api==0.10.0 agentic --version
-uvx --from agentic-api==0.10.0 agentic serve --upstream http://existing-vllm:8000
+uvx --from agentic-api==0.11.0 agentic --version
+uvx --from agentic-api==0.11.0 agentic serve --upstream http://existing-vllm:8000
 
-python -m pip install agentic-api==0.10.0                # remote mode, no vLLM
-python -m pip install "agentic-api[local]==0.10.0"       # also installs the pinned vLLM runtime
+python -m pip install agentic-api==0.11.0                # remote mode, no vLLM
+python -m pip install "agentic-api[local]==0.11.0"       # also installs the pinned vLLM runtime
 ```
 
 With uv:
 
 ```bash
-uv pip install agentic-api==0.10.0
-uv pip install "agentic-api[local]==0.10.0"
-uvx --from agentic-api==0.10.0 agentic-api doctor
-uvx --from agentic-api==0.10.0 agentic-api serve --vllm-base-url http://existing-vllm:8000
+uv pip install agentic-api==0.11.0
+uv pip install "agentic-api[local]==0.11.0"
+uvx --from agentic-api==0.11.0 agentic-api doctor
+uvx --from agentic-api==0.11.0 agentic-api serve --vllm-base-url http://existing-vllm:8000
 ```
 
 See [Python installation and workflows](docs/guides/python-installation.md) for managed vLLM, `doctor` output, and
