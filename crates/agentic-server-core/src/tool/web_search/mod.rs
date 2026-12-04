@@ -23,6 +23,7 @@ use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt};
 use serde_json::Value;
@@ -75,6 +76,13 @@ impl Write for CountingWriter {
 
 pub(crate) type WebSearchExecutor =
     dyn GatewayExecutor<ToolParams = WebSearchToolParam, ExecutionParams = WebSearchToolParam>;
+
+/// Deadline for a single provider search, including the full response body.
+///
+/// The shared client only bounds connection setup and the tool scheduler uses a
+/// much larger 60s budget, so without this a slow/half-open provider can hold a
+/// tool call (and a concurrency permit) open far beyond the useful latency.
+const WEB_SEARCH_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) fn insert_web_search_entry(
     entries: &mut HashMap<String, ToolEntry>,
@@ -183,6 +191,7 @@ pub struct WebSearchHandler {
     provider: Option<Arc<dyn WebSearchProvider>>,
     max_concurrent_queries: NonZeroUsize,
     query_permits: Arc<Semaphore>,
+    query_timeout: Duration,
 }
 
 impl WebSearchHandler {
@@ -289,6 +298,7 @@ impl WebSearchHandler {
             provider: None,
             max_concurrent_queries: DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
             query_permits: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS.get())),
+            query_timeout: WEB_SEARCH_QUERY_TIMEOUT,
         }
     }
 
@@ -305,7 +315,17 @@ impl WebSearchHandler {
             provider: Some(provider),
             max_concurrent_queries,
             query_permits: Arc::new(Semaphore::new(max_concurrent_queries.get())),
+            query_timeout: WEB_SEARCH_QUERY_TIMEOUT,
         }
+    }
+
+    /// Test-only handler with a custom per-query deadline so the timeout path
+    /// can be exercised without waiting for the production 10s budget.
+    #[cfg(test)]
+    fn with_query_timeout(provider: Arc<dyn WebSearchProvider>, query_timeout: Duration) -> Self {
+        let mut handler = Self::with_provider(provider);
+        handler.query_timeout = query_timeout;
+        handler
     }
 
     async fn execute_search(
@@ -326,11 +346,18 @@ impl WebSearchHandler {
                 .map(|query| {
                     let provider = Arc::clone(provider);
                     let query_permits = Arc::clone(&self.query_permits);
+                    let query_timeout = self.query_timeout;
                     async move {
                         let _permit = query_permits.acquire_owned().await.map_err(|error| {
                             ToolError::Execution(format!("web_search query scheduler closed: {error}"))
                         })?;
-                        provider.search(&query, args_ref, params).await
+                        match tokio::time::timeout(query_timeout, provider.search(&query, args_ref, params)).await {
+                            Ok(result) => result,
+                            Err(_) => Err(ToolError::Execution(format!(
+                                "web_search query timed out after {}s",
+                                query_timeout.as_secs()
+                            ))),
+                        }
                     }
                 })
                 .buffered(self.max_concurrent_queries.get()),
@@ -660,6 +687,47 @@ mod tests {
         assert_eq!(body["queries"], serde_json::json!(["potato", "tomato"]));
         assert_eq!(body["results"]["web"].as_array().unwrap().len(), 2);
         assert_eq!(body["metadata"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn web_search_handler_bounds_each_query_with_a_timeout() {
+        #[derive(Debug)]
+        struct HangingProvider;
+
+        impl WebSearchProvider for HangingProvider {
+            fn search<'a>(
+                &'a self,
+                _query: &'a str,
+                _args: &'a WebSearchArguments,
+                _config: &'a WebSearchToolParam,
+            ) -> Pin<Box<dyn Future<Output = Result<WebSearchProviderResponse, ToolError>> + Send + 'a>> {
+                Box::pin(async move {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    Ok(WebSearchProviderResponse {
+                        web: Vec::new(),
+                        news: Vec::new(),
+                        metadata: metadata("hanging"),
+                    })
+                })
+            }
+        }
+
+        let deadline = Duration::from_secs(3);
+        let handler = WebSearchHandler::with_query_timeout(Arc::new(HangingProvider), deadline);
+        let error = handler
+            .execute(
+                "call_search",
+                "web_search",
+                r#"{"query":" potato "}"#,
+                &WebSearchToolParam::default(),
+            )
+            .await
+            .expect_err("a hanging provider must be cut off by the timeout");
+
+        assert!(
+            error.to_string().contains("web_search query timed out after 3s"),
+            "unexpected error: {error}"
+        );
     }
 
     #[tokio::test]
