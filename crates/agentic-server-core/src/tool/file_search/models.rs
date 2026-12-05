@@ -35,8 +35,8 @@ impl Models {
             FileSearchError::InvalidRequest("rewrite_query requires configured rewrite_query_params".into())
         })?;
         let (provider, model) = self.config.resolve(None, params.model.as_ref())?;
-        let rewrites = futures::stream::iter(queries).map(|query| async move {
-            let prompt = expand_prompt(&params.prompt, "{query}", query)?;
+        let rewrites = futures::stream::iter(0..queries.len()).map(|index| async move {
+            let prompt = expand_prompt(&params.prompt, "{query}", &queries[index])?;
             self.chat(
                 provider,
                 &RetrievalChatRequest {
