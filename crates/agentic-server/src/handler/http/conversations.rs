@@ -7,7 +7,7 @@ use agentic_core::types::{
     ConversationResponse, CreateConversationRequest, DEFAULT_TENANT_ID, DeletedResponse, UpdateConversationRequest,
 };
 
-use super::super::common::{executor_error_response, extract_json, extract_store, read_bytes};
+use super::super::common::{executor_error_response, extract_json, extract_store, read_bytes, read_json};
 use crate::app::AppState;
 
 /// Create a new conversation with optional metadata and initial items.
@@ -106,13 +106,7 @@ pub async fn update_conversation(
     Path(conversation_id): Path<String>,
     req: Request,
 ) -> Response {
-    let (_, body) = req.into_parts();
-    let bytes = match read_bytes(body, state.max_request_body_size).await {
-        Ok(b) => b,
-        Err(e) => return e,
-    };
-
-    let request: UpdateConversationRequest = match extract_json(&bytes) {
+    let request: UpdateConversationRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(r) => r,
         Err(e) => return e,
     };

@@ -9,7 +9,7 @@ use agentic_core::types::io::ItemInclude;
 use agentic_core::types::{ConversationResponse, InOutItem};
 use agentic_core::types::{CreateItemRequest, DEFAULT_TENANT_ID, ListItemsResponse};
 
-use super::super::common::{error_response, executor_error_response, extract_json, read_bytes};
+use super::super::common::{error_response, executor_error_response, read_json};
 use super::conversations::conversation_response;
 use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
@@ -31,12 +31,7 @@ use crate::app::AppState;
 ))]
 pub async fn create_item(State(state): State<AppState>, Path(conversation_id): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
-    let bytes = match read_bytes(body, state.max_request_body_size).await {
-        Ok(bytes) => bytes,
-        Err(error) => return error,
-    };
-
-    let request: CreateItemRequest = match extract_json(&bytes) {
+    let request: CreateItemRequest = match read_json(body, state.max_request_body_size).await {
         Ok(request) => request,
         Err(error) => return error,
     };

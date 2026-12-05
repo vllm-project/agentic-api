@@ -85,13 +85,18 @@ pub(super) async fn read_bytes_with_auth(body: Body, auth: ProxyAuth, limit: Non
         .map_err(|_| body_too_large(auth))
 }
 
-fn body_too_large(auth: ProxyAuth) -> Response {
-    convert_response(error_response_for_auth(
-        StatusCode::PAYLOAD_TOO_LARGE,
-        "body_too_large",
-        "request body too large",
-        auth,
-    ))
+pub(super) fn body_too_large(auth: ProxyAuth) -> Response {
+    match auth {
+        ProxyAuth::OpenAiBearer => {
+            executor_error_response(ExecutorError::PayloadTooLarge("request body too large".into()))
+        }
+        ProxyAuth::Anthropic => convert_response(error_response_for_auth(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "body_too_large",
+            "request body too large",
+            auth,
+        )),
+    }
 }
 
 /// Forward one request body to `path` on the configured upstream, unchanged.
@@ -216,7 +221,7 @@ impl UploadOverflow {
 #[allow(clippy::result_large_err)]
 pub(super) async fn read_json<T: DeserializeOwned>(body: Body, limit: NonZeroUsize) -> Result<T, Response> {
     let bytes = read_bytes(body, limit).await?;
-    serde_json::from_slice::<T>(&bytes).map_err(|error| executor_error_response(ExecutorError::from(error)))
+    extract_json(&bytes)
 }
 
 pub(super) fn extract_store(bytes: &[u8]) -> bool {
