@@ -1246,13 +1246,25 @@ The `files-search-deletion` captures preserve a timing difference: OpenAI still 
 search passage after 60 seconds of polling; the gateway removed both immediately. The captures do not establish
 an upper bound for OpenAI's eventual deletion and are not normalized to claim identical status codes.
 
-For `files-search-ranking`, use a gateway with a configured rewrite model and a deployment-selected reranker, then
-record the same requests against OpenAI. Compare the reported queries and public page contract. Ranking quality and
-the configured gateway model scores require separate evaluation.
+`files-api-search-ranking-gateway-local-fixture.yaml` records the gateway with a deterministic rewrite and rerank
+fixture, `scripts/tests/file_search_ranking_fixture.py`. It rewrites the release and deployment queries independently
+and returns a 0.9 relevance score for each candidate. The capture shows the reported queries, ranker selection,
+result limit and threshold; the fixed fixture scores provide no retrieval-quality or latency measurement.
+
+Use the retrieval model configuration in [Files, vector stores, and file search](../../../../docs/api/file-search.md).
+Point the configured model provider and the gateway's inference URL to `http://127.0.0.1:19481/v1`, use the model
+`local-fixture` for rewriting and reranking, and set `default_reranker_strategy = "neural"`.
+Run the fixture and gateway before the recorder. The OpenAI invocation uses the configured OpenAI API key.
 
 ```bash
-TEXT_FILE_SCENARIOS=files-search-ranking TEXT_FILE_RECORD_SET=openai   bash crates/agentic-server-core/tests/cassettes/record_text_file_input_cassettes.sh
-TEXT_FILE_SCENARIOS=files-search-ranking TEXT_FILE_RECORD_SET=gateway   bash crates/agentic-server-core/tests/cassettes/record_text_file_input_cassettes.sh
+python scripts/tests/file_search_ranking_fixture.py
+```
+
+```bash
+TEXT_FILE_SCENARIOS=files-search-ranking TEXT_FILE_RECORD_SET=gateway MODEL=local-fixture \
+  bash crates/agentic-server-core/tests/cassettes/record_text_file_input_cassettes.sh
+TEXT_FILE_SCENARIOS=files-search-ranking TEXT_FILE_RECORD_SET=openai \
+  bash crates/agentic-server-core/tests/cassettes/record_text_file_input_cassettes.sh
 ```
 
 **Recorded configuration.** vLLM 0.33.0 (`vllm/vllm-openai:latest`) serving `Qwen/Qwen2.5-3B-Instruct` for

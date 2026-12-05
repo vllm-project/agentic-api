@@ -341,8 +341,6 @@ Each store is limited to 10,000 chunks and 64 MiB of serialized chunk data
 with the default exact-search provider, or 256 MiB with sqlite-vec.
 These limits include embeddings; ingestion enforces them before publication.
 Searching multiple stores shares the same aggregate retrieval budget.
-It does not implement OGX's provider catalog, contextual chunking, query rewriting,
-neural reranking, or asynchronous file batches.
 
 ## PostgreSQL pgvector index
 
