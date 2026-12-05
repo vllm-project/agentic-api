@@ -51,7 +51,10 @@ pub(crate) fn router(max_request_body_size: usize) -> Router<AppState> {
             "/v1/vector_stores/{store_id}/files/{file_id}/content",
             get(vector_store_file_content),
         )
-        .route("/v1/vector_stores/{store_id}/file_batches", post(batches::create_file_batch))
+        .route(
+            "/v1/vector_stores/{store_id}/file_batches",
+            post(batches::create_file_batch),
+        )
         .route(
             "/v1/vector_stores/{store_id}/file_batches/{batch_id}",
             get(batches::get_file_batch),

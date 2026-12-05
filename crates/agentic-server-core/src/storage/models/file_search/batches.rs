@@ -80,6 +80,12 @@ pub(crate) struct ClaimedFileJob {
     pub contextual_identity: Option<String>,
 }
 #[derive(sqlx::FromRow)]
+pub(crate) struct ClaimCandidate {
+    id: String,
+    store_id: String,
+}
+
+#[derive(sqlx::FromRow)]
 struct Job {
     id: String,
     store_id: String,
@@ -256,19 +262,16 @@ impl FileSearchStorage {
         Ok(object)
     }
 
-    pub(crate) async fn claim_next(
+    pub(crate) async fn claim_candidates(
         &self,
-        lease: i64,
         per_batch: usize,
         scan: usize,
-    ) -> Result<Option<ClaimedFileJob>, FileSearchError> {
+    ) -> Result<Vec<ClaimCandidate>, FileSearchError> {
         let mut connection = self.db_pool().acquire().await?;
         let now = database_now(&mut connection).await?;
-        drop(connection);
-        let per_batch = i64::try_from(per_batch).unwrap_or(32);
         // Skip saturated batches before taking the bounded window. Recheck the limit
         // under the store lock because other workers may claim jobs after this read.
-        let candidates: Vec<(String, String)> = sqlx::query_as(
+        Ok(sqlx::query_as(
             "SELECT job.id,job.store_id FROM file_search_jobs job \
              WHERE (job.state='queued' OR (job.state='running' AND job.lease_until<=$1)) \
              AND (SELECT COUNT(*) FROM file_search_jobs active \
@@ -276,11 +279,20 @@ impl FileSearchStorage {
              ORDER BY job.created_at,job.id LIMIT $3",
         )
         .bind(now)
-        .bind(per_batch)
+        .bind(i64::try_from(per_batch).unwrap_or(32))
         .bind(i64::try_from(scan).unwrap_or(1000))
-        .fetch_all(self.db_pool())
-        .await?;
-        for (id, store) in candidates {
+        .fetch_all(&mut *connection)
+        .await?)
+    }
+
+    pub(crate) async fn claim_from(
+        &self,
+        lease: i64,
+        per_batch: usize,
+        candidates: Vec<ClaimCandidate>,
+    ) -> Result<Option<ClaimedFileJob>, FileSearchError> {
+        let per_batch = i64::try_from(per_batch).unwrap_or(32);
+        for ClaimCandidate { id, store_id: store } in candidates {
             let mut tx = self.db_pool().begin().await?;
             if !lifecycle::lock_store(&mut tx, &store).await? {
                 continue;
@@ -327,6 +339,17 @@ impl FileSearchStorage {
             return Ok(Some(job));
         }
         Ok(None)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn claim_next(
+        &self,
+        lease: i64,
+        per_batch: usize,
+        scan: usize,
+    ) -> Result<Option<ClaimedFileJob>, FileSearchError> {
+        let candidates = self.claim_candidates(per_batch, scan).await?;
+        self.claim_from(lease, per_batch, candidates).await
     }
 
     pub(crate) async fn renew_claim(&self, job: &ClaimedFileJob, lease: i64) -> Result<ClaimOutcome, FileSearchError> {

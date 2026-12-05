@@ -201,40 +201,43 @@ impl Drop for FileSearchRuntime {
 }
 
 async fn worker(service: FileSearchService, stop: CancellationToken) {
-    loop {
-        if stop.is_cancelled() {
-            break;
+    while !stop.is_cancelled() {
+        match poll_job(&service, &stop).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => tracing::warn!(%error, "batch claim failed; retrying durable queue"),
         }
-        let Ok(permit) = service.permit() else {
-            tokio::select! {()=stop.cancelled()=>break,()=tokio::time::sleep(POLL)=>{}}
-            continue;
-        };
-        let params = &service.vector_stores.file_batch_params;
-        let claim = service
-            .storage
-            .metadata()
-            .claim_next(
-                LEASE_SECONDS,
-                params.max_concurrent_files_per_batch,
-                params.file_batch_chunk_size,
-            )
-            .await;
-        match claim {
-            Ok(Some(job)) => {
-                run_job(&service, &job, permit, &stop).await;
-            }
-            Ok(None) => {
-                drop(permit);
-                tokio::select! {()=stop.cancelled()=>break,()=tokio::time::sleep(POLL)=>{}}
-            }
-            Err(error) => {
-                drop(permit);
-                tracing::warn!(%error,"batch claim failed; retrying durable queue");
-                tokio::select! {()=stop.cancelled()=>break,()=tokio::time::sleep(POLL)=>{}}
-            }
+        tokio::select! {
+            () = stop.cancelled() => break,
+            () = tokio::time::sleep(POLL) => {}
         }
     }
 }
+
+async fn poll_job(service: &FileSearchService, stop: &CancellationToken) -> Result<bool, FileSearchError> {
+    let params = &service.vector_stores.file_batch_params;
+    let storage = service.storage.metadata();
+    let candidates = tokio::select! {
+        biased;
+        () = stop.cancelled() => return Ok(false),
+        rows = storage.claim_candidates(params.max_concurrent_files_per_batch, params.file_batch_chunk_size) => rows?,
+    };
+    if candidates.is_empty() {
+        return Ok(false);
+    }
+    let Ok(permit) = service.permit() else {
+        return Ok(false);
+    };
+    let Some(job) = storage
+        .claim_from(LEASE_SECONDS, params.max_concurrent_files_per_batch, candidates)
+        .await?
+    else {
+        return Ok(false);
+    };
+    run_job(service, &job, permit, stop).await;
+    Ok(true)
+}
+
 async fn run_job(
     service: &FileSearchService,
     job: &ClaimedFileJob,
@@ -339,6 +342,32 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn idle_worker_does_not_reserve_ingestion_capacity_during_queue_scan() {
+        let pool = crate::storage::create_pool_with_schema(Some("sqlite::memory:"))
+            .await
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let service = FileSearchService::new(
+            pool.clone(),
+            Arc::new(reqwest::Client::new()),
+            crate::types::file_search::FileSearchConfig {
+                files_storage_dir: Some(directory.path().into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let stop = CancellationToken::new();
+        let held = pool.acquire().await.unwrap();
+        let pending = poll_job(&service, &stop);
+        tokio::pin!(pending);
+        assert!(futures::poll!(&mut pending).is_pending());
+        assert_eq!(service.workers.available_permits(), INGESTION_WORKERS);
+        stop.cancel();
+        assert!(!pending.await.unwrap());
+        drop(held);
+    }
+
     #[tokio::test]
     async fn cancelled_preparation_joins_parser_and_releases_all_capacity() {
         let pool = crate::storage::create_pool_with_schema(Some("sqlite::memory:"))
