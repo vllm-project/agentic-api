@@ -8,7 +8,7 @@ All notable changes to Agentic API are documented here.
 
 - Added Epochal as a selectable `web_search` provider with `AGENTIC_WEB_SEARCH_PROVIDER=epochal` and
   `EPOCHAL_API_KEY`. Domain filters, `freshness` (including date ranges), `country` and `language` are forwarded to
-  Epochal's own parameters.
+  Epochal's own parameters (#631).
 
 ## [0.11.0] - 2026-12-04
 
