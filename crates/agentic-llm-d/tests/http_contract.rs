@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_llm_d::{BackendSecrets, BackendState, build_router};
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -17,12 +18,15 @@ async fn state() -> BackendState {
         .await
         .expect("pool");
     BackendState {
-        exec_ctx: Arc::new(ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(pool)),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        )),
+        exec_ctx: Arc::new(
+            TestContext::new("http://localhost:8000")
+                .handlers(
+                    ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                    ResponseHandler::new(ResponseStore::new(pool)),
+                )
+                .build()
+                .await,
+        ),
         secrets: BackendSecrets::new(SIGNING_KEY.to_vec(), API_TOKEN.to_owned()).expect("valid secrets"),
     }
 }
@@ -65,6 +69,35 @@ async fn assert_body_too_large(response: axum::response::Response) {
             }
         })
     );
+}
+
+#[tokio::test]
+async fn hydrate_rejects_unsupported_parameters_with_a_standard_envelope() {
+    let router = build_router(state().await);
+    for (param, value, code) in [
+        ("background", json!(true), "unsupported_value"),
+        ("prompt", json!({"id": "pmpt_1"}), "unsupported_parameter"),
+    ] {
+        let mut body = json!({"model": "test-model", "input": "hi", "store": true});
+        body[param] = value;
+        let response = router
+            .clone()
+            .oneshot(
+                Request::post("/v1alpha/responses/hydrate")
+                    .header("content-type", "application/json")
+                    .header("x-agentic-workload-token", API_TOKEN)
+                    .body(Body::from(body.to_string()))
+                    .expect("request"),
+            )
+            .await
+            .expect("router response");
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+        let error = response_json(response).await;
+        assert_eq!(error["error"]["type"], "invalid_request_error", "{error}");
+        assert_eq!(error["error"]["code"], code, "{error}");
+        assert_eq!(error["error"]["param"], param, "{error}");
+    }
 }
 
 #[tokio::test]

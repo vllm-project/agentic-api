@@ -5,10 +5,10 @@ The production image contains only the Rust gateway and its runtime libraries. I
 ## Install from crates.io instead
 
 Since 0.4.0 the gateway is also published to crates.io, so a container is not required on a host with a Rust
-toolchain (MSRV 1.85):
+toolchain (MSRV 1.98.1):
 
 ```console
-cargo install agentic-server --version 0.4.0 --locked
+cargo install agentic-server --version 0.11.0 --locked
 ```
 
 This installs two binaries: `agentic`, the harness CLI (`agentic serve` starts the gateway alone; `agentic run
@@ -16,9 +16,23 @@ claude|codex` starts it and launches a harness), and `agentic-server`, the stand
 same environment variables as the container below. The container remains the recommended path for Kubernetes and
 for hosts without a toolchain.
 
+## Use the published image
+
+The `v0.11.0` release image is available for Linux x86_64:
+
+```console
+docker pull vllm/agentic-api:v0.11.0
+```
+
+For an immutable deployment, pin the verified release digest:
+
+```text
+vllm/agentic-api@sha256:c8caa69ee55f4d251574b75a59a8b302132e0094bfdb08e05c72a83e17e4d9c7
+```
+
 ## Build the image
 
-The multi-stage build pins its Rust and Debian bases by digest, uses BuildKit caches, and copies only `agentic-server` into the runtime stage. Dependabot proposes weekly digest updates so base-image changes remain explicit and reviewable.
+The multi-stage build pins its Rust and Debian bases by digest, uses BuildKit caches, and copies `agentic-server` and `agentic-llm-d` into the runtime stage. Dependabot proposes weekly digest updates so base-image changes remain explicit and reviewable.
 
 ```console
 DOCKER_BUILDKIT=1 docker build \
@@ -30,13 +44,31 @@ DOCKER_BUILDKIT=1 docker build \
 ```
 
 For a release build, pass the version being packaged instead of `dev` and tag the image to match, for example
-`OCI_VERSION="0.4.0"` with `--tag agentic-api:0.4.0`. That version tag (or, preferably, the digest recorded when
+`OCI_VERSION="v0.11.0"` with `--tag agentic-api:v0.11.0`. That version tag (or, preferably, the digest recorded when
 the image is pushed) is what an environment overlay such as the one in the
 [Kubernetes guide](kubernetes.md) should pin.
 
 CI also records the workflow name and run URL in the vLLM-compatible image labels. Local builds use `local` as the pipeline label unless `OCI_BUILD_PIPELINE` is supplied as a build argument.
 
 Pass `--build-arg CARGO_BUILD_JOBS=<n>` if the builder needs a different concurrency limit. For multi-platform publishing, use a Buildx builder with native workers where available; emulation is slower.
+
+### Build with PDF ingestion
+
+Published release and nightly images can store PDFs. Attaching a PDF to a vector store
+requires the optional PDF ingestion feature, which those images do not include. Files content downloads
+are limited to `vision` uploads, which accept only image media types; enabling PDF ingestion does not change
+download eligibility.
+
+To enable it, pass the `CARGO_FEATURES` argument when building from the repository root.
+
+```console
+DOCKER_BUILDKIT=1 docker build \
+  --build-arg CARGO_FEATURES=agentic-server/file-search-pdf \
+  --tag agentic-api:pdf \
+  .
+```
+
+Use `agentic-api:pdf` in the run command below.
 
 ## Configure the gateway
 
@@ -50,6 +82,8 @@ The image starts `agentic-server` in standalone mode. At minimum, set `LLM_API_B
 | `DATABASE_URL` | `$AGENTIC_API_HOME/agentic_api.db` | SQLite or PostgreSQL persistence URL |
 | `AGENTIC_API_HOME` | `/var/lib/agentic-api` | User configuration and default local-state directory |
 | `AGENTIC_FILES_STORAGE_DIR` | `$AGENTIC_API_HOME/files` | Local file bytes; mount persistent writable storage when using the Files API |
+| `AGENTIC_FILE_SEARCH_SQLITE_VEC_EXTENSION_PATH` | unset | Trusted sqlite-vec loadable extension for semantic search with a file-backed SQLite database |
+| `AGENTIC_MAX_REQUEST_BODY_SIZE_BYTES` | `10485760` | Maximum serialized request size for HTTP bodies and WebSocket messages; must be greater than zero |
 | `POSTGRES_MAX_CONNECTIONS` | `10` | Maximum PostgreSQL connections per gateway replica |
 | `POSTGRES_ACQUIRE_TIMEOUT_SECONDS` | `30` | Maximum wait for a PostgreSQL pool connection |
 | `POSTGRES_LOCK_TIMEOUT_SECONDS` | `5` | Maximum wait for a PostgreSQL row or table lock |
@@ -109,6 +143,22 @@ DATABASE_URL='postgresql://agentic-api:password@postgres.example.com/agentic_api
 
 `sslmode=require` encrypts the connection but does not verify the server hostname. Mount private CA certificates and client keys from runtime secrets; do not copy them into the image.
 
+`AGENTIC_MAX_REQUEST_BODY_SIZE_BYTES` bounds the encoded request the gateway will read — JSON overhead, replayed
+conversation history, and base64 image attachments included. It is unrelated to the upstream model's token context
+limit, so raising it does not raise what the inference server will accept. Because inline base64 attachments cost
+roughly a third more than the source image, deployments that replay image-bearing conversations may need more than the
+10 MiB default. Requests above the limit receive `413 Payload Too Large`; oversized WebSocket messages and frames are
+rejected by the transport, which closes the connection. The `--max-request-body-size-bytes` argument takes precedence
+over this variable, which in turn overrides `server.max_request_body_size_bytes` in the configuration file.
+
+`AGENTIC_RATE_LIMIT_REQUESTS_PER_MINUTE` turns on a per-caller request rate limit, and `AGENTIC_RATE_LIMIT_BURST`
+(default: the per-minute rate) sets how many requests a caller may send at once. Both are off by default. The limit is
+kept in each container's memory, so with N replicas a caller can send up to N times the rate. Without OIDC, callers
+are told apart by the peer address the container sees, so behind a proxy or load balancer that does not preserve
+client addresses all callers share one bucket. The `--rate-limit-requests-per-minute` and `--rate-limit-burst`
+arguments take precedence over these variables, which in turn override `server.rate_limit_requests_per_minute` and
+`server.rate_limit_burst`. See [Rate limits](../api/index.md#rate-limits).
+
 Size the pool across the whole deployment, not one process. Keep `replicas * POSTGRES_MAX_CONNECTIONS` below the managed database connection limit, with capacity reserved for migrations, administration, and failover. The acquire timeout bounds how long a request waits when the pool is exhausted. Lock and statement timeouts prevent a stalled transaction, slow query, or hot conversation from holding a connection indefinitely. Idle and lifetime recycling protect against stale connections and can be disabled with `0` only when the provider recommends it.
 
 Connect directly to PostgreSQL or use a session-pooling proxy. Transaction-pooling proxies are unsupported because the
@@ -121,23 +171,30 @@ persistence tables or SQLx migration history. This prevents an earlier empty sch
 capturing runtime queries. Startup fails instead of guessing when persistence objects exist in more than one
 `search_path` schema. Do not grant untrusted roles `CREATE` on any schema in the gateway role's `search_path`.
 
-The first PostgreSQL startup on this release widens timestamp and sequence columns in place to 64-bit integers. PostgreSQL takes exclusive table locks for these changes, which prevents concurrent writes from being lost but can briefly pause older replicas. It also rebuilds the conversation sequence index as unique, so duplicate non-null `(conversation_id, seq)` values stop the migration instead of leaving conversation order ambiguous. Check for duplicates before the upgrade and resolve them according to the deployment's data-retention policy:
+The canonical file-search history fix does not change the schema or minimum supported migration. Old file-search
+history containing model-facing call/output pairs is unsupported. Deployments with that history must configure a
+fresh database before upgrading; no automatic reset or history migration is performed for this change.
 
-```sql
-SELECT conversation_id, seq, COUNT(*)
-FROM items
-WHERE conversation_id IS NOT NULL AND seq IS NOT NULL
-GROUP BY conversation_id, seq
-HAVING COUNT(*) > 1;
-```
+The separate legacy-history cutoff is migration **9**. Before migrating, startup checks whether a database's latest
+successful migration is below 9 and it holds conversations, items, or responses. A database without such rows
+migrates normally; one below that cutoff with rows is handled as follows:
 
-For an existing large database, schedule the first upgraded replica during a maintenance window and set the migration timeout for the expected lock, rewrite, and index duration.
+- The default SQLite database (`$AGENTIC_API_HOME/agentic_api.db`, used when `DATABASE_URL` is not set) is dropped and
+  recreated at the latest schema. Its stored conversations and responses are discarded, and a warning is logged.
+- Any other database, including PostgreSQL and an explicit SQLite `DATABASE_URL`, is rejected. Startup fails with an
+  error asking the operator to reset the database or configure a new one; the stored data is left unchanged.
 
-Drain replicas running an older release before enabling writes through this release. Older replicas do not take the per-conversation row lock and can allocate duplicate sequence numbers if they write alongside upgraded replicas.
+To reset a deployment that meets this legacy-history condition and uses PostgreSQL or an explicit `DATABASE_URL`, stop every replica,
+then either point `DATABASE_URL` at a new empty database or drop all of the gateway's tables (`responses`, `items`,
+`conversations`, `message_threads`, the `file_search_*` tables, and `_sqlx_migrations`), according to the deployment's data-retention
+policy. Back up the database first if its contents must be kept.
 
-Stored requests now fail if their response or conversation state cannot be persisted. For streaming requests, the gateway sends an error event instead of `response.completed`. Most client responses use the generic message `failed to persist response`; the underlying database error is written only to gateway logs. The exception is an optimistic conversation conflict, which returns status `400`, type `invalid_request_error`, code `conversation_locked`, and param `conversation`. No part of the stale turn is persisted, so the client can retry the request against the conversation's latest state. This prevents clients from receiving a response ID that cannot be continued after a lock timeout or other database failure without exposing database schema or constraint details.
+On a new PostgreSQL database, the first startup applies the migrations and then widens timestamp and sequence columns to
+64-bit integers.
 
-The file search migration (`0005_file_search.sql`) adds four tables for files,
+Stored requests now fail if their response or conversation state cannot be persisted. For streaming requests, the gateway sends an error event instead of `response.completed`. Most client responses use the generic message `failed to persist response`; the underlying database error is written only to gateway logs. The exception is a conversation conflict: a turn that answers the conversation's pending tool call is refused when another turn, which had to answer the same call, was stored while it ran, with status `400`, type `invalid_request_error`, code `conversation_locked`, and param `conversation`. No part of the refused turn is persisted, so the client can retry the request against the conversation's latest state. This prevents clients from receiving a response ID that cannot be continued after a lock timeout or other database failure without exposing database schema or constraint details.
+
+The file search migration (`0008_file_search.sql`) adds four tables for files,
 vector stores, attachments, and chunks. Supervisor-managed deployments must apply
 this migration and grant the runtime role `SELECT`, `INSERT`, `UPDATE`, and `DELETE`
 on the new tables before starting the upgraded gateway. File metadata and
@@ -147,13 +204,22 @@ writable storage for the Files API, including PostgreSQL deployments. Replicas
 serving the same files must share that directory. See [file search](../api/file-search.md).
 
 `AGENTIC_API_SCHEMA_READY` keeps schema changes under supervisor control. Startup performs a read-only compatibility
-check and fails if required persistence columns, types, nullability, primary/foreign-key constraints, or the conversation
-sequence index are missing, or if the four integer columns still need widening. Apply this upgrade in one transaction
-with a DDL-capable migration role before starting the DML-only gateway role. When using `psql`, pass
-`-v ON_ERROR_STOP=1` so any statement failure stops the script:
+check and fails for populated databases below the migration-9 cutoff, if required persistence columns, types,
+nullability, primary/foreign-key/CHECK constraints, or the conversation sequence index are missing, or if persistence integer
+columns still need widening. Every startup requires `message_threads` from migration `0012_message_threads.sql`,
+including its state/checkpoint/lease CHECK constraints and SELECT/INSERT/UPDATE/DELETE privileges, even when clients
+send no thread requests. It also requires the `file_search_files.purpose` column from migration 0013 and the
+background-response columns from migration 0014. Apply the repository migrations through
+`0011_file_search_vec_map.sql` to an empty schema with a DDL-capable migration role, then apply migrations 0012–0014
+in order and widen the integer columns in one transaction before starting the DML-only gateway role. For an existing
+compatible schema, apply only the migrations not already installed. Run the example below from the repository root with
+`psql -v ON_ERROR_STOP=1` so any statement failure stops the script:
 
 ```sql
 BEGIN;
+\i crates/agentic-server-core/migrations/0012_message_threads.sql
+\i crates/agentic-server-core/migrations/0013_file_search_purpose.sql
+\i crates/agentic-server-core/migrations/0014_background_responses.sql
 ALTER TABLE conversations
     ALTER COLUMN created_at TYPE BIGINT USING created_at::BIGINT;
 ALTER TABLE items
@@ -161,10 +227,12 @@ ALTER TABLE items
     ALTER COLUMN seq TYPE BIGINT USING seq::BIGINT;
 ALTER TABLE responses
     ALTER COLUMN created_at TYPE BIGINT USING created_at::BIGINT;
-DROP INDEX IF EXISTS idx_items_conversation_id;
-CREATE UNIQUE INDEX idx_items_conversation_id ON items (conversation_id, seq);
 COMMIT;
 ```
+
+Migration 0013 adds and backfills `file_search_files.purpose` as `TEXT NOT NULL`. Migration 0014 adds the nullable
+`responses.background_status`, `background_owner`, and `background_lease_expires_at` columns and a partial index.
+The compatibility check requires both migrations before rollout, even when background jobs are unused.
 
 Enable automated backups and point-in-time recovery in the managed database service according to the deployment's recovery-point and recovery-time requirements. Test restores separately; gateway replicas do not create database backups.
 

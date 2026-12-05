@@ -16,10 +16,11 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::types::file_search::FileSearchError;
+use crate::types::file_search::{FileSearchError, cancelled_upload_error, validate_file_id};
 
+/// Blob storage on a local filesystem or a shared persistent volume.
 #[derive(Clone)]
-pub(crate) struct LocalFiles {
+pub struct LocalFiles {
     directory: PathBuf,
     missing_directories: Arc<OnceCell<Vec<PathBuf>>>,
     directory_ready: Arc<OnceCell<()>>,
@@ -28,7 +29,11 @@ pub(crate) struct LocalFiles {
 }
 
 impl LocalFiles {
-    pub(crate) fn new(directory: PathBuf) -> Result<Self, FileSearchError> {
+    /// Creates a local blob store rooted at an absolute directory.
+    ///
+    /// # Errors
+    /// Returns invalid-request when the directory is not absolute.
+    pub fn new(directory: PathBuf) -> Result<Self, FileSearchError> {
         if !directory.is_absolute() {
             return Err(FileSearchError::InvalidRequest(
                 "files_storage_dir must be an absolute path".into(),
@@ -43,21 +48,8 @@ impl LocalFiles {
         })
     }
 
-    pub(crate) fn validate_id(id: &str) -> Result<(), FileSearchError> {
-        let valid = id
-            .strip_prefix("file-")
-            .and_then(|suffix| uuid::Uuid::parse_str(suffix).ok().map(|uuid| (suffix, uuid)))
-            .is_some_and(|(suffix, uuid)| uuid.hyphenated().to_string() == suffix);
-        if !valid {
-            return Err(FileSearchError::InvalidRequest(
-                "file ID must be a generated file-UUID key".into(),
-            ));
-        }
-        Ok(())
-    }
-
     fn path(&self, id: &str) -> Result<PathBuf, FileSearchError> {
-        Self::validate_id(id)?;
+        validate_file_id(id)?;
         Ok(self.directory.join(id))
     }
 
@@ -68,7 +60,7 @@ impl LocalFiles {
         cancelled: &CancellationToken,
     ) -> Result<(), FileSearchError> {
         let destination = self.path(id)?;
-        let temporary = self.directory.join(format!(".upload-{id}-{}", uuid::Uuid::now_v7()));
+        let temporary = self.directory.join(format!(".upload-{id}"));
         self.ensure_directory().await?;
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -81,7 +73,7 @@ impl LocalFiles {
         let written = async {
             for chunk in bytes.chunks(64 * 1024) {
                 if cancelled.is_cancelled() {
-                    return Err(cancelled_error());
+                    return Err(cancelled_upload_error());
                 }
                 file.write_all(chunk)
                     .await
@@ -102,7 +94,7 @@ impl LocalFiles {
         }
         if cancelled.is_cancelled() {
             remove_if_present(&temporary).await?;
-            return Err(cancelled_error());
+            return Err(cancelled_upload_error());
         }
         // A hard link gives atomic create-if-absent semantics without overwriting
         // another blob on the same filesystem. No caller-controlled path is used.
@@ -166,8 +158,13 @@ impl LocalFiles {
     }
 
     pub(crate) async fn remove(&self, id: &str) -> Result<(), FileSearchError> {
-        remove_if_present(&self.path(id)?).await?;
-        self.sync_directory().await
+        let destination = self.path(id)?;
+        remove_if_present(&destination).await?;
+        remove_if_present(&self.directory.join(format!(".upload-{id}"))).await?;
+        match self.sync_directory().await {
+            Err(FileSearchError::FileStorage { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 
     async fn ensure_directory(&self) -> Result<(), FileSearchError> {
@@ -265,10 +262,6 @@ async fn remove_if_present(path: &Path) -> Result<(), FileSearchError> {
     }
 }
 
-pub(crate) fn cancelled_error() -> FileSearchError {
-    FileSearchError::Unavailable("File upload was cancelled".into())
-}
-
 fn io_error(operation: &'static str, source: io::Error) -> FileSearchError {
     FileSearchError::FileStorage { operation, source }
 }
@@ -276,6 +269,33 @@ fn io_error(operation: &'static str, source: io::Error) -> FileSearchError {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn remove_is_idempotent_before_lazy_directory_creation() {
+        let base = tempfile::tempdir().unwrap();
+        let directory = base.path().join("not-created").join("files");
+        let files = LocalFiles::new(directory.clone()).unwrap();
+        files.remove(&format!("file-{}", uuid::Uuid::now_v7())).await.unwrap();
+        assert!(!directory.exists());
+    }
+
+    #[tokio::test]
+    async fn remove_reclaims_interrupted_staging_files_for_the_id() {
+        let base = tempfile::tempdir().unwrap();
+        let id = format!("file-{}", uuid::Uuid::now_v7());
+        let other = format!("file-{}", uuid::Uuid::now_v7());
+        let stage = base.path().join(format!(".upload-{id}"));
+        let other_stage = base.path().join(format!(".upload-{other}"));
+        fs::write(&stage, b"interrupted").await.unwrap();
+        fs::write(&other_stage, b"active other upload").await.unwrap();
+        LocalFiles::new(base.path().to_owned())
+            .unwrap()
+            .remove(&id)
+            .await
+            .unwrap();
+        assert!(!stage.exists());
+        assert!(other_stage.exists());
+    }
 
     #[tokio::test]
     async fn first_upload_syncs_new_directory_entries_before_publishing() {

@@ -280,26 +280,36 @@ By default, every new pod applies the embedded SQLx migrations before starting t
 locking serializes concurrent migration attempts, and a failed migration keeps the pod out of service. Keep migrations
 backward-compatible with the previous gateway version so a rolling update can run old and new replicas together.
 
-The first upgrade from a release that used 32-bit timestamp and sequence columns is an exception: do not use the base
-rolling strategy for that upgrade. Older replicas do not take the per-conversation row lock and can allocate duplicate
-sequence values while an upgraded replica is serving. During a maintenance window:
+Two history formats require fresh storage: populated databases whose latest successful migration is below **9**,
+and databases containing the older model-facing file-search call/output pairs. PostgreSQL startup rejects the
+first condition; the file-search history change has no automatic reset or data migration. For these deployments,
+use a maintenance window:
 
 1. stop or drain inbound writers, scale every older gateway replica to zero, and verify that no old pod remains;
-2. run the duplicate `(conversation_id, seq)` query in the
-   [PostgreSQL upgrade notes](container.md#postgresql-production-settings), resolving any rows according to the
-   deployment's data-retention policy;
-3. apply the compatibility migration with a dedicated migration role, or start exactly one upgraded replica and wait
-   for its embedded migration to finish;
-4. verify that the integer columns and unique conversation-sequence index are present; and
-5. start the upgraded Deployment, restore the desired replica count, and reopen inbound traffic only after `/ready`
-   succeeds.
+2. back up the database if its contents must be kept, then point `DATABASE_URL` at a new empty database or drop the
+   persistence tables as described in the [PostgreSQL notes](container.md#postgresql-production-settings);
+3. start the upgraded Deployment and reopen inbound traffic only after `/ready` succeeds.
 
 Ordinary rolling updates are appropriate only after every migration in the target release has been verified as
 expand/contract compatible with the previously deployed gateway.
 
+The background-response migration (`0014_background_responses.sql`) only adds three nullable columns and a partial
+index to `responses`; migration 0013 adds and backfills the file-purpose column. These schema additions permit a
+rolling update only when the history-format conditions above do not apply. Until every pod runs the new release,
+the older pods reject `background: true`, answer `POST /v1/responses/{response_id}/cancel` as an unknown route, and
+continue from a running background response as if it had no history; finish the rollout before clients rely on
+background mode.
+
+Background jobs run in the pod that admitted them. Stopping a pod stops its jobs: the bounded drain records each
+running or queued background response `failed`, so a rolling update or scale-down fails in-flight background
+responses and clients must retry them. A pod that exits without draining leaves rows that another pod fails once their
+30-second ownership lease expires, at its startup or when the response is retrieved or cancelled. The replicas' clocks
+must agree to within a few seconds. See [background mode](../api/index.md#background-mode).
+
 For a supervisor-managed schema:
 
-1. apply the repository migrations in a release job before updating the Deployment;
+1. apply all missing repository migrations in order through `0014_background_responses.sql`, including
+   `0013_file_search_purpose.sql`, in a release job before updating the Deployment;
 2. verify the target schema and any required compatibility upgrades;
 3. set `AGENTIC_API_SCHEMA_READY=1` in the gateway ConfigMap; and
 4. roll out the gateway only after the release job succeeds.
@@ -354,6 +364,28 @@ Those selectors trust the whole matching ingress controller, not one Ingress obj
 controller, use admission policy and RBAC to prevent untrusted routes from selecting this Service, or deploy a dedicated
 controller. Prefer mTLS or workload identity between the boundary and gateway when controller tenancy is not exclusive.
 
+### Exposing the Service through a NodePort or L4 load balancer
+
+The base Service is a `ClusterIP`, so it is not reachable from outside the cluster. An environment overlay can change
+it to a `NodePort` (or put a bare L4 load balancer in front of the node ports), but the base default-deny NetworkPolicy
+still applies. A rule that selects only source pods, such as `podSelector: {}`, is not enough for this exposure path:
+with `externalTrafficPolicy: Cluster`, kube-proxy SNATs NodePort traffic so its source is the **node IP**, not a pod IP.
+The symptom is confusing — a pod on the same node as the gateway can reach `<nodeIP>:<nodePort>` (the source is that
+node itself), while the same URL times out from another node or from outside the cluster, even though the Service and
+its allocated port look correct.
+
+For a dev/test deployment that accepts traffic on the gateway port from anywhere, copy
+`network-policy-nodeport.example.yaml` into the overlay alongside the base policy. It adds an ingress rule that allows
+TCP 9000 from all sources; keep the base default-deny policy in place. If the gateway must be reachable only from known
+networks, list those client CIDRs under `from` instead and use `externalTrafficPolicy: Local` to preserve the client
+source IP, accepting the availability trade-off that only nodes with a gateway pod can serve traffic. In either case,
+put an authenticated boundary in front of the gateway before allowing untrusted callers. Exposing the Service directly
+lets anonymous callers spend the upstream credential and read or write unscoped stored state.
+
+Because nodePort values are unique across the whole cluster, an administrator-assigned port can already be in use by
+another Service. `kubectl apply` then fails with `provided port is already allocated`; either keep an unused port or
+let Kubernetes allocate one by omitting `nodePort`.
+
 The portable base does not restrict egress because the DNS resolver, managed PostgreSQL addresses, ports, and external
 inference destinations are environment-specific. Add a default-deny egress policy and explicit DNS, database, and
 inference allowances in the production overlay when the cluster's network plugin can express those destinations.
@@ -372,6 +404,12 @@ Preferred anti-affinity encourages the scheduler to place replicas on different 
 development cluster unschedulable. Use hard topology-spread constraints across nodes or zones when production
 availability requires them. The PodDisruptionBudget only limits voluntary disruptions; it cannot prevent simultaneous
 loss of co-located replicas during a node failure.
+
+Per-caller rate limits (`AGENTIC_RATE_LIMIT_REQUESTS_PER_MINUTE`) are enforced by each replica separately, so with the
+base's two replicas a caller can send up to twice the configured rate. With OIDC enabled, a caller is identified by its
+token's issuer and subject. Without OIDC, callers are told apart by peer address: behind an Ingress or another proxy
+every request arrives from the proxy, so all callers share one bucket. Enable OIDC for per-caller limits. See
+[Rate limits](../api/index.md#rate-limits).
 
 ## Verify persistence and transport
 
@@ -425,8 +463,22 @@ for a saturated database or inference service.
 
 ## Enable and verify web search
 
-The `web_search_preview` built-in tool is executed by Agentic API when `YOU_API_KEY` and `YOU_API_BASE_URL` are
-configured. Keep the key in a Secret and use the current You.com Search API base URL, `https://ydc-index.io`.
+The `web_search_preview` built-in tool is executed by Agentic API against a configured search provider. With the
+default You.com provider it is enabled when `YOU_API_KEY` and `YOU_API_BASE_URL` are configured. Keep the key in a
+Secret and use the current You.com Search API base URL, `https://ydc-index.io`. To use Brave Search instead, set
+`AGENTIC_WEB_SEARCH_PROVIDER=brave` in the ConfigMap and store `BRAVE_API_KEY` in the Secret; no base URL is needed.
+The Brave free plan is rate limited to roughly one request per second, so the gateway runs batched queries serially by
+default; raise `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES` only on a paid plan. To use Tavily, set
+`AGENTIC_WEB_SEARCH_PROVIDER=tavily` and store `TAVILY_API_KEY` in the Secret; the endpoint defaults to
+`https://api.tavily.com` and batched queries inherit the gateway concurrency limit. Serply works the same way with
+`AGENTIC_WEB_SEARCH_PROVIDER=serply`, `SERPLY_API_KEY`, and the default endpoint `https://api.serply.io`. For a deployment that reaches no
+search vendor, set `AGENTIC_WEB_SEARCH_PROVIDER=searxng` and `AGENTIC_WEB_SEARCH_BASE_URL` to the in-cluster URL of a
+self-hosted SearXNG instance; no provider key is needed, and the server refuses to start if the base URL is missing. The
+SearXNG instance must enable the JSON format (`search.formats: [html, json]` in `settings.yml`), and if its
+`server.limiter` is on, the source address SearXNG observes for the gateway (normally the gateway Pod CIDR) must be
+listed in `botdetection.ip_lists.pass_ip` in `limiter.toml`, because the gateway never sends `Accept-Encoding: gzip`
+and the limiter otherwise rejects it. SearXNG still forwards queries to the engines it has enabled, so restrict those
+to internal or offline engines when the cluster must not reach the public internet.
 
 Create the Secret from a protected environment file so the key does not enter shell history or process arguments:
 
@@ -439,8 +491,14 @@ kubectl --namespace agentic-api create secret generic agentic-api-web-search \
   kubectl apply --server-side --field-manager=agentic-api-operator --filename=-
 ```
 
-The file contains one line, `YOU_API_KEY=...`. Remove it securely after creating the Secret. Patch the environment in
-the production overlay:
+The file contains `YOU_API_KEY=...` (or `BRAVE_API_KEY=...` for Brave Search, `TAVILY_API_KEY=...` for Tavily,
+`SERPLY_API_KEY=...` for Serply) and `AGENTIC_MESSAGES_RESULT_KEY=` followed by the output of
+`openssl rand -base64 48`. Every replica then seals the search results it returns to Messages clients under the same
+key, so a returned result stays readable after a restart and on any replica; without it, each Pod generates its own
+key. Remove the file securely after creating the Secret. Patch the environment in the
+production overlay (for Brave, Tavily, or Serply, replace the `YOU_API_BASE_URL` operation with
+`path: /data/AGENTIC_WEB_SEARCH_PROVIDER` and `value: brave`, `value: tavily`, or `value: serply`; for SearXNG, keep only the `AGENTIC_MESSAGES_RESULT_KEY` line in the Secret and set `AGENTIC_WEB_SEARCH_PROVIDER` to `searxng` plus
+`AGENTIC_WEB_SEARCH_BASE_URL` to the instance URL):
 
 ```yaml
 patches:
@@ -496,4 +554,9 @@ curl --fail --silent --show-error http://127.0.0.1:9000/v1/responses \
 Remove the `Authorization` header when inbound OIDC validation is disabled. A top-level response can have
 `status: "completed"` even when an individual `web_search_call` failed, so inspect the output item status rather than
 only the response status. A `403 Forbidden` from You.com means the external search request was rejected; confirm the
-documented base URL and refresh the Secret, restart the Deployment, and test again without printing the key.
+documented base URL and refresh the Secret, restart the Deployment, and test again without printing the key. A failed
+`web_search_call` naming `BRAVE_API_KEY`, `TAVILY_API_KEY`, or `SERPLY_API_KEY` means that provider rejected the key;
+one reporting `429` means the plan's rate limit was hit, and one reporting `432` or `433` means the Tavily plan's credit
+limit was exceeded. With SearXNG, a `403` means the instance has not enabled the JSON format and a `429` means its limiter
+blocked the gateway, with the failure message naming the `settings.yml` or `limiter.toml` change to make. The gateway
+does not retry any of these.

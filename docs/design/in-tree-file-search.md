@@ -8,7 +8,7 @@ executor and shared persistence layer.
 
 1. Upload a file through `POST /v1/files` into local filesystem storage. Text
    ingestion is built in; optional `file-search-pdf` builds also extract PDF text
-   using bounded parser APIs (Rust 1.88 or newer).
+   using bounded parser APIs (the workspace requires Rust 1.98.1 or newer).
 2. Create a vector store and attach the uploaded file through `/v1/vector_stores`.
 3. Extract text, create overlapping token chunks, obtain embeddings from a
    configured OpenAI-compatible embeddings endpoint, and persist chunks.
@@ -16,6 +16,14 @@ executor and shared persistence layer.
    `file_search` built-in tool. Both routes use the same Rust search service.
 5. The existing tool loop supplies retrieved content to inference and exposes
    `file_search_call` output items, results on request, and file citations.
+6. Model-facing lowering resolves message `input_image` and `input_file` `file_id`
+   references from the same service: images become inline base64 data URLs and text
+   files become `input_text` parts in the request. Canonical history, compaction
+   windows, and multi-agent tree snapshots keep the client's reference, so each
+   request resolves it again.
+7. History stores the public `file_search_call` with full retrieved passages at its
+   original position after reasoning. `normalized_model_input` reconstructs the
+   function call and output for each inference round; retrieval applies its own `include`.
 
 ## Boundaries
 
@@ -28,9 +36,16 @@ executor and shared persistence layer.
   Replicas require both a shared database and a shared file directory.
 - `tool/file_search/service.rs` owns ingestion and retrieval orchestration;
   focused sibling modules own embeddings, parsing/chunking, and ranking.
+- `tool/file_search/provider.rs` defines typed repository and blob-store
+  contracts. The service receives both as injected dependencies. The default
+  repository uses portable SQL and exact ranking; an index-backed adapter can
+  rank candidates in its own database. The default blob store uses local files,
+  including a mounted PVC. Cross-system adapters own recovery for partial writes.
 - `tool/file_search/handler.rs` implements the existing typed tool interfaces.
-- HTTP handlers call core service methods through `ExecutionContext`; they do
-  not import the storage layer.
+  Its `GatewayExecutor::prepare` hook verifies vector stores before inference or an SSE success response.
+- Files HTTP handlers delegate to `FileHandler`, which owns upload, listing,
+  retrieval, content download, and deletion through the shared file service.
+  Vector store HTTP handlers access that same service through `FileHandler`.
 
 ## Behavior
 
@@ -54,7 +69,7 @@ limit and score threshold. Semantic, keyword, and hybrid retrieval are supported
 hybrid fusion uses reciprocal rank fusion with configurable signal weights.
 
 Embedding configuration is deployment-controlled. Validate embedding count,
-indexes, dimensions, and finite values. Persist the embedding model identity and
+indexes, dimensions, and finite values. Persist the provider and embedding identities and
 dimension with each store and reject incompatible configurations. Bound file
 size, extracted text, chunk counts, request fan-out, outbound response size, and
 embedding batch sizes. CPU-heavy extraction and scoring run off the async runtime.
@@ -71,6 +86,7 @@ must be rejected explicitly rather than silently ignored.
 Types live at `crate::types::file_search`:
 
 - `FileSearchConfig`: `files_storage_dir: Option<PathBuf>`,
+  `sqlite_vec_extension_path: Option<PathBuf>`,
   `embedding_base_url: Option<String>`,
   `embedding_model: Option<String>`, `embedding_api_key: Option<String>`;
   implements `Default`, `Clone`, `Debug`, `Serialize`, and `Deserialize`.
@@ -86,7 +102,8 @@ Types live at `crate::types::file_search`:
 - `CreateVectorStoreRequest`, `AttachFileRequest`, `FileObject`,
   `VectorStoreObject`, `VectorStoreFileObject`, `DeleteObject`,
   `ListResponse<T>` provide the corresponding OpenAI-shaped payloads.
-- `ListParams`: optional `limit`, `after`, `before`, `order`, validated by service.
+- `ListParams`: optional `limit`, `after`, `before`, `order`, and `purpose`, validated by service.
+  `purpose` filters Files listings; vector-store and attachment listings reject it.
 
 `crate::tool::file_search::FileSearchService` is cloneable and exposes:
 
@@ -108,6 +125,16 @@ pub async fn detach_file(&self, store_id: &str, file_id: &str) -> Result<DeleteO
 pub async fn search(&self, store_ids: &[String], request: &SearchRequest) -> Result<SearchResponse, FileSearchError>;
 ```
 
+`FileSearchService::configured` is the asynchronous startup constructor that selects the exact SQL or sqlite-vec
+repository from configuration. `new` always builds the exact SQL provider; `with_providers` accepts an injected
+repository and blob store. Files and vector-store transport handlers obtain this same service through
+`FileHandler::service() -> ExecutorResult<&FileSearchService>`.
+
+Construct public call items with `FileSearchCall::new`; a private presentation flag means external Rust callers
+cannot use struct literals. Apply `ApplyInclude` to select client results while canonical history retains passages.
+Deployments containing the older model-facing file-search history need fresh storage: the canonical-history fix
+does not migrate those rows or change the schema/minimum migration. See the [API guide](../api/file-search.md).
+
 `FileSearchError` variants distinguish `InvalidRequest(String)`, `NotFound(String)`,
 `Conflict(String)`, `Unavailable(String)`, storage errors, and provider errors with
 sources. It exposes `status_code() -> u16` and `public_message() -> String` to keep
@@ -119,7 +146,9 @@ Use deterministic real SQL and fixture files, mocking only inference and embeddi
 HTTP boundaries. Cover persistence across service recreation, deletion, malformed
 input, transactional ingestion failure, Unicode chunk boundaries, semantic search
 independent of lexical overlap, filter isolation, global ordering/limits, empty
-results, embedding failures, and streamed/blocking Responses tool loops. Existing
+results, embedding failures, streamed/blocking Responses tool loops, and
+file-reference resolution from new input and restored history, including image and
+text validation, missing files, and the request body limit. Existing
 cassettes remain unchanged; new captured cassettes require the recorder workflow.
 Run focused tests, the full workspace suite, Clippy, formatting, OpenAPI checks, and
 all pre-commit hooks before publishing a PR.

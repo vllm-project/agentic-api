@@ -8,10 +8,10 @@
 
 **The stateful, agentic API layer for [vLLM](https://github.com/vllm-project/vllm), written in Rust 🦀**
 
-*Run OpenAI-grade agentic workloads (Responses API, server-side tools, Codex) on your own GPUs.*
+*Run OpenAI-grade agentic workloads (Responses and Messages APIs, server-side tools, Codex, Claude Code) on your own GPUs.*
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg?logo=rust)](Cargo.toml)
+[![Rust](https://img.shields.io/badge/Rust-1.98.1%2B-orange.svg?logo=rust)](Cargo.toml)
 [![CI](https://github.com/vllm-project/agentic-api/actions/workflows/rust.yml/badge.svg)](https://github.com/vllm-project/agentic-api/actions/workflows/rust.yml)
 [![pre-commit](https://github.com/vllm-project/agentic-api/actions/workflows/pre-commit.yml/badge.svg)](https://github.com/vllm-project/agentic-api/actions/workflows/pre-commit.yml)
 
@@ -27,14 +27,15 @@ vLLM gives you state-of-the-art inference throughput. But real agentic applicati
 
 ```mermaid
 flowchart LR
-    C(["🧑‍💻 Client<br/>Codex · SDKs · curl"]) -->|"📮 <code>POST /v1/responses</code><br/>🌐 HTTP&nbsp;&nbsp;📡 SSE&nbsp;&nbsp;🔌 WebSocket"| A
+    C(["🧑‍💻 Client<br/>Codex · Claude Code · SDKs · curl"]) -->|"📮 <code>POST /v1/responses</code> · <code>/v1/messages</code><br/>🌐 HTTP&nbsp;&nbsp;📡 SSE&nbsp;&nbsp;🔌 WebSocket"| A
     subgraph A ["⚡ Agentic API (Rust 🦀)"]
         direction TB
         S["🔄 State hydration<br/><code>previous_response_id</code>"]
-        T["🛠️ Server-side tools<br/>web search · functions"]
-        P["💾 Persistence<br/>SQLite response store"]
+        T["🛠️ Server-side tools<br/>web search · web fetch · MCP · code interpreter"]
+        P["💾 Persistence<br/>SQLite · PostgreSQL"]
     end
-    A -->|"🚀 <code>POST /v1/responses</code><br/>⚙️ stateless&nbsp;&nbsp;🤝 OpenAI-compatible"| V(["🚀 vLLM core<br/>inference engine"])
+    A -->|"HTTP upstream<br/><code>/v1/responses</code> · <code>/v1/messages</code>"| V(["🚀 vLLM or compatible<br/>HTTP inference server"])
+    A -->|"Direct inference · source builds<br/>shared vLLM Rust frontend · Responses"| N(["🚀 Managed headless<br/>vLLM EngineCore"])
 
     classDef client fill:#FFE8B3,stroke:#F59E0B,stroke-width:2px,color:#7C2D12
     classDef inner fill:#E0E7FF,stroke:#6366F1,stroke-width:2px,color:#312E81
@@ -42,10 +43,10 @@ flowchart LR
 
     class C client
     class S,T,P inner
-    class V engine
+    class V,N engine
     style A fill:#F5F3FF,stroke:#8B5CF6,stroke-width:2px,color:#5B21B6
     linkStyle 0 stroke:#F59E0B,stroke-width:2px
-    linkStyle 1 stroke:#22C55E,stroke-width:2px
+    linkStyle 1,2 stroke:#22C55E,stroke-width:2px
 ```
 
 > [!TIP]
@@ -53,116 +54,37 @@ flowchart LR
 
 ## ✨ Key Features
 
-- 🔄 **Stateful conversations**: the server manages history via `previous_response_id`. No client-side message tracking, no replaying full transcripts.
-- 🛠️ **Server-side tool execution**: an explicit tool-ownership model (gateway / client / provider) decides exactly what runs where. Web search ships today via [You.com](https://you.com), and the model executes multi-step tool chains automatically.
-- 📡 **Every transport**: non-streaming HTTP, server-sent events for token streaming, and full **WebSocket** support for interactive clients.
-- 🧰 **Codex-ready**: accepts Codex-shaped Responses traffic out of the box, preserving the tool declarations and response item shapes Codex depends on.
-- 🏃 **Background execution**: fire-and-forget requests that keep processing server-side.
-- ✅ **Compatibility tested**: validated against the [Open Responses](https://www.openresponses.org/) compatibility suite, with replay-cassette tests for real OpenAI and vLLM traffic.
+- 🔄 **Stateful conversations**: the server manages history through `previous_response_id` or the Conversations API, so clients stop replaying full transcripts.
+- 🛠️ **Server-side tools**: an explicit [ownership model](#-tool-ownership) decides what runs where. Web search (You.com, Brave, Tavily, Serply, Keenable, Sofya, or SearXNG), web fetch, MCP, file search, and an opt-in embedded code interpreter run on the gateway.
+- 🤝 **Multi-agent orchestration**: one Responses request can spawn and coordinate subagents server-side ([details](#-multi-agent-responses)).
+- 📡 **Every transport**: non-streaming HTTP, SSE streaming, and WebSocket with `stream_id` multiplexing.
+- 🧰 **Codex and Claude Code ready**: Codex-shaped Responses traffic and Anthropic Messages traffic keep the tool declarations and item shapes each client depends on.
+- ⏳ **Background responses**: `background: true` returns a queued response at once; poll or cancel it later ([details](docs/api/index.md#background-mode)).
+- ⚡ **Direct vLLM inference**: source builds can call a managed headless vLLM EngineCore through the shared Rust frontend, alongside the existing HTTP upstream backend. Both reuse Responses state, tools, and compaction ([setup and supported profile](docs/guides/configuration.md#direct-inference-in-source-builds)).
+- 🗜️ **Compaction**: automatic and explicit context compaction through `/v1/responses/compact` ([guide](docs/guides/responses-compaction.md)).
+- 🔭 **Observability**: opt-in OpenTelemetry traces and metrics over OTLP ([guide](docs/deploying/observability.md)).
+- ✅ **Compatibility tested**: validated against the [Open Responses](https://www.openresponses.org/) suite, with replay-cassette tests for OpenAI, vLLM, SGLang, and NVIDIA Dynamo traffic.
 
 ## 🧭 API Surface
 
-| Endpoint | Description | Status |
-| --- | --- | --- |
-| `POST /v1/responses` | OpenAI-compatible Responses API with state, tools, and streaming | ✅ |
-| `GET /v1/responses` | WebSocket transport for the Responses API | ✅ |
-| `POST /v1/conversations` | Conversation management | ✅ |
-| `GET /v1/models` | Model listing proxied from vLLM | ✅ |
-| `GET /health` · `GET /ready` | Liveness and readiness probes | ✅ |
-| Messages API | Anthropic-style stateful messages on shared primitives | 🚧 Planned |
-| Interactions API | Higher-level agentic workflow surface | ⏳ Planned |
+| Endpoint | Description |
+| --- | --- |
+| `POST /v1/responses` · `GET /v1/responses` (WebSocket) | Responses API with state, tools, streaming, and background mode |
+| `GET` · `DELETE /v1/responses/{id}` · `GET /v1/responses/{id}/input_items` | Retrieve (or poll a background response), delete, and list the input of a stored response |
+| `POST /v1/responses/{id}/cancel` | Cancel a background response |
+| `POST /v1/responses/compact` | Compact direct input or a stored response chain |
+| `/v1/conversations` · `/v1/conversations/{id}/items` | Conversations API |
+| `POST /v1/messages` · `POST /v1/messages/count_tokens` | Anthropic Messages API with a server-side loop for gateway-owned tools |
+| `/v1/files` · `/v1/vector_stores` | Files and vector stores for the `file_search` tool ([guide](docs/api/file-search.md)) |
+| `GET /v1/models` · `GET /v1/models/{model}` | Model listing from the upstream |
+| `/v1/chat/completions` · `/v1/completions` · `/v1/embeddings` · `/v1/audio/*` | Forwarded to the upstream unchanged |
+| `GET /health` · `GET /ready` | Liveness and readiness probes |
+| `GET /swagger-ui` · `GET /openapi.json` | OpenAPI spec, served when `ENABLE_OPENAPI_DOCS=true` |
+
+Planned: stateful Messages and the Interactions API. See the [API reference](docs/api/index.md) for routing,
+authentication, retrieval, and WebSocket details.
 
 ## 🚀 Quickstart
-
-### Agentic API CLI
-
-Build the user-facing CLI and gateway binaries together:
-
-```bash
-cargo build -p agentic-server --bins
-```
-
-Launch Codex or Claude Code with an isolated Agentic API configuration:
-
-```bash
-./target/debug/agentic run codex --model Qwen/Qwen3-30B-A3B-FP8
-./target/debug/agentic run claude --model Qwen/Qwen3-30B-A3B-FP8
-```
-
-To use an existing upstream, provide its `http://` or `https://` base URL. The harness model defaults to the first
-model the upstream lists at `/v1/models`; pass `--model` to choose a different one:
-
-```bash
-./target/debug/agentic run codex --upstream http://127.0.0.1:5050
-./target/debug/agentic run claude \
-  --upstream http://127.0.0.1:5050 \
-  --model Qwen/Qwen3-30B-A3B-FP8
-```
-
-SQLite is the default storage backend. Use PostgreSQL explicitly when the session is shared:
-
-```bash
-./target/debug/agentic run codex \
-  --model Qwen/Qwen3-30B-A3B-FP8 \
-  --database-url postgresql://user:password@localhost/agentic_api
-```
-
-Run preflight checks without launching a harness:
-
-```bash
-./target/debug/agentic validate \
-  --upstream http://127.0.0.1:5050 \
-  --model Qwen/Qwen3-30B-A3B-FP8 \
-  --harness codex
-```
-
-Use `AGENTIC_CODEX_BIN` or `AGENTIC_CLAUDE_BIN` to override harness binary discovery. Add `--no-color` for scripts or
-`--quiet` for minimal lifecycle output. Use `--yolo` only in an externally isolated environment; it skips Claude
-permission checks and disables Codex approvals and sandboxing.
-
-### Python distribution
-
-The `agentic-api` wheel packages the Rust gateway and a small Python launcher. This release produces wheel artifacts
-for 0.6.0 as a build-only release: download the wheel for your platform from the release workflow, then install that
-local file. It is not published on PyPI yet.
-
-```bash
-WHEEL_PATH=/absolute/path/to/agentic_api-PLATFORM.whl
-uv pip install "$WHEEL_PATH"
-agentic-api serve --vllm-base-url http://existing-vllm:8000
-
-uv pip install "agentic-api[local] @ file://$WHEEL_PATH"
-agentic-api serve --model MODEL_ID
-```
-
-The base install is for remote mode and does not install vLLM. The `[local]` extra installs the pinned vLLM runtime so
-the launcher can manage a local vLLM process on supported Linux hosts.
-
-Use `agentic-api --version` for a quick install check and `agentic-api doctor --mode remote --json` when an agent or
-script needs machine-readable diagnostics.
-
-#### After PyPI publication
-
-These public-index and `uvx` examples apply only after the PyPI publication gate for a future release:
-
-```bash
-uv pip install agentic-api
-uv pip install "agentic-api[local]"
-uvx --from agentic-api agentic-api doctor
-uvx --from agentic-api agentic-api serve --vllm-base-url http://existing-vllm:8000
-```
-
-The Rust-native `agentic` CLI remains supported for `run codex`, `run claude`, `serve`, and `validate`. For the full
-installation walkthrough, managed-vLLM passthrough examples, `doctor` output, and known-good model profiles, see
-[Python installation and workflows](docs/guides/python-installation.md).
-
-For Claude sessions, Agentic API always sets both `--effort medium` and `CLAUDE_CODE_EFFORT_LEVEL=medium`; the
-environment variable is intentional because Claude Code gives it precedence over the command-line effort flag.
-Qwen3.8-27B's vLLM chat template accepts `low`, `medium`, and `xhigh` reasoning effort values but not Claude Code's
-default `high`. Override the pinned value with `AGENTIC_CLAUDE_EFFORT`. See the [Claude Code effort
-configuration](https://code.claude.com/docs/en/model-config) and [vLLM reasoning output
-documentation](https://docs.vllm.ai/en/latest/features/reasoning_outputs/) for the underlying behavior, and
-[Harness CLI Testing](docs/guides/harness-cli-testing.md) for an end-to-end verification checklist.
 
 **1. Serve a model with vLLM.** Any recipe from [recipes.vllm.ai](https://recipes.vllm.ai) works:
 
@@ -172,23 +94,16 @@ vllm serve Qwen/Qwen3-30B-A3B-FP8 \
   --reasoning-parser qwen3 --port 5050
 ```
 
-Serving through [NVIDIA Dynamo](https://github.com/ai-dynamo/dynamo) instead of a standalone `vllm serve`? Point the
-gateway at the Dynamo frontend the same way; see
-[Running Agentic API in front of NVIDIA Dynamo](docs/guides/dynamo-upstream.md).
+[NVIDIA Dynamo](docs/guides/dynamo-upstream.md) and [SGLang](docs/guides/sglang-upstream.md) upstreams work too.
 
-For SGLang, see [Running Agentic API in front of SGLang](docs/guides/sglang-upstream.md), including the pinned
-launch configuration, cassette recorder, and shared provider replay tests.
-
-**2. Start Agentic API**, pointing it at the vLLM server (set the `YOU_*` variables to enable built-in web search):
+**2. Start Agentic API** in front of it. Web search is optional; pick a [provider](docs/guides/web-search.md) and set its key:
 
 ```bash
-YOU_API_KEY=<your-you.com-api-key> YOU_API_BASE_URL=<you.com-api-base-url> \
-  cargo run -p agentic-server -- --llm-api-base http://0.0.0.0:5050
+AGENTIC_WEB_SEARCH_PROVIDER=brave BRAVE_API_KEY=<your-brave-api-key> \
+  cargo run -p agentic-server -- --llm-api-base http://127.0.0.1:5050
 ```
 
-The default database is `~/.agentic-api/agentic_api.db`, so running an installed binary does not create state in the
-current directory. Set `AGENTIC_API_HOME` to an absolute directory to move both the default database and user
-configuration, or set `DATABASE_URL`/`--db-url` to select a different database.
+Or use the published package instead of building (see [Python installation](#-python-installation)).
 
 **3. Make a stateful call:**
 
@@ -202,75 +117,54 @@ curl http://localhost:9000/v1/responses \
   }'
 ```
 
-Continue the conversation by passing the returned `id` as `previous_response_id`, and the server rehydrates everything for you.
+Pass the returned `id` as `previous_response_id` to continue, and the server rehydrates the history for you.
 
-## ⚙️ Agentic API home and configuration
+### One command for Codex or Claude Code
 
-On startup, Agentic API creates `~/.agentic-api` and loads `~/.agentic-api/config.toml` when that file exists. On the
-first invocation with a resolved LLM base URL, a missing config file is generated from the effective
-`--llm-api-base`/`LLM_API_BASE` and non-secret tool settings. It records the name of the web-search API-key environment
-variable, never its value. The generated file is group-readable but not group-writable on Unix (so a container restart
-under a different arbitrary UID sharing the same group can still read it) and is never overwritten on later
-runs. CLI arguments and process environment variables take precedence over file settings. A standalone server can
-therefore be started with just `agentic-server` after creating a config like this:
-
-```toml
-llm_api_base = "http://127.0.0.1:5050"
-# database_url = "postgresql://agentic-api@localhost/agentic_api"
-
-[web_search]
-base_url = "https://api.ydc-index.io"
-api_key_env = "YOU_API_KEY"
-
-[mcp]
-allowed_hosts = ["mcp.example.com"]
-
-[tools]
-# Upper bound for gateway-owned calls within one Responses round and for
-# provider requests inside a batched web-search call.
-# Must be greater than zero.
-max_concurrent_gateway_calls = 5
-
-[mcp_servers.counter]
-url = "https://mcp.example.com/mcp"
-allowed_tools = ["tool_1_name", "tool_2_name"]
-require_approval = "never"
-```
-
-`api_key_env` names the process environment variable containing the web-search credential; it does not contain the
-credential itself. `YOU_API_BASE_URL`, `AGENTIC_MCP_ALLOWED_HOSTS`, and
-`AGENTIC_MAX_CONCURRENT_GATEWAY_CALLS` can override their typed file settings. The concurrency value is a sliding-window
-upper bound; handlers may further serialize calls to the same tool name. The MCP allowlist is used only for
-request-declared remote MCP URLs; configured `[mcp_servers]` entries are trusted operator configuration.
-
-With that file in place, inject only the secret when starting the server:
+The `agentic` CLI starts the gateway and launches a harness with an isolated configuration:
 
 ```bash
-YOU_API_KEY="<your-you.com-api-key>" agentic-server
+cargo build -p agentic-server --bins
+./target/debug/agentic run codex --upstream http://127.0.0.1:5050
+./target/debug/agentic run claude --upstream http://127.0.0.1:5050 --model Qwen/Qwen3-30B-A3B-FP8
+./target/debug/agentic validate --upstream http://127.0.0.1:5050 --harness codex   # preflight checks only
 ```
 
-Restrict the file to the service account (for example, `chmod 600 ~/.agentic-api/config.toml`), especially if you add
-credentialed `database_url`, MCP headers, or stdio MCP environment values. Prefer `DATABASE_URL`, referenced API-key
-environment variables, and a deployment secret manager for secrets.
+The model defaults to the first one the upstream lists. SQLite is the default store; pass `--database-url
+postgresql://...` for a shared session. See the [quickstart guide](docs/guides/quickstart.md) and
+[harness CLI testing](docs/guides/harness-cli-testing.md), including
+[Claude Code with a self-hosted model](docs/guides/harness-cli-testing.md#claude-code-with-a-self-hosted-model).
 
-To use an operator-configured MCP server, declare its label without sending its connection details or secrets:
+## 🐍 Python installation
 
-```json
-{
-  "type": "mcp",
-  "server_label": "server_label"
-}
+The [`agentic-api` package on PyPI](https://pypi.org/project/agentic-api/0.11.0/) bundles the Rust gateway, the
+`agentic` CLI, and a small Python launcher. Wheels cover Linux x86_64 (glibc 2.17+), macOS Intel, and macOS Apple
+Silicon on Python 3.10+.
+
+```bash
+uvx --from agentic-api==0.11.0 agentic --version
+uvx --from agentic-api==0.11.0 agentic serve --upstream http://existing-vllm:8000
+
+python -m pip install agentic-api==0.11.0                # remote mode, no vLLM
+python -m pip install "agentic-api[local]==0.11.0"       # also installs the pinned vLLM runtime
 ```
 
-Configured `allowed_tools` form the maximum tool set; request-provided `allowed_tools` may narrow it. A configured
-`require_approval = "never"` lets requests omit that field. If a label exists in `config.toml`, a request cannot
-override it with `server_url`; otherwise the existing request-declared HTTP MCP flow remains available.
+With uv:
+
+```bash
+uv pip install agentic-api==0.11.0
+uv pip install "agentic-api[local]==0.11.0"
+uvx --from agentic-api==0.11.0 agentic-api doctor
+uvx --from agentic-api==0.11.0 agentic-api serve --vllm-base-url http://existing-vllm:8000
+```
+
+See [Python installation and workflows](docs/guides/python-installation.md) for managed vLLM, `doctor` output, and
+known-good model profiles.
 
 ## 🤖 Codex on your own GPUs
 
-Agentic API speaks the Responses wire protocol Codex expects, including WebSockets, so you can run the full Codex experience against open models.
-
-Add a provider to `~/.codex/config.toml`:
+Agentic API speaks the Responses wire protocol Codex expects, including WebSockets. Add a provider to
+`~/.codex/config.toml`:
 
 ```toml
 [model_providers.agentic-api]
@@ -281,39 +175,18 @@ requires_openai_auth = false
 supports_websockets = true
 ```
 
-Then launch Codex:
-
 ```bash
 codex --disable image_generation -c model_provider=agentic-api -m Qwen/Qwen3-30B-A3B-FP8
 ```
 
-If the gateway enables OIDC, configure Codex's supported command-backed bearer authentication instead of
-`requires_openai_auth = false`:
-
-```toml
-[model_providers.agentic-api]
-name = "OpenAI"
-base_url = "http://localhost:9000/v1"
-wire_api = "responses"
-supports_websockets = true
-
-[model_providers.agentic-api.auth]
-command = "/absolute/path/to/print-oidc-token"
-args = ["--audience", "agentic-api"]
-refresh_interval_ms = 300000
-```
-
-The command must print only a current OIDC token to stdout. Codex refreshes it before expiry and sends it as the
-provider bearer token. See the
-[Codex custom-provider authentication reference](https://developers.openai.com/codex/config-advanced#custom-model-providers).
-Keep the inference credential in the gateway's `OPENAI_API_KEY`; do not print that service credential from the token
-command.
-See [GitHub authentication with Dex](docs/deploying/github-oidc.md) for a complete GitHub login, token-helper, and
-gateway setup.
+For the desktop app, see [Codex Desktop with local models](docs/guides/codex-desktop.md). With OIDC enabled, replace
+`requires_openai_auth = false` with Codex's command-backed bearer authentication; see
+[GitHub authentication with Dex](docs/deploying/github-oidc.md).
 
 ## 🧑‍💻 Claude Code on your own GPUs
 
-Agentic API serves the Anthropic Messages protocol at `/v1/messages`, so Claude Code (CLI or Agent SDK) runs against open models. Point it at the gateway:
+Agentic API serves the Anthropic Messages protocol at `/v1/messages`, so Claude Code (CLI or Agent SDK) runs against
+open models:
 
 ```bash
 export ANTHROPIC_BASE_URL="http://localhost:9000"
@@ -323,95 +196,115 @@ export ANTHROPIC_MODEL="Qwen/Qwen3-30B-A3B-FP8"   # match the served model
 claude -p "summarize the files in this directory"
 ```
 
-With OIDC enabled, use Claude Code's bearer-token variable and leave its API-key variable unset so the identity token
-is not also sent as an upstream `x-api-key`:
+Claude Code's own tools stay client-owned. Its native web search and web fetch tools run on the gateway; see
+[Gateway server tools on `/v1/messages`](docs/guides/messages-server-tools.md). With OIDC enabled, send the token in
+`ANTHROPIC_AUTH_TOKEN` and leave `ANTHROPIC_API_KEY` unset ([GitHub authentication with Dex](docs/deploying/github-oidc.md)).
 
-```bash
-export ANTHROPIC_BASE_URL="http://localhost:9000"
-export ANTHROPIC_AUTH_TOKEN="$(/absolute/path/to/print-oidc-token --audience agentic-api)"
-unset ANTHROPIC_API_KEY
+### Remote MCP tools with the Messages connector
 
-claude -p "summarize the files in this directory"
+Messages applications can declare remote HTTPS MCP servers through `mcp_servers` and
+`tools: [{"type":"mcp_toolset","mcp_server_name":"example"}]` using the
+`mcp-client-2025-11-20` connector shape. The gateway returns `mcp_tool_use` and
+`mcp_tool_result` blocks and supports replay and token counting.
+Mixed client/MCP calls wait for matching client results before MCP execution.
+See the [Messages MCP connector guide](docs/design/mcp-gateway-integration.md#messages-mcp-connector).
+
+## ⚙️ Configuration
+
+Agentic API reads `~/.agentic-api/config.toml` and generates it on first run. CLI arguments and environment variables
+take precedence over the file, so secrets can stay in the environment:
+
+```toml
+llm_api_base = "http://127.0.0.1:5050"
+
+[web_search]
+provider = "brave"
 ```
 
-Refresh `ANTHROPIC_AUTH_TOKEN` before it expires. For supported dynamic credential helpers, see Anthropic's
-[LLM gateway authentication guide](https://docs.anthropic.com/en/docs/claude-code/llm-gateway).
-The same [GitHub authentication with Dex](docs/deploying/github-oidc.md) guide shows how to obtain the ID token
-without embedding a client secret in Claude Code.
+- [Configuration](docs/guides/configuration.md): storage, request and rate limits, model capabilities, response limits, and MCP servers.
+- [Responses capability policies](docs/api/index.md#model-capability-policies): per-model parameter limits, prompt-cache controls, and service tiers.
+- [Web search providers](docs/guides/web-search.md): provider settings and how each one maps the shared tool contract.
+- [Embedded code interpreter](docs/design/embedded-code-interpreter.md): the opt-in `embedded-code-interpreter` build feature.
+- [Deploying](docs/deploying/README.md): containers, Kubernetes, and observability.
 
-Claude Code's own tools (Bash, Edit, Read, …) stay **client-owned** — Claude Code runs them, as usual.
-
-### Running Claude Code's web search on the gateway
-
-Current Claude Code versions declare Anthropic's native `web_search_20250305` server tool. Agentic API translates that
-declaration for the upstream model and executes the resulting search server-side against the configured search backend;
-no MCP server or tool alias is required:
-
-```bash
-YOU_API_KEY=<you.com-key> YOU_API_BASE_URL=<you.com-base-url> \
-  cargo run -p agentic-server -- --llm-api-base http://0.0.0.0:5050
-```
-
-The gateway supports the basic `web_search_20250305` contract, including `max_uses`, `allowed_domains`,
-`blocked_domains`, and the country in `user_location`. Other versioned native web-search declarations are rejected rather
-than forwarded in a shape the upstream cannot execute.
-
-Older clients that declare a function tool named `WebSearch` can still opt in with
-`MESSAGES_GATEWAY_TOOL_ALIASES="WebSearch=web_search"`. This variable maps a client tool name to a gateway executor
-(`name=executor`, comma-separated) and remains empty by default. The gateway adapts the older `WebSearch` function's
-`allowed_domains`/`blocked_domains` arguments to the executor's schema automatically.
-
-> Note: allow and block domain lists are mutually exclusive, matching Anthropic's native tool contract.
-
-## 🧩 Tool Ownership Model
+## 🧩 Tool Ownership
 
 Every tool call has exactly one execution path, so nothing runs by accident:
 
 | Ownership | Who executes it | Examples |
 | --- | --- | --- |
-| **Gateway-owned** | Agentic API executes it server-side and continues the loop | Web search, file search, MCP-backed tools |
-| **Client-owned** | Preserved and returned to the client | Codex shell / editor tools, your functions |
+| **Gateway-owned** | Agentic API, which then continues the loop | Web search, web fetch, MCP, file search, code interpreter (opt-in) |
+| **Client-owned** | Returned to the client | Shell tool, Codex editor tools, your functions |
 | **Provider-owned** | Passed through to vLLM or an upstream provider | Provider-native tools |
 
 Unknown or ambiguous tool shapes are **never executed by default**. They are preserved and returned.
+
+## 🤝 Multi-agent Responses
+
+Set `multi_agent.enabled` and the gateway runs the
+[Responses multi-agent](https://developers.openai.com/api/docs/guides/responses-multi-agent) loop itself: the root
+agent spawns subagents, each with its own history and tools, and the response returns their attributed
+`multi_agent_call`, `multi_agent_call_output`, and `agent_message` items.
+
+```bash
+curl http://localhost:9000/v1/responses \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "Qwen/Qwen3-30B-A3B-FP8",
+    "store": true,
+    "multi_agent": {"enabled": true, "max_concurrent_subagents": 3},
+    "input": "Have one agent review correctness and another review test coverage, then summarize."
+  }'
+```
+
+It works over HTTP, SSE, and WebSocket. Continue a stored agent tree with `previous_response_id`; with `store: false`,
+send the complete item history on each request. See the [API reference](docs/api/index.md#responses) and
+[multi-agent execution](ARCHITECTURE.md#http-multi-agent-execution) for the details and limits.
 
 ## 🏗️ Repository Layout
 
 ```
 crates/
-├── agentic-server/       # Axum binary, transport handlers (HTTP/SSE/WS), configuration
+├── agentic-server/       # Axum binary, transport handlers (HTTP/SSE/WS), configuration, `agentic` CLI
 ├── agentic-server-core/  # Protocol types, executor, tool framework, persistence
+├── agentic-llm-d/        # Split-execution state backend for the llm-d coordinator
+├── agentic-cli-docs/     # Build-time generator for the CLI reference docs
 └── agentic-praxis/       # Praxis gateway integration
+python/agentic_api/       # Python distribution and launcher for the packaged gateway
 docs/                     # MkDocs documentation, ADRs, and design notes
 ```
 
 ## 🛠️ Developing
+
+The [inference and session contract proposal](docs/design/shared-responses-library.md)
+describes the shared event/accumulator path, HTTP/direct backend split, and distributed
+contracts. The unpublished [`agentic-vllm`](crates/agentic-vllm/README.md) library connects
+the executor to a headless vLLM engine. Native server/launcher composition and gRPC
+remain follow-up work; see the documented supported profile and limitations.
 
 ```bash
 cargo build                                  # build
 cargo test                                   # test
 cargo clippy --all-targets -- -D warnings    # lint
 cargo fmt -- --check                         # format check
+uv run mkdocs serve                          # docs (after: uv pip install -r docs/requirements.txt)
 ```
 
-Docs are built with MkDocs:
-
-```bash
-uv venv
-uv pip install -r docs/requirements.txt
-uv run mkdocs serve
-```
-
-Design and migration decisions are tracked as ADRs in [docs/adr/](docs/adr/), with deeper design notes in [docs/design/](docs/design/). See the full [ROADMAP](ROADMAP.md) for where the project is heading, and [CONTRIBUTING](CONTRIBUTING.md) to get involved.
+Read [ARCHITECTURE](ARCHITECTURE.md) and [CONTRIBUTING](CONTRIBUTING.md) before opening a PR. Design decisions live
+in [docs/adr/](docs/adr/) and [docs/design/](docs/design/).
 
 ## 🗺️ Roadmap at a Glance
 
 - [x] **Responses API hydration**: stateful continuation with `previous_response_id`
 - [x] **Codex support**: practical Codex sessions through the Responses API
-- [x] **Server-side tool execution**: explicit ownership, web search built in
-- [ ] **Messages API**: built on the same persistence and execution primitives
+- [x] **Server-side tool execution**: explicit ownership, web search, web fetch, MCP, and code interpreter built in
+- [x] **Messages API**: Claude Code support with a server-side gateway tool loop
+- [x] **Conversations API**: OpenAI-compatible conversation and item management
+- [x] **Multi-agent Responses**: stateful and stateless execution over HTTP and WebSocket
+- [x] **File search**: Files and vector-store APIs with a gateway-executed `file_search` tool
+- [ ] **Stateful Messages**: Messages continuation on the same persistence and execution primitives
 - [ ] **Interactions API**: durable, higher-level agentic workflows
-- [ ] **Production hardening**: storage backends, observability, cached-prefix continuation
+- [ ] **Production hardening**: tenant-scoped state and cached-prefix continuation
 
 ______________________________________________________________________
 

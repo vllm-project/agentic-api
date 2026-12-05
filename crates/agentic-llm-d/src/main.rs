@@ -1,10 +1,11 @@
 //! `agentic-llm-d` — the coordinator calls `hydrate`, runs inference against its
 //! own model fleet, then calls `persist`. This binary does neither.
 
+use agentic_core::types::model_capabilities::ModelCapabilities;
 use clap::Parser;
 use tokio_util::sync::CancellationToken;
 
-use agentic_core::config::{Config, PostgresConfig, SqliteConfig, ToolRuntimeConfig};
+use agentic_core::config::{Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig};
 use agentic_llm_d::runner;
 
 #[derive(Parser)]
@@ -46,7 +47,10 @@ async fn main() -> Result<(), runner::Error> {
         db_url: cli.db_url,
         postgres: PostgresConfig::default(),
         sqlite: SqliteConfig::default(),
+        max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
         tools: ToolRuntimeConfig::default(),
+        responses: ResponsesConfig::default(),
+        model_capabilities: ModelCapabilities::default(),
     };
 
     let shutdown = CancellationToken::new();

@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use agentic_core::executor::accumulator::ResponseAccumulator;
+use agentic_core::tool::ToolDeclaration;
 use agentic_core::tool::{GatewayExecutors, ToolOwnership, ToolRegistry, ToolType};
 use agentic_core::types::event::MessageStatus;
 use agentic_core::types::io::{CustomToolCall, OutputItem};
@@ -40,8 +41,8 @@ fn response_output(turn: &support::Turn) -> Vec<OutputItem> {
             .find(|response| response["status"] == "completed" && response["output"].is_array())
             .expect("completed streaming response payload")
     };
-    let accumulator = ResponseAccumulator::from_json(&response.to_string(), None).expect("valid completed response");
-    let payload = accumulator.finalize(MODEL, None, None);
+    let accumulator = ResponseAccumulator::from_json(&response.to_string()).expect("valid completed response");
+    let payload = accumulator.finalize(MODEL, None);
     assert_eq!(payload.status, "completed");
     payload.output
 }
@@ -70,7 +71,7 @@ fn output_text(output: &[OutputItem]) -> String {
                 message
                     .content
                     .iter()
-                    .map(|content| content.text.as_str())
+                    .map(agentic_core::types::io::OutputMessageContent::text)
                     .collect::<String>(),
             ),
             _ => None,
@@ -214,14 +215,14 @@ fn assert_contiguous_sequence_numbers(events: &[Value]) {
 
 #[tokio::test]
 async fn custom_tool_type_normalizes_for_the_model_but_remains_client_owned() {
-    let mut tools = vec![
+    let mut tools = vec![ToolDeclaration::from(
         serde_json::from_value::<ResponsesTool>(serde_json::json!({
             "type": "custom",
             "name": "agentic_raw_echo",
             "description": "Emit raw text."
         }))
         .expect("custom declaration"),
-    ];
+    )];
     let registry = ToolRegistry::build_with_handlers(&mut tools, &mut GatewayExecutors::default())
         .await
         .expect("custom registry");
@@ -232,7 +233,7 @@ async fn custom_tool_type_normalizes_for_the_model_but_remains_client_owned() {
 
     let normalized = tools[0].to_function_tools();
     assert_eq!(normalized.len(), 1);
-    assert_eq!(normalized[0].type_, "function");
+    assert_eq!(serde_json::to_value(&normalized[0]).unwrap()["type"], "function");
     assert_eq!(normalized[0].name, "agentic_raw_echo");
     assert_eq!(
         normalized[0].parameters.as_ref().unwrap()["properties"]["input"]["type"],
@@ -253,7 +254,9 @@ fn custom_tool_grammar_format_is_rejected() {
     }))
     .expect("custom declaration");
 
-    let error = tool.validate().expect_err("unsupported grammar must fail closed");
+    let error = ToolDeclaration::from(&tool)
+        .validate()
+        .expect_err("unsupported grammar must fail closed");
     assert!(error.to_string().contains("cannot preserve constrained decoding"));
 }
 
