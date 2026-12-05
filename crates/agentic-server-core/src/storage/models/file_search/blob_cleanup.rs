@@ -2,6 +2,9 @@
 
 use sqlx::Acquire;
 
+use super::lifecycle;
+use crate::utils::common::utcnow_str;
+
 use crate::storage::{DatabaseBackend, DbPool, DbTransaction, file_search::Collection};
 use crate::types::file_search::FileSearchError;
 
@@ -106,7 +109,18 @@ pub(crate) async fn delete_item(
             .execute(&mut *tx)
             .await?;
         }
-        let filter = if store_id.is_some() { " AND store_id = $2" } else { "" };
+        if let Some(store_id) = store_id {
+            if !lifecycle::lock_store(&mut tx, store_id).await? {
+                return Err(lifecycle::expired_store());
+            }
+            lifecycle::require_live_store(&mut tx, store_id, utcnow_str()).await?;
+        }
+        let filter = if store_id.is_some() {
+            " AND store_id = $2 AND file_id IN \
+             (SELECT id FROM file_search_files WHERE expires_at IS NULL OR expires_at > $3)"
+        } else {
+            ""
+        };
         let sql = format!(
             "DELETE FROM {} WHERE {} = $1{filter}",
             collection.table(),
@@ -114,7 +128,7 @@ pub(crate) async fn delete_item(
         );
         let mut query = sqlx::query(&sql).bind(id);
         if let Some(store_id) = store_id {
-            query = query.bind(store_id);
+            query = query.bind(store_id).bind(utcnow_str());
         }
         if query.execute(&mut *tx).await?.rows_affected() == 0 {
             return Err(FileSearchError::NotFound("File or vector store not found".into()));

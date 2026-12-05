@@ -5,11 +5,17 @@ mod config;
 mod files;
 mod filter;
 mod id;
+mod lifecycle;
 pub use chunking::{ChunkingStrategy, ContextualChunking, StaticChunking};
 pub use config::{FileSearchConfig, PgvectorConfig, PgvectorIndex};
 pub use files::{FILE_PURPOSES, FileExpirationAnchor, FileExpiresAfter, FileObject};
 pub(crate) use id::cancelled_upload_error;
 pub use id::validate_file_id;
+pub use lifecycle::{
+    AttachmentStatus, NullablePatch, ParsedFileContent, UpdateVectorStoreFileRequest, UpdateVectorStoreRequest,
+    VectorStoreExpirationAnchor, VectorStoreExpiresAfter, VectorStoreFileChunkingStrategy, VectorStoreFileContentPage,
+    VectorStoreFileErrorCode, VectorStoreStatus,
+};
 
 use std::collections::BTreeMap;
 
@@ -269,6 +275,7 @@ pub struct SearchContent {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CreateVectorStoreRequest {
     pub name: Option<String>,
+    pub expires_after: Option<VectorStoreExpiresAfter>,
     #[serde(default)]
     pub file_ids: Vec<String>,
     #[serde(default)]
@@ -305,8 +312,11 @@ pub struct VectorStoreObject {
     pub name: String,
     pub usage_bytes: i64,
     pub file_counts: FileCounts,
-    pub status: String,
-    pub metadata: BTreeMap<String, String>,
+    pub status: VectorStoreStatus,
+    pub metadata: Option<BTreeMap<String, String>>,
+    pub last_active_at: Option<i64>,
+    pub expires_after: Option<VectorStoreExpiresAfter>,
+    pub expires_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -316,17 +326,17 @@ pub struct VectorStoreFileObject {
     pub object: String,
     pub created_at: i64,
     pub vector_store_id: String,
-    pub status: String,
+    pub status: AttachmentStatus,
     pub usage_bytes: i64,
     pub attributes: FileAttributes,
-    pub chunking_strategy: ChunkingStrategy,
+    pub chunking_strategy: VectorStoreFileChunkingStrategy,
     pub last_error: Option<VectorStoreFileError>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct VectorStoreFileError {
-    pub code: String,
+    pub code: VectorStoreFileErrorCode,
     pub message: String,
 }
 
@@ -361,6 +371,7 @@ pub enum ListOrder {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ListParams {
+    pub filter: Option<AttachmentStatus>,
     pub limit: Option<usize>,
     pub after: Option<String>,
     pub before: Option<String>,

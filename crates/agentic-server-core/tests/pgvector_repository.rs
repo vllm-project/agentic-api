@@ -8,10 +8,10 @@ use agentic_core::{
         SqlFileSearchRepository, StoredChunk,
     },
     types::file_search::{
-        AttributeValue, ChunkingStrategy, ComparisonFilter, ComparisonOperator, CompoundFilter, CompoundOperator,
-        CreateVectorStoreRequest, FileCounts, FileObject, FileSearchConfig, FilterValue, PgvectorConfig, PgvectorIndex,
-        RankingOptions, SearchFilter, SearchMode, SearchQuery, SearchRequest, SearchResult, VectorStoreFileObject,
-        VectorStoreObject,
+        AttachmentStatus, AttributeValue, ChunkingStrategy, ComparisonFilter, ComparisonOperator, CompoundFilter,
+        CompoundOperator, CreateVectorStoreRequest, FileCounts, FileObject, FileSearchConfig, FilterValue,
+        PgvectorConfig, PgvectorIndex, RankingOptions, SearchFilter, SearchMode, SearchQuery, SearchRequest,
+        SearchResult, VectorStoreFileChunkingStrategy, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -47,8 +47,11 @@ fn store() -> VectorStoreObject {
         name: "pgvector".into(),
         usage_bytes: 0,
         file_counts: FileCounts::default(),
-        status: "completed".into(),
-        metadata: BTreeMap::new(),
+        status: VectorStoreStatus::Completed,
+        metadata: Some(BTreeMap::new()),
+        last_active_at: None,
+        expires_at: None,
+        expires_after: None,
     }
 }
 
@@ -92,15 +95,16 @@ fn attachment(file: &FileObject, store: &VectorStoreObject) -> PreparedAttachmen
     })
     .collect();
     PreparedAttachment {
+        parsed_content: "test content".into(),
         object: VectorStoreFileObject {
             id: file.id.clone(),
             object: "vector_store.file".into(),
             created_at: 1,
             vector_store_id: store.id.clone(),
-            status: "completed".into(),
+            status: AttachmentStatus::Completed,
             usage_bytes: 10,
             attributes: BTreeMap::new(),
-            chunking_strategy: ChunkingStrategy::Auto,
+            chunking_strategy: VectorStoreFileChunkingStrategy::Other,
             last_error: None,
         },
         chunks,

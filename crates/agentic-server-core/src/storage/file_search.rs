@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::DbPool;
 pub use super::models::file_search::StoredVectorStore;
-use super::models::file_search::{self as model, blob_cleanup};
+use super::models::file_search::{self as model, blob_cleanup, lifecycle};
 use crate::types::file_search::{
     FileObject, FileSearchError, ListParams, VectorStoreFileObject, VectorStoreObject, cancelled_upload_error,
 };
@@ -61,6 +61,7 @@ pub struct PreparedAttachment {
     pub object: VectorStoreFileObject,
     pub chunks: Vec<StoredChunk>,
     pub dimensions: i64,
+    pub parsed_content: String,
 }
 
 #[derive(Clone, Copy)]
@@ -183,18 +184,10 @@ impl FileSearchStorage {
     }
 
     pub(crate) async fn store_object(&self, id: &str) -> Result<VectorStoreObject, FileSearchError> {
-        let data = model::get_data(&self.pool, Collection::Stores, id)
-            .await?
-            .ok_or_else(|| FileSearchError::NotFound("Vector store not found".into()))?;
-        let mut store: VectorStoreObject = serde_json::from_str(&data)?;
-        let (count, bytes) = model::stores_attachment_stats(&self.pool, &[id])
+        lifecycle::store_objects(&self.pool, &[id])
             .await?
             .remove(id)
-            .unwrap_or_default();
-        store.file_counts.completed = count;
-        store.file_counts.total = count;
-        store.usage_bytes = bytes;
-        Ok(store)
+            .ok_or_else(|| FileSearchError::NotFound("Vector store not found".into()))
     }
 
     pub(crate) async fn create_store(
@@ -212,14 +205,7 @@ impl FileSearchStorage {
             encoded.push(chunks);
         }
         let mut tx = self.pool.begin().await?;
-        model::insert_store(
-            &mut tx,
-            &object.id,
-            object.created_at,
-            &serde_json::to_string(object)?,
-            identity,
-        )
-        .await?;
+        model::insert_store(&mut tx, object, identity).await?;
         for (attachment, (chunks, storage_bytes)) in attachments.iter().zip(encoded) {
             model::publish_attachment(&mut tx, &object.id, identity, attachment, &chunks, storage_bytes).await?;
         }
@@ -277,19 +263,13 @@ impl FileSearchStorage {
     /// Returns one keyset page with current aggregate counts, using one
     /// attachment query for the page instead of one query per store.
     pub(crate) async fn list_stores(&self, params: &ListParams) -> Result<Vec<VectorStoreObject>, FileSearchError> {
-        let mut stores: Vec<VectorStoreObject> = self.list(Collection::Stores, None, params).await?;
-        if stores.is_empty() {
-            return Ok(stores);
-        }
-        let store_ids: Vec<&str> = stores.iter().map(|store| store.id.as_str()).collect();
-        let counts = model::stores_attachment_stats(&self.pool, &store_ids).await?;
-        for store in &mut stores {
-            let (count, bytes) = counts.get(&store.id).copied().unwrap_or_default();
-            store.file_counts.completed = count;
-            store.file_counts.total = count;
-            store.usage_bytes = bytes;
-        }
-        Ok(stores)
+        let stores: Vec<VectorStoreObject> = self.list(Collection::Stores, None, params).await?;
+        let ids: Vec<&str> = stores.iter().map(|store| store.id.as_str()).collect();
+        let mut current = lifecycle::store_objects(&self.pool, &ids).await?;
+        Ok(stores
+            .into_iter()
+            .filter_map(|store| current.remove(&store.id))
+            .collect())
     }
 
     /// Streaming row decoding bounds corpus memory before deserializing vectors.
@@ -359,7 +339,10 @@ mod tests {
     use crate::{
         storage::create_pool_with_schema,
         tool::file_search::FileSearchService,
-        types::file_search::{ChunkingStrategy, CreateVectorStoreRequest, FileAttributes, FileSearchConfig},
+        types::file_search::{
+            AttachmentStatus, CreateVectorStoreRequest, FileAttributes, FileSearchConfig,
+            VectorStoreFileChunkingStrategy,
+        },
     };
 
     async fn prepared(
@@ -373,15 +356,16 @@ mod tests {
             .await
             .unwrap();
         PreparedAttachment {
+            parsed_content: "test content".into(),
             object: VectorStoreFileObject {
                 id: file.id.clone(),
                 object: "vector_store.file".into(),
                 created_at: 0,
                 vector_store_id: store_id.into(),
-                status: "completed".into(),
+                status: AttachmentStatus::Completed,
                 usage_bytes: 0,
                 attributes: FileAttributes::default(),
-                chunking_strategy: ChunkingStrategy::Auto,
+                chunking_strategy: VectorStoreFileChunkingStrategy::Other,
                 last_error: None,
             },
             dimensions: i64::try_from(dimensions).unwrap(),

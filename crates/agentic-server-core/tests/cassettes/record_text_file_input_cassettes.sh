@@ -42,6 +42,8 @@
 #                  of unquoted passages through both continuation modes
 #   files-search-deletion
 #                  poll vector-store membership after deleting the upload
+#   files-search-lifecycle
+#                  record vector-store updates, parsed content, and filtered lists
 #   files-compact  client-facing /v1/responses/compact over a file referenced
 #                  by file_id, inline file_data, previous_response_id, and a
 #                  conversation item, continuing from each window, then again
@@ -363,6 +365,7 @@ expected_words = {
     "search-ranking": [],
     "search-history": [],
     "search-deletion": [],
+    "search-lifecycle": [],
     "compact": [],
 }[scenario]
 
@@ -515,7 +518,7 @@ record_provider_suite() {
         record_files_scenario errors "$provider" "$conversation_flag" "$conversation_endpoint" "$model" \
           "$BASE_DIR/files-api-errors-${provider}-${model_slug}.yaml"
         ;;
-      files-api|files-expiration|files-input|files-search|files-search-ranking|files-search-history|files-search-deletion|files-compact)
+      files-api|files-expiration|files-input|files-search|files-search-ranking|files-search-history|files-search-deletion|files-search-lifecycle|files-compact)
         local kind="${scenario#files-}"
         local name="$kind"
         [[ "$kind" == "api" ]] && name=endpoints

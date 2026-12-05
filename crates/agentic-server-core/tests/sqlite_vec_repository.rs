@@ -9,9 +9,9 @@ use agentic_core::{
     storage::create_pool_with_schema,
     tool::file_search::{Collection, FileSearchRepository, PreparedAttachment, SqliteVecRepository, StoredChunk},
     types::file_search::{
-        AttributeValue, ChunkingStrategy, ComparisonFilter, ComparisonOperator, FileCounts, FileObject,
-        FileSearchError, FilterValue, SearchFilter, SearchMode, SearchQuery, SearchRequest, VectorStoreFileObject,
-        VectorStoreObject,
+        AttachmentStatus, AttributeValue, ComparisonFilter, ComparisonOperator, FileCounts, FileObject,
+        FileSearchError, FilterValue, SearchFilter, SearchMode, SearchQuery, SearchRequest,
+        VectorStoreFileChunkingStrategy, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -37,22 +37,26 @@ fn test_store() -> VectorStoreObject {
         name: "search".into(),
         usage_bytes: 0,
         file_counts: FileCounts::default(),
-        status: "completed".into(),
-        metadata: BTreeMap::default(),
+        status: VectorStoreStatus::Completed,
+        metadata: Some(BTreeMap::default()),
+        last_active_at: None,
+        expires_at: None,
+        expires_after: None,
     }
 }
 
 fn test_attachment(file: &FileObject, store: &VectorStoreObject, chunks: Vec<StoredChunk>) -> PreparedAttachment {
     PreparedAttachment {
+        parsed_content: "test content".into(),
         object: VectorStoreFileObject {
             id: file.id.clone(),
             object: "vector_store.file".into(),
             created_at: 1,
             vector_store_id: store.id.clone(),
-            status: "completed".into(),
+            status: AttachmentStatus::Completed,
             usage_bytes: file.bytes,
             attributes: BTreeMap::default(),
-            chunking_strategy: ChunkingStrategy::Auto,
+            chunking_strategy: VectorStoreFileChunkingStrategy::Other,
             last_error: None,
         },
         chunks,
@@ -306,19 +310,23 @@ async fn sqlite_vec_indexes_published_chunks_and_excludes_deleted_rows() {
         name: "notes".into(),
         usage_bytes: 0,
         file_counts: FileCounts::default(),
-        status: "completed".into(),
-        metadata: BTreeMap::default(),
+        status: VectorStoreStatus::Completed,
+        metadata: Some(BTreeMap::default()),
+        last_active_at: None,
+        expires_at: None,
+        expires_after: None,
     };
     let attachment = PreparedAttachment {
+        parsed_content: "test content".into(),
         object: VectorStoreFileObject {
             id: file.id.clone(),
             object: "vector_store.file".into(),
             created_at: 1,
             vector_store_id: store.id.clone(),
-            status: "completed".into(),
+            status: AttachmentStatus::Completed,
             usage_bytes: 12,
             attributes: BTreeMap::default(),
-            chunking_strategy: ChunkingStrategy::Auto,
+            chunking_strategy: VectorStoreFileChunkingStrategy::Other,
             last_error: None,
         },
         chunks: vec![

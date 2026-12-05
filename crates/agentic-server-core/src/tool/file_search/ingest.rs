@@ -97,6 +97,24 @@ pub(super) fn extract_and_chunk(
     chunking: &StaticChunking,
     cancelled: &AtomicBool,
 ) -> Result<ParsedDocument, FileSearchError> {
+    let text = extract_text(bytes, filename, content_type, cancelled)?;
+    let (chunks, token_count) = chunks(&text, chunking, cancelled)?;
+    Ok(ParsedDocument {
+        text,
+        chunks,
+        token_count,
+    })
+}
+
+pub(super) fn extract_text(
+    bytes: Vec<u8>,
+    filename: &str,
+    content_type: &str,
+    cancelled: &AtomicBool,
+) -> Result<String, FileSearchError> {
+    if cancelled.load(Ordering::Relaxed) {
+        return invalid("File ingestion was cancelled");
+    }
     validate_content_type(filename, content_type)?;
     let content_type = content_type.split(';').next().unwrap_or_default().trim();
     let text = if is_pdf(filename, content_type) {
@@ -114,12 +132,7 @@ pub(super) fn extract_and_chunk(
     if text.contains('\0') {
         return invalid("The file contains binary content instead of text");
     }
-    let (chunks, token_count) = chunks(&text, chunking, cancelled)?;
-    Ok(ParsedDocument {
-        text,
-        chunks,
-        token_count,
-    })
+    Ok(text)
 }
 
 #[cfg(not(feature = "file-search-pdf"))]

@@ -2,7 +2,7 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 64;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 70;
 pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 21;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
@@ -55,12 +55,18 @@ where
                  ('file_search_stores', 'data', 'text', 'NO'), \
                  ('file_search_stores', 'embedding_identity', 'text', 'NO'), \
                  ('file_search_stores', 'embedding_dimensions', 'bigint', 'NO'), \
+                 ('file_search_stores', 'last_active_at', 'bigint', 'YES'), \
+                 ('file_search_stores', 'expires_after_days', 'bigint', 'YES'), \
+                 ('file_search_stores', 'expires_at', 'bigint', 'YES'), \
+                 ('file_search_stores', 'lifecycle_status', 'text', 'NO'), \
                  ('file_search_attachments', 'store_id', 'text', 'NO'), \
                  ('file_search_attachments', 'file_id', 'text', 'NO'), \
                  ('file_search_attachments', 'created_at', 'bigint', 'NO'), \
                  ('file_search_attachments', 'usage_bytes', 'bigint', 'NO'), \
                  ('file_search_attachments', 'storage_bytes', 'bigint', 'NO'), \
                  ('file_search_attachments', 'data', 'text', 'NO'), \
+                 ('file_search_attachments', 'status', 'text', 'NO'), \
+                 ('file_search_attachments', 'parsed_content', 'text', 'YES'), \
                  ('file_search_chunks', 'store_id', 'text', 'NO'), \
                  ('file_search_chunks', 'file_id', 'text', 'NO'), \
                  ('file_search_chunks', 'chunk_index', 'bigint', 'NO'), \

@@ -1241,6 +1241,7 @@ bytes and boundary.
 | `files-search-history` | text model | search without including results and answer only `READY`; retrieve the response and history with and without `include`; recall the unquoted codeword and deployment owner with no tools, using both `previous_response_id` and a conversation; delete the recorded resources (24 HTTP exchanges) |
 | `files-search-deletion` | no inference | upload and ingest a file, delete the upload, poll its vector-store attachment for up to 60 seconds, then inspect listing and search before cleanup; captures eventual deletion without assuming immediate disappearance |
 | `files-search-ranking` | text model | vector store search with query rewriting enabled and disabled, query lists, rankers, result limits, and score thresholds |
+| `files-search-lifecycle` | no inference | update store name, metadata, and expiration policy; send omitted and null fields; update attachment attributes; retrieve parsed content; page completed attachments and list failed ones |
 | `files-compact` | text model | client-facing `/v1/responses/compact` over a file by `file_id`, inline `file_data`, `previous_response_id`, and a conversation, a turn continuing each window, then the window and compaction again after the files are deleted |
 
 The `files-search-deletion` captures preserve a timing difference: OpenAI still returned the attachment and its
@@ -1267,6 +1268,13 @@ TEXT_FILE_SCENARIOS=files-search-ranking TEXT_FILE_RECORD_SET=gateway MODEL=loca
 TEXT_FILE_SCENARIOS=files-search-ranking TEXT_FILE_RECORD_SET=openai \
   bash crates/agentic-server-core/tests/cassettes/record_text_file_input_cassettes.sh
 ```
+
+Run the lifecycle scenario separately for each provider with
+`TEXT_FILE_SCENARIOS=files-search-lifecycle`. For expiry visibility and error
+responses, provision an expired store on that provider beforehand and set
+`FILES_EXPIRED_STORE_ID` to its ID for that run. The scenario reads its metadata
+and attachments, attempts search and policy clearing, and leaves the fixture in
+place. The shortest public expiration policy is one day.
 
 **Recorded configuration.** vLLM 0.33.0 (`vllm/vllm-openai:latest`) serving `Qwen/Qwen2.5-3B-Instruct` for
 `files-text`/`files-errors` and `Qwen/Qwen2.5-VL-3B-Instruct` for `files-image`, with the gateway on port 9000. On a

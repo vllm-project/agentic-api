@@ -47,6 +47,9 @@ impl FileSearchService {
     /// Returns pagination validation, missing cursor, or storage errors.
     pub async fn list_files(&self, params: &ListParams) -> Result<ListResponse<FileObject>, FileSearchError> {
         validate_cursors(params)?;
+        if params.filter.is_some() {
+            return Err(rejected("filter applies only to vector store file lists", Some("filter")));
+        }
         let limit = params.limit.unwrap_or(FILE_LIST_LIMIT);
         if !(1..=FILE_LIST_LIMIT).contains(&limit) {
             return invalid("limit must be between 1 and 10000");
