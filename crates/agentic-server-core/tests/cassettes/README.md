@@ -1287,10 +1287,13 @@ TEXT_FILE_SCENARIOS="files-text files-image files-errors files-api files-input f
 OPENAI_API_KEY=sk-... bash crates/agentic-server-core/tests/cassettes/record_text_file_input_cassettes.sh
 ```
 
-Select `TEXT_FILE_SCENARIOS=files-expiration` for the new timestamp and list
-requests, using an isolated OpenAI project for the OpenAI run. Keep the
-large-file transfer check in the streaming integration test, since the Files
-recorder preserves uploaded bytes inline in its cassettes.
+Select `TEXT_FILE_SCENARIOS=files-expiration` to reproduce the timestamp and
+list requests in `text_files/responses/files-api-expiration-gateway-local-files-probe.yaml`.
+Use `TEXT_FILE_RECORD_SET=gateway` and `MODEL=local-files-probe` with an empty
+gateway database. When replaying, map recorded file IDs to the IDs from each
+successful upload and compare expiration as `expires_at - created_at`.
+Use an isolated OpenAI project for the OpenAI recording. The HTTP integration
+test exercises large transfers because the recorder stores uploaded bytes inline.
 
 The script validates each recording before promoting it: every successful reference answer must contain `PAPAYA-7`
 (text) or `red` and `blue` (image), the text and image gateway recordings must contain both the reference answer and
