@@ -24,27 +24,7 @@ impl FileSearchService {
         }
         let permit = self.permit()?;
         let retrieval = &self.vector_stores.chunk_retrieval_params;
-        let mode = request
-            .search_mode
-            .or(retrieval.default_search_mode)
-            .unwrap_or(if self.embeddings.is_some() {
-                SearchMode::Hybrid
-            } else {
-                SearchMode::Keyword
-            });
-        if mode != SearchMode::Keyword && self.embeddings.is_none() {
-            return Err(FileSearchError::Unavailable(
-                "Semantic and hybrid search require configured embeddings; use keyword search".into(),
-            ));
-        }
-        if mode != SearchMode::Hybrid
-            && request
-                .ranking_options
-                .as_ref()
-                .is_some_and(|options| options.hybrid_search.is_some())
-        {
-            return invalid("hybrid_search weights require hybrid search mode");
-        }
+        let mode = self.search_mode(request)?;
         let dimensions = self.search_dimensions(store_ids, mode).await?;
         let has_chunks = if mode == SearchMode::Keyword {
             false
@@ -121,6 +101,31 @@ impl FileSearchService {
             next_page: None,
         })
     }
+    fn search_mode(&self, request: &SearchRequest) -> Result<SearchMode, FileSearchError> {
+        let mode = request
+            .search_mode
+            .or(self.vector_stores.chunk_retrieval_params.default_search_mode)
+            .unwrap_or(if self.embeddings.is_some() {
+                SearchMode::Hybrid
+            } else {
+                SearchMode::Keyword
+            });
+        if mode != SearchMode::Keyword && self.embeddings.is_none() {
+            return Err(FileSearchError::Unavailable(
+                "Semantic and hybrid search require configured embeddings; use keyword search".into(),
+            ));
+        }
+        if mode != SearchMode::Hybrid
+            && request
+                .ranking_options
+                .as_ref()
+                .is_some_and(|options| options.hybrid_search.is_some())
+        {
+            return invalid("hybrid_search weights require hybrid search mode");
+        }
+        Ok(mode)
+    }
+
     async fn search_dimensions(
         &self,
         store_ids: &[String],

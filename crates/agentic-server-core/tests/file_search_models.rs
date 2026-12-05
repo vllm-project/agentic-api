@@ -1,5 +1,12 @@
 //! Local HTTP contracts for model-assisted retrieval; never calls external models.
-use agentic_core::{storage::create_pool_with_schema, tool::file_search::FileSearchService, types::file_search::*};
+use agentic_core::{
+    storage::create_pool_with_schema,
+    tool::file_search::FileSearchService,
+    types::file_search::{
+        AttachFileRequest, ChunkingStrategy, CreateVectorStoreRequest, FileSearchConfig, SearchMode, SearchQuery,
+        SearchRequest,
+    },
+};
 use axum::{Json, extract::State, http::StatusCode};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};

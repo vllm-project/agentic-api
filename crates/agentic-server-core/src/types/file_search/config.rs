@@ -33,7 +33,7 @@ impl fmt::Debug for FileSearchConfig {
                 "embedding_api_key",
                 &self.embedding_api_key.as_ref().map(|_| "[REDACTED]"),
             )
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

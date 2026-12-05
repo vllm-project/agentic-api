@@ -1,6 +1,6 @@
 //! Bounded OpenAI-compatible embedding calls with strict response validation.
 
-use std::{sync::Arc, time::Duration};
+use std::{fmt::Write as _, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -105,7 +105,6 @@ impl Embeddings {
     pub(super) fn identity(&self) -> String {
         let mut identity = format!("{}\n{}", self.endpoint, self.model);
         if let Some(dimensions) = self.dimensions {
-            use std::fmt::Write;
             let _ = write!(identity, "\ndimensions={dimensions}");
         }
         identity

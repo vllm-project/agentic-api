@@ -211,15 +211,14 @@ impl VectorStoresConfig {
         {
             return invalid("invalid contextual timeout, concurrency, or document bound");
         }
-        if let Some(rewrite) = &self.rewrite_query_params {
-            if !(1..=4096).contains(&rewrite.max_tokens)
+        if let Some(rewrite) = &self.rewrite_query_params
+            && (!(1..=4096).contains(&rewrite.max_tokens)
                 || !rewrite.temperature.is_finite()
                 || !(0.0..=2.0).contains(&rewrite.temperature)
                 || !rewrite.prompt.contains("{query}")
-                || rewrite.prompt.len() > 16384
-            {
-                return invalid("invalid query rewrite token limit, temperature, or prompt (requires {query})");
-            }
+                || rewrite.prompt.len() > 16384)
+        {
+            return invalid("invalid query rewrite token limit, temperature, or prompt (requires {query})");
         }
         Ok(())
     }
