@@ -1,7 +1,5 @@
 //! Database operations for file-search metadata, attachments, and chunks.
 
-use std::collections::HashMap;
-
 use futures::TryStreamExt;
 use sqlx::FromRow;
 
@@ -12,11 +10,14 @@ use crate::storage::{
         validate_capacity_with_limit,
     },
 };
-use crate::types::file_search::{FileObject, FileSearchError, ListOrder, ListParams};
+use crate::types::file_search::{
+    AttachmentStatus, FileObject, FileSearchError, ListOrder, ListParams, VectorStoreObject,
+};
 
 use crate::utils::common::utcnow_str;
 
 pub(crate) mod blob_cleanup;
+pub(crate) mod lifecycle;
 pub(crate) mod pgvector;
 pub(crate) mod sqlite_vec;
 
@@ -39,19 +40,22 @@ macro_rules! define_store_publication {
     ($insert_store:ident, $publish_attachment:ident, $connection:ty, $max_bytes:expr, [$($deref:tt)*]) => {
         pub(crate) async fn $insert_store(
             connection: &mut $connection,
-            id: &str,
-            created_at: i64,
-            data: &str,
+            object: &VectorStoreObject,
             embedding_identity: &str,
         ) -> Result<(), FileSearchError> {
+            let now = utcnow_str();
+            let days = object.expires_after.as_ref().map(|policy| i64::from(policy.days));
             sqlx::query(
-                "INSERT INTO file_search_stores (id, created_at, data, embedding_identity, embedding_dimensions) \
-                 VALUES ($1, $2, $3, $4, 0)",
+                "INSERT INTO file_search_stores (id, created_at, data, embedding_identity, embedding_dimensions, \
+                 last_active_at, expires_after_days, expires_at) VALUES ($1, $2, $3, $4, 0, $5, $6, $7)",
             )
-            .bind(id)
-            .bind(created_at)
-            .bind(data)
+            .bind(&object.id)
+            .bind(object.created_at)
+            .bind(serde_json::to_string(object)?)
             .bind(embedding_identity)
+            .bind(now)
+            .bind(days)
+            .bind(days.map(|days| now + days * 86_400))
             .execute(&mut $($deref)* connection)
             .await?;
             Ok(())
@@ -101,8 +105,8 @@ macro_rules! define_store_publication {
             )?;
             let object = &attachment.object;
             let inserted = sqlx::query(
-                "INSERT INTO file_search_attachments (store_id, file_id, created_at, usage_bytes, data, storage_bytes) \
-                 VALUES ($1, $2, $3, $4, $5, $6)",
+                "INSERT INTO file_search_attachments (store_id, file_id, created_at, usage_bytes, data, storage_bytes, status, parsed_content) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(store_id)
             .bind(&object.id)
@@ -110,6 +114,8 @@ macro_rules! define_store_publication {
             .bind(object.usage_bytes)
             .bind(serde_json::to_string(object)?)
             .bind(storage_bytes)
+            .bind(object.status.as_str())
+            .bind(&attachment.parsed_content)
             .execute(&mut $($deref)* connection)
             .await;
             if let Err(sqlx::Error::Database(error)) = &inserted {
@@ -123,18 +129,7 @@ macro_rules! define_store_publication {
                 }
             }
             inserted?;
-            // Check after the store lock and foreign-key work have finished.
-            // A file may expire while publication is queued behind a writer.
-            let visible: Option<i64> = sqlx::query_scalar(
-                "SELECT 1 FROM file_search_files WHERE id = $1 AND (expires_at IS NULL OR expires_at > $2)",
-            )
-            .bind(&object.id)
-            .bind(utcnow_str())
-            .fetch_optional(&mut $($deref)* connection)
-            .await?;
-            if visible.is_none() {
-                return Err(FileSearchError::NotFound("File expired during ingestion".into()));
-            }
+
             for (chunk, data) in attachment.chunks.iter().zip(chunks) {
                 let index = i64::try_from(chunk.chunk_index)
                     .map_err(|_| FileSearchError::InvalidRequest("Too many chunks".into()))?;
@@ -147,6 +142,27 @@ macro_rules! define_store_publication {
                 .bind(data)
                 .execute(&mut $($deref)* connection)
                 .await?;
+            }
+            // Recheck both parents after any wait on FK checks or index writes.
+            let now = utcnow_str();
+            let visible: Option<i64> = sqlx::query_scalar(
+                "SELECT CAST(1 AS BIGINT) FROM file_search_files WHERE id = $1 AND (expires_at IS NULL OR expires_at > $2)",
+            )
+            .bind(&object.id)
+            .bind(now)
+            .fetch_optional(&mut $($deref)* connection)
+            .await?;
+            if visible.is_none() {
+                return Err(FileSearchError::NotFound("File expired during ingestion".into()));
+            }
+            let updated = sqlx::query(lifecycle::TOUCH_LIVE_STORE)
+                .bind(store_id)
+                .bind(now)
+                .execute(&mut $($deref)* connection)
+                .await?
+                .rows_affected();
+            if updated != 1 {
+                return Err(lifecycle::expired_store());
             }
             Ok(())
         }
@@ -220,39 +236,24 @@ fn expiration_filter(collection: Collection, position: usize) -> String {
     let deadline = format!("(expires_at IS NULL OR expires_at > ${position})");
     match collection {
         Collection::Files => format!(" AND {deadline}"),
-        Collection::Attachments => format!(" AND file_id IN (SELECT id FROM file_search_files WHERE {deadline})"),
+        Collection::Attachments => format!(
+            " AND file_id IN (SELECT id FROM file_search_files WHERE {deadline}) \
+             AND store_id IN (SELECT id FROM file_search_stores WHERE lifecycle_status != 'expired' AND {deadline})"
+        ),
         Collection::Stores => String::new(),
     }
 }
 
 pub(crate) async fn get_store(pool: &DbPool, id: &str) -> Result<Option<StoredVectorStore>, sqlx::Error> {
-    sqlx::query_as("SELECT embedding_identity, embedding_dimensions FROM file_search_stores WHERE id = $1")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-}
-
-pub(crate) async fn stores_attachment_stats(
-    pool: &DbPool,
-    store_ids: &[&str],
-) -> Result<HashMap<String, (i64, i64)>, sqlx::Error> {
-    let placeholders = in_placeholders(store_ids.len());
-    let sql = format!(
-        "SELECT store_id, COUNT(*), CAST(COALESCE(SUM(usage_bytes), 0) AS BIGINT) \
-         FROM file_search_attachments WHERE store_id IN ({placeholders}){visibility} GROUP BY store_id",
-        visibility = expiration_filter(Collection::Attachments, store_ids.len() + 1),
-    );
-    let mut query = sqlx::query_as::<_, (String, i64, i64)>(&sql);
-    for id in store_ids {
-        query = query.bind(id);
-    }
-    Ok(query
-        .bind(utcnow_str())
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .map(|(id, count, bytes)| (id, (count, bytes)))
-        .collect())
+    let mut connection = pool.acquire().await?;
+    sqlx::query_as(
+        "SELECT embedding_identity, embedding_dimensions FROM file_search_stores WHERE id = $1 \
+         AND lifecycle_status != 'expired' AND (expires_at IS NULL OR expires_at > $2)",
+    )
+    .bind(id)
+    .bind(utcnow_str())
+    .fetch_optional(&mut *connection)
+    .await
 }
 
 pub(crate) async fn get_attachment_data(
@@ -302,9 +303,15 @@ pub(crate) async fn list_collection_data(
     let forward = ascending == params.before.is_none();
     let (operator, order) = if forward { (">", "ASC") } else { ("<", "DESC") };
     let filter = scope.map_or_else(String::new, |(column, _)| format!(" AND {column} = $4"));
-    let visibility = expiration_filter(collection, if scope.is_some() { 5 } else { 4 });
+    let position = if scope.is_some() { 5 } else { 4 };
+    let visibility = expiration_filter(collection, position);
+    let status = if matches!(collection, Collection::Attachments) {
+        format!(" AND (${} = '' OR status = ${})", position + 1, position + 1)
+    } else {
+        String::new()
+    };
     let sql = format!(
-        "SELECT data FROM {table} WHERE ($1 = '' OR created_at {operator} $2 OR (created_at = $2 AND {id} {operator} $1)){filter}{visibility} ORDER BY created_at {order}, {id} {order} LIMIT $3",
+        "SELECT data FROM {table} WHERE ($1 = '' OR created_at {operator} $2 OR (created_at = $2 AND {id} {operator} $1)){filter}{visibility}{status} ORDER BY created_at {order}, {id} {order} LIMIT $3",
         table = collection.table(),
         id = collection.id()
     );
@@ -314,10 +321,14 @@ pub(crate) async fn list_collection_data(
     if let Some((_, value)) = scope {
         query = query.bind(value);
     }
+    let mut connection = pool.acquire().await?;
     if !visibility.is_empty() {
-        query = query.bind(now);
+        query = query.bind(utcnow_str());
     }
-    Ok(query.fetch_all(pool).await?)
+    if matches!(collection, Collection::Attachments) {
+        query = query.bind(params.filter.map_or("", AttachmentStatus::as_str));
+    }
+    Ok(query.fetch_all(&mut *connection).await?)
 }
 
 pub(crate) async fn has_chunks(pool: &DbPool, store_ids: &[String]) -> Result<bool, sqlx::Error> {

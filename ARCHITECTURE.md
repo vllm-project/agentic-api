@@ -205,8 +205,8 @@ Catalog display defaults do not become admission limits.
 | `POST /v1/audio/transcriptions` · `POST /v1/audio/translations` | `transcriptions` · `translations` | `handler/http/audio.rs` |
 | `POST/GET /v1/files` | Upload and list files | `handler/http/file_search.rs` |
 | `GET/DELETE /v1/files/{file_id}` · `GET /v1/files/{file_id}/content` | File metadata, deletion, and permitted content downloads | `handler/http/file_search.rs` |
-| `POST/GET /v1/vector_stores` · `GET/DELETE /v1/vector_stores/{store_id}` | Vector-store CRUD | `handler/http/file_search.rs` |
-| `POST/GET /v1/vector_stores/{store_id}/files` · `GET/DELETE /v1/vector_stores/{store_id}/files/{file_id}` | Attachments | `handler/http/file_search.rs` |
+| `POST/GET /v1/vector_stores` · `GET/POST/DELETE /v1/vector_stores/{store_id}` | Vector-store CRUD and expiration policy | `handler/http/file_search.rs` |
+| `POST/GET /v1/vector_stores/{store_id}/files` · `GET/POST/DELETE /v1/vector_stores/{store_id}/files/{file_id}` · `GET /v1/vector_stores/{store_id}/files/{file_id}/content` | Attachments, attributes, and parsed content | `handler/http/file_search.rs` |
 | `POST /v1/vector_stores/{store_id}/search` | Search indexed files | `handler/http/file_search.rs` |
 | `GET /health` | `health` | `handler/http/models.rs` |
 | `GET /ready` | `ready` | `handler/http/models.rs` |
@@ -2186,6 +2186,11 @@ lists the history without the snapshot's output. Only the retrieval reads decode
 `get_input_items`, which counts its outputs), so a continuation, and a session checkpoint built from it, never
 carries the parent's full response. A response stored without a snapshot, such as a `store: false` session checkpoint, remains
 usable for continuation, but GET retrieval reports a conflict rather than fabricating status, usage, or output.
+
+Vector-store expiry and attachment metadata live in `storage::models::file_search::lifecycle`.
+Store activity, policy changes, cleanup, and publication serialize on the store row. Expiry
+cleanup keeps the store and uploaded file rows while removing attachments and search data;
+sqlite-vec removes its virtual table within the same cleanup transaction.
 
 #### What a turn persists
 

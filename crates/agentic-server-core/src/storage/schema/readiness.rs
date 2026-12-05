@@ -119,16 +119,18 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
                          ('file_search_stores', 'UPDATE'), \
                          ('file_search_stores', 'DELETE'), \
                          ('file_search_attachments', 'SELECT'), \
+                         ('file_search_attachments', 'UPDATE'), \
                          ('file_search_attachments', 'INSERT'), \
                          ('file_search_attachments', 'DELETE'), \
                          ('file_search_chunks', 'SELECT'), \
+                         ('file_search_chunks', 'UPDATE'), \
                          ('file_search_chunks', 'INSERT'), \
                          ('file_search_vec_map', 'SELECT'), \
                          ('file_search_vec_map', 'INSERT'), \
                          ('file_search_vec_map', 'DELETE') \
                  ) \
                  SELECT current_setting('transaction_read_only') = 'off' \
-                    AND COUNT(table_relation.oid) = 31 \
+                    AND COUNT(table_relation.oid) = 33 \
                     AND COALESCE(BOOL_AND( \
                         has_table_privilege(current_user, table_relation.oid, required.privilege) \
                     ), false) \
@@ -160,8 +162,8 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
                 "SELECT id, background_status, background_owner, background_lease_expires_at FROM responses LIMIT 0",
                 "SELECT id, created_at, data, content_type, content_base64, purpose, expires_at FROM file_search_files LIMIT 0",
                 "SELECT file_id, owner_token, intent, lease_expires_at FROM file_search_blob_cleanup LIMIT 0",
-                "SELECT id, created_at, data, embedding_identity, embedding_dimensions FROM file_search_stores LIMIT 0",
-                "SELECT store_id, file_id, created_at, usage_bytes, storage_bytes, data FROM file_search_attachments LIMIT 0",
+                "SELECT id, created_at, data, embedding_identity, embedding_dimensions, last_active_at, expires_after_days, expires_at, lifecycle_status FROM file_search_stores LIMIT 0",
+                "SELECT store_id, file_id, created_at, usage_bytes, storage_bytes, data, status, parsed_content FROM file_search_attachments LIMIT 0",
                 "SELECT store_id, file_id, chunk_index, data FROM file_search_chunks LIMIT 0",
                 "SELECT id, store_id, file_id, chunk_index, created_at FROM file_search_vec_map LIMIT 0",
             ] {

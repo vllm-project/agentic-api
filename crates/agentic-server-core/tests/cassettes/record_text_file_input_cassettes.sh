@@ -42,6 +42,8 @@
 #                  of unquoted passages through both continuation modes
 #   files-search-deletion
 #                  poll vector-store membership after deleting the upload
+#   files-search-lifecycle
+#                  record vector-store updates, parsed content, and filtered lists
 #   files-compact  client-facing /v1/responses/compact over a file referenced
 #                  by file_id, inline file_data, previous_response_id, and a
 #                  conversation item, continuing from each window, then again
@@ -363,6 +365,7 @@ expected_words = {
     "search-ranking": [],
     "search-history": [],
     "search-deletion": [],
+    "search-lifecycle": [],
     "compact": [],
 }[scenario]
 
@@ -424,6 +427,17 @@ if scenario == "search-ranking":
             raise SystemExit("ERROR: search-ranking returned more than the requested result limit")
     if searches[-1].get("status_code") != 400:
         raise SystemExit("ERROR: search-ranking must reject the invalid ranker")
+if scenario == "search-lifecycle":
+    paths = [turn["request"]["path"] for turn in turns]
+    contents = [path for path in paths if path.startswith("/v1/vector_stores/") and path.endswith("/content")]
+    if uploads != 2 or len(contents) != 1:
+        raise SystemExit("ERROR: search-lifecycle needs two successful uploads and one parsed-content request")
+    if provider == "gateway" and any(
+        turn["response"]["status_code"] != 200
+        for turn in turns
+        if turn["request"]["path"] == contents[0]
+    ):
+        raise SystemExit("ERROR: gateway search-lifecycle parsed content must succeed")
 if scenario == "search-history":
     if len(turns) != 24 or any(turn["response"]["status_code"] != 200 for turn in turns):
         raise SystemExit("ERROR: search-history must complete all 24 HTTP exchanges")
@@ -515,7 +529,7 @@ record_provider_suite() {
         record_files_scenario errors "$provider" "$conversation_flag" "$conversation_endpoint" "$model" \
           "$BASE_DIR/files-api-errors-${provider}-${model_slug}.yaml"
         ;;
-      files-api|files-expiration|files-input|files-search|files-search-ranking|files-search-history|files-search-deletion|files-compact)
+      files-api|files-expiration|files-input|files-search|files-search-ranking|files-search-history|files-search-deletion|files-search-lifecycle|files-compact)
         local kind="${scenario#files-}"
         local name="$kind"
         [[ "$kind" == "api" ]] && name=endpoints

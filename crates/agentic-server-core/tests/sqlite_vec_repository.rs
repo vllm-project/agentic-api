@@ -9,9 +9,9 @@ use agentic_core::{
     storage::create_pool_with_schema,
     tool::file_search::{Collection, FileSearchRepository, PreparedAttachment, SqliteVecRepository, StoredChunk},
     types::file_search::{
-        AttributeValue, ChunkingStrategy, ComparisonFilter, ComparisonOperator, FileCounts, FileObject,
-        FileSearchError, FilterValue, SearchFilter, SearchMode, SearchQuery, SearchRequest, VectorStoreFileObject,
-        VectorStoreObject,
+        AttachmentStatus, AttributeValue, ComparisonFilter, ComparisonOperator, FileCounts, FileObject,
+        FileSearchError, FilterValue, SearchFilter, SearchMode, SearchQuery, SearchRequest,
+        VectorStoreFileChunkingStrategy, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -37,22 +37,27 @@ fn test_store() -> VectorStoreObject {
         name: "search".into(),
         usage_bytes: 0,
         file_counts: FileCounts::default(),
-        status: "completed".into(),
-        metadata: BTreeMap::default(),
+        status: VectorStoreStatus::Completed,
+        description: None,
+        metadata: Some(BTreeMap::default()),
+        last_active_at: None,
+        expires_at: None,
+        expires_after: None,
     }
 }
 
 fn test_attachment(file: &FileObject, store: &VectorStoreObject, chunks: Vec<StoredChunk>) -> PreparedAttachment {
     PreparedAttachment {
+        parsed_content: "test content".into(),
         object: VectorStoreFileObject {
             id: file.id.clone(),
             object: "vector_store.file".into(),
             created_at: 1,
             vector_store_id: store.id.clone(),
-            status: "completed".into(),
+            status: AttachmentStatus::Completed,
             usage_bytes: file.bytes,
             attributes: BTreeMap::default(),
-            chunking_strategy: ChunkingStrategy::Auto,
+            chunking_strategy: VectorStoreFileChunkingStrategy::Other,
             last_error: None,
         },
         chunks,
@@ -306,19 +311,24 @@ async fn sqlite_vec_indexes_published_chunks_and_excludes_deleted_rows() {
         name: "notes".into(),
         usage_bytes: 0,
         file_counts: FileCounts::default(),
-        status: "completed".into(),
-        metadata: BTreeMap::default(),
+        status: VectorStoreStatus::Completed,
+        description: None,
+        metadata: Some(BTreeMap::default()),
+        last_active_at: None,
+        expires_at: None,
+        expires_after: None,
     };
     let attachment = PreparedAttachment {
+        parsed_content: "test content".into(),
         object: VectorStoreFileObject {
             id: file.id.clone(),
             object: "vector_store.file".into(),
             created_at: 1,
             vector_store_id: store.id.clone(),
-            status: "completed".into(),
+            status: AttachmentStatus::Completed,
             usage_bytes: 12,
             attributes: BTreeMap::default(),
-            chunking_strategy: ChunkingStrategy::Auto,
+            chunking_strategy: VectorStoreFileChunkingStrategy::Other,
             last_error: None,
         },
         chunks: vec![
@@ -614,4 +624,60 @@ async fn sqlite_vec_exact_searches_use_the_indexed_provider_capacity() {
         .unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].file_id, file.id);
+}
+
+#[tokio::test]
+#[ignore = "requires SQLITE_VEC_EXTENSION_PATH pointing to a trusted sqlite-vec loadable extension"]
+async fn sqlite_vec_expiration_removes_virtual_table_and_retains_upload() {
+    let path = PathBuf::from(std::env::var_os("SQLITE_VEC_EXTENSION_PATH").expect("set SQLITE_VEC_EXTENSION_PATH"));
+    let directory = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", directory.path().join("expiry.db").display());
+    let pool = create_pool_with_schema(Some(&url)).await.unwrap();
+    let repository = SqliteVecRepository::open(pool.clone(), &path).await.unwrap();
+    let file = test_file();
+    repository
+        .stage_blob_cleanup(&file.id, "expiry-upload", i64::MAX)
+        .await
+        .unwrap();
+    repository
+        .upload_file_metadata(&file, "text/plain", "expiry-upload", &CancellationToken::new())
+        .await
+        .unwrap();
+    let store = test_store();
+    let chunk = StoredChunk {
+        file_id: file.id.clone(),
+        filename: file.filename.clone(),
+        chunk_index: 0,
+        text: "original lunar text".into(),
+        embedding: Some(vec![1.0, 0.0]),
+        attributes: BTreeMap::default(),
+    };
+    let attachment = test_attachment(&file, &store, vec![chunk]);
+    repository
+        .create_store(&store, "expiry-test", &[attachment])
+        .await
+        .unwrap();
+
+    let store_uuid = uuid::Uuid::parse_str(store.id.strip_prefix("vs_").unwrap()).unwrap();
+    let table = format!("file_search_vec_{}", store_uuid.simple());
+    let exists = || {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sqlite_master WHERE name = $1")
+            .bind(&table)
+            .fetch_one(pool.as_ref())
+    };
+    assert_eq!(exists().await.unwrap(), 1);
+    sqlx::query("UPDATE file_search_stores SET expires_at = 1 WHERE id = $1")
+        .bind(&store.id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+    assert!(repository.expire_store(&store.id).await.unwrap());
+    assert!(!repository.expire_store(&store.id).await.unwrap());
+    assert_eq!(exists().await.unwrap(), 0);
+    assert_eq!(
+        repository.store_object(&store.id).await.unwrap().status,
+        VectorStoreStatus::Expired
+    );
+    assert!(repository.file(&file.id).await.is_ok());
 }

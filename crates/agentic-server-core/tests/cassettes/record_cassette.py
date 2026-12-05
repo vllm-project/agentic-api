@@ -3059,6 +3059,61 @@ def _record_files_search_deletion(client: httpx.Client, proxy_url: str, target: 
         _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
 
 
+def _record_files_search_lifecycle(client: httpx.Client, proxy_url: str, target: str) -> None:
+    """Capture nullable updates, parsed content, and status-filtered attachment pages."""
+    files = []
+    store_id = None
+    try:
+        for filename in ("lifecycle-a.txt", "lifecycle-b.txt"):
+            file_id = _payload_id(_files_upload(
+                client, proxy_url, filename, FILES_TEXT_FIXTURE.read_bytes(), "text/plain", "assistants"
+            ))
+            if not file_id:
+                raise click.ClickException("lifecycle probe upload failed")
+            files.append(file_id)
+        policy = {"anchor": "last_active_at", "days": 1}
+        store_id = _payload_id(_files_json(
+            client, proxy_url, "POST", "/v1/vector_stores",
+            json={"name": "cassette lifecycle", "metadata": {"owner": "cassette"},
+                  "file_ids": files, "expires_after": policy},
+        ))
+        if not store_id:
+            raise click.ClickException("lifecycle probe vector store creation failed")
+        store = f"/v1/vector_stores/{store_id}"
+        for file_id in files:
+            _wait_for_store_file(client, target, store_id, file_id)
+        for update in ({"name": "updated"}, {"metadata": None, "expires_after": None}, {"expires_after": policy}):
+            _files_request(client, proxy_url, "POST", store, json=update)
+            _files_request(client, proxy_url, "GET", store)
+        attachment = f"{store}/files/{files[0]}"
+        _files_request(client, proxy_url, "POST", attachment, json={"attributes": {"team": "releases"}})
+        _files_request(client, proxy_url, "GET", f"{attachment}/content")
+        _files_request(client, proxy_url, "POST", attachment, json={"attributes": None})
+        page = _files_json(
+            client, proxy_url, "GET", f"{store}/files", params={"filter": "completed", "limit": 1}
+        )
+        cursor = page.get("last_id") if isinstance(page, dict) else None
+        if isinstance(cursor, str):
+            _files_request(
+                client, proxy_url, "GET", f"{store}/files",
+                params={"after": cursor, "filter": "completed", "limit": 1},
+            )
+        _files_request(client, proxy_url, "GET", f"{store}/files", params={"filter": "failed"})
+        # The minimum provider expiry is one day, so the expired fixture is provisioned beforehand.
+        expired_id = os.environ.get("FILES_EXPIRED_STORE_ID")
+        if expired_id:
+            retired = f"/v1/vector_stores/{expired_id}"
+            _files_request(client, proxy_url, "GET", retired)
+            _files_request(client, proxy_url, "GET", f"{retired}/files")
+            _files_request(client, proxy_url, "POST", f"{retired}/search", json={"query": "release"})
+            _files_request(client, proxy_url, "POST", retired, json={"expires_after": None})
+    finally:
+        if store_id:
+            _files_request(client, proxy_url, "DELETE", f"/v1/vector_stores/{store_id}")
+        for file_id in files:
+            _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
+
+
 def run_files(
     client: httpx.Client,
     proxy_url: str,
@@ -3087,6 +3142,8 @@ def run_files(
         _record_files_search_history(client, proxy_url, target, model, max_output_tokens)
     if scenario in {"search-deletion", "all"}:
         _record_files_search_deletion(client, proxy_url, target)
+    if scenario in {"search-lifecycle", "all"}:
+        _record_files_search_lifecycle(client, proxy_url, target)
     if scenario in {"compact", "all"}:
         _record_files_compact(client, proxy_url, model, max_output_tokens)
 
@@ -3893,7 +3950,7 @@ def run_responses(
 )
 @click.option(
     "--files-scenario",
-    type=click.Choice(["text", "image", "errors", "api", "expiration", "input", "search", "search-ranking", "search-history", "search-deletion", "compact", "all"]),
+    type=click.Choice(["text", "image", "errors", "api", "expiration", "input", "search", "search-ranking", "search-history", "search-deletion", "search-lifecycle", "compact", "all"]),
     default="all",
     show_default=True,
     help="Fixed Files API scenario (for --mode files).",

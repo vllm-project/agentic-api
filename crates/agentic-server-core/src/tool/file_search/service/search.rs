@@ -93,6 +93,7 @@ impl FileSearchService {
             data.retain(|result| result.score >= threshold);
             data.truncate(limit);
         }
+        self.storage.refresh_activity(store_ids).await?;
         Ok(SearchResponse {
             object: "vector_store.search_results.page".into(),
             search_query: queries,
