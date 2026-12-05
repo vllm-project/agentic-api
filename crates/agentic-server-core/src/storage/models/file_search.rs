@@ -1,5 +1,7 @@
 //! Database operations for file-search metadata, attachments, and chunks.
 
+use std::collections::HashMap;
+
 use futures::TryStreamExt;
 use sqlx::FromRow;
 
