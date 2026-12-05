@@ -320,12 +320,22 @@ pub(crate) async fn update_attachment(
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query("UPDATE file_search_attachments SET storage_bytes = $3 WHERE store_id = $1 AND file_id = $2")
-        .bind(store_id)
-        .bind(file_id)
-        .bind(bytes)
-        .execute(&mut *tx)
-        .await?;
+    let now = utcnow_str();
+    require_live_store(&mut tx, store_id, now).await?;
+    let changed = sqlx::query(
+        "UPDATE file_search_attachments SET storage_bytes = $3 WHERE store_id = $1 AND file_id = $2 \
+         AND file_id IN (SELECT id FROM file_search_files WHERE expires_at IS NULL OR expires_at > $4)",
+    )
+    .bind(store_id)
+    .bind(file_id)
+    .bind(bytes)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed != 1 {
+        return Err(FileSearchError::NotFound("Vector store file not found".into()));
+    }
     tx.commit().await?;
     Ok(object)
 }
