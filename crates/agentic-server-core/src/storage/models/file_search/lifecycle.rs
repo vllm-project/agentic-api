@@ -9,11 +9,11 @@ use crate::storage::{
     DbPool, DbTransaction,
     file_search::{StoredChunk, validate_capacity_with_limit},
 };
-use crate::utils::common::utcnow_str;
 use crate::types::file_search::{
     FileAttributes, FileCounts, FileSearchError, UpdateVectorStoreRequest, VectorStoreExpirationAnchor,
     VectorStoreExpiresAfter, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
 };
+use crate::utils::common::utcnow_str;
 
 const SECONDS_PER_DAY: i64 = 86_400;
 pub(super) const EXPIRE_STORE: &str = "UPDATE file_search_stores SET lifecycle_status = 'expired' \
@@ -134,7 +134,11 @@ pub(crate) async fn store_objects(
             "completed" => store.file_counts.completed = count,
             "cancelled" => store.file_counts.cancelled = count,
             "failed" => store.file_counts.failed = count,
-            _ => return Err(FileSearchError::Unavailable("Stored attachment status is invalid".into())),
+            _ => {
+                return Err(FileSearchError::Unavailable(
+                    "Stored attachment status is invalid".into(),
+                ));
+            }
         }
         store.file_counts.total += count;
         store.usage_bytes += row.attachment_bytes.unwrap_or_default();

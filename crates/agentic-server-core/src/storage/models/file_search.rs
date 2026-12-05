@@ -1,6 +1,5 @@
 //! Database operations for file-search metadata, attachments, and chunks.
 
-
 use futures::TryStreamExt;
 use sqlx::FromRow;
 

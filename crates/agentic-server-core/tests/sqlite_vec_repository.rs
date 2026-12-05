@@ -623,3 +623,59 @@ async fn sqlite_vec_exact_searches_use_the_indexed_provider_capacity() {
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].file_id, file.id);
 }
+
+#[tokio::test]
+#[ignore = "requires SQLITE_VEC_EXTENSION_PATH pointing to a trusted sqlite-vec loadable extension"]
+async fn sqlite_vec_expiration_removes_virtual_table_and_retains_upload() {
+    let path = PathBuf::from(std::env::var_os("SQLITE_VEC_EXTENSION_PATH").expect("set SQLITE_VEC_EXTENSION_PATH"));
+    let directory = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", directory.path().join("expiry.db").display());
+    let pool = create_pool_with_schema(Some(&url)).await.unwrap();
+    let repository = SqliteVecRepository::open(pool.clone(), &path).await.unwrap();
+    let file = test_file();
+    repository
+        .stage_blob_cleanup(&file.id, "expiry-upload", i64::MAX)
+        .await
+        .unwrap();
+    repository
+        .upload_file_metadata(&file, "text/plain", "expiry-upload", &CancellationToken::new())
+        .await
+        .unwrap();
+    let store = test_store();
+    let chunk = StoredChunk {
+        file_id: file.id.clone(),
+        filename: file.filename.clone(),
+        chunk_index: 0,
+        text: "original lunar text".into(),
+        embedding: Some(vec![1.0, 0.0]),
+        attributes: BTreeMap::default(),
+    };
+    let attachment = test_attachment(&file, &store, vec![chunk]);
+    repository
+        .create_store(&store, "expiry-test", &[attachment])
+        .await
+        .unwrap();
+
+    let store_uuid = uuid::Uuid::parse_str(store.id.strip_prefix("vs_").unwrap()).unwrap();
+    let table = format!("file_search_vec_{}", store_uuid.simple());
+    let exists = || {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sqlite_master WHERE name = $1")
+            .bind(&table)
+            .fetch_one(pool.as_ref())
+    };
+    assert_eq!(exists().await.unwrap(), 1);
+    sqlx::query("UPDATE file_search_stores SET expires_at = 1 WHERE id = $1")
+        .bind(&store.id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+    assert!(repository.expire_store(&store.id).await.unwrap());
+    assert!(!repository.expire_store(&store.id).await.unwrap());
+    assert_eq!(exists().await.unwrap(), 0);
+    assert_eq!(
+        repository.store_object(&store.id).await.unwrap().status,
+        VectorStoreStatus::Expired
+    );
+    assert!(repository.file(&file.id).await.is_ok());
+}

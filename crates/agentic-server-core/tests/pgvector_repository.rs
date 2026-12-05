@@ -8,10 +8,10 @@ use agentic_core::{
         SqlFileSearchRepository, StoredChunk,
     },
     types::file_search::{
-        AttachmentStatus, AttributeValue, ChunkingStrategy, ComparisonFilter, ComparisonOperator, CompoundFilter,
-        CompoundOperator, CreateVectorStoreRequest, FileCounts, FileObject, FileSearchConfig, FilterValue,
-        PgvectorConfig, PgvectorIndex, RankingOptions, SearchFilter, SearchMode, SearchQuery, SearchRequest,
-        SearchResult, VectorStoreFileChunkingStrategy, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
+        AttachmentStatus, AttributeValue, ComparisonFilter, ComparisonOperator, CompoundFilter, CompoundOperator,
+        CreateVectorStoreRequest, FileCounts, FileObject, FileSearchConfig, FilterValue, PgvectorConfig, PgvectorIndex,
+        RankingOptions, SearchFilter, SearchMode, SearchQuery, SearchRequest, SearchResult,
+        VectorStoreFileChunkingStrategy, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
     },
 };
 use tokio_util::sync::CancellationToken;

@@ -26,8 +26,9 @@ use crate::{
     storage::file_search::{Collection, PreparedAttachment, StoredChunk, StoredVectorStore},
     types::file_search::{
         AttachFileRequest, AttachmentStatus, ChunkingStrategy, CreateVectorStoreRequest, DeleteObject, FileAttributes,
-        FileCounts, FileObject, FileSearchError, ListParams, ListResponse, StaticChunking, VectorStoreFileChunkingStrategy,
-        VectorStoreFileObject, VectorStoreObject, VectorStoreStatus, invalid, validate_attributes, validate_file_id,
+        FileCounts, FileObject, FileSearchError, ListParams, ListResponse, StaticChunking,
+        VectorStoreFileChunkingStrategy, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus, invalid,
+        validate_attributes, validate_file_id,
     },
     types::vector_stores::VectorStoresConfig,
 };
