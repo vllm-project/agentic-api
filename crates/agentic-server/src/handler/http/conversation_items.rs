@@ -2,15 +2,14 @@
 
 use axum::extract::{Path, RawQuery, Request, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 
 use agentic_core::types::io::ItemInclude;
 #[cfg(feature = "openapi")]
-use agentic_core::types::{ConversationResponse, InOutItem};
-use agentic_core::types::{CreateItemRequest, DEFAULT_TENANT_ID, ListItemsResponse};
+use agentic_core::types::{ConversationResponse, InOutItem, ListItemsResponse};
+use agentic_core::types::{CreateItemRequest, DEFAULT_TENANT_ID};
 
 use super::super::common::{error_response, executor_error_response, read_json};
-use super::conversations::conversation_response;
 use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
 
@@ -42,11 +41,7 @@ pub async fn create_item(State(state): State<AppState>, Path(conversation_id): P
         .create_items(DEFAULT_TENANT_ID, &conversation_id, request.items)
         .await
     {
-        Ok(item_responses) => {
-            // Return list response (matches OpenAI format)
-            let response = agentic_core::types::ListItemsResponse::new(item_responses, false);
-            IncludeQuery::parse(parts.uri.query()).response(response)
-        }
+        Ok(response) => IncludeQuery::parse(parts.uri.query()).response(response),
         Err(e) => executor_error_response(e),
     }
 }
@@ -157,7 +152,7 @@ pub async fn delete_item(
         .delete_item(DEFAULT_TENANT_ID, &conversation_id, &item_id)
         .await
     {
-        Ok(conversation) => conversation_response(conversation),
+        Ok(conversation) => axum::Json(conversation).into_response(),
         Err(e) => executor_error_response(e),
     }
 }

@@ -309,7 +309,7 @@ async fn session_explicit_conversation_generated_turns_match_no_session_history(
             let session = session();
             for input in ["first question", "second question"] {
                 let mut payload = request(None, json!(input));
-                payload.conversation = Some(conversation.conversation_id.clone());
+                payload.conversation = Some(conversation.id.clone());
                 payload.store = store;
                 let execution = ExecuteRequest::new(payload, Arc::new(model.exec.clone()));
                 let execution = if use_session {
@@ -334,7 +334,7 @@ async fn session_explicit_conversation_generated_turns_match_no_session_history(
             }
             assert!(input.last().unwrap().to_string().contains("second question"));
             drop(requests);
-            let history = conversations.rehydrate(&conversation.conversation_id).await.unwrap();
+            let history = conversations.rehydrate(&conversation.id).await.unwrap();
             assert_eq!(
                 history.items.len(),
                 if store { 4 } else { 0 },
@@ -385,7 +385,7 @@ async fn explicit_conversation_tool_history(use_session: bool, gateway_tool: boo
     };
     for (index, input) in [json!("first question"), next_input].into_iter().enumerate() {
         let mut payload = request(None, input);
-        payload.conversation = Some(conversation.conversation_id.clone());
+        payload.conversation = Some(conversation.id.clone());
         payload.store = store;
         if index == 0 {
             payload.tools = Some(if gateway_tool {
@@ -414,7 +414,7 @@ async fn explicit_conversation_tool_history(use_session: bool, gateway_tool: boo
     assert_eq!(requests.len(), if gateway_tool { 3 } else { 2 });
     let mut model_history = requests.last().unwrap()["input"].clone();
     drop(requests);
-    let history = conversations.rehydrate(&conversation.conversation_id).await.unwrap();
+    let history = conversations.rehydrate(&conversation.id).await.unwrap();
     let mut stored_history = serde_json::to_value(InOutItem::into_input_items(history.items)).unwrap();
     // Independently executed sessions generate different result item IDs. Check
     // persistence within each execution before comparing their semantic history.

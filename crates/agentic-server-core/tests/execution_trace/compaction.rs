@@ -37,7 +37,7 @@ async fn compaction_traces_distinguish_triggers_and_state_sources_without_conten
                     .create("default_tenant", &ConversationMetadata::new(), &[])
                     .await
                     .unwrap();
-                payload.conversation = Some(conversation.conversation_id);
+                payload.conversation = Some(conversation.id);
                 payload.context_management =
                     Some(serde_json::from_value(json!([{"type":"compaction", "compact_threshold":1}])).unwrap());
                 ("conversation", "conversation")

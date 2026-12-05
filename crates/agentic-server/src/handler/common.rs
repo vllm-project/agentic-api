@@ -224,13 +224,6 @@ pub(super) async fn read_json<T: DeserializeOwned>(body: Body, limit: NonZeroUsi
     extract_json(&bytes)
 }
 
-pub(super) fn extract_store(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|j| j.get("store").and_then(serde_json::Value::as_bool))
-        .unwrap_or(true)
-}
-
 #[allow(clippy::result_large_err)]
 pub(super) fn extract_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Response> {
     serde_json::from_slice::<T>(bytes).map_err(|error| executor_error_response(ExecutorError::from(error)))
