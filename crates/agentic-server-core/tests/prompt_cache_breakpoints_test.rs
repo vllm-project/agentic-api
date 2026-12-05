@@ -23,6 +23,7 @@ fn breakpoints_survive_image_defaults_and_custom_tool_normalization() {
         filename: "notes.txt".to_owned(),
         purpose: "assistants".to_owned(),
         status: "processed".to_owned(),
+        expires_at: None,
     };
     let files = ResolvedFiles::from([("file_test".to_owned(), (object, b"tool file".to_vec()))]);
     for output_kind in ["function_call_output", "custom_tool_call_output"] {

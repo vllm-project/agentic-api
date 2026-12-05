@@ -10,7 +10,6 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio_util::sync::CancellationToken;
 
 use super::{
     embeddings::Embeddings,
@@ -23,7 +22,7 @@ mod files;
 mod search;
 mod setup;
 use crate::{
-    storage::file_search::{Collection, FilePublicationFailure, PreparedAttachment, StoredChunk, StoredVectorStore},
+    storage::file_search::{Collection, PreparedAttachment, StoredChunk, StoredVectorStore},
     types::file_search::{
         AttachFileRequest, ChunkingStrategy, CreateVectorStoreRequest, DeleteObject, FileAttributes, FileCounts,
         FileObject, FileSearchError, ListParams, ListResponse, StaticChunking, VectorStoreFileObject,
@@ -31,9 +30,11 @@ use crate::{
     },
     types::vector_stores::VectorStoresConfig,
 };
+pub use files::{FileDownload, FileUpload};
 
 /// Maximum accepted size for one uploaded file.
-pub const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
+pub const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
+pub(super) const MAX_BUFFERED_FILE_BYTES: usize = 20 * 1024 * 1024;
 
 struct CancelIngestionOnDrop(Arc<AtomicBool>);
 
@@ -373,7 +374,7 @@ fn deleted(id: &str, object: &str) -> DeleteObject {
     }
 }
 fn decode_content(encoded: &str) -> Result<Vec<u8>, FileSearchError> {
-    if encoded.len() > MAX_FILE_BYTES.div_ceil(3) * 4 {
+    if encoded.len() > MAX_BUFFERED_FILE_BYTES.div_ceil(3) * 4 {
         return Err(FileSearchError::Unavailable(
             "Stored file exceeds the file size limit".into(),
         ));
@@ -386,6 +387,9 @@ fn validate_list(params: &ListParams) -> Result<(), FileSearchError> {
     if !(1..=100).contains(&params.limit.unwrap_or(20)) {
         return invalid("limit must be between 1 and 100");
     }
+    validate_cursors(params)
+}
+fn validate_cursors(params: &ListParams) -> Result<(), FileSearchError> {
     if params.after.is_some() && params.before.is_some() {
         return invalid("provide only one of after and before");
     }

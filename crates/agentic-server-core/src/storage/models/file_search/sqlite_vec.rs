@@ -51,19 +51,21 @@ impl SqliteVecIndex {
         store_id: &str,
         encoded: &str,
         k: i64,
-    ) -> Result<Vec<(String, Option<f64>)>, FileSearchError> {
+    ) -> Result<Vec<(Option<String>, Option<f64>)>, FileSearchError> {
         let sql = format!(
-            "SELECT chunks.data, nearest.distance FROM \
+            "SELECT CASE WHEN files.expires_at IS NULL OR files.expires_at > $4 THEN chunks.data END, nearest.distance FROM \
              (SELECT rowid, distance FROM {table} WHERE embedding MATCH $1 AND k = $2) AS nearest \
              JOIN file_search_vec_map AS indexed ON indexed.id = nearest.rowid \
              JOIN file_search_chunks AS chunks ON chunks.store_id = indexed.store_id \
                AND chunks.file_id = indexed.file_id AND chunks.chunk_index = indexed.chunk_index \
+             JOIN file_search_files AS files ON files.id = chunks.file_id \
              WHERE indexed.store_id = $3 ORDER BY nearest.distance"
         );
         Ok(sqlx::query_as(&sql)
             .bind(encoded)
             .bind(k)
             .bind(store_id)
+            .bind(utcnow_str())
             .fetch_all(connection)
             .await?)
     }

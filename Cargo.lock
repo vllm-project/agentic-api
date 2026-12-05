@@ -81,6 +81,7 @@ dependencies = [
  "jsonschema",
  "jsonwebtoken",
  "nix",
+ "multer",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry-proto",

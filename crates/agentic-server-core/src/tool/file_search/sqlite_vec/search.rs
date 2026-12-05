@@ -142,7 +142,7 @@ async fn fetch_candidates(
         let mut seen = HashSet::new();
         let mut unique_scores = Vec::new();
         for (data, distance) in rows {
-            if let Some(distance) = distance.filter(|distance| distance.is_finite()) {
+            if let (Some(data), Some(distance)) = (data, distance.filter(|distance| distance.is_finite())) {
                 let chunk = serde_json::from_str::<SemanticCandidate>(&data)?;
                 let score = (1.0 - distance).clamp(0.0, 1.0);
                 if seen.insert((chunk.file_id.clone(), chunk.text.clone())) {

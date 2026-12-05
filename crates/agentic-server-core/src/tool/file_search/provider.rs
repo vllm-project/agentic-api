@@ -2,9 +2,12 @@
 //! deletion consistency; the service owns API validation and ingestion.
 
 use futures::future::BoxFuture;
+use std::io::Cursor;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
 
 use super::ranking::rank;
+use super::service::MAX_BUFFERED_FILE_BYTES;
 use crate::storage::file_search::{
     Collection, FilePublicationFailure, FileSearchStorage, MAX_CORPUS_BYTES, PreparedAttachment, StoredVectorStore,
     UploadedFile,
@@ -13,7 +16,7 @@ use crate::storage::local_files::LocalFiles;
 use crate::storage::models::file_search::{self as model, blob_cleanup};
 use crate::types::file_search::{
     FileObject, FileSearchError, ListParams, SearchMode, SearchRequest, SearchResult, VectorStoreFileObject,
-    VectorStoreObject,
+    VectorStoreObject, cancelled_upload_error,
 };
 
 /// A durable blob store addressed only by generated file IDs. `publish` must
@@ -37,6 +40,49 @@ pub trait FileBlobStore: Send + Sync {
         expected_bytes: i64,
         max_bytes: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, FileSearchError>>;
+
+    /// Streams a blob with the same durability and cleanup semantics as `publish`.
+    /// Providers that only implement buffered publication retain their bounded path.
+    fn publish_stream<'a>(
+        &'a self,
+        id: &'a str,
+        reader: &'a mut (dyn AsyncRead + Send + Unpin),
+        cancelled: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<usize, FileSearchError>> {
+        Box::pin(async move {
+            let mut bytes = Vec::new();
+            let mut limited = reader.take(MAX_BUFFERED_FILE_BYTES as u64 + 1);
+            let len = tokio::select! {
+                biased;
+                () = cancelled.cancelled() => return Err(cancelled_upload_error()),
+                result = limited.read_to_end(&mut bytes) => {
+                    result.map_err(|source| FileSearchError::FileStorage { operation: "upload read", source })?
+                }
+            };
+            if len > MAX_BUFFERED_FILE_BYTES {
+                return Err(FileSearchError::InvalidRequest(
+                    "This blob provider accepts files up to 20 MiB".into(),
+                ));
+            }
+            self.publish(id, &bytes, cancelled).await?;
+            Ok(len)
+        })
+    }
+
+    /// Opens a bounded reader. Providers may override this to avoid buffering the blob.
+    fn open_read<'a>(
+        &'a self,
+        id: &'a str,
+        expected_bytes: i64,
+        max_bytes: usize,
+    ) -> BoxFuture<'a, Result<Box<dyn AsyncRead + Send + Unpin>, FileSearchError>> {
+        Box::pin(async move {
+            let bytes = self
+                .read(id, expected_bytes, max_bytes.min(MAX_BUFFERED_FILE_BYTES))
+                .await?;
+            Ok(Box::new(Cursor::new(bytes)) as Box<dyn AsyncRead + Send + Unpin>)
+        })
+    }
 
     fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), FileSearchError>>;
 }
@@ -181,6 +227,11 @@ pub trait FileSearchRepository: Send + Sync {
         ))
     }
 
+    /// Lists immutable file expiration deadlines due for ordinary repository deletion.
+    fn expired_file_ids(&self, limit: i64, now: i64) -> BoxFuture<'_, Result<Vec<String>, FileSearchError>> {
+        Box::pin(async move { Ok(model::expired_file_ids(self.metadata().db_pool(), limit, now).await?) })
+    }
+
     fn list_files<'a>(&'a self, params: &'a ListParams) -> BoxFuture<'a, Result<Vec<FileObject>, FileSearchError>> {
         Box::pin(FileSearchStorage::list(
             self.metadata(),
@@ -243,6 +294,27 @@ impl FileBlobStore for LocalFiles {
         max_bytes: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, FileSearchError>> {
         Box::pin(LocalFiles::read(self, id, expected_bytes, max_bytes))
+    }
+
+    fn publish_stream<'a>(
+        &'a self,
+        id: &'a str,
+        reader: &'a mut (dyn AsyncRead + Send + Unpin),
+        cancelled: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<usize, FileSearchError>> {
+        Box::pin(LocalFiles::publish_stream(self, id, reader, cancelled))
+    }
+
+    fn open_read<'a>(
+        &'a self,
+        id: &'a str,
+        expected_bytes: i64,
+        max_bytes: usize,
+    ) -> BoxFuture<'a, Result<Box<dyn AsyncRead + Send + Unpin>, FileSearchError>> {
+        Box::pin(async move {
+            let file = LocalFiles::open_read(self, id, expected_bytes, max_bytes).await?;
+            Ok(Box::new(file) as Box<dyn AsyncRead + Send + Unpin>)
+        })
     }
 
     fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), FileSearchError>> {

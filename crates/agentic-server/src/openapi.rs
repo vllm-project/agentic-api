@@ -514,6 +514,7 @@ mod tests {
         let upload = FileUploadRequest {
             file: "sample.txt".into(),
             purpose: "assistants".into(),
+            expires_after: None,
         };
         assert_eq!(
             (upload.file.as_str(), upload.purpose.as_str()),
@@ -1306,4 +1307,5 @@ pub struct FileUploadRequest {
     #[schema(format = Binary)]
     pub file: String,
     pub purpose: String,
+    pub expires_after: Option<agentic_core::types::file_search::FileExpiresAfter>,
 }

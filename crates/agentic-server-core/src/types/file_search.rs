@@ -275,6 +275,25 @@ pub struct FileObject {
     pub filename: String,
     pub purpose: String,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+}
+
+/// The only time anchor supported by Files upload expiration.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum FileExpirationAnchor {
+    CreatedAt,
+}
+
+/// Requests deletion after a number of seconds from file creation.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FileExpiresAfter {
+    pub anchor: FileExpirationAnchor,
+    pub seconds: u32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

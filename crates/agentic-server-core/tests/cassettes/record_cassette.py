@@ -2630,6 +2630,46 @@ def _record_files_api(client: httpx.Client, proxy_url: str) -> None:
         _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
 
 
+
+def _record_files_expiration(client: httpx.Client, proxy_url: str) -> None:
+    """Record Files expiration fields and pagination parameters without using inference."""
+    notes = FILES_TEXT_FIXTURE.read_bytes()
+    uploaded: list[str] = []
+    try:
+        for seconds in (3599, 3600, 2592000, 2592001):
+            response = _files_request(
+                client,
+                proxy_url,
+                "POST",
+                "/v1/files",
+                files={"file": ("notes.txt", notes, "text/plain")},
+                data={
+                    "purpose": "user_data",
+                    "expires_after[anchor]": "created_at",
+                    "expires_after[seconds]": str(seconds),
+                },
+            )
+            file_id = _payload_id(response.json())
+            if file_id is not None:
+                uploaded.append(file_id)
+                _files_request(client, proxy_url, "GET", f"/v1/files/{file_id}")
+        batch = _files_upload(
+            client, proxy_url, "requests.jsonl", b'{"custom_id":"file-expiration-probe"}\n',
+            "application/jsonl", "batch"
+        )
+        if (batch_id := _payload_id(batch)) is not None:
+            uploaded.append(batch_id)
+            _files_request(client, proxy_url, "GET", f"/v1/files/{batch_id}")
+        if uploaded:
+            # Ascending after our first upload keeps older account resources out of the capture.
+            params = {"after": uploaded[0], "order": "asc"}
+            _files_request(client, proxy_url, "GET", "/v1/files", params=params)
+            for limit in (10000, 10001):
+                _files_request(client, proxy_url, "GET", "/v1/files", params={**params, "limit": limit})
+    finally:
+        for file_id in uploaded:
+            _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
+
 def _record_files_input(
     client: httpx.Client,
     proxy_url: str,
@@ -3029,6 +3069,8 @@ def run_files(
         _record_files_errors(client, proxy_url)
     if scenario in {"api", "all"}:
         _record_files_api(client, proxy_url)
+    if scenario == "expiration":
+        _record_files_expiration(client, proxy_url)
     if scenario in {"input", "all"}:
         _record_files_input(client, proxy_url, model, max_output_tokens)
     if scenario in {"search", "all"}:
@@ -3845,7 +3887,7 @@ def run_responses(
 )
 @click.option(
     "--files-scenario",
-    type=click.Choice(["text", "image", "errors", "api", "input", "search", "search-ranking", "search-history", "search-deletion", "compact", "all"]),
+    type=click.Choice(["text", "image", "errors", "api", "expiration", "input", "search", "search-ranking", "search-history", "search-deletion", "compact", "all"]),
     default="all",
     show_default=True,
     help="Fixed Files API scenario (for --mode files).",

@@ -74,16 +74,7 @@ impl FileHandler {
     /// # Errors
     /// Returns not-found, disallowed-purpose, resource-limit, or storage errors.
     pub async fn content(&self, id: &str) -> ExecutorResult<Vec<u8>> {
-        let service = self.service()?;
-        let file = service.get_file(id).await?;
-        if file.purpose != "vision" {
-            return Err(FileSearchError::FileRejected {
-                message: format!("Not allowed to download files of purpose: {}", file.purpose),
-                param: None,
-            }
-            .into());
-        }
-        Ok(service.file_content(id).await?)
+        Ok(self.service()?.buffered_public_download(id).await?)
     }
 
     /// Deletes a file and its indexed attachments.

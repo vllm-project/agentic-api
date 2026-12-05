@@ -782,6 +782,7 @@ async fn local_files_preserve_legacy_database_content() {
         filename: "legacy.txt".into(),
         purpose: "assistants".into(),
         status: "processed".into(),
+        expires_at: None,
     };
     sqlx::query("INSERT INTO file_search_files (id, created_at, data, content_type, content_base64) VALUES ($1, 0, $2, 'text/plain', $3)")
         .bind(&file.id).bind(serde_json::to_string(&file).unwrap()).bind(base64::engine::general_purpose::STANDARD.encode(b"legacy reef")).execute(pool.as_ref()).await.unwrap();
@@ -2051,4 +2052,80 @@ async fn compressed_pdf_expansion_is_rejected_without_publishing_chunks() {
         );
         assert_eq!(service.get_vector_store(&store.id).await.unwrap().file_counts.total, 0);
     }
+}
+
+async fn exercise_file_expiration(database_url: &str) {
+    let pool = create_pool_with_schema(Some(database_url)).await.unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let service = FileSearchService::new(
+        pool.clone(),
+        Arc::new(reqwest::Client::new()),
+        FileSearchConfig {
+            files_storage_dir: Some(files.path().to_owned()),
+            ..FileSearchConfig::default()
+        },
+    )
+    .unwrap();
+    let expired = service
+        .upload_file("expiring.txt", "text/plain", "assistants", b"coral".to_vec())
+        .await
+        .unwrap();
+    let retained = service
+        .upload_file("retained.txt", "text/plain", "assistants", b"coral".to_vec())
+        .await
+        .unwrap();
+    let store = service
+        .create_vector_store(CreateVectorStoreRequest {
+            file_ids: vec![expired.id.clone(), retained.id.clone()],
+            ..CreateVectorStoreRequest::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(store.file_counts.total, 2);
+    assert!(files.path().join(&expired.id).exists());
+    sqlx::query("UPDATE file_search_files SET expires_at = $1 WHERE id = $2")
+        .bind(1_i64)
+        .bind(&expired.id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+    assert_eq!(service.get_file(&expired.id).await.unwrap_err().status_code(), 404);
+    let listed = service.list_files(&ListParams::default()).await.unwrap();
+    assert!(!listed.data.iter().any(|file| file.id == expired.id));
+    assert!(listed.data.iter().any(|file| file.id == retained.id));
+    assert_eq!(service.get_vector_store(&store.id).await.unwrap().file_counts.total, 1);
+    let results = service
+        .search(
+            std::slice::from_ref(&store.id),
+            &SearchRequest {
+                query: SearchQuery::Text("coral".into()),
+                ..SearchRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(results.data.len(), 1);
+    assert_eq!(results.data[0].file_id, retained.id);
+    assert!(
+        files.path().join(&expired.id).exists(),
+        "visibility must not wait for blob deletion"
+    );
+
+    service.cleanup_expired_files().await.unwrap();
+    assert!(!files.path().join(&expired.id).exists());
+    assert!(files.path().join(&retained.id).exists());
+    service.delete_file(&retained.id).await.unwrap();
+    service.delete_vector_store(&store.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn expired_uploads_are_hidden_before_blob_reclamation() {
+    exercise_file_expiration("sqlite::memory:").await;
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
+async fn postgres_expired_uploads_are_hidden_before_blob_reclamation() {
+    exercise_file_expiration(&std::env::var("TEST_POSTGRES_URL").unwrap()).await;
 }
