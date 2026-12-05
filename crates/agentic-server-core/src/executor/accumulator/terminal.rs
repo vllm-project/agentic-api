@@ -8,11 +8,38 @@ use super::{ResponseAccumulator, StreamLifecycle, Validation};
 use crate::events::{EventFrame, SSEEventType, SSEItemType, output_item_identity};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_budget::{RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedSize};
-use crate::types::event::ResponseStatus;
-use crate::types::io::ResponseUsage;
+use crate::types::event::{MessageStatus, ResponseStatus};
+use crate::types::io::{OutputItem, OutputMessage, ResponseUsage};
 use crate::types::request_response::{IncompleteDetails, ResponsePayload};
+use crate::utils::uuid7_str;
 
 impl ResponseAccumulator {
+    /// vLLM can sample a stop before opening an output item. Its JSON result for that turn is an empty
+    /// assistant message. Materialize it only after validating the actual stream terminal.
+    pub(in crate::executor) fn complete_empty_stop(
+        &mut self,
+        terminal: &EventFrame,
+    ) -> ExecutorResult<Option<&OutputItem>> {
+        if terminal.event_type != SSEEventType::ResponseCompleted
+            || !self.output.is_empty()
+            || self.usage.as_ref().is_none_or(|usage| usage.output_tokens <= 0)
+            || terminal
+                .wire
+                .rest
+                .get("response")
+                .and_then(|response| response.get("output"))
+                .is_some_and(|output| output.as_array().is_none_or(|items| !items.is_empty()))
+        {
+            return Ok(None);
+        }
+        let item = OutputItem::Message(OutputMessage::new(uuid7_str("msg_"), MessageStatus::Completed));
+        if let Some(budget) = &self.budget {
+            budget.consume(item.retained_bytes())?;
+        }
+        self.output.push(item);
+        Ok(self.output.last())
+    }
+
     /// Finalizes all streaming items in upstream `output_index` order.
     pub(crate) fn finalize_all(&mut self) -> ExecutorResult<()> {
         self.output

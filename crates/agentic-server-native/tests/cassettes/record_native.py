@@ -94,22 +94,30 @@ def record_stopping(client: httpx.Client, proxy_url: str, model: str) -> None:
         })
         if result.get("status") != "completed" or _responses_text_from_payload(result) != expected:
             raise RuntimeError(f"expected {expected!r} for {settings}, got {result}")
+        if expected == "":
+            message, = result["output"]
+            if (message["type"], message["role"], message["status"], message["content"]) != (
+                "message", "assistant", "completed", [],
+            ):
+                raise RuntimeError(f"unexpected immediate-stop message: {message}")
         return result
 
+    def check_continuation(parent: dict) -> None:
+        stored = _item_request(client, proxy_url, "GET", f"/v1/responses/{parent['id']}")
+        if stored["output"] != parent["output"] or stored["usage"] != parent["usage"]:
+            raise RuntimeError("retrieval changed the stopped output or usage")
+        child = create("alpha beta gamma", previous_response_id=parent["id"])
+        history = _item_request(client, proxy_url, "GET", f"/v1/responses/{child['id']}/input_items")
+        if child["previous_response_id"] != parent["id"] or parent["output"][0] not in history["data"]:
+            raise RuntimeError("continuation did not retain the stopped message")
+
     create("alpha beta gamma")
-    stopped = create("alpha b", stop="eta g", stream=True)
-    stored = _item_request(client, proxy_url, "GET", f"/v1/responses/{stopped['id']}")
-    if stored["output"] != stopped["output"]:
-        raise RuntimeError("retrieval changed the stopped output")
-    continued = create("alpha beta gamma", previous_response_id=stopped["id"])
-    history = _item_request(client, proxy_url, "GET", f"/v1/responses/{continued['id']}/input_items")
-    if stopped["output"][0] not in history["data"]:
-        raise RuntimeError("continuation did not retain the stopped message")
+    check_continuation(create("alpha b", stop="eta g", stream=True))
     create("alpha beta ga", stop=["absent", "beta ga"], include_stop_str_in_output=True, stream=True)
     # In the pinned Qwen tokenizer 13440 is the single token " beta".
     create("alpha", stop_token_ids=[13440])
     create("alpha beta", stop_token_ids=[13440], include_stop_str_in_output=True, stream=True)
-    create("", stop="alpha")
+    immediate = create("", stop="alpha")
     invalid = _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=400,
                             body={"model": model, "input": "hi", "stop_token_ids": [99999999]})
     if invalid["error"].get("param") != "stop_token_ids":
@@ -117,6 +125,9 @@ def record_stopping(client: httpx.Client, proxy_url: str, model: str) -> None:
     # The default vLLM limit is four. A streaming request must receive the HTTP error before any SSE frame.
     _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=400,
                   body={"model": model, "input": "hi", "stream": True, "stop": ["a", "b", "c", "d", "e"]})
+    # 7141 is the first sampled token ("alpha") in the control.
+    check_continuation(immediate)
+    check_continuation(create("", stop_token_ids=[7141], stream=True))
 
 
 def main() -> None:
@@ -142,7 +153,7 @@ def main() -> None:
     finally:
         _stop_proxy(proxy)
     document = yaml.safe_load(temporary.read_text())
-    expected_turns = 11 if args.scenario == "stopping" else 10
+    expected_turns = 18 if args.scenario == "stopping" else 10
     if len(document["turns"]) != expected_turns:
         raise RuntimeError(f"expected {expected_turns} captured requests")
     temporary.replace(args.output)

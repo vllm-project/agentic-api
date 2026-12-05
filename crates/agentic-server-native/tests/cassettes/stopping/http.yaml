@@ -19,14 +19,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a244f1-528e-7741-be04-20ef00f8987e
+      id: resp_01a2476b-7d58-7580-b74f-a59e05078475
       object: response
-      created_at: 1796452996
+      created_at: 1796494558
       model: Qwen/Qwen2.5-0.5B-Instruct
       status: completed
       output:
       - type: message
-        id: msg_91d2d70eb89cf8a8
+        id: msg_8e73b3f0216bb859
         role: assistant
         status: completed
         content:
@@ -39,8 +39,8 @@ turns:
         output_tokens: 4
         total_tokens: 39
         input_tokens_details:
-          cached_tokens: 32
-          cache_write_tokens: 0
+          cached_tokens: 0
+          cache_write_tokens: 32
         output_tokens_details:
           reasoning_tokens: 0
       incomplete_details: null
@@ -51,7 +51,7 @@ turns:
       service_tier: auto
       tools: []
       tool_choice: auto
-      completed_at: 1796452996
+      completed_at: 1796494558
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -727,14 +727,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a244f1-5591-7250-93e5-605e911de54d
+      id: resp_01a2476b-85dd-77a0-bb2a-61eb8b77762c
       object: response
-      created_at: 1796452996
+      created_at: 1796494558
       model: Qwen/Qwen2.5-0.5B-Instruct
       status: completed
       output:
       - type: message
-        id: msg_9a95e9a5ec9ae133
+        id: msg_88bee246b0f0eeb1
         role: assistant
         status: completed
         content: []
@@ -755,7 +755,7 @@ turns:
       service_tier: auto
       tools: []
       tool_choice: auto
-      completed_at: 1796452996
+      completed_at: 1796494558
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -832,3 +832,419 @@ turns:
         type: Bad Request
         param: body.stop
         code: 400
+- filename: t12
+  request:
+    method: GET
+    path: /v1/responses/resp_01a2476b-85dd-77a0-bb2a-61eb8b77762c
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2476b-85dd-77a0-bb2a-61eb8b77762c
+      object: response
+      created_at: 1796494558
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      status: completed
+      output:
+      - type: message
+        id: msg_88bee246b0f0eeb1
+        role: assistant
+        status: completed
+        content: []
+      usage:
+        input_tokens: 35
+        output_tokens: 1
+        total_tokens: 36
+        input_tokens_details:
+          cached_tokens: 32
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools: []
+      tool_choice: auto
+      completed_at: 1796494558
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 24
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t13
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      input: 'Repeat exactly: alpha beta gamma'
+      temperature: 0
+      max_output_tokens: 24
+      store: true
+      previous_response_id: resp_01a2476b-85dd-77a0-bb2a-61eb8b77762c
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2476b-8687-70b3-98d9-fe370b4dc59b
+      object: response
+      created_at: 1796494558
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      status: completed
+      output:
+      - type: message
+        id: msg_b1430ca03539f29c
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: alpha beta gamma
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 51
+        output_tokens: 4
+        total_tokens: 55
+        input_tokens_details:
+          cached_tokens: 32
+          cache_write_tokens: 16
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a2476b-85dd-77a0-bb2a-61eb8b77762c
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools: []
+      tool_choice: auto
+      completed_at: 1796494558
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 24
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t14
+  request:
+    method: GET
+    path: /v1/responses/resp_01a2476b-8687-70b3-98d9-fe370b4dc59b/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2476b-86a3-7390-b40c-97ad2fe2a8ed
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Repeat exactly: alpha beta gamma'
+      - type: message
+        id: msg_88bee246b0f0eeb1
+        role: assistant
+        status: completed
+        content: []
+      - type: message
+        id: msg_01a2476b-85e9-7663-98e7-0abb97adf9a4
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Repeat exactly: alpha beta gamma'
+      has_more: false
+      first_id: msg_01a2476b-86a3-7390-b40c-97ad2fe2a8ed
+      last_id: msg_01a2476b-85e9-7663-98e7-0abb97adf9a4
+- filename: t15
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      input: 'Repeat exactly: alpha beta gamma'
+      temperature: 0
+      max_output_tokens: 24
+      store: true
+      stop_token_ids:
+      - 7141
+      stream: true
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2476b-8705-77a0-85bb-4760ecb45f57","created_at":1796494558,"incomplete_details":null,"instructions":null,"metadata":{},"model":"Qwen/Qwen2.5-0.5B-Instruct","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.0,"tool_choice":"none","tools":[],"top_p":1.0,"background":false,"max_output_tokens":24,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2476b-8705-77a0-85bb-4760ecb45f57","created_at":1796494558,"incomplete_details":null,"instructions":null,"metadata":{},"model":"Qwen/Qwen2.5-0.5B-Instruct","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.0,"tool_choice":"none","tools":[],"top_p":1.0,"background":false,"max_output_tokens":24,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"type":"message","id":"msg_01a2476b-8717-7190-b704-860855a79827","role":"assistant","status":"in_progress","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":3,"output_index":0,"item":{"type":"message","id":"msg_01a2476b-8717-7190-b704-860855a79827","role":"assistant","status":"completed","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.completed
+
+      '
+    - 'data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_01a2476b-8705-77a0-85bb-4760ecb45f57","object":"response","created_at":1796494558,"model":"Qwen/Qwen2.5-0.5B-Instruct","status":"completed","output":[{"type":"message","id":"msg_01a2476b-8717-7190-b704-860855a79827","role":"assistant","status":"completed","content":[]}],"usage":{"input_tokens":35,"output_tokens":1,"total_tokens":36,"input_tokens_details":{"cached_tokens":32,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":0}},"incomplete_details":null,"error":null,"previous_response_id":null,"instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[],"tool_choice":"auto","completed_at":1796494558,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":1.0,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.0,"reasoning":null,"max_output_tokens":24,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t16
+  request:
+    method: GET
+    path: /v1/responses/resp_01a2476b-8705-77a0-85bb-4760ecb45f57
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2476b-8705-77a0-85bb-4760ecb45f57
+      object: response
+      created_at: 1796494558
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      status: completed
+      output:
+      - type: message
+        id: msg_01a2476b-8717-7190-b704-860855a79827
+        role: assistant
+        status: completed
+        content: []
+      usage:
+        input_tokens: 35
+        output_tokens: 1
+        total_tokens: 36
+        input_tokens_details:
+          cached_tokens: 32
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools: []
+      tool_choice: auto
+      completed_at: 1796494558
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 24
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t17
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      input: 'Repeat exactly: alpha beta gamma'
+      temperature: 0
+      max_output_tokens: 24
+      store: true
+      previous_response_id: resp_01a2476b-8705-77a0-85bb-4760ecb45f57
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2476b-879c-77f1-8bc3-64886e8ac82c
+      object: response
+      created_at: 1796494559
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      status: completed
+      output:
+      - type: message
+        id: msg_b8f120a889520b8a
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: alpha beta gamma
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 51
+        output_tokens: 4
+        total_tokens: 55
+        input_tokens_details:
+          cached_tokens: 48
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a2476b-8705-77a0-85bb-4760ecb45f57
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools: []
+      tool_choice: auto
+      completed_at: 1796494559
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 24
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t18
+  request:
+    method: GET
+    path: /v1/responses/resp_01a2476b-879c-77f1-8bc3-64886e8ac82c/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2476b-87bb-7260-a228-e9ec7b55caf0
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Repeat exactly: alpha beta gamma'
+      - type: message
+        id: msg_01a2476b-8717-7190-b704-860855a79827
+        role: assistant
+        status: completed
+        content: []
+      - type: message
+        id: msg_01a2476b-8717-7190-b704-861719904e97
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Repeat exactly: alpha beta gamma'
+      has_more: false
+      first_id: msg_01a2476b-87bb-7260-a228-e9ec7b55caf0
+      last_id: msg_01a2476b-8717-7190-b704-861719904e97

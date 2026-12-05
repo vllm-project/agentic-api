@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use agentic_core::types::io::OutputItem;
 use agentic_core::types::request_response::ResponsePayload;
+use reqwest::RequestBuilder;
 use serde_json::{Value, json};
 
 use super::gateway::{self, Generation};
@@ -49,6 +50,75 @@ fn response(turn: &Value) -> Value {
         serde_json::to_value(final_response.output).unwrap()
     );
     result.clone()
+}
+
+fn empty_assistant(response: &Value) -> &Value {
+    assert_eq!(response["status"], "completed");
+    let item = output(response);
+    assert!(value_str(&item["id"]).starts_with("msg_"));
+    assert_eq!(item["type"], "message");
+    assert_eq!(item["role"], "assistant");
+    assert_eq!(item["status"], "completed");
+    assert_eq!(item["content"], json!([]));
+    item
+}
+
+fn check_stop_continuation(parent: &Value, stored: &Value, child: &Value, history: &Value) {
+    let item = output(parent);
+    assert_eq!(stored["id"], parent["id"]);
+    assert_eq!(stored["output"], parent["output"]);
+    assert_eq!(stored["usage"], parent["usage"]);
+    assert_eq!(child["previous_response_id"], parent["id"]);
+    assert_eq!(text(output(child)), "alpha beta gamma");
+    let [first, retained, last] = array(&history["data"]) else {
+        panic!("unexpected history: {history}")
+    };
+    assert_eq!(first["role"], "user");
+    assert_eq!(retained, item);
+    assert_eq!(last["role"], "user");
+}
+
+async fn checked_json(request: RequestBuilder) -> Value {
+    request
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+fn immediate_stop_stream(frames: &[Value]) -> &Value {
+    let [created, progress, added, done, completed] = frames else {
+        panic!("unexpected immediate-stop lifecycle: {frames:?}");
+    };
+    for (sequence, (frame, kind)) in frames
+        .iter()
+        .zip([
+            "response.created",
+            "response.in_progress",
+            "response.output_item.added",
+            "response.output_item.done",
+            "response.completed",
+        ])
+        .enumerate()
+    {
+        assert_eq!(frame["sequence_number"], sequence);
+        assert_eq!(frame["type"], kind);
+    }
+    let result = &completed["response"];
+    let item = empty_assistant(result);
+    assert_eq!(created["response"]["id"], result["id"]);
+    assert_eq!(progress["response"]["id"], result["id"]);
+    assert_eq!(added["output_index"], 0);
+    assert_eq!(done["output_index"], 0);
+    let mut opening = item.clone();
+    opening["status"] = json!("in_progress");
+    assert_eq!(added["item"], opening);
+    assert_eq!(&done["item"], item);
+    result
 }
 
 fn check(capture: &str) -> Vec<HashSet<String>> {
@@ -144,7 +214,7 @@ fn native_and_http_recordings_agree_on_stop_conditions() {
     for (capture, native) in [(STOP_HTTP, false), (STOP_NATIVE, true)] {
         let cassette: Value = serde_yaml::from_str(capture).unwrap();
         let turns = array(&cassette["turns"]);
-        assert_eq!(turns.len(), 11);
+        assert_eq!(turns.len(), 18);
         for (index, expected, sampled_tokens) in [
             (0, "alpha beta gamma", 4),
             (1, "alpha b", 3),
@@ -173,19 +243,10 @@ fn native_and_http_recordings_agree_on_stop_conditions() {
             }
         }
         let stopped = response(&turns[1]);
-        assert_eq!(response(&turns[2])["output"], stopped["output"]);
-        assert_eq!(turns[3]["request"]["body"]["previous_response_id"], stopped["id"]);
-        assert!(array(&response(&turns[4])["data"]).contains(output(&stopped)));
         let immediate = response(&turns[8]);
-        assert_eq!(immediate["status"], "completed");
+        assert_eq!(turns[8]["request"]["body"]["stop"], "alpha");
         assert_eq!(immediate["usage"]["output_tokens"], 1);
-        if native {
-            assert!(array(&immediate["output"]).is_empty());
-        } else {
-            let message = output(&immediate);
-            assert_eq!(message["type"], "message");
-            assert!(array(&message["content"]).is_empty());
-        }
+        empty_assistant(&immediate);
         assert_eq!(turns[9]["response"]["status_code"], 400);
         assert_eq!(turns[9]["response"]["body"]["error"]["param"], "stop_token_ids");
         let invalid = &turns[10];
@@ -197,6 +258,29 @@ fn native_and_http_recordings_agree_on_stop_conditions() {
             invalid["response"]["body"]["error"]["param"],
             if native { "stop" } else { "body.stop" }
         );
+        let streamed_stop = &turns[14];
+        assert_eq!(streamed_stop["request"]["body"]["stop_token_ids"], json!([7141]));
+        assert_eq!(streamed_stop["request"]["body"]["stream"], true);
+        let frames = events(
+            array(&streamed_stop["response"]["sse"])
+                .iter()
+                .flat_map(|raw| value_str(raw).lines()),
+        );
+        let streamed = immediate_stop_stream(&frames);
+        assert_eq!(streamed["usage"]["output_tokens"], 1);
+        for (parent, chain) in [
+            (&stopped, &turns[2..5]),
+            (&immediate, &turns[11..14]),
+            (streamed, &turns[15..18]),
+        ] {
+            assert_eq!(chain[1]["request"]["body"]["previous_response_id"], parent["id"]);
+            let child = response(&chain[1]);
+            assert_eq!(
+                chain[2]["request"]["path"],
+                format!("/v1/responses/{}/input_items", value_str(&child["id"]))
+            );
+            check_stop_continuation(parent, &response(&chain[0]), &child, &response(&chain[2]));
+        }
     }
 }
 
@@ -211,10 +295,10 @@ async fn stopped_text_survives_streaming_retrieval_and_continuation() {
     continued.previous_message = Some(text(output(&response(&turns[1]))).to_owned());
     let model = value_str(&turns[0]["request"]["body"]["model"]);
     let (url, queue, observations, server) =
-        gateway::start(VecDeque::from([sample(), continued, sample(), sample()]), model, |_| {}).await;
+        gateway::start(VecDeque::from([sample(), continued, sample()]), model, |_| {}).await;
     let client = client();
     let mut parent = Value::Null;
-    for index in [1, 3, 5, 8] {
+    for index in [1, 3, 5] {
         let mut body = turns[index]["request"]["body"].clone();
         if index == 3 {
             body["previous_response_id"] = parent["id"].clone();
@@ -232,36 +316,14 @@ async fn stopped_text_survives_streaming_retrieval_and_continuation() {
             reply.json().await.unwrap()
         };
         assert_eq!(actual["status"], "completed");
-        if index == 8 {
-            assert!(array(&actual["output"]).is_empty());
-            continue;
-        }
         assert_eq!(text(output(&actual)), text(output(&response(&turns[index]))));
         let id = value_str(&actual["id"]);
         if index == 1 {
-            let stored: Value = client
-                .get(format!("{url}/v1/responses/{id}"))
-                .send()
-                .await
-                .unwrap()
-                .error_for_status()
-                .unwrap()
-                .json()
-                .await
-                .unwrap();
+            let stored = checked_json(client.get(format!("{url}/v1/responses/{id}"))).await;
             assert_eq!(stored["output"], actual["output"]);
             parent = actual;
         } else if index == 3 {
-            let history: Value = client
-                .get(format!("{url}/v1/responses/{id}/input_items"))
-                .send()
-                .await
-                .unwrap()
-                .error_for_status()
-                .unwrap()
-                .json()
-                .await
-                .unwrap();
+            let history = checked_json(client.get(format!("{url}/v1/responses/{id}/input_items"))).await;
             assert!(array(&history["data"]).contains(output(&parent)));
         }
     }
@@ -290,6 +352,50 @@ async fn stopped_text_survives_streaming_retrieval_and_continuation() {
         }
     }
     assert!(queue.lock().unwrap().is_empty());
-    assert_eq!(observations.admitted.load(Ordering::SeqCst), 4);
+    assert_eq!(observations.admitted.load(Ordering::SeqCst), 3);
+    server.abort();
+}
+
+#[tokio::test]
+async fn immediate_stop_message_survives_streaming_retrieval_and_continuation() {
+    let sample = || Generation::text("alpha beta gamma");
+    let steps = [false, true]
+        .into_iter()
+        .flat_map(|_| {
+            let mut child = sample();
+            child.previous_message = Some(String::new());
+            [sample(), child]
+        })
+        .collect();
+    let (url, queue, _, server) = gateway::start(steps, "test", |_| {}).await;
+    let responses = format!("{url}/v1/responses");
+    let client = client();
+    for stream in [false, true] {
+        let reply = client
+            .post(&responses)
+            .json(&json!({"model":"test","input":"repeat","stop":"alpha","store":true,"stream":stream}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let parent: Value = if stream {
+            immediate_stop_stream(&events(reply.text().await.unwrap().lines())).clone()
+        } else {
+            reply.json().await.unwrap()
+        };
+        empty_assistant(&parent);
+        let parent_id = value_str(&parent["id"]);
+        let stored = checked_json(client.get(format!("{responses}/{parent_id}"))).await;
+        let child = checked_json(
+            client
+                .post(&responses)
+                .json(&json!({"model":"test","input":"again","previous_response_id":parent_id,"store":true})),
+        )
+        .await;
+        let history = checked_json(client.get(format!("{responses}/{}/input_items", value_str(&child["id"])))).await;
+        check_stop_continuation(&parent, &stored, &child, &history);
+    }
+    assert!(queue.lock().unwrap().is_empty());
     server.abort();
 }

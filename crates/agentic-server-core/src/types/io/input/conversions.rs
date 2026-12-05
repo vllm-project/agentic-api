@@ -108,14 +108,20 @@ impl From<OutputMessageContent> for InputContent {
 
 impl From<OutputMessage> for InputMessage {
     fn from(msg: OutputMessage) -> Self {
-        let parts = msg.content.into_iter().map(InputContent::from).collect();
+        // A stopped assistant turn may have no content parts. Its continuation still needs the
+        // assistant role in the model input. The public output keeps its original empty array.
+        let content = if msg.status == MessageStatus::Completed && msg.role == "assistant" && msg.content.is_empty() {
+            InputMessageContent::Text(String::new())
+        } else {
+            InputMessageContent::Parts(msg.content.into_iter().map(InputContent::from).collect())
+        };
         Self {
             id: Some(msg.id),
             role: msg.role,
             phase: msg.phase,
             agent: msg.agent,
             status: Some(msg.status),
-            content: InputMessageContent::Parts(parts),
+            content,
             kind: InputMessageType::Message,
         }
     }

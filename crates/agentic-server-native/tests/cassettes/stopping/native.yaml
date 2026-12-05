@@ -736,12 +736,17 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a244f9-fa21-7931-92b9-496ac208e31b
+      id: resp_01a2476a-6654-72e2-8e91-3bdcc484b011
       object: response
-      created_at: 1796453562
+      created_at: 1796494485
       model: Qwen/Qwen2.5-0.5B-Instruct
       status: completed
-      output: []
+      output:
+      - type: message
+        id: msg_01a2476a-665f-7220-858a-d879e7ea6a29
+        role: assistant
+        status: completed
+        content: []
       usage:
         input_tokens: 35
         output_tokens: 1
@@ -759,7 +764,7 @@ turns:
       service_tier: default
       tools: []
       tool_choice: auto
-      completed_at: 1796453562
+      completed_at: 1796494485
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -832,3 +837,419 @@ turns:
         type: invalid_request_error
         code: invalid_request_error
         param: stop
+- filename: t12
+  request:
+    method: GET
+    path: /v1/responses/resp_01a2476a-6654-72e2-8e91-3bdcc484b011
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2476a-6654-72e2-8e91-3bdcc484b011
+      object: response
+      created_at: 1796494485
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      status: completed
+      output:
+      - type: message
+        id: msg_01a2476a-665f-7220-858a-d879e7ea6a29
+        role: assistant
+        status: completed
+        content: []
+      usage:
+        input_tokens: 35
+        output_tokens: 1
+        total_tokens: 36
+        input_tokens_details:
+          cached_tokens: 32
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796494485
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 24
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t13
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      input: 'Repeat exactly: alpha beta gamma'
+      temperature: 0
+      max_output_tokens: 24
+      store: true
+      previous_response_id: resp_01a2476a-6654-72e2-8e91-3bdcc484b011
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2476a-66df-7681-bbfb-f175fcc98e53
+      object: response
+      created_at: 1796494485
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      status: completed
+      output:
+      - type: message
+        id: msg_infer_01a2476a-66df-7681-bbfb-f1818697309e_0
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: alpha beta gamma
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 51
+        output_tokens: 4
+        total_tokens: 55
+        input_tokens_details:
+          cached_tokens: 32
+          cache_write_tokens: 16
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a2476a-6654-72e2-8e91-3bdcc484b011
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796494485
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 24
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t14
+  request:
+    method: GET
+    path: /v1/responses/resp_01a2476a-66df-7681-bbfb-f175fcc98e53/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2476a-66f6-78f3-a1b8-7fe2d21b2dea
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Repeat exactly: alpha beta gamma'
+      - type: message
+        id: msg_01a2476a-665f-7220-858a-d879e7ea6a29
+        role: assistant
+        status: completed
+        content: []
+      - type: message
+        id: msg_01a2476a-665f-7220-858a-d88f168f00bb
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Repeat exactly: alpha beta gamma'
+      has_more: false
+      first_id: msg_01a2476a-66f6-78f3-a1b8-7fe2d21b2dea
+      last_id: msg_01a2476a-665f-7220-858a-d88f168f00bb
+- filename: t15
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      input: 'Repeat exactly: alpha beta gamma'
+      temperature: 0
+      max_output_tokens: 24
+      store: true
+      stop_token_ids:
+      - 7141
+      stream: true
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2476a-6742-71a3-9103-0e0b5555995d","object":"response","created_at":1796494485,"model":"Qwen/Qwen2.5-0.5B-Instruct","status":"in_progress","prompt_cache_options":null,"usage":null,"incomplete_details":null,"error":null,"previous_response_id":null,"instructions":null,"max_tool_calls":null,"service_tier":"default","tools":[],"tool_choice":"auto","completed_at":null,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":1.0,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.0,"reasoning":null,"max_output_tokens":24,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2476a-6742-71a3-9103-0e0b5555995d","object":"response","created_at":1796494485,"model":"Qwen/Qwen2.5-0.5B-Instruct","status":"in_progress","prompt_cache_options":null,"usage":null,"incomplete_details":null,"error":null,"previous_response_id":null,"instructions":null,"max_tool_calls":null,"service_tier":"default","tools":[],"tool_choice":"auto","completed_at":null,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":1.0,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.0,"reasoning":null,"max_output_tokens":24,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"type":"message","id":"msg_01a2476a-674d-7012-8c7d-98c3c7202e18","role":"assistant","status":"in_progress","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":3,"output_index":0,"item":{"type":"message","id":"msg_01a2476a-674d-7012-8c7d-98c3c7202e18","role":"assistant","status":"completed","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.completed
+
+      '
+    - 'data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_01a2476a-6742-71a3-9103-0e0b5555995d","object":"response","created_at":1796494485,"model":"Qwen/Qwen2.5-0.5B-Instruct","status":"completed","output":[{"type":"message","id":"msg_01a2476a-674d-7012-8c7d-98c3c7202e18","role":"assistant","status":"completed","content":[]}],"usage":{"input_tokens":35,"output_tokens":1,"total_tokens":36,"input_tokens_details":{"cached_tokens":32,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":0}},"incomplete_details":null,"error":null,"previous_response_id":null,"instructions":null,"max_tool_calls":null,"service_tier":"default","tools":[],"tool_choice":"auto","completed_at":1796494485,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":1.0,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.0,"reasoning":null,"max_output_tokens":24,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t16
+  request:
+    method: GET
+    path: /v1/responses/resp_01a2476a-6742-71a3-9103-0e0b5555995d
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2476a-6742-71a3-9103-0e0b5555995d
+      object: response
+      created_at: 1796494485
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      status: completed
+      output:
+      - type: message
+        id: msg_01a2476a-674d-7012-8c7d-98c3c7202e18
+        role: assistant
+        status: completed
+        content: []
+      usage:
+        input_tokens: 35
+        output_tokens: 1
+        total_tokens: 36
+        input_tokens_details:
+          cached_tokens: 32
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796494485
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 24
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t17
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      input: 'Repeat exactly: alpha beta gamma'
+      temperature: 0
+      max_output_tokens: 24
+      store: true
+      previous_response_id: resp_01a2476a-6742-71a3-9103-0e0b5555995d
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2476a-67aa-73d1-8eb5-c66ad202561a
+      object: response
+      created_at: 1796494485
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      status: completed
+      output:
+      - type: message
+        id: msg_infer_01a2476a-67aa-73d1-8eb5-c6732018b938_0
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: alpha beta gamma
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 51
+        output_tokens: 4
+        total_tokens: 55
+        input_tokens_details:
+          cached_tokens: 48
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a2476a-6742-71a3-9103-0e0b5555995d
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796494485
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 24
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t18
+  request:
+    method: GET
+    path: /v1/responses/resp_01a2476a-67aa-73d1-8eb5-c66ad202561a/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2476a-67c3-75d0-ba89-c924aa18d84f
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Repeat exactly: alpha beta gamma'
+      - type: message
+        id: msg_01a2476a-674d-7012-8c7d-98c3c7202e18
+        role: assistant
+        status: completed
+        content: []
+      - type: message
+        id: msg_01a2476a-674d-7012-8c7d-98d013686b3b
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Repeat exactly: alpha beta gamma'
+      has_more: false
+      first_id: msg_01a2476a-67c3-75d0-ba89-c924aa18d84f
+      last_id: msg_01a2476a-674d-7012-8c7d-98d013686b3b

@@ -88,7 +88,7 @@ exercise the real gateway with the shared token-level frontend fixture.
 
 ## Stop conditions
 
-`stopping/http.yaml` and `stopping/native.yaml` record the same eleven JSON, SSE, and SQLite exchanges against
+`stopping/http.yaml` and `stopping/native.yaml` record the same eighteen JSON, SSE, and SQLite exchanges against
 the Python vLLM HTTP frontend and the direct Rust frontend. Both used Qwen/Qwen2.5-0.5B-Instruct revision
 `7ae557604adf67be50417f59c2c2f167def9a775`, Python vLLM 0.34.0+cpu with the Metal 0.34.0 plugin,
 `generation_config = "vllm"`, the default stop limits, and greedy decoding. Run the recorder against each gateway
@@ -105,5 +105,7 @@ tokens, the tokenizer's ID for ` beta`, delimiter inclusion, an immediate stop, 
 A streaming request with five stop strings records the HTTP 400 response before the first SSE event.
 The native adapter enforces the pinned vLLM limit of 128 distinct stop IDs. The Python 0.34.0+cpu wheel
 used for this comparison accepted 129 distinct IDs.
-Retrieval and continuation check the stopped message. The offline gateway replay feeds the entire control
-text in two token batches so the real decoder has to recognize the split delimiter.
+The immediate string stop and first-token ID stop each return one assistant message with empty content.
+Python vLLM 0.34.0 omits the item from its own stream. Both gateway streams emit the added and done events.
+Retrieval and continuation preserve the message ID and empty content for both parents. The offline gateway
+replay feeds the entire control text in two token batches so the real decoder has to recognize the split delimiter.
