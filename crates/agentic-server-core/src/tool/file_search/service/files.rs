@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use super::{
     Arc, Collection, DeleteObject, FileObject, FileSearchError, FileSearchService, ListParams, ListResponse,
-    MAX_BUFFERED_FILE_BYTES, OwnedSemaphorePermit, decode_content, deleted, page, validate_cursors, validate_file_id,
+    MAX_BUFFERED_FILE_BYTES, OwnedSemaphorePermit, decode_content, deleted, invalid, page, validate_cursors,
+    validate_file_id,
 };
 use crate::storage::file_search::{StoredFileContent, UploadedFile};
 
@@ -48,7 +49,7 @@ impl FileSearchService {
         validate_cursors(params)?;
         let limit = params.limit.unwrap_or(FILE_LIST_LIMIT);
         if !(1..=FILE_LIST_LIMIT).contains(&limit) {
-            return Err(rejected("limit must be between 1 and 10000", Some("limit")));
+            return invalid("limit must be between 1 and 10000");
         }
         let params = ListParams {
             limit: Some(limit),
