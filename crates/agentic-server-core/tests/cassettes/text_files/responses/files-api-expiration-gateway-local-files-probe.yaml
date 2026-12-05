@@ -1,0 +1,328 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS02NzRkZTFhYjE0YTYwZjUxYjQzMGQwYzkyNWU0MWNkZg0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQp1c2VyX2RhdGENCi0tNjc0ZGUxYWIxNGE2MGY1MWI0MzBkMGM5MjVlNDFjZGYNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZXhwaXJlc19hZnRlclthbmNob3JdIg0KDQpjcmVhdGVkX2F0DQotLTY3NGRlMWFiMTRhNjBmNTFiNDMwZDBjOTI1ZTQxY2RmDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImV4cGlyZXNfYWZ0ZXJbc2Vjb25kc10iDQoNCjM1OTkNCi0tNjc0ZGUxYWIxNGE2MGY1MWI0MzBkMGM5MjVlNDFjZGYNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJub3Rlcy50eHQiDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW4NCg0KRGVwbG95bWVudCBjaGVja2xpc3QKLSBSZWdpb246IGV1LXdlc3QKLSBSZWxlYXNlIGNvZGV3b3JkOiBQQVBBWUEtNwotIE93bmVyOiBwbGF0Zm9ybSB0ZWFtCg0KLS02NzRkZTFhYjE0YTYwZjUxYjQzMGQwYzkyNWU0MWNkZi0tDQo=
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=674de1ab14a60f51b430d0c925e41cdf
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: expires_after.seconds must be between 3600 and 2592000
+        type: invalid_request_error
+        code: null
+        param: expires_after
+- filename: t2
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS1jOTNmZWQ4NjU3Y2UzODI1MGY3ZDZlYWQxMjlkNTI3NQ0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQp1c2VyX2RhdGENCi0tYzkzZmVkODY1N2NlMzgyNTBmN2Q2ZWFkMTI5ZDUyNzUNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZXhwaXJlc19hZnRlclthbmNob3JdIg0KDQpjcmVhdGVkX2F0DQotLWM5M2ZlZDg2NTdjZTM4MjUwZjdkNmVhZDEyOWQ1Mjc1DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImV4cGlyZXNfYWZ0ZXJbc2Vjb25kc10iDQoNCjM2MDANCi0tYzkzZmVkODY1N2NlMzgyNTBmN2Q2ZWFkMTI5ZDUyNzUNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJub3Rlcy50eHQiDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW4NCg0KRGVwbG95bWVudCBjaGVja2xpc3QKLSBSZWdpb246IGV1LXdlc3QKLSBSZWxlYXNlIGNvZGV3b3JkOiBQQVBBWUEtNwotIE93bmVyOiBwbGF0Zm9ybSB0ZWFtCg0KLS1jOTNmZWQ4NjU3Y2UzODI1MGY3ZDZlYWQxMjlkNTI3NS0tDQo=
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=c93fed8657ce38250f7d6ead129d5275
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24765-0500-7ef0-9862-5e264adf6ed5
+      object: file
+      bytes: 91
+      created_at: 1796494132
+      filename: notes.txt
+      purpose: user_data
+      status: processed
+      expires_at: 1796497732
+- filename: t3
+  request:
+    method: GET
+    path: /v1/files/file-01a24765-0500-7ef0-9862-5e264adf6ed5
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24765-0500-7ef0-9862-5e264adf6ed5
+      object: file
+      bytes: 91
+      created_at: 1796494132
+      filename: notes.txt
+      purpose: user_data
+      status: processed
+      expires_at: 1796497732
+- filename: t4
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS04NDRiOWQ2Yjc3MzI3Njk1OGMxNDYxYTYzOTY4MGU5Mg0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQp1c2VyX2RhdGENCi0tODQ0YjlkNmI3NzMyNzY5NThjMTQ2MWE2Mzk2ODBlOTINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZXhwaXJlc19hZnRlclthbmNob3JdIg0KDQpjcmVhdGVkX2F0DQotLTg0NGI5ZDZiNzczMjc2OTU4YzE0NjFhNjM5NjgwZTkyDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImV4cGlyZXNfYWZ0ZXJbc2Vjb25kc10iDQoNCjI1OTIwMDANCi0tODQ0YjlkNmI3NzMyNzY5NThjMTQ2MWE2Mzk2ODBlOTINCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJub3Rlcy50eHQiDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW4NCg0KRGVwbG95bWVudCBjaGVja2xpc3QKLSBSZWdpb246IGV1LXdlc3QKLSBSZWxlYXNlIGNvZGV3b3JkOiBQQVBBWUEtNwotIE93bmVyOiBwbGF0Zm9ybSB0ZWFtCg0KLS04NDRiOWQ2Yjc3MzI3Njk1OGMxNDYxYTYzOTY4MGU5Mi0tDQo=
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=844b9d6b773276958c1461a639680e92
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24765-051c-7e60-a1a8-0e9744b29e64
+      object: file
+      bytes: 91
+      created_at: 1796494132
+      filename: notes.txt
+      purpose: user_data
+      status: processed
+      expires_at: 1799086132
+- filename: t5
+  request:
+    method: GET
+    path: /v1/files/file-01a24765-051c-7e60-a1a8-0e9744b29e64
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24765-051c-7e60-a1a8-0e9744b29e64
+      object: file
+      bytes: 91
+      created_at: 1796494132
+      filename: notes.txt
+      purpose: user_data
+      status: processed
+      expires_at: 1799086132
+- filename: t6
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS0zZDVmNjczYjAwYmIzYzVlYTE1N2MyOTA2NmQzMjI1NQ0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQp1c2VyX2RhdGENCi0tM2Q1ZjY3M2IwMGJiM2M1ZWExNTdjMjkwNjZkMzIyNTUNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZXhwaXJlc19hZnRlclthbmNob3JdIg0KDQpjcmVhdGVkX2F0DQotLTNkNWY2NzNiMDBiYjNjNWVhMTU3YzI5MDY2ZDMyMjU1DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImV4cGlyZXNfYWZ0ZXJbc2Vjb25kc10iDQoNCjI1OTIwMDENCi0tM2Q1ZjY3M2IwMGJiM2M1ZWExNTdjMjkwNjZkMzIyNTUNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJub3Rlcy50eHQiDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW4NCg0KRGVwbG95bWVudCBjaGVja2xpc3QKLSBSZWdpb246IGV1LXdlc3QKLSBSZWxlYXNlIGNvZGV3b3JkOiBQQVBBWUEtNwotIE93bmVyOiBwbGF0Zm9ybSB0ZWFtCg0KLS0zZDVmNjczYjAwYmIzYzVlYTE1N2MyOTA2NmQzMjI1NS0tDQo=
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=3d5f673b00bb3c5ea157c29066d32255
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: expires_after.seconds must be between 3600 and 2592000
+        type: invalid_request_error
+        code: null
+        param: expires_after
+- filename: t7
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS01OTkzMTkzM2FiOTk2ODhiZWE4ZDcwOGE4ZjE1M2I2MA0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQpiYXRjaA0KLS01OTkzMTkzM2FiOTk2ODhiZWE4ZDcwOGE4ZjE1M2I2MA0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJmaWxlIjsgZmlsZW5hbWU9InJlcXVlc3RzLmpzb25sIg0KQ29udGVudC1UeXBlOiBhcHBsaWNhdGlvbi9qc29ubA0KDQp7ImN1c3RvbV9pZCI6ICJmaWxlLWV4cGlyYXRpb24tcHJvYmUiLCAibWV0aG9kIjogIlBPU1QiLCAidXJsIjogIi92MS9yZXNwb25zZXMiLCAiYm9keSI6IHsibW9kZWwiOiAiZ3B0LTRvLW1pbmkiLCAiaW5wdXQiOiAiU2F5IGhlbGxvLiJ9fQoNCi0tNTk5MzE5MzNhYjk5Njg4YmVhOGQ3MDhhOGYxNTNiNjAtLQ0K
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=59931933ab99688bea8d708a8f153b60
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24765-0565-7693-94d8-5a108e649910
+      object: file
+      bytes: 138
+      created_at: 1796494132
+      filename: requests.jsonl
+      purpose: batch
+      status: processed
+      expires_at: 1799086132
+- filename: t8
+  request:
+    method: GET
+    path: /v1/files/file-01a24765-0565-7693-94d8-5a108e649910
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24765-0565-7693-94d8-5a108e649910
+      object: file
+      bytes: 138
+      created_at: 1796494132
+      filename: requests.jsonl
+      purpose: batch
+      status: processed
+      expires_at: 1799086132
+- filename: t9
+  request:
+    method: GET
+    path: /v1/files
+    query_params:
+      after: file-01a24765-0500-7ef0-9862-5e264adf6ed5
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a24765-051c-7e60-a1a8-0e9744b29e64
+        object: file
+        bytes: 91
+        created_at: 1796494132
+        filename: notes.txt
+        purpose: user_data
+        status: processed
+        expires_at: 1799086132
+      - id: file-01a24765-0565-7693-94d8-5a108e649910
+        object: file
+        bytes: 138
+        created_at: 1796494132
+        filename: requests.jsonl
+        purpose: batch
+        status: processed
+        expires_at: 1799086132
+      first_id: file-01a24765-051c-7e60-a1a8-0e9744b29e64
+      last_id: file-01a24765-0565-7693-94d8-5a108e649910
+      has_more: false
+- filename: t10
+  request:
+    method: GET
+    path: /v1/files
+    query_params:
+      after: file-01a24765-0500-7ef0-9862-5e264adf6ed5
+      order: asc
+      limit: '10000'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a24765-051c-7e60-a1a8-0e9744b29e64
+        object: file
+        bytes: 91
+        created_at: 1796494132
+        filename: notes.txt
+        purpose: user_data
+        status: processed
+        expires_at: 1799086132
+      - id: file-01a24765-0565-7693-94d8-5a108e649910
+        object: file
+        bytes: 138
+        created_at: 1796494132
+        filename: requests.jsonl
+        purpose: batch
+        status: processed
+        expires_at: 1799086132
+      first_id: file-01a24765-051c-7e60-a1a8-0e9744b29e64
+      last_id: file-01a24765-0565-7693-94d8-5a108e649910
+      has_more: false
+- filename: t11
+  request:
+    method: GET
+    path: /v1/files
+    query_params:
+      after: file-01a24765-0500-7ef0-9862-5e264adf6ed5
+      order: asc
+      limit: '10001'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: limit must be between 1 and 10000
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t12
+  request:
+    method: DELETE
+    path: /v1/files/file-01a24765-0500-7ef0-9862-5e264adf6ed5
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24765-0500-7ef0-9862-5e264adf6ed5
+      object: file
+      deleted: true
+- filename: t13
+  request:
+    method: DELETE
+    path: /v1/files/file-01a24765-051c-7e60-a1a8-0e9744b29e64
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24765-051c-7e60-a1a8-0e9744b29e64
+      object: file
+      deleted: true
+- filename: t14
+  request:
+    method: DELETE
+    path: /v1/files/file-01a24765-0565-7693-94d8-5a108e649910
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24765-0565-7693-94d8-5a108e649910
+      object: file
+      deleted: true

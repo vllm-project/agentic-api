@@ -1,6 +1,6 @@
 {
-  "checkedAt": "2026-09-09",
-  "defaultVersion": "v0.5.0",
+  "checkedAt": "2026-12-04",
+  "defaultVersion": "latest",
   "versions": [
     {
       "id": "latest",
@@ -8,6 +8,133 @@
       "channel": "development",
       "ref": "main",
       "sourceRef": "main",
+      "hostedBaseUrl": null,
+      "sections": [
+        "quickstart",
+        "python-installation",
+        "harness-cli-testing",
+        "responses-compaction",
+        "sglang-upstream",
+        "dynamo-upstream",
+        "container",
+        "observability",
+        "getting-started",
+        "api",
+        "file-search",
+        "codex-desktop",
+        "community",
+        "llmd",
+        "kubernetes",
+        "kind",
+        "github-oidc",
+        "releases"
+      ]
+    },
+    {
+      "id": "v0.11.0",
+      "label": "v0.11.0",
+      "channel": "release",
+      "ref": "v0.11.0",
+      "sourceRef": "92126fee57a69410bba4da718167d174bf64d75c",
+      "hostedBaseUrl": null,
+      "sections": [
+        "overview",
+        "api",
+        "file-search",
+        "codex-desktop",
+        "developing",
+        "community",
+        "sglang",
+        "dynamo",
+        "llmd",
+        "kubernetes",
+        "kind",
+        "github-oidc",
+        "releases"
+      ]
+    },
+    {
+      "id": "v0.10.0",
+      "label": "v0.10.0",
+      "channel": "release",
+      "ref": "v0.10.0",
+      "sourceRef": "b0f491e024ff73339b16e6f83a301041a51257d7",
+      "hostedBaseUrl": null,
+      "sections": [
+        "overview",
+        "api",
+        "file-search",
+        "codex-desktop",
+        "developing",
+        "community",
+        "sglang",
+        "dynamo",
+        "llmd",
+        "kubernetes",
+        "kind",
+        "github-oidc",
+        "releases"
+      ]
+    },
+    {
+      "id": "v0.9.0",
+      "label": "v0.9.0",
+      "channel": "release",
+      "ref": "v0.9.0",
+      "sourceRef": "8038abf26c310ed54799f1414eb4fe1406ae0aee",
+      "hostedBaseUrl": null,
+      "sections": [
+        "overview",
+        "api",
+        "codex-desktop",
+        "developing",
+        "community",
+        "sglang",
+        "dynamo",
+        "llmd"
+      ]
+    },
+    {
+      "id": "v0.8.0",
+      "label": "v0.8.0",
+      "channel": "release",
+      "ref": "v0.8.0",
+      "sourceRef": "8f5fe27d03c612fd009887d437803bf20109d547",
+      "hostedBaseUrl": null,
+      "sections": [
+        "overview",
+        "api",
+        "codex-desktop",
+        "developing",
+        "community",
+        "sglang",
+        "dynamo",
+        "llmd"
+      ]
+    },
+    {
+      "id": "v0.7.0",
+      "label": "v0.7.0",
+      "channel": "release",
+      "ref": "v0.7.0",
+      "sourceRef": "72ab8aa32b234d833123fedb65635bd5860db954",
+      "hostedBaseUrl": null,
+      "sections": [
+        "overview",
+        "api",
+        "developing",
+        "community",
+        "sglang",
+        "dynamo",
+        "llmd"
+      ]
+    },
+    {
+      "id": "v0.6.0",
+      "label": "v0.6.0",
+      "channel": "release",
+      "ref": "v0.6.0",
+      "sourceRef": "2d0c66c93d7f765b38ccf2b7caaa3602a369a3d3",
       "hostedBaseUrl": null,
       "sections": [
         "overview",

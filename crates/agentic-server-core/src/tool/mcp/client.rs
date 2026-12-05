@@ -17,14 +17,20 @@ use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::child_process::TokioChildProcess;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp_reqwest as http_client;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 use super::bounded_http::BoundedMcpHttpClient;
+use super::propagation::W3cPropagation;
+
+#[cfg(feature = "mcp-test-support")]
+#[doc(hidden)]
+pub mod test_support;
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(30);
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_LIST_TOOLS_PAGES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpOperation {
@@ -76,8 +82,11 @@ pub enum McpError {
     #[error("MCP operation timed out during {operation}")]
     Timeout { operation: McpOperation },
 
-    #[error("MCP tool arguments must be a JSON object")]
-    InvalidArguments,
+    #[error("MCP tools/list exceeded maximum page limit of {pages} pages")]
+    PaginationExceeded { pages: usize },
+
+    #[error("MCP tools/list returned a repeated pagination cursor")]
+    PaginationLoop,
 
     #[error("MCP server returned an unexpected response during {operation}")]
     UnexpectedResponse { operation: McpOperation },
@@ -99,6 +108,8 @@ impl ClientHandler for AgenticMcpClientHandler {
 pub struct McpClient {
     inner: Arc<RunningService<RoleClient, AgenticMcpClientHandler>>,
     tool_timeout: Duration,
+    /// Whether `tools/call` carries the caller's trace context and baggage.
+    propagate_trace_context: bool,
 }
 
 impl McpClient {
@@ -125,10 +136,12 @@ impl McpClient {
         if let Some(headers) = headers.filter(|headers| !headers.is_empty()) {
             let mut custom_headers = HashMap::with_capacity(headers.len());
             for (name, value) in headers {
-                custom_headers.insert(
-                    HeaderName::try_from(name).map_err(McpError::InvalidHeaderName)?,
-                    HeaderValue::try_from(value).map_err(McpError::InvalidHeaderValue)?,
-                );
+                let name = HeaderName::try_from(name).map_err(McpError::InvalidHeaderName)?;
+                let mut value = HeaderValue::try_from(value).map_err(McpError::InvalidHeaderValue)?;
+                if name == http::header::AUTHORIZATION {
+                    value.set_sensitive(true);
+                }
+                custom_headers.insert(name, value);
             }
             config = config.custom_headers(custom_headers);
         }
@@ -141,6 +154,7 @@ impl McpClient {
         Ok(Self {
             inner: Arc::new(service),
             tool_timeout: TOOL_TIMEOUT,
+            propagate_trace_context: false,
         })
     }
 
@@ -209,46 +223,94 @@ impl McpClient {
         Ok(Self {
             inner: Arc::new(service),
             tool_timeout: TOOL_TIMEOUT,
+            propagate_trace_context: false,
         })
     }
 
-    /// Lists tools exposed by the connected MCP server.
+    /// Send the caller's trace context and baggage with every `tools/call`.
+    ///
+    /// Off by default. Baggage can hold values an operator's edge added to the
+    /// inbound request, so only servers the operator configured are trusted with
+    /// it; a server URL supplied in a request may belong to anyone.
+    #[must_use]
+    pub fn with_trace_context_propagation(mut self) -> Self {
+        self.propagate_trace_context = true;
+        self
+    }
+
+    /// Lists all tools exposed by the connected MCP server, following cursor-based pagination.
     ///
     /// # Errors
     ///
     /// Returns [`McpError::Timeout`] if `tools/list` exceeds the configured timeout.
-    /// Returns [`McpError::Operation`] if the server rejects or fails the request.
+    /// Returns [`McpError::PaginationExceeded`] if `tools/list` exceeds [`MAX_LIST_TOOLS_PAGES`].
+    /// Returns [`McpError::PaginationLoop`] if the server repeats the requested cursor.
+    /// Returns [`McpError::Operation`] if the server rejects or fails any page request.
     pub async fn list_tools(&self) -> Result<Vec<Tool>, McpError> {
-        let result = tokio::time::timeout(self.tool_timeout, self.inner.list_tools(None))
-            .await
-            .map_err(|_| McpError::Timeout {
-                operation: McpOperation::ListTools,
-            })?
-            .map_err(|source| McpError::Operation {
-                operation: McpOperation::ListTools,
-                source,
-            })?;
+        tokio::time::timeout(self.tool_timeout, async {
+            let mut tools = Vec::new();
+            let mut cursor: Option<String> = None;
+            let mut pages: usize = 0;
 
-        Ok(result.tools)
+            loop {
+                pages += 1;
+                if pages > MAX_LIST_TOOLS_PAGES {
+                    return Err(McpError::PaginationExceeded {
+                        pages: MAX_LIST_TOOLS_PAGES,
+                    });
+                }
+
+                let params = cursor
+                    .as_ref()
+                    .map(|c| rmcp::model::PaginatedRequestParams::default().with_cursor(Some(c.clone())));
+
+                let result = self
+                    .inner
+                    .list_tools(params)
+                    .await
+                    .map_err(|source| McpError::Operation {
+                        operation: McpOperation::ListTools,
+                        source,
+                    })?;
+
+                tools.extend(result.tools);
+
+                match result.next_cursor {
+                    None => break,
+                    Some(ref next) if cursor.as_ref() == Some(next) => {
+                        return Err(McpError::PaginationLoop);
+                    }
+                    Some(next) => {
+                        cursor = Some(next);
+                    }
+                }
+            }
+
+            Ok(tools)
+        })
+        .await
+        .map_err(|_| McpError::Timeout {
+            operation: McpOperation::ListTools,
+        })?
     }
 
     /// Calls a tool exposed by the connected MCP server.
     ///
     /// # Errors
     ///
-    /// Returns [`McpError::InvalidArguments`] if `arguments` is not a JSON object.
     /// Returns [`McpError::Timeout`] if `tools/call` exceeds the configured timeout.
     /// Returns [`McpError::Operation`] if the server rejects or fails the request.
     /// Returns [`McpError::UnexpectedResponse`] if the server returns another response kind.
-    pub async fn call_tool(&self, name: &str, arguments: Option<Value>) -> Result<CallToolResult, McpError> {
-        let arguments = match arguments {
-            Some(Value::Object(map)) => Some(map),
-            Some(_) => return Err(McpError::InvalidArguments),
-            None => None,
-        };
-
+    pub async fn call_tool(
+        &self,
+        name: &str,
+        arguments: Option<Map<String, Value>>,
+    ) -> Result<CallToolResult, McpError> {
         let mut params = CallToolRequestParams::new(name.to_owned());
         params.arguments = arguments;
+        if self.propagate_trace_context {
+            params.meta = W3cPropagation::capture().into_meta();
+        }
 
         let result = tokio::time::timeout(self.tool_timeout, async {
             self.inner
@@ -301,25 +363,28 @@ async fn pinned_http_client(server_url: &str) -> Result<http_client::Client, Mcp
 }
 
 fn http_client_for_addresses(host: &str, addresses: &[SocketAddr]) -> Result<http_client::Client, McpError> {
-    http_client::Client::builder()
-        .no_proxy()
-        .redirect(http_client::redirect::Policy::none())
+    http_client_builder()
         .resolve_to_addrs(host, addresses)
         .build()
         .map_err(McpError::BuildHttpClient)
 }
 
 fn http_client_for_literal_address() -> Result<http_client::Client, McpError> {
-    http_client::Client::builder()
+    http_client_builder().build().map_err(McpError::BuildHttpClient)
+}
+
+fn http_client_builder() -> http_client::ClientBuilder {
+    let builder = http_client::Client::builder()
         .no_proxy()
-        .redirect(http_client::redirect::Policy::none())
-        .build()
-        .map_err(McpError::BuildHttpClient)
+        .redirect(http_client::redirect::Policy::none());
+    #[cfg(feature = "mcp-test-support")]
+    let builder = test_support::apply_root_certificate(builder);
+    builder
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{McpError, http_client_for_addresses, pinned_http_client};
+    use super::{McpClient, McpError, http_client_for_addresses, pinned_http_client};
     use std::io::{Read, Write};
     use std::net::{Ipv4Addr, SocketAddr, TcpListener as StdTcpListener};
     use std::process::Command;
@@ -473,5 +538,151 @@ mod tests {
         );
         assert!(target_accepted.load(Ordering::SeqCst));
         assert!(!proxy_accepted.load(Ordering::SeqCst));
+    }
+
+    fn mock_mcp_script(tools_list_body: &str) -> String {
+        let preamble = r"
+import sys, json
+
+page = 0
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    req = json.loads(line)
+    method = req.get('method')
+    req_id = req.get('id')
+    if method == 'initialize':
+        resp = {
+            'jsonrpc': '2.0',
+            'id': req_id,
+            'result': {
+                'protocolVersion': '2025-06-18',
+                'capabilities': {'tools': {}},
+                'serverInfo': {'name': 'mock-server', 'version': '1.0.0'}
+            }
+        }
+        sys.stdout.write(json.dumps(resp) + '\n')
+        sys.stdout.flush()
+    elif method == 'tools/list':
+";
+        format!("{preamble}{tools_list_body}")
+    }
+
+    async fn mock_mcp_stdio_client(script: &str) -> McpClient {
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        McpClient::connect_stdio(python, &["-c".to_owned(), script.to_owned()], None, None)
+            .await
+            .expect("mock stdio connection must succeed")
+    }
+
+    #[tokio::test]
+    async fn list_tools_follows_cursor_pagination() {
+        let body = r"
+        cursor = (req.get('params') or {}).get('cursor')
+        if cursor is None:
+            # First page MUST NOT specify a cursor
+            resp = {
+                'jsonrpc': '2.0',
+                'id': req_id,
+                'result': {
+                    'tools': [{'name': 'page1_tool', 'description': 'tool on page 1', 'inputSchema': {'type': 'object'}}],
+                    'nextCursor': 'page2'
+                }
+            }
+        elif cursor == 'page2':
+            resp = {
+                'jsonrpc': '2.0',
+                'id': req_id,
+                'result': {
+                    'tools': [{'name': 'page2_tool', 'description': 'tool on page 2', 'inputSchema': {'type': 'object'}}],
+                    'nextCursor': None
+                }
+            }
+        else:
+            resp = {'jsonrpc': '2.0', 'id': req_id, 'error': {'code': -32602, 'message': 'invalid cursor'}}
+        sys.stdout.write(json.dumps(resp) + '\n')
+        sys.stdout.flush()
+";
+
+        let client = mock_mcp_stdio_client(&mock_mcp_script(body)).await;
+        let tools = client.list_tools().await.expect("list_tools must succeed");
+        assert_eq!(tools.len(), 2, "must discover tools across both pages");
+        assert_eq!(tools[0].name, "page1_tool");
+        assert_eq!(tools[1].name, "page2_tool");
+    }
+
+    #[tokio::test]
+    async fn list_tools_rejects_runaway_pagination() {
+        let body = r"
+        page += 1
+        resp = {
+            'jsonrpc': '2.0',
+            'id': req_id,
+            'result': {
+                'tools': [{'name': f'infinite_tool_{page}', 'description': 'tool', 'inputSchema': {'type': 'object'}}],
+                'nextCursor': f'cursor_{page}'
+            }
+        }
+        sys.stdout.write(json.dumps(resp) + '\n')
+        sys.stdout.flush()
+";
+
+        let client = mock_mcp_stdio_client(&mock_mcp_script(body)).await;
+        let error = client.list_tools().await.expect_err("infinite pagination must fail");
+        assert!(
+            matches!(error, McpError::PaginationExceeded { pages: 32 }),
+            "expected PaginationExceeded error, got {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_tools_follows_empty_cursor() {
+        let body = r"
+        page += 1
+        if page == 2 and (req.get('params') or {}).get('cursor') != '':
+            resp = {'jsonrpc': '2.0', 'id': req_id, 'error': {'code': -32602, 'message': 'empty cursor missing'}}
+            sys.stdout.write(json.dumps(resp) + '\n')
+            sys.stdout.flush()
+            continue
+        resp = {
+            'jsonrpc': '2.0',
+            'id': req_id,
+            'result': {
+                'tools': [{'name': f'page_{page}_tool', 'description': 'tool', 'inputSchema': {'type': 'object'}}],
+                'nextCursor': '' if page == 1 else None
+            }
+        }
+        sys.stdout.write(json.dumps(resp) + '\n')
+        sys.stdout.flush()
+";
+
+        let client = mock_mcp_stdio_client(&mock_mcp_script(body)).await;
+        let tools = client.list_tools().await.expect("list_tools must succeed");
+        assert_eq!(tools.len(), 2, "an empty cursor is an opaque continuation token");
+    }
+
+    #[tokio::test]
+    async fn list_tools_rejects_stale_cursor() {
+        let body = r"
+        page += 1
+        resp = {
+            'jsonrpc': '2.0',
+            'id': req_id,
+            'result': {
+                'tools': [{'name': f'stale_tool_{page}', 'description': 'tool', 'inputSchema': {'type': 'object'}}],
+                'nextCursor': 'same_cursor'
+            }
+        }
+        sys.stdout.write(json.dumps(resp) + '\n')
+        sys.stdout.flush()
+";
+
+        let client = mock_mcp_stdio_client(&mock_mcp_script(body)).await;
+        let error = client
+            .list_tools()
+            .await
+            .expect_err("a cursor loop must not return a partial tool list");
+        assert!(matches!(error, McpError::PaginationLoop), "{error}");
     }
 }

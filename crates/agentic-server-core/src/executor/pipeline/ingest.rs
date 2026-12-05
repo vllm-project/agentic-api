@@ -1,8 +1,9 @@
 //! Synchronous semantic state for one inference round.
 
-use crate::events::{ClassifiedSseLine, EventPayload, SSEItemType};
+use crate::events::{ClassifiedSseLine, EventFrame, EventPayload, SSEItemType};
 use crate::executor::accumulator::{ResponseAccumulator, Validation};
 use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::{Translation, TranslationContext, TranslationDispatcher};
 use crate::types::request_response::ResponsePayload;
 #[derive(PartialEq, Eq)]
@@ -21,14 +22,13 @@ pub(in crate::executor) struct RoundIngestion {
 
 impl RoundIngestion {
     pub(in crate::executor) fn new(
-        response_id: String,
-        conversation_id: Option<String>,
         validation: Validation,
         translation_context: TranslationContext,
+        budget: Option<ExecutorResponseBudget>,
     ) -> Self {
         Self {
             body_kind: BodyKind::Empty,
-            accumulator: ResponseAccumulator::with_validation(response_id, conversation_id, validation),
+            accumulator: ResponseAccumulator::with_validation_and_budget(validation, budget),
             translator: TranslationDispatcher::new(translation_context),
         }
     }
@@ -49,36 +49,81 @@ impl RoundIngestion {
     /// Ignored input emits no frames while retaining the current deferral boundary.
     pub(in crate::executor) fn push(&mut self, line: ClassifiedSseLine) -> ExecutorResult<Translation> {
         self.body_kind = BodyKind::Stream;
+        match self.accumulator.normalize_line(line)? {
+            Some(frame) => self.push_frame(frame),
+            None => Ok(self.empty_translation()),
+        }
+    }
+
+    /// Ingests an already normalized event without parsing an SSE data line.
+    pub(in crate::executor) fn push_frame(&mut self, frame: EventFrame) -> ExecutorResult<Translation> {
+        self.body_kind = BodyKind::Stream;
         Ok(
-            Self::translate_line(&mut self.accumulator, line, &mut self.translator)?.unwrap_or_else(|| Translation {
-                frames: Vec::new(),
-                defer_from_output_index: self.translator.defer_from_output_index(),
-            }),
+            Self::translate_frame(&mut self.accumulator, frame, &mut self.translator)?
+                .unwrap_or_else(|| self.empty_translation()),
         )
     }
 
+    /// Request an intentional terminal boundary using the accumulator's item
+    /// lifecycle. The normal consuming finish still owns output projection.
+    pub(in crate::executor) fn finish_for_steering(&mut self) -> ExecutorResult<bool> {
+        self.accumulator.finish_for_steering()
+    }
+
+    pub(in crate::executor) fn at_steering_boundary(&self) -> bool {
+        self.accumulator.at_steering_boundary()
+    }
+
+    pub(in crate::executor) fn ensure_steering_settled(&self) -> ExecutorResult<()> {
+        self.accumulator.ensure_steering_settled()
+    }
+
+    pub(in crate::executor) fn translate_frame(
+        accumulator: &mut ResponseAccumulator,
+        frame: EventFrame,
+        translator: &mut TranslationDispatcher,
+    ) -> ExecutorResult<Option<Translation>> {
+        let Some(frame) = accumulator.process_event_frame(frame)? else {
+            return Ok(None);
+        };
+        let call = function_event_index(&frame.payload).and_then(|index| accumulator.accumulated_function_call(index));
+        let item_type = frame
+            .output_index()
+            .and_then(|index| accumulator.accumulated_item_type(index));
+        translator.translate(frame, call, item_type).map(Some)
+    }
+
+    #[cfg(test)]
     pub(in crate::executor) fn translate_line(
         accumulator: &mut ResponseAccumulator,
         line: ClassifiedSseLine,
         translator: &mut TranslationDispatcher,
     ) -> ExecutorResult<Option<Translation>> {
-        let Some(frame) = accumulator.process_line(line)? else {
+        let Some(frame) = accumulator.normalize_line(line)? else {
             return Ok(None);
         };
-        let call = function_event_index(&frame.payload).and_then(|index| accumulator.accumulated_function_call(index));
-        translator.translate(frame, call).map(Some)
+        Self::translate_frame(accumulator, frame, translator)
+    }
+
+    fn empty_translation(&self) -> Translation {
+        Translation {
+            frames: Vec::new(),
+            defer_from_output_index: self.translator.defer_from_output_index(),
+        }
     }
 
     /// Consumes the round, applying terminal policy and public tool-search projection once.
+    /// The payload keeps the upstream identity; [`RequestContext::inject_ids`] stamps the gateway's.
+    ///
+    /// [`RequestContext::inject_ids`]: crate::executor::request::RequestContext::inject_ids
     pub(in crate::executor) fn finish(
         self,
         model: &str,
-        previous_response_id: Option<&str>,
         instructions: Option<&str>,
     ) -> ExecutorResult<ResponsePayload> {
         let mut payload = match self.body_kind {
-            BodyKind::Json => self.accumulator.finalize(model, previous_response_id, instructions),
-            BodyKind::Empty | BodyKind::Stream => self.accumulator.finish(model, previous_response_id, instructions)?,
+            BodyKind::Json => self.accumulator.finalize(model, instructions),
+            BodyKind::Empty | BodyKind::Stream => self.accumulator.finish(model, instructions)?,
         };
         let outcome = self.translator.finish()?;
         outcome.normalize_response_payload(&mut payload)?;
