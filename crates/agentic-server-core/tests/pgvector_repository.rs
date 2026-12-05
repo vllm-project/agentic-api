@@ -61,6 +61,7 @@ async fn file(repository: &dyn FileSearchRepository) -> FileObject {
         filename: "search.txt".into(),
         purpose: "assistants".into(),
         status: "processed".into(),
+        expires_at: None,
     };
     repository.stage_blob_cleanup(&file.id, "test", 0).await.unwrap();
     repository
