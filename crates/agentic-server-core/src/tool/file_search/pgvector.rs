@@ -108,7 +108,7 @@ impl FileSearchRepository for PgvectorRepository {
         request: &'a SearchRequest,
     ) -> BoxFuture<'a, Result<Vec<SearchResult>, FileSearchError>> {
         Box::pin(async move {
-            request.validate()?;
+            request.validate_candidates()?;
             if store_ids.is_empty() {
                 return Ok(Vec::new());
             }

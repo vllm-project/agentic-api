@@ -1,8 +1,10 @@
 //! Typed contracts for durable files, vector stores, and retrieval.
 
+mod chunking;
 mod config;
 mod filter;
 mod id;
+pub use chunking::{ChunkingStrategy, ContextualChunking, StaticChunking};
 pub use config::{FileSearchConfig, PgvectorConfig, PgvectorIndex};
 pub(crate) use id::cancelled_upload_error;
 pub use id::validate_file_id;
@@ -11,7 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Error;
+use crate::{error::Error, types::vector_stores::Ranker};
 
 /// Upload purposes the Files API accepts, in the order `OpenAI` reports them.
 pub const FILE_PURPOSES: [&str; 6] = ["fine-tune", "assistants", "batch", "user_data", "vision", "evals"];
@@ -52,11 +54,11 @@ pub enum FileSearchError {
     Storage(#[from] sqlx::Error),
     #[error("stored file search data could not be decoded")]
     Serialization(#[from] serde_json::Error),
-    #[error("embedding provider request failed")]
+    #[error("retrieval model provider request failed")]
     Provider(#[source] reqwest::Error),
-    #[error("embedding provider returned an invalid response")]
+    #[error("retrieval model provider returned an invalid response")]
     ProviderProtocol,
-    #[error("embedding provider returned malformed JSON")]
+    #[error("retrieval model provider returned malformed JSON")]
     ProviderDecode(#[source] serde_json::Error),
     #[error("file search worker failed")]
     Worker(#[from] tokio::task::JoinError),
@@ -94,7 +96,7 @@ impl FileSearchError {
             Self::FileNotFound { id, .. } => format!("No such File object: {id}"),
             Self::FileRejected { message, .. } => message.clone(),
             Self::Provider(_) | Self::ProviderProtocol | Self::ProviderDecode(_) => {
-                "Embedding service request failed".into()
+                "Retrieval model service request failed".into()
             }
             Self::Storage(_) | Self::Serialization(_) | Self::Worker(_) => "File search operation failed".into(),
             Self::FileStorage { .. } => {
@@ -183,7 +185,9 @@ pub struct CompoundFilter {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct RankingOptions {
-    pub ranker: Option<String>,
+    pub ranker: Option<Ranker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub score_threshold: Option<f64>,
     pub hybrid_search: Option<HybridSearchOptions>,
 }
@@ -271,35 +275,6 @@ pub struct FileObject {
     pub filename: String,
     pub purpose: String,
     pub status: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub enum ChunkingStrategy {
-    #[default]
-    Auto,
-    Static {
-        #[serde(rename = "static")]
-        config: StaticChunking,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct StaticChunking {
-    pub max_chunk_size_tokens: usize,
-    pub chunk_overlap_tokens: usize,
-}
-
-impl Default for StaticChunking {
-    fn default() -> Self {
-        Self {
-            max_chunk_size_tokens: 800,
-            chunk_overlap_tokens: 400,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -412,6 +387,21 @@ impl SearchRequest {
     /// # Errors
     /// Returns an invalid-request error for unsupported options or exceeded limits.
     pub fn validate(&self) -> Result<(), FileSearchError> {
+        self.validate_with_limit(50)
+    }
+
+    pub(crate) fn validate_candidates(&self) -> Result<(), FileSearchError> {
+        self.validate_with_limit(if self.uses_model_ranker() { 1_000 } else { 50 })
+    }
+
+    pub(crate) fn uses_model_ranker(&self) -> bool {
+        self.ranking_options
+            .as_ref()
+            .and_then(|options| options.ranker)
+            .is_some_and(Ranker::uses_model)
+    }
+
+    fn validate_with_limit(&self, max_results: usize) -> Result<(), FileSearchError> {
         let queries = match &self.query {
             SearchQuery::Text(query) => std::slice::from_ref(query),
             SearchQuery::Texts(queries) => queries,
@@ -424,11 +414,8 @@ impl SearchRequest {
         {
             return invalid("query must contain 1 to 16 nonempty strings of at most 4096 bytes each");
         }
-        if !(1..=50).contains(&self.max_num_results.unwrap_or(10)) {
-            return invalid("max_num_results must be between 1 and 50");
-        }
-        if self.rewrite_query {
-            return invalid("rewrite_query is not supported by in-tree file search");
+        if !(1..=max_results).contains(&self.max_num_results.unwrap_or(10)) {
+            return invalid(&format!("max_num_results must be between 1 and {max_results}"));
         }
         if let Some(options) = &self.ranking_options {
             options.validate()?;
@@ -444,12 +431,13 @@ impl RankingOptions {
     /// # Errors
     /// Returns an invalid-request error for unsupported ranking or invalid weights.
     pub fn validate(&self) -> Result<(), FileSearchError> {
-        if self
-            .ranker
-            .as_deref()
-            .is_some_and(|ranker| !matches!(ranker, "auto" | "none"))
-        {
-            return invalid("ranker must be auto or none; neural and classifier reranking are not supported");
+        if let Some(model) = &self.model {
+            if model.trim().is_empty() || model.len() > 385 {
+                return invalid("ranker model selector must contain 1 to 385 bytes");
+            }
+            if self.ranker == Some(Ranker::None) {
+                return invalid("model selector requires a model ranker");
+            }
         }
         if self
             .score_threshold

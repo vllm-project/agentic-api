@@ -5,6 +5,8 @@ use std::{fmt, path::PathBuf};
 use super::{FileSearchError, invalid};
 use serde::{Deserialize, Serialize};
 
+use crate::types::vector_stores::VectorStoresConfig;
+
 /// Deployment-controlled embedding connection. An absent connection selects keyword retrieval.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,6 +17,8 @@ pub struct FileSearchConfig {
     pub embedding_base_url: Option<String>,
     pub embedding_model: Option<String>,
     pub embedding_api_key: Option<String>,
+    #[serde(default)]
+    pub vector_stores: VectorStoresConfig,
 }
 
 impl fmt::Debug for FileSearchConfig {
@@ -29,7 +33,7 @@ impl fmt::Debug for FileSearchConfig {
                 "embedding_api_key",
                 &self.embedding_api_key.as_ref().map(|_| "[REDACTED]"),
             )
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

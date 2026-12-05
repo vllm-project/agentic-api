@@ -1,0 +1,339 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS05OGQyZjJhZGEzYjExNzFlMTZkMTRlYWFlNTNjOTBjZA0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLTk4ZDJmMmFkYTNiMTE3MWUxNmQxNGVhYWU1M2M5MGNkDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0ibm90ZXMudHh0Ig0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluDQoNCkRlcGxveW1lbnQgY2hlY2tsaXN0Ci0gUmVnaW9uOiBldS13ZXN0Ci0gUmVsZWFzZSBjb2Rld29yZDogUEFQQVlBLTcKLSBPd25lcjogcGxhdGZvcm0gdGVhbQoNCi0tOThkMmYyYWRhM2IxMTcxZTE2ZDE0ZWFhZTUzYzkwY2QtLQ0K
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=98d2f2ada3b1171e16d14eaae53c90cd
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a2475c-1287-7d01-89e5-bcf389ffb130
+      object: file
+      bytes: 91
+      created_at: 1796493546
+      filename: notes.txt
+      purpose: assistants
+      status: processed
+- filename: t2
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      name: agentic-file-search-ranking-probe
+      file_ids:
+      - file-01a2475c-1287-7d01-89e5-bcf389ffb130
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863
+      object: vector_store
+      created_at: 1796493546
+      name: agentic-file-search-ranking-probe
+      usage_bytes: 91
+      file_counts:
+        in_progress: 0
+        completed: 1
+        failed: 0
+        cancelled: 0
+        total: 1
+      status: completed
+      metadata: {}
+- filename: t3
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863/search
+    query_params: {}
+    body:
+      query: What is the release codeword?
+      rewrite_query: false
+      max_num_results: 1
+      ranking_options:
+        ranker: auto
+        score_threshold: 0.0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - What is the release codeword?
+      data:
+      - file_id: file-01a2475c-1287-7d01-89e5-bcf389ffb130
+        filename: notes.txt
+        score: 0.9
+        attributes: {}
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      has_more: false
+      next_page: null
+- filename: t4
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863/search
+    query_params: {}
+    body:
+      query: What is the release codeword?
+      rewrite_query: true
+      max_num_results: 1
+      ranking_options:
+        ranker: auto
+        score_threshold: 0.0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - release codeword
+      data:
+      - file_id: file-01a2475c-1287-7d01-89e5-bcf389ffb130
+        filename: notes.txt
+        score: 0.9
+        attributes: {}
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      has_more: false
+      next_page: null
+- filename: t5
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863/search
+    query_params: {}
+    body:
+      query:
+      - release codeword
+      - deployment owner
+      rewrite_query: true
+      max_num_results: 1
+      ranking_options:
+        ranker: auto
+        score_threshold: 0.0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - release codeword
+      - deployment owner platform
+      data:
+      - file_id: file-01a2475c-1287-7d01-89e5-bcf389ffb130
+        filename: notes.txt
+        score: 0.9
+        attributes: {}
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      has_more: false
+      next_page: null
+- filename: t6
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863/search
+    query_params: {}
+    body:
+      query: What is the release codeword?
+      rewrite_query: true
+      max_num_results: 1
+      ranking_options:
+        ranker: none
+        score_threshold: 0.0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - release codeword
+      data:
+      - file_id: file-01a2475c-1287-7d01-89e5-bcf389ffb130
+        filename: notes.txt
+        score: 0.3652261267751422
+        attributes: {}
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      has_more: false
+      next_page: null
+- filename: t7
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863/search
+    query_params: {}
+    body:
+      query: What is the release codeword?
+      rewrite_query: true
+      max_num_results: 1
+      ranking_options:
+        ranker: auto
+        score_threshold: 1.0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - release codeword
+      data: []
+      has_more: false
+      next_page: null
+- filename: t8
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863/search
+    query_params: {}
+    body:
+      query: What is the release codeword?
+      rewrite_query: false
+      max_num_results: 1
+      ranking_options:
+        ranker: default-2024-11-15
+        score_threshold: 0.0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'json error: unknown variant `default-2024-11-15`, expected one of
+          `auto`, `none`, `neural`, `classifier` at line 1 column 131'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t9
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863/search
+    query_params: {}
+    body:
+      query: What is the release codeword?
+      rewrite_query: false
+      max_num_results: 1
+      ranking_options:
+        ranker: invalid-ranker
+        score_threshold: 0.0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'json error: unknown variant `invalid-ranker`, expected one of `auto`,
+          `none`, `neural`, `classifier` at line 1 column 127'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t10
+  request:
+    method: DELETE
+    path: /v1/vector_stores/vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a2475c-12bc-74b1-80d5-de8e8b9ce863
+      object: vector_store.deleted
+      deleted: true
+- filename: t11
+  request:
+    method: DELETE
+    path: /v1/files/file-01a2475c-1287-7d01-89e5-bcf389ffb130
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a2475c-1287-7d01-89e5-bcf389ffb130
+      object: file
+      deleted: true

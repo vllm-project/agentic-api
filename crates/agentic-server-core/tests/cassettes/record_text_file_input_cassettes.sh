@@ -34,6 +34,8 @@
 #                  with filters and ranking) and the Responses file_search tool
 #                  (results include, streaming, tool_choice, continuation,
 #                  missing or empty stores, detached and deleted files)
+#   files-search-ranking
+#                  vector-store query rewriting, ranker selection, and thresholds
 #   files-search-history
 #                  omitted search results, retrieval with include, and recall
 #                  of unquoted passages through both continuation modes
@@ -356,6 +358,7 @@ expected_words = {
     "api": [],
     "input": [],
     "search": [],
+    "search-ranking": [],
     "search-history": [],
     "search-deletion": [],
     "compact": [],
@@ -404,6 +407,21 @@ if scenario != "errors" and uploads == 0:
     raise SystemExit(f"ERROR: {path} has no successful Files API upload")
 if scenario in {"input", "search", "compact"} and not any(marker in text for text in answers):
     raise SystemExit(f"ERROR: no {scenario} answer contains {marker}; no file content reached the model")
+if scenario == "search-ranking":
+    searches = [
+        turn["response"] for turn in turns
+        if turn["request"].get("path", "").endswith("/search")
+    ]
+    if len(searches) != 7 or any(result.get("status_code") != 200 for result in searches[:5]):
+        raise SystemExit("ERROR: search-ranking must record all seven searches and complete the first five")
+    for result in searches[:5]:
+        body = result.get("body") or {}
+        if body.get("object") != "vector_store.search_results.page" or not body.get("search_query"):
+            raise SystemExit("ERROR: search-ranking must record result pages with search queries")
+        if len(body.get("data", [])) > 1:
+            raise SystemExit("ERROR: search-ranking returned more than the requested result limit")
+    if searches[-1].get("status_code") != 400:
+        raise SystemExit("ERROR: search-ranking must reject the invalid ranker")
 if scenario == "search-history":
     if len(turns) != 24 or any(turn["response"]["status_code"] != 200 for turn in turns):
         raise SystemExit("ERROR: search-history must complete all 24 HTTP exchanges")
@@ -495,7 +513,7 @@ record_provider_suite() {
         record_files_scenario errors "$provider" "$conversation_flag" "$conversation_endpoint" "$model" \
           "$BASE_DIR/files-api-errors-${provider}-${model_slug}.yaml"
         ;;
-      files-api|files-input|files-search|files-search-history|files-search-deletion|files-compact)
+      files-api|files-input|files-search|files-search-ranking|files-search-history|files-search-deletion|files-compact)
         local kind="${scenario#files-}"
         local name="$kind"
         [[ "$kind" == "api" ]] && name=endpoints

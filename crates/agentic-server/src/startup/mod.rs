@@ -171,6 +171,10 @@ fn build_config(llm_api_base: String, common: &CommonArgs, file: &FileConfig) ->
         CodeInterpreterEnvironmentValues::from_process(),
     )?;
     let responses_config = resolve_responses_config(&file.responses)?;
+    let mut vector_stores = file.vector_stores.clone().unwrap_or_default();
+    for provider in vector_stores.providers.values_mut() {
+        provider.api_key = provider.api_key_env.as_deref().and_then(environment_value);
+    }
     Ok(Config {
         llm_api_base,
         openai_api_key: common.openai_api_key.clone(),
@@ -200,6 +204,7 @@ fn build_config(llm_api_base: String, common: &CommonArgs, file: &FileConfig) ->
                     .or_else(|| file.file_search.embedding_model.clone()),
                 embedding_api_key: environment_value("AGENTIC_FILE_SEARCH_EMBEDDING_API_KEY")
                     .or_else(|| file.file_search.api_key_env.as_deref().and_then(environment_value)),
+                vector_stores,
             },
             web_search,
             web_fetch,
@@ -418,7 +423,7 @@ mod tests {
             llm_api_base: Some("invalid-saved-http-url".to_owned()),
             ..FileConfig::default()
         };
-        super::run(cli, home.path().to_owned(), Some(file), Some(native))
+        Box::pin(super::run(cli, home.path().to_owned(), Some(file), Some(native)))
             .await
             .unwrap();
     }
