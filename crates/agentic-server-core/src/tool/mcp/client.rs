@@ -17,7 +17,7 @@ use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::child_process::TokioChildProcess;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp_reqwest as http_client;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -87,9 +87,6 @@ pub enum McpError {
 
     #[error("MCP tools/list returned a repeated pagination cursor")]
     PaginationLoop,
-
-    #[error("MCP tool arguments must be a JSON object")]
-    InvalidArguments,
 
     #[error("MCP server returned an unexpected response during {operation}")]
     UnexpectedResponse { operation: McpOperation },
@@ -301,17 +298,14 @@ impl McpClient {
     ///
     /// # Errors
     ///
-    /// Returns [`McpError::InvalidArguments`] if `arguments` is not a JSON object.
     /// Returns [`McpError::Timeout`] if `tools/call` exceeds the configured timeout.
     /// Returns [`McpError::Operation`] if the server rejects or fails the request.
     /// Returns [`McpError::UnexpectedResponse`] if the server returns another response kind.
-    pub async fn call_tool(&self, name: &str, arguments: Option<Value>) -> Result<CallToolResult, McpError> {
-        let arguments = match arguments {
-            Some(Value::Object(map)) => Some(map),
-            Some(_) => return Err(McpError::InvalidArguments),
-            None => None,
-        };
-
+    pub async fn call_tool(
+        &self,
+        name: &str,
+        arguments: Option<Map<String, Value>>,
+    ) -> Result<CallToolResult, McpError> {
         let mut params = CallToolRequestParams::new(name.to_owned());
         params.arguments = arguments;
         if self.propagate_trace_context {

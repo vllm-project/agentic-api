@@ -82,7 +82,10 @@ const INSTRUMENT_KEYS: &[(&str, &[&str])] = &[
 /// Values each attribute key may take. Keys absent here are checked by
 /// [`value_allowed`].
 const KEY_VALUES: &[(&str, &[&str])] = &[
-    ("agentic.api", &["responses", "messages"]),
+    (
+        "agentic.api",
+        &["responses", "messages", "chat_completions", "completions", "embeddings"],
+    ),
     ("agentic.route", &["executor", "proxy"]),
     ("agentic.stream", &["true", "false"]),
     (

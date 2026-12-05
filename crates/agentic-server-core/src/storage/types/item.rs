@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::storage::models::Item as StorageDbItem;
 use crate::storage::{StorageError, StoreResult};
-use crate::types::io::InOutItem;
+use crate::types::io::{ApplyInclude, InOutItem, InputItem, ItemInclude, OutputItem};
 use crate::utils::common::{utcnow_str, uuid7_str};
 
 /// Item kind (input vs output). Both shapes share item types, so the kind is recorded beside the item.
@@ -58,6 +58,18 @@ pub(in crate::storage) fn decode_public(row: &StorageDbItem) -> StoreResult<InOu
 /// # Errors
 /// Returns [`StorageError::Validation`] for an empty ID, or a serialization error.
 pub(in crate::storage) fn encode(item: &InOutItem) -> StoreResult<StorageDbItem> {
+    // Persist the complete public item, independently of the request's presentation selection.
+    let mut expanded;
+    let item = if matches!(
+        item,
+        InOutItem::Input(InputItem::FileSearchCall(_)) | InOutItem::Output(OutputItem::FileSearchCall(_))
+    ) {
+        expanded = item.clone();
+        expanded.apply_include(&[ItemInclude::FileSearchCallResults]);
+        &expanded
+    } else {
+        item
+    };
     let public_id = match item.id() {
         Some("") => return Err(StorageError::Validation("item id cannot be an empty string".to_owned())),
         Some(id) => id.to_owned(),

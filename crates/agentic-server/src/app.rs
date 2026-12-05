@@ -220,19 +220,6 @@ impl Drop for WebSocketGuard {
     }
 }
 
-/// Parse the comma-separated `CORS_ALLOWED_ORIGINS` value.
-///
-/// `*` is kept verbatim as a sentinel so [`ServerConfig::cors_layer`] can map it
-/// to `AllowOrigin::any()`; passing it to `AllowOrigin::list` panics.
-fn parse_cors_allowed_origins(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|origin| !origin.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 /// Server-level configuration read from environment variables.
 pub struct ServerConfig {
     pub cors_allowed_origins: Vec<String>,
@@ -250,7 +237,7 @@ impl ServerConfig {
         let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS")
             .ok()
             .as_deref()
-            .map(parse_cors_allowed_origins)
+            .map(agentic_core::utils::parse_comma_list)
             .unwrap_or_default();
         #[cfg(feature = "openapi")]
         let enable_openapi_docs =
@@ -305,15 +292,6 @@ pub struct AppState {
     pub shutdown_token: CancellationToken,
     /// Tracks upgraded WebSocket tasks, which Axum does not await during HTTP drain.
     pub websocket_tracker: WebSocketTracker,
-    /// vLLM base URL — used by the `/ready` health probe.
-    pub llm_api_base: String,
-    /// Whether `/ready` should omit the upstream health check.
-    pub skip_llm_ready_check: bool,
-    /// Server-configured API key; used as fallback when the request carries no
-    /// `Authorization` header on the executor path. Also authenticates local
-    /// response retrieval, conversations, and file/vector-store routes when
-    /// OIDC is disabled.
-    pub openai_api_key: Option<String>,
     /// Ceiling on serialized inbound request bytes, applied uniformly to every
     /// request-bearing endpoint and to WebSocket messages and frames.
     ///
@@ -348,15 +326,17 @@ fn disable_nagle(stream: &mut TcpStream) {
     }
 }
 
-pub fn build_router(state: AppState, server_config: &ServerConfig) -> Router {
-    build_router_with_auth(state, server_config, None)
-}
-
 pub fn build_router_with_auth(
     state: AppState,
     server_config: &ServerConfig,
     authenticator: Option<OidcAuthenticator>,
 ) -> Router {
+    let api_key = state
+        .proxy_state
+        .config
+        .openai_api_key
+        .as_deref()
+        .filter(|key| authenticator.is_none() && !key.is_empty());
     let public_routes = Router::new().route("/health", get(health)).route("/ready", get(ready));
     #[cfg(feature = "openapi")]
     let public_routes = if server_config.enable_openapi_docs {
@@ -364,25 +344,6 @@ pub fn build_router_with_auth(
     } else {
         public_routes
     };
-    // Retrieval, cancellation, and deletion act on local storage, so they cannot rely on upstream
-    // credential validation.
-    let mut retrieval_route = get(retrieve_response).delete(delete_response);
-    let mut cancel_route = post(cancel_response);
-    let mut input_items_route = get(list_input_items);
-    if authenticator.is_none()
-        && let Some(key) = state.openai_api_key.as_ref().filter(|key| !key.is_empty())
-    {
-        retrieval_route = retrieval_route.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
-        cancel_route = cancel_route.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
-        input_items_route = input_items_route.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
-    }
-    let mut file_search_routes = file_search::router(state.max_request_body_size.get());
-    if authenticator.is_none()
-        && let Some(key) = state.openai_api_key.as_ref().filter(|key| !key.is_empty())
-    {
-        file_search_routes =
-            file_search_routes.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
-    }
     let upstream_routes = Router::new()
         .route("/v1/chat/completions", post(chat_completions))
         .route("/v1/completions", post(completions))
@@ -396,7 +357,10 @@ pub fn build_router_with_auth(
     } else {
         upstream_routes
     };
-    let mut conversation_routes = Router::new()
+    // Local storage routes cannot rely on upstream credential validation, so require the
+    // configured API key directly when neither OIDC nor direct-mode outer auth is active.
+    let mut local_routes = Router::new()
+        .merge(file_search::router(state.max_request_body_size.get()))
         .route("/v1/conversations", post(create_conversation))
         .route(
             "/v1/conversations/{conversation_id}",
@@ -411,25 +375,26 @@ pub fn build_router_with_auth(
         .route(
             "/v1/conversations/{conversation_id}/items/{item_id}",
             get(retrieve_item).delete(delete_item),
-        );
-    if authenticator.is_none()
-        && let Some(key) = state.openai_api_key.as_ref().filter(|key| !key.is_empty())
+        )
+        .route(
+            "/v1/responses/{response_id}",
+            get(retrieve_response).delete(delete_response),
+        )
+        .route("/v1/responses/{response_id}/cancel", post(cancel_response))
+        .route("/v1/responses/{response_id}/input_items", get(list_input_items));
+    if state.direct_status.is_none()
+        && let Some(key) = api_key
     {
-        conversation_routes =
-            conversation_routes.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key));
+        local_routes = local_routes.route_layer(middleware::from_fn_with_state(key.to_owned(), require_api_key));
     }
     let protected_routes = Router::new()
         .merge(upstream_routes)
-        .merge(file_search_routes)
-        .merge(conversation_routes)
+        .merge(local_routes)
         .route("/v1/models", get(models))
         // A wildcard, because model IDs such as `org/name` contain slashes.
         .route("/v1/models/{*model}", get(retrieve_model))
         .route("/v1/responses", post(responses).get(responses_ws_with_auth))
-        .route("/v1/responses/compact", post(compact_response))
-        .route("/v1/responses/{response_id}", retrieval_route)
-        .route("/v1/responses/{response_id}/cancel", cancel_route)
-        .route("/v1/responses/{response_id}/input_items", input_items_route);
+        .route("/v1/responses/compact", post(compact_response));
     // Layered before authentication, so it runs after it and sees the principal.
     let protected_routes = match server_config.rate_limit {
         Some(config) => protected_routes.route_layer(middleware::from_fn_with_state(
@@ -438,19 +403,12 @@ pub fn build_router_with_auth(
         )),
         None => protected_routes,
     };
-    let protected_routes = match authenticator {
-        Some(authenticator) => {
-            protected_routes.route_layer(middleware::from_fn_with_state(authenticator, require_oidc))
-        }
-        None => match (
-            state.direct_status.as_ref(),
-            state.openai_api_key.as_ref().filter(|key| !key.is_empty()),
-        ) {
-            (Some(_), Some(key)) => {
-                protected_routes.route_layer(middleware::from_fn_with_state(key.clone(), require_api_key))
-            }
-            _ => protected_routes,
-        },
+    let protected_routes = if let Some(authenticator) = authenticator {
+        protected_routes.route_layer(middleware::from_fn_with_state(authenticator, require_oidc))
+    } else if let (Some(_), Some(key)) = (&state.direct_status, api_key) {
+        protected_routes.route_layer(middleware::from_fn_with_state(key.to_owned(), require_api_key))
+    } else {
+        protected_routes
     };
 
     public_routes
@@ -467,24 +425,23 @@ pub fn build_router_with_auth(
 
 #[cfg(test)]
 mod tests {
+    use agentic_core::utils::parse_comma_list;
+
     use super::*;
 
     #[test]
     fn cors_allowed_origins_parser_splits_trims_and_drops_empty_entries() {
         assert_eq!(
-            parse_cors_allowed_origins(" https://a.example , http://b.example ,, "),
+            parse_comma_list(" https://a.example , http://b.example ,, "),
             ["https://a.example", "http://b.example"]
         );
-        assert!(parse_cors_allowed_origins("").is_empty());
+        assert!(parse_comma_list("").is_empty());
     }
 
     #[test]
     fn cors_allowed_origins_parser_preserves_wildcard_sentinel() {
-        assert_eq!(parse_cors_allowed_origins("*"), ["*"]);
-        assert_eq!(
-            parse_cors_allowed_origins(" *, https://a.example "),
-            ["*", "https://a.example"]
-        );
+        assert_eq!(parse_comma_list("*"), ["*"]);
+        assert_eq!(parse_comma_list(" *, https://a.example "), ["*", "https://a.example"]);
     }
 
     /// A wildcard origin must not reach `AllowOrigin::list`, which panics on it.
@@ -492,7 +449,7 @@ mod tests {
     #[test]
     fn cors_layer_accepts_wildcard_without_panicking() {
         let config = ServerConfig {
-            cors_allowed_origins: parse_cors_allowed_origins("*"),
+            cors_allowed_origins: parse_comma_list("*"),
             rate_limit: None,
             #[cfg(feature = "openapi")]
             enable_openapi_docs: false,
@@ -503,7 +460,7 @@ mod tests {
     #[test]
     fn cors_layer_accepts_explicit_origins() {
         let config = ServerConfig {
-            cors_allowed_origins: parse_cors_allowed_origins("https://a.example,https://b.example"),
+            cors_allowed_origins: parse_comma_list("https://a.example,https://b.example"),
             rate_limit: None,
             #[cfg(feature = "openapi")]
             enable_openapi_docs: false,

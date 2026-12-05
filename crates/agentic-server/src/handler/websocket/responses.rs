@@ -47,10 +47,6 @@ type WsSender = mpsc::Sender<WsOutboundEvent>;
 /// `WS_OUTBOUND_BUFFER * max_stream_event_bytes` serialized bytes.
 const WS_OUTBOUND_BUFFER: usize = 64;
 
-pub async fn responses_ws(State(state): State<AppState>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
-    upgrade_responses_ws(state, headers, ws, None, None)
-}
-
 pub(crate) async fn responses_ws_with_auth(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedPrincipal>>,
@@ -241,7 +237,7 @@ where
 
 struct RequestExecution<'a> {
     state: &'a AppState,
-    auth: Option<String>,
+    upstream_headers: HeaderMap,
     outbound_tx: &'a mpsc::Sender<WsOutboundEvent>,
     disposal: &'a CancellationToken,
     session: &'a Arc<ResponseSession>,
@@ -251,7 +247,6 @@ struct RequestExecution<'a> {
 
 async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>) -> Result<(), WsError> {
     let state = context.state;
-    let auth = context.auth.take();
     let outbound_tx = context.outbound_tx;
     let session = context.session;
     let event_limit = context.event_limit;
@@ -266,11 +261,8 @@ async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>
     let mut execution = telemetry::dispatch(execution, state);
 
     // Reject before a session continuation can acquire and consume its parent checkpoint.
-    if let Err(error) = payload.ensure_supported_parameters(
-        state.exec_ctx.model_capabilities.for_model(&payload.model),
-        state.exec_ctx.responses_config.prompt_cache_options_supported,
-    ) {
-        let result = Err(WsError::from(ExecutorError::from(error)));
+    if let Err(error) = state.exec_ctx.validate_supported_parameters(&payload) {
+        let result = Err(WsError::from(error));
         telemetry::finish_local(&mut execution, &result);
         return result;
     }
@@ -300,7 +292,7 @@ async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>
             .prepare_successor(
                 &payload,
                 Arc::clone(&state.exec_ctx),
-                auth.as_deref(),
+                &context.upstream_headers,
                 event_limit.executor_limit(stream_id.as_ref()),
                 execution,
             )
@@ -308,7 +300,7 @@ async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>
     } else {
         let prepared = ExecuteRequest::new(payload, Arc::clone(&state.exec_ctx))
             .with_execution_span(execution)
-            .with_auth(auth)
+            .with_upstream_headers(std::mem::take(&mut context.upstream_headers))
             .with_session(session, None)?
             .with_max_stream_event_bytes(event_limit.executor_limit(stream_id.as_ref()))
             .prepare_retained()

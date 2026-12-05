@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::Message;
 use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
 use agentic_core::test_support::TestContext;
-use agentic_server::app::{AppState, ServerConfig, WebSocketTracker, build_router};
+use agentic_server::app::{AppState, ServerConfig, WebSocketTracker, build_router_with_auth};
 use agentic_server::telemetry::websocket::WebSocketMetrics;
 
 #[allow(dead_code)]
@@ -145,7 +145,7 @@ async fn gateway_state(upstream: &str, metrics: &Metrics) -> AppState {
 }
 
 async fn gateway(state: AppState) -> Server {
-    Server::start(build_router(state, &ServerConfig::from_env())).await
+    Server::start(build_router_with_auth(state, &ServerConfig::from_env(), None)).await
 }
 
 fn request(prompt: &str, stream: bool, store: bool) -> Value {
@@ -409,5 +409,98 @@ async fn websocket_drain_cancels_queued_requests_once_and_finishes_the_active_on
     assert_eq!(executions_total(&points), 2);
     assert_eq!(outcome(&points, "completed"), 1);
     assert_eq!(delivery(&points, "delivered"), 1);
+    assert_eq!(total(&points, "agentic.execution.active", &[]), 0);
+}
+
+#[tokio::test]
+async fn passthrough_routes_record_api_specific_execution_metrics() {
+    let metrics = Metrics::new();
+    let router = axum::Router::new()
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(|| async { ([("content-type", "application/json")], r#"{"id":"chatcmpl_1"}"#) }),
+        )
+        .route(
+            "/v1/completions",
+            axum::routing::post(|| async { ([("content-type", "application/json")], r#"{"id":"cmpl_1"}"#) }),
+        )
+        .route(
+            "/v1/embeddings",
+            axum::routing::post(|| async {
+                (
+                    http::StatusCode::SERVICE_UNAVAILABLE,
+                    r#"{"error":{"message":"unavailable"}}"#,
+                )
+            }),
+        );
+    let upstream = Server::start(router).await;
+    let gateway = gateway(gateway_state(&upstream.url, &metrics).await).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let cases = [
+        (
+            "/v1/chat/completions",
+            json!({"model": "test-model", "messages": [{"role": "user", "content": "hi"}], "stream": false}),
+            200,
+            "chat_completions",
+            "completed",
+            None,
+        ),
+        (
+            "/v1/completions",
+            json!({"model": "test-model", "prompt": "hi", "stream": false}),
+            200,
+            "completions",
+            "completed",
+            None,
+        ),
+        (
+            "/v1/embeddings",
+            json!({"model": "test-model", "input": "hi"}),
+            503,
+            "embeddings",
+            "failed",
+            Some("upstream_status"),
+        ),
+    ];
+
+    for (path, payload, expected_status, _, _, _) in &cases {
+        let resp = client
+            .post(format!("{}{path}", gateway.url))
+            .json(payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), *expected_status);
+        let _ = resp.text().await.unwrap();
+    }
+
+    let points = metrics
+        .wait_for("three passthrough executions", |points| executions_total(points) >= 3)
+        .await;
+    assert_eq!(executions_total(&points), 3);
+    assert_eq!(
+        total(&points, "agentic.execution.count", &[("agentic.api", "responses")]),
+        0
+    );
+    for (_, _, _, api, expected_outcome, error_type) in &cases {
+        let mut filters = vec![
+            ("agentic.api", *api),
+            ("agentic.route", "proxy"),
+            ("agentic.execution.outcome", *expected_outcome),
+        ];
+        if let Some(error_type) = error_type {
+            filters.push(("error.type", *error_type));
+        }
+        assert_eq!(total(&points, "agentic.execution.count", &filters), 1);
+        assert_eq!(
+            total(
+                &points,
+                "agentic.execution.duration",
+                &[("agentic.api", *api), ("agentic.route", "proxy")],
+            ),
+            1
+        );
+    }
     assert_eq!(total(&points, "agentic.execution.active", &[]), 0);
 }

@@ -10,7 +10,7 @@ use agentic_core::proxy::ProxyState;
 use agentic_core::readiness::llm_readiness_client;
 use agentic_core::types::{file_search::FileSearchConfig, model_capabilities::ModelCapabilities};
 use agentic_server::app::{
-    AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ReadinessTracker, ServerConfig, WebSocketTracker, build_router,
+    AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ReadinessTracker, ServerConfig, WebSocketTracker, build_router_with_auth,
 };
 use agentic_server::model_capabilities::ServedModel;
 use agentic_server::server::DirectInferenceStatus;
@@ -336,12 +336,9 @@ pub async fn start(
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base,
-        skip_llm_ready_check: false,
-        openai_api_key: None,
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
-    let router = build_router(state, &ServerConfig::from_env());
+    let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move {

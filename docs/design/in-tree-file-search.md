@@ -8,7 +8,7 @@ executor and shared persistence layer.
 
 1. Upload a file through `POST /v1/files` into local filesystem storage. Text
    ingestion is built in; optional `file-search-pdf` builds also extract PDF text
-   using bounded parser APIs (Rust 1.88 or newer).
+   using bounded parser APIs (the workspace requires Rust 1.98.1 or newer).
 2. Create a vector store and attach the uploaded file through `/v1/vector_stores`.
 3. Extract text, create overlapping token chunks, obtain embeddings from a
    configured OpenAI-compatible embeddings endpoint, and persist chunks.
@@ -21,6 +21,9 @@ executor and shared persistence layer.
    files become `input_text` parts in the request. Canonical history, compaction
    windows, and multi-agent tree snapshots keep the client's reference, so each
    request resolves it again.
+7. History stores the public `file_search_call` with full retrieved passages at its
+   original position after reasoning. `normalized_model_input` reconstructs the
+   function call and output for each inference round; retrieval applies its own `include`.
 
 ## Boundaries
 
@@ -39,8 +42,10 @@ executor and shared persistence layer.
   rank candidates in its own database. The default blob store uses local files,
   including a mounted PVC. Cross-system adapters own recovery for partial writes.
 - `tool/file_search/handler.rs` implements the existing typed tool interfaces.
-- HTTP handlers call core service methods through `ExecutionContext`; they do
-  not import the storage layer.
+  Its `GatewayExecutor::prepare` hook verifies vector stores before inference or an SSE success response.
+- Files HTTP handlers delegate to `FileHandler`, which owns upload, listing,
+  retrieval, content download, and deletion through the shared file service.
+  Vector store HTTP handlers access that same service through `FileHandler`.
 
 ## Behavior
 
@@ -81,6 +86,7 @@ must be rejected explicitly rather than silently ignored.
 Types live at `crate::types::file_search`:
 
 - `FileSearchConfig`: `files_storage_dir: Option<PathBuf>`,
+  `sqlite_vec_extension_path: Option<PathBuf>`,
   `embedding_base_url: Option<String>`,
   `embedding_model: Option<String>`, `embedding_api_key: Option<String>`;
   implements `Default`, `Clone`, `Debug`, `Serialize`, and `Deserialize`.
@@ -96,7 +102,8 @@ Types live at `crate::types::file_search`:
 - `CreateVectorStoreRequest`, `AttachFileRequest`, `FileObject`,
   `VectorStoreObject`, `VectorStoreFileObject`, `DeleteObject`,
   `ListResponse<T>` provide the corresponding OpenAI-shaped payloads.
-- `ListParams`: optional `limit`, `after`, `before`, `order`, validated by service.
+- `ListParams`: optional `limit`, `after`, `before`, `order`, and `purpose`, validated by service.
+  `purpose` filters Files listings; vector-store and attachment listings reject it.
 
 `crate::tool::file_search::FileSearchService` is cloneable and exposes:
 
@@ -117,6 +124,16 @@ pub async fn get_vector_store_file(&self, store_id: &str, file_id: &str) -> Resu
 pub async fn detach_file(&self, store_id: &str, file_id: &str) -> Result<DeleteObject, FileSearchError>;
 pub async fn search(&self, store_ids: &[String], request: &SearchRequest) -> Result<SearchResponse, FileSearchError>;
 ```
+
+`FileSearchService::configured` is the asynchronous startup constructor that selects the exact SQL or sqlite-vec
+repository from configuration. `new` always builds the exact SQL provider; `with_providers` accepts an injected
+repository and blob store. Files and vector-store transport handlers obtain this same service through
+`FileHandler::service() -> ExecutorResult<&FileSearchService>`.
+
+Construct public call items with `FileSearchCall::new`; a private presentation flag means external Rust callers
+cannot use struct literals. Apply `ApplyInclude` to select client results while canonical history retains passages.
+Deployments containing the older model-facing file-search history need fresh storage: the canonical-history fix
+does not migrate those rows or change the schema/minimum migration. See the [API guide](../api/file-search.md).
 
 `FileSearchError` variants distinguish `InvalidRequest(String)`, `NotFound(String)`,
 `Conflict(String)`, `Unavailable(String)`, storage errors, and provider errors with

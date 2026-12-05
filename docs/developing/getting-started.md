@@ -34,14 +34,19 @@ Build both binaries, then let the CLI start Agentic API and configure the harnes
 
 ```console
 cargo build -p agentic-server --bins
-./target/debug/agentic run codex --model Qwen/your-model
-./target/debug/agentic run claude --model Qwen/your-model
+./target/debug/agentic run codex --upstream http://127.0.0.1:8000 --model MODEL_ID
+./target/debug/agentic run claude --upstream http://127.0.0.1:8000 --model SERVED_MODEL_ALIAS
 ```
 
 For an existing OpenAI-compatible upstream, pass its `http://` or `https://` base URL with `--upstream`. The harness
 model defaults to the first entry from the upstream's `/v1/models`; add `--model` to choose another. SQLite is the
 default; pass `--database-url postgresql://...` for a shared PostgreSQL deployment. Use `agentic validate` to check
 prerequisites without launching a session.
+
+Without `--upstream`, the current Rust launcher selects direct vLLM inference and requires the unpublished
+`agentic-server-native` binary plus `model.config`. Build that binary alongside `agentic-server` and follow
+[direct inference setup](../guides/configuration.md#direct-inference-in-source-builds). Direct mode serves Responses;
+Claude Code requires the HTTP upstream mode shown above.
 
 For a deliberately unattended session in an externally isolated environment, add `--yolo`. This skips Claude Code
 permission checks and disables Codex approvals and sandboxing.

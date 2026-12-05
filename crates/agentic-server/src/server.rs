@@ -85,9 +85,6 @@ async fn build_state(
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token,
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base.clone(),
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key.clone(),
         max_request_body_size,
     })
 }
@@ -115,7 +112,7 @@ async fn serve_gateway(
     let addr = listener.local_addr()?;
     info!("gateway listening on {addr}");
     let mut cleanup_workers = JoinSet::new();
-    if let Some(service) = cleanup_service {
+    if let Ok(service) = cleanup_service {
         let cleanup_shutdown = shutdown_token.clone();
         cleanup_workers.spawn(async move {
             let mut interval = tokio::time::interval_at(

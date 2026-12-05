@@ -1,7 +1,70 @@
 # Gateway server tools on `/v1/messages`
 
 Claude Code's own tools (Bash, Edit, Read, and so on) stay client-owned: Claude Code runs them, as usual. The native
-server tools below run on the gateway instead.
+server tools below run on the gateway by default. A deployment can explicitly select
+[upstream-hosted execution](#upstream-hosted-server-tools) for supported native tool versions.
+
+## MCP connectors
+
+The gateway supports the `mcp-client-2025-11-20` connector shape on `/v1/messages`
+and `/v1/messages/count_tokens`. Declare a remote server and a matching toolset:
+
+```json
+{
+  "model": "your-model",
+  "max_tokens": 1024,
+  "messages": [{"role": "user", "content": "Call the echo tool"}],
+  "mcp_servers": [
+    {"type": "url", "name": "example", "url": "https://mcp.example.com/mcp",
+     "authorization_token": "<mcp-server-token>"}
+  ],
+  "tools": [{"type": "mcp_toolset", "mcp_server_name": "example"}]
+}
+```
+
+Use a Streamable HTTP server whose host is permitted by the gateway's
+[MCP outbound policy](configuration.md#mcp-servers-and-secrets). Omit `authorization_token`
+if the server needs no bearer token; supplied credentials are removed before inference.
+Each server needs a unique name and exactly one toolset. `mcp_servers` alone keeps
+the older provider pass-through behavior. Token counting shares discovery and replay
+normalization, but does not execute calls and does not require `max_tokens`.
+
+The gateway returns `mcp_tool_use` and `mcp_tool_result` blocks in JSON and SSE.
+If a round also contains client-executed function calls, it returns the pending
+calls before running MCP tools. For a stateless continuation, preserve the assistant
+content and immediately supply a user message with matching `tool_result` blocks
+for every client call; the gateway then runs the pending MCP calls. For a
+[message thread](../api/index.md#message-threads), send only the matching client
+outputs and keep the MCP configuration and current credentials on the continuation.
+Checkpoints exclude the authorization token.
+
+Toolset `default_config` and per-tool `configs` control `enabled` and `defer_loading`.
+Deferred tools require an upstream-hosted Anthropic tool search implementation;
+this connector does not implement that search executor. The newer
+`mcp-client-2026-09-15` pinned-catalog beta is unsupported. See
+[Messages MCP connector](../design/mcp-gateway-integration.md#messages-mcp-connector)
+for replay rules and configuration details. Current coverage uses controlled MCP
+servers and scripted inference; paired live Anthropic/gateway recordings remain outstanding.
+
+## Upstream-hosted server tools
+
+When the upstream can run native web search or web fetch, select the exact supported
+versions that it should execute:
+
+```toml
+[messages_gateway]
+upstream_server_tools = "web_search_20250305,web_fetch_20250910"
+```
+
+The equivalent environment variable is `MESSAGES_UPSTREAM_SERVER_TOOLS`; it takes
+precedence over the file. The default is an empty list, so supported native tools
+run on the gateway. Unknown versions are rejected at startup.
+
+For listed versions, declarations and their settings, calls, and result blocks pass
+through unchanged on `/v1/messages` (JSON and SSE) and `/v1/messages/count_tokens`.
+The gateway does not register or invoke its executor for those versions. Other
+supported native versions in the same request still use gateway execution. This
+setting requires an upstream that implements the selected tools.
 
 ## Web search
 

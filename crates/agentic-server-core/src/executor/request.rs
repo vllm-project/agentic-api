@@ -48,7 +48,7 @@ pub struct RequestContext {
     /// Enriched request with rehydrated conversation history injected into `.input`.
     /// This is the request forwarded to the LLM.
     pub enriched_request: RequestPayload,
-    /// This turn's input items and model-facing file-search context for persistence. An in-turn compaction can replace
+    /// This turn's client-facing input items for persistence. An in-turn compaction can replace
     /// them with its window; persistence then appends the turn's public output.
     pub new_input_items: Vec<InOutItem>,
     /// Our generated response ID (uuid7 with "resp_" prefix).
@@ -201,6 +201,24 @@ impl ExecutionContext {
             Some(key) => Ok(key),
             None => process_result_key().map_err(|error| ExecutorError::StreamError(error.to_string())),
         }
+    }
+
+    /// Validates that `request` only uses parameters supported by the configured
+    /// model capabilities and deployment settings.
+    ///
+    /// Rehydration and compaction call this automatically; handlers that need to
+    /// reject unsupported requests before acquiring session or checkpoint state
+    /// can call it up front.
+    ///
+    /// # Errors
+    /// Returns [`ExecutorError::UnsupportedParameter`] when `request` uses a
+    /// parameter unsupported for its model or deployment configuration.
+    pub fn validate_supported_parameters(&self, request: &RequestPayload) -> ExecutorResult<()> {
+        request.ensure_supported_parameters(
+            self.model_capabilities.for_model(&request.model),
+            self.responses_config.prompt_cache_options_supported,
+        )?;
+        Ok(())
     }
 
     /// Checks whether configured persistence can execute a bounded query.

@@ -21,10 +21,10 @@ use agentic_core::storage::{
 };
 use agentic_core::tool::web_search;
 use agentic_core::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput, ToolType};
-use agentic_core::types::io::FunctionTool;
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::io::OutputItem;
 use agentic_core::types::io::output::{FunctionToolCall, GatewayCallStatus};
+use agentic_core::types::io::{FunctionTool, FunctionToolType};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use agentic_core::types::tools::WebSearchToolParam;
 use axum::{Json, Router, routing::post};
@@ -51,7 +51,7 @@ impl ToolHandler for LocalSearch {
 
     fn normalize(&self, _params: &WebSearchToolParam) -> Vec<FunctionTool> {
         vec![FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: "web_search".to_owned(),
             description: None,
             parameters: Some(json!({"type":"object", "properties":{"query":{"type":"string"}}})),

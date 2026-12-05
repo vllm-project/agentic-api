@@ -1,16 +1,14 @@
 //! pgvector adapter over the portable metadata and blob-cleanup repository.
 //!
-//! A generated column projects vectors in the metadata transaction, so failed
-//! publication and cascading deletion cannot leave searchable index orphans.
+//! The PostgreSQL projection follows chunk publication and deletion in the
+//! metadata transaction, so failed writes cannot leave searchable index orphans.
 
 use super::{provider::FileSearchRepository, ranking};
 use crate::{
     storage::{
         DbPool,
-        file_search::{
-            FileSearchStorage, PreparedAttachment,
-            pgvector::{PgvectorStorage, validate_vector},
-        },
+        file_search::{FileSearchStorage, PreparedAttachment},
+        models::file_search::pgvector::{PgvectorStorage, validate_vector},
     },
     types::file_search::{
         FileSearchError, PgvectorConfig, SearchMode, SearchRequest, SearchResult, VectorStoreObject, invalid,
@@ -114,13 +112,19 @@ impl FileSearchRepository for PgvectorRepository {
             if store_ids.is_empty() {
                 return Ok(Vec::new());
             }
-            if mode != SearchMode::Keyword
-                && (expected_dimensions.is_some_and(|n| n != self.index.dimensions())
-                    || query_embeddings.len() != queries.len())
-            {
-                return Err(FileSearchError::InvalidRequest(
-                    "pgvector query dimensions or embedding count do not match".into(),
-                ));
+            if mode != SearchMode::Keyword {
+                if expected_dimensions.is_some_and(|n| n != self.index.dimensions()) {
+                    return invalid("pgvector query dimensions do not match");
+                }
+                if query_embeddings.len() != queries.len() {
+                    // The service skips embedding generation for empty stores.
+                    if !self.has_chunks(store_ids).await? {
+                        return Ok(Vec::new());
+                    }
+                    return Err(FileSearchError::Unavailable(
+                        "Indexed content changed during search; retry the request".into(),
+                    ));
+                }
             }
             let chunks = self
                 .index

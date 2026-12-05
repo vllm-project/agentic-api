@@ -21,7 +21,7 @@ use agentic_core::storage::ConversationStore;
 use agentic_core::storage::{ResponseMetadata, StoreResult};
 use agentic_core::types::io::InOutItem;
 use agentic_server::app::{
-    AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ReadinessTracker, ServerConfig, WebSocketTracker, build_router,
+    AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ReadinessTracker, ServerConfig, WebSocketTracker, build_router_with_auth,
 };
 
 pub fn test_config(llm_url: &str) -> Config {
@@ -65,9 +65,6 @@ pub async fn test_state_with_max_request_body_size(config: &Config, max_request_
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base.clone(),
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key.clone(),
         max_request_body_size,
     }
 }
@@ -84,7 +81,7 @@ pub async fn spawn_mock_llm() -> (String, tokio::task::JoinHandle<()>) {
 /// Spawn the gateway router bound to a random port.
 #[allow(dead_code)]
 pub async fn spawn_gateway(state: AppState) -> (String, tokio::task::JoinHandle<()>) {
-    let router = build_router(state, &ServerConfig::from_env());
+    let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

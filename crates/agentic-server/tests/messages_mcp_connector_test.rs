@@ -14,7 +14,7 @@ use agentic_core::executor::messages_threads::MessagesThreadStore;
 use agentic_core::storage::create_pool_with_schema;
 use agentic_core::tool::mcp::client::test_support::with_root_certificate;
 use agentic_core::types::messages::thread::MESSAGE_THREADS_BETA;
-use agentic_server::app::{ServerConfig, build_router};
+use agentic_server::app::{ServerConfig, build_router_with_auth};
 use axum::Router;
 use axum::body::Body;
 use futures::StreamExt as _;
@@ -125,9 +125,10 @@ impl ReviewFixture {
     async fn start() -> Self {
         let mcp = fixture::HttpsMcp::start().await;
         let (url, upstream, task) = fixture::inference().await;
-        let router = build_router(
+        let router = build_router_with_auth(
             common::test_state(&common::test_config(&url)).await,
             &ServerConfig::from_env(),
+            None,
         );
         Self {
             mcp,
@@ -368,9 +369,10 @@ async fn pr_review_empty_server_list_replays_completed_calls_without_discovery()
 async fn https_bearer_json_sse_search_replay_and_count_tokens() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     for stream in [false, true] {
         for mode in ["echo", "fail", "deferred"] {
@@ -523,9 +525,10 @@ async fn verify_count(
 async fn tls_auth_and_deferred_configuration_fail_before_inference() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     let body = request(&mcp.url, false, "deferred");
     let (status, response) = post(&router, "/v1/messages", &body).await;
@@ -568,9 +571,10 @@ async fn tls_auth_and_deferred_configuration_fail_before_inference() {
 async fn both_documented_search_versions_admit_deferred_tools() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, _, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     for (kind, name) in [
         ("tool_search_tool_regex_20251119", "tool_search_tool_regex"),
@@ -600,9 +604,10 @@ async fn both_documented_search_versions_admit_deferred_tools() {
 async fn dropping_a_live_mcp_call_stream_before_completion_never_dispatches() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     let body = request(&mcp.url, true, "echo");
     let prefix = with_root_certificate(mcp.certificate.clone(), async {
@@ -647,9 +652,10 @@ async fn dropping_a_live_mcp_call_stream_before_completion_never_dispatches() {
 async fn native_and_mcp_results_replay_together_without_new_execution() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     for stream in [false, true] {
         let mut body = request(&mcp.url, stream, "native_mcp");
@@ -717,9 +723,10 @@ async fn native_and_mcp_results_replay_together_without_new_execution() {
 async fn truncated_calls_are_public_but_never_executed() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     for stream in [false, true] {
         for mode in ["truncated", "truncated_mixed"] {
@@ -800,9 +807,10 @@ async fn truncated_calls_are_public_but_never_executed() {
 async fn malformed_streams_never_dispatch_mcp_calls() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     for mode in [
         "missing_stop",
@@ -964,7 +972,7 @@ async fn thread_continuation_replays_pending_mcp_from_its_checkpoint() {
     let pool = create_pool_with_schema(Some(&database_url)).await.unwrap();
     let mut state = common::test_state(&common::test_config(&url)).await;
     Arc::make_mut(&mut state.exec_ctx).messages_threads = MessagesThreadStore::new(pool);
-    let router = build_router(state, &ServerConfig::from_env());
+    let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
     for stream in [false, true] {
         let mut create = request(&mcp.url, stream, "mixed");
         create["thread"] = json!({"type":"create"});
@@ -1019,9 +1027,10 @@ async fn thread_continuation_replays_pending_mcp_from_its_checkpoint() {
 async fn mixed_calls_wait_for_client_output_before_executing_mcp() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     // Include transport changes between initial response and continuation.
     for initial_stream in [false, true] {
@@ -1113,9 +1122,10 @@ async fn mixed_calls_wait_for_client_output_before_executing_mcp() {
 async fn invalid_mixed_continuations_never_execute_mcp_or_start_inference() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     for stream in [false, true] {
         for mode in [
@@ -1194,9 +1204,10 @@ async fn invalid_mixed_continuations_never_execute_mcp_or_start_inference() {
 async fn multiple_pending_calls_resume_in_order_with_failures_and_complete_client_results() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     for stream in [false, true] {
         let mut body = request(&mcp.url, stream, "mixed");
@@ -1255,9 +1266,10 @@ async fn multiple_pending_calls_resume_in_order_with_failures_and_complete_clien
 async fn legacy_mcp_configuration_and_history_stay_upstream() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
 
     for (path, stream) in [
@@ -1304,9 +1316,10 @@ async fn legacy_mcp_configuration_and_history_stay_upstream() {
 async fn local_mcp_rejects_mixed_legacy_configuration_before_discovery() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
     for (path, stream) in [
         ("/v1/messages", false),
@@ -1333,9 +1346,10 @@ async fn local_mcp_rejects_mixed_legacy_configuration_before_discovery() {
 async fn local_mcp_validates_required_messages_fields_before_discovery() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;
-    let router = build_router(
+    let router = build_router_with_auth(
         common::test_state(&common::test_config(&url)).await,
         &ServerConfig::from_env(),
+        None,
     );
 
     for (path, stream) in [

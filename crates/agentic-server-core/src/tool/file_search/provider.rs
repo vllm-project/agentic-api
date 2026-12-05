@@ -4,11 +4,13 @@
 use futures::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
 
+use super::ranking::rank;
 use crate::storage::file_search::{
     Collection, FilePublicationFailure, FileSearchStorage, MAX_CORPUS_BYTES, PreparedAttachment, StoredVectorStore,
     UploadedFile,
 };
 use crate::storage::local_files::LocalFiles;
+use crate::storage::models::file_search::{self as model, blob_cleanup};
 use crate::types::file_search::{
     FileObject, FileSearchError, ListParams, SearchMode, SearchRequest, SearchResult, VectorStoreFileObject,
     VectorStoreObject,
@@ -118,7 +120,12 @@ pub trait FileSearchRepository: Send + Sync {
         id: &'a str,
         store_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        Box::pin(FileSearchStorage::delete(self.metadata(), collection, id, store_id))
+        Box::pin(blob_cleanup::delete_item(
+            self.metadata().db_pool(),
+            collection,
+            id,
+            store_id,
+        ))
     }
 
     fn stage_blob_cleanup<'a>(
@@ -127,8 +134,8 @@ pub trait FileSearchRepository: Send + Sync {
         owner_token: &'a str,
         lease_expires_at: i64,
     ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        Box::pin(FileSearchStorage::stage_blob_cleanup(
-            self.metadata(),
+        Box::pin(blob_cleanup::stage(
+            self.metadata().db_pool(),
             id,
             owner_token,
             lease_expires_at,
@@ -140,29 +147,23 @@ pub trait FileSearchRepository: Send + Sync {
         owner_token: &'a str,
         lease_expires_at: i64,
     ) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        Box::pin(FileSearchStorage::refresh_blob_cleanup(
-            self.metadata(),
-            id,
-            owner_token,
-            lease_expires_at,
-        ))
+        Box::pin(async move {
+            let pool = self.metadata().db_pool();
+            Ok(blob_cleanup::refresh_upload_lease(pool, id, owner_token, lease_expires_at).await? != 0)
+        })
     }
     fn pending_blob_cleanup<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<String>, FileSearchError>> {
-        Box::pin(FileSearchStorage::pending_blob_cleanup(self.metadata(), id))
+        Box::pin(blob_cleanup::pending(self.metadata().db_pool(), id))
     }
     fn complete_blob_cleanup<'a>(
         &'a self,
         id: &'a str,
         owner_token: &'a str,
     ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        Box::pin(FileSearchStorage::complete_blob_cleanup(
-            self.metadata(),
-            id,
-            owner_token,
-        ))
+        Box::pin(blob_cleanup::complete(self.metadata().db_pool(), id, owner_token))
     }
     fn blob_cleanup_batch(&self, limit: i64, now: i64) -> BoxFuture<'_, Result<Vec<String>, FileSearchError>> {
-        Box::pin(FileSearchStorage::blob_cleanup_batch(self.metadata(), limit, now))
+        Box::pin(blob_cleanup::batch(self.metadata().db_pool(), limit, now))
     }
     fn claim_blob_cleanup<'a>(
         &'a self,
@@ -171,8 +172,8 @@ pub trait FileSearchRepository: Send + Sync {
         now: i64,
         lease_expires_at: i64,
     ) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        Box::pin(FileSearchStorage::claim_blob_cleanup(
-            self.metadata(),
+        Box::pin(blob_cleanup::claim(
+            self.metadata().db_pool(),
             id,
             owner_token,
             now,
@@ -209,7 +210,7 @@ pub trait FileSearchRepository: Send + Sync {
 
     /// Allows an empty semantic store to return without calling embeddings.
     fn has_chunks<'a>(&'a self, store_ids: &'a [String]) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        Box::pin(FileSearchStorage::has_chunks(self.metadata(), store_ids))
+        Box::pin(async move { Ok(model::has_chunks(self.metadata().db_pool(), store_ids).await?) })
     }
 
     /// Apply filters, ranking, deduplication, threshold, and the global result
@@ -350,7 +351,7 @@ pub(super) async fn exact_search(
     let queries = queries.to_vec();
     let vectors = query_embeddings.to_vec();
     let request = request.clone();
-    tokio::task::spawn_blocking(move || super::ranking::rank(chunks, &queries, &vectors, options.mode, &request))
+    tokio::task::spawn_blocking(move || rank(chunks, &queries, &vectors, options.mode, &request))
         .await
         .map_err(Into::into)
 }

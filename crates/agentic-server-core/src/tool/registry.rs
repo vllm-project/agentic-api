@@ -1,3 +1,4 @@
+mod client_action;
 mod hosted_search;
 mod mcp_listing;
 
@@ -21,7 +22,6 @@ use super::mcp::registry::{apply_tool_filter, insert_discovered_mcp_entry};
 use super::normalize::code_interpreter_unavailable_error;
 use super::ownership::{GatewayBinding, ToolOwnership};
 use super::shell::insert_shell_entry;
-use super::tool_search::TOOL_SEARCH_NAME;
 use super::web_fetch::insert_web_fetch_entry;
 use super::web_search::insert_web_search_entry;
 use super::{CodexNamespaceHandler, McpHandler, NamespaceMap, ToolError, ToolOutput};
@@ -29,6 +29,7 @@ use hosted_search::insert_tool_search_entry;
 
 use crate::types::io::ResponsesInput;
 use crate::types::io::output::{FunctionToolCall, McpListTools};
+use crate::types::tools::names::{CODE_INTERPRETER_FUNCTION_NAME, TOOL_SEARCH_NAME};
 use crate::types::tools::{CodeInterpreterToolParam, WebFetchToolParam};
 
 const MAX_MCP_SERVERS_PER_REQUEST: usize = 64;
@@ -193,7 +194,7 @@ fn insert_code_interpreter_entry(
         .ok_or_else(code_interpreter_unavailable_error)?;
     insert_unique_tool_entries(entries, |resolved| {
         resolved.insert(
-            super::code_interpreter::CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
+            CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
             ToolEntry::gateway(
                 ToolType::CodeInterpreter,
                 None,
@@ -646,7 +647,7 @@ mod tests {
             .await
             .expect("code interpreter registry");
         let entry = registry
-            .lookup(super::super::code_interpreter::CODE_INTERPRETER_FUNCTION_NAME)
+            .lookup(CODE_INTERPRETER_FUNCTION_NAME)
             .expect("code interpreter registry entry");
 
         assert_eq!(entry.tool_type, ToolType::CodeInterpreter);

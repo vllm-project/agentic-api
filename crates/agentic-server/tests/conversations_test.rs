@@ -47,9 +47,6 @@ async fn test_state_with_storage(llm_url: &str, api_key: Option<&str>) -> AppSta
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token: tokio_util::sync::CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base.clone(),
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key.clone(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     }
 }
@@ -395,19 +392,21 @@ async fn test_list_items_in_conversation() {
     assert_eq!(list_body["data"][1]["content"][0]["text"], "Second");
     assert_eq!(list_body["data"][2]["content"][0]["text"], "First");
 
-    let included = client
-        .get(format!("{gw_url}/v1/conversations/{conv_id}/items"))
-        .query(&[("order", "desc"), ("include[]", "message.output_text.logprobs")])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(included.status(), StatusCode::OK);
-    let included_body: serde_json::Value = included.json().await.unwrap();
-    assert_eq!(included_body["data"], list_body["data"]);
+    for include in ["message.output_text.logprobs", "file_search_call.results"] {
+        let included = client
+            .get(format!("{gw_url}/v1/conversations/{conv_id}/items"))
+            .query(&[("order", "desc"), ("include[]", include)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(included.status(), StatusCode::OK);
+        let included_body: serde_json::Value = included.json().await.unwrap();
+        assert_eq!(included_body["data"], list_body["data"]);
+    }
 
     let unsupported = client
         .get(format!("{gw_url}/v1/conversations/{conv_id}/items"))
-        .query(&[("include[]", "file_search_call.results")])
+        .query(&[("include[]", "web_search_call.results")])
         .send()
         .await
         .unwrap();

@@ -5,24 +5,8 @@ use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
-
 use crate::tool::ToolError;
-
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ExecutionStatus {
-    Completed,
-    Failed,
-    Incomplete,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct ExecutionOutput {
-    pub(crate) status: ExecutionStatus,
-    pub(crate) stdout: String,
-    pub(crate) stderr: String,
-}
+use crate::types::io::code_interpreter::ExecutionOutput;
 
 /// Cancellation is installed after backend startup; a request can be dropped
 /// before then, so an early cancel must be remembered.

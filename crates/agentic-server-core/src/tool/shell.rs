@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
-use crate::types::io::{FunctionTool, FunctionToolCall, OutputItem, ShellCall, ShellCallAction, ShellCallStatus};
+use crate::types::io::{
+    FunctionTool, FunctionToolCall, FunctionToolType, OutputItem, ShellCall, ShellCallAction, ShellCallStatus,
+};
+use crate::types::tools::names::SHELL_FUNCTION_NAME;
 use crate::types::tools::{ShellEnvironment, ShellToolParam};
 use crate::utils::common::deserialize_from_str;
 
 use super::{ToolEntry, ToolError, ToolHandler, ToolType};
-
-pub(crate) const SHELL_FUNCTION_NAME: &str = "shell";
 
 /// Handler for the client-executed local `type: "shell"` tool.
 ///
@@ -55,7 +56,7 @@ impl ToolHandler for ShellHandler {
 
     fn normalize(&self, _params: &ShellToolParam) -> Vec<FunctionTool> {
         vec![FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: SHELL_FUNCTION_NAME.to_owned(),
             description: Some(
                 "Run one or more commands in the caller-provided local shell environment. The caller executes the commands and returns their outputs."
@@ -140,7 +141,7 @@ mod tests {
     #[test]
     fn local_shell_normalizes_to_a_function() {
         let [tool] = ShellHandler.normalize(&local_shell()).try_into().expect("one tool");
-        assert_eq!(tool.type_, "function");
+        assert_eq!(serde_json::to_value(&tool).unwrap()["type"], "function");
         assert_eq!(tool.name, SHELL_FUNCTION_NAME);
         assert_eq!(tool.parameters.unwrap()["required"], serde_json::json!(["commands"]));
         assert_eq!(tool.strict, Some(false));

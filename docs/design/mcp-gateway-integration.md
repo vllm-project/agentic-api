@@ -68,9 +68,11 @@ registry still records the failure as a failed `mcp_list_tools` item; the Respon
 when it first builds a response's registry, unless the request history already holds a successful listing for that
 label (the Responses API does not list such a server again). A mid-response rebuild keeps the failed item instead.
 
-Within a stored response or conversation chain, that public list-tools lifecycle is emitted once per server label.
-Discovery may still be needed to rebuild executable handlers for a later request; public emission is a separate
-decision based on continuation history.
+Successful list-tools history, including an empty listing, is reused while it remains in context. A continuation
+can rebuild executable handlers without reconnecting or listing tools; a lazy connection opens only if the model
+calls one. Current allowlists still restrict execution. Compaction invalidates listings before its latest checkpoint,
+so subsequent continuation discovers again. Equivalent successful listings suppress repeated public lifecycle output;
+failed or changed discovery remains visible.
 
 ## Components
 
@@ -98,7 +100,7 @@ impl McpClient {
     pub async fn call_tool(
         &self,
         name: &str,
-        arguments: Option<Value>,
+        arguments: Option<serde_json::Map<String, Value>>,
     ) -> Result<rmcp::model::CallToolResult, McpError>;
 }
 ```
@@ -125,14 +127,15 @@ changes from bypassing the configured trust boundary.
 
 ### `GatewayExecutors`
 
-`GatewayExecutors` caches discovered MCP handlers by `server_label`. A server label may appear only once in a request.
-For an uncached declaration it:
+`GatewayExecutors` caches operator-configured MCP handlers by `server_label`; request-declared handlers remain
+request-scoped. A server label may appear only once in a request. Without reusable history or configured cached
+handlers, it:
 
 1. Builds an MCP connection from the declaration.
 2. Calls `tools/list`.
 3. Applies `allowed_tools`.
 4. Creates one `McpDiscoveredHandler` per remaining tool.
-5. Caches the handlers under the declaration's `server_label`.
+5. Retains configured handlers for reuse and request-declared handlers for this request only.
 
 An empty final allowed set is not an error: as in the Responses API, the server lists no tools and the request
 continues. An empty listing from an operator-configured server is not cached, so the next request lists it again.
@@ -141,15 +144,11 @@ continues. An empty listing from an operator-configured server is not cached, so
 
 `McpHandler` has one responsibility: normalize and execute discovered MCP tools.
 
-An executable handler contains the `McpClient` bound to the server that advertised the tool. A spec-only handler has
-no client and exists only for `ResponsesTool::to_function_tools()` normalization. Each executable handler invokes a
-discovered tool through `tools/call`, so it does not need an operation enum.
-
-```rust
-pub struct McpHandler {
-    client: Option<Arc<McpClient>>,
-}
-```
+`McpHandler` owns a `McpConnection`: spec-only, a ready `Arc<McpClient>`, or a deferred connection shared through
+an initialization cell. A spec-only handler exists for `ToolDeclaration::to_function_tools()` normalization.
+Deferred handlers restore schemas from successful listing history and connect only on execution. Configured
+connections propagate trace context; request-declared connections do not. Each executable handler invokes the
+discovered tool through `tools/call`.
 
 During execution, the registry entry supplies `McpDiscoveredToolParam`, which contains:
 
@@ -167,13 +166,14 @@ serializes the MCP result for the next inference round.
 happens before `RequestPayload::to_upstream_request()` normalizes the request:
 
 ```text
-ResponsesTool::Mcp
+ResponsesTool::Mcp -> responses_declarations -> ToolDeclaration::Mcp
   -> GatewayExecutors::mcp_server_tools()
   -> mcp_list_tools discovery output is retained
-  -> declaration._agentic_discovered_tools is populated
+  -> discovered metadata is retained on the declaration
   -> each discovered handler is inserted into ToolRegistry
-  -> ResponsesTool::to_function_tools()
-  -> McpHandler::spec_from_param(...).normalize(...)
+  -> record_discovered_mcp_tools updates the request's internal tool metadata
+  -> ToolDeclaration::to_function_tools()
+  -> McpHandler normalization
 ```
 
 The `_agentic_discovered_tools` field is internal state and is not part of the public request contract.
@@ -191,11 +191,11 @@ the original identity so public output uses:
 ```
 
 The registry also owns list-tools lifecycle state. Current and historical records
-are grouped as `HashMap<String, Vec<McpListTools>>`, keyed by `server_label`.
+are grouped as `IndexMap<String, Vec<McpListTools>>`, keyed by `server_label` in declaration order.
 Registry construction inserts the current discovery record first, rehydrated
 `InputItem::McpListTools` records are appended only to labels present in the current
-registry, and entries with more than one record are treated as already listed.
-`mcp_list_tool_items()` exposes the remaining one-record entries directly to blocking
+registry, and an equivalent successful historical listing suppresses the current successful listing.
+`mcp_list_tool_items()` exposes unsuppressed entries directly to blocking
 output assembly and `emit_mcp_discovery_lifecycle()`. Streaming clears the map after
 round zero, so the lifecycle cannot repeat in later inference rounds.
 
@@ -209,9 +209,10 @@ stored OutputItem::McpListTools
   -> ResponsesInput::model_input removes it before vLLM
 ```
 
-Stored public `mcp_call` items are not reconstructed as model input. The
-model-visible `function_call` and matching `function_call_output` pair is
-persisted separately and remains the canonical continuation source.
+Stored public `mcp_call` items are the canonical continuation source. At the inference boundary,
+`ResponsesInput::normalized_model_input` rebuilds a function call and output from the public call,
+resolving its name through current discovered bindings with retained listing names as a fallback.
+The public item ID identifies that reconstructed pair; model-facing pairs are never persisted separately.
 
 ## Turn execution
 
@@ -223,9 +224,9 @@ build request-scoped registry
   -> suppress an already-recorded list-tools lifecycle by server label
   -> normalize request for upstream inference
   -> receive internal function call
-  -> GatewayRound resolves the registry binding
+  -> GatewayScheduler resolves the registry binding
   -> McpClient tools/call
-  -> append function call output for the next upstream round
+  -> append canonical public call history; lower it for the next upstream round
   -> expose public mcp_call item/events to the Responses client
 ```
 

@@ -11,8 +11,8 @@ use agentic_core::proxy::{ProxyAuth, upstream_request_headers};
 use agentic_core::types::io::DeletedResponse;
 use agentic_core::types::request_response::{CompactRequest, RequestPayload};
 
-use super::super::common::{executor_error_response, extract_bearer, read_json, sse_response};
-use super::items::ListItemsQuery;
+use super::super::common::{executor_error_response, read_json, sse_response};
+use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
 
 async fn execute_responses(state: &AppState, parts: Parts, payload: RequestPayload) -> Response {
@@ -85,8 +85,8 @@ pub async fn compact_response(State(state): State<AppState>, req: Request) -> Re
         Ok(request) => request,
         Err(response) => return response,
     };
-    let auth = extract_bearer(&parts.headers, state.openai_api_key.as_deref());
-    match execute_compaction(request, state.exec_ctx.as_ref(), auth.as_deref()).await {
+    let headers = upstream_request_headers(&parts.headers, &state.proxy_state.config, ProxyAuth::OpenAiBearer);
+    match execute_compaction(request, state.exec_ctx.as_ref(), Some(headers)).await {
         Ok(response) => axum::Json(response).into_response(),
         Err(error) => executor_error_response(error),
     }
@@ -124,7 +124,7 @@ pub async fn retrieve_response(
         Ok(payload) if streamed_retrieval(query.as_deref()) => {
             executor_error_response(BackgroundError::streamed_retrieval(&payload).into())
         }
-        Ok(payload) => axum::Json(payload).into_response(),
+        Ok(payload) => IncludeQuery::parse(query.as_deref()).response(payload),
         Err(error) => executor_error_response(error),
     }
 }
@@ -216,7 +216,7 @@ pub async fn list_input_items(
         .list_input_items(&response_id, query.page())
         .await
     {
-        Ok(page) => axum::Json(page).into_response(),
+        Ok(page) => IncludeQuery::from(query.include).response(page),
         Err(error) => executor_error_response(error),
     }
 }

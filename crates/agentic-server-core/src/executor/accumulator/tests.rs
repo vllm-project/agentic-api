@@ -11,7 +11,7 @@ use crate::executor::translate::TranslationDispatcher;
 use crate::executor::upstream::tests::request_context;
 use crate::tool::ToolRegistry;
 use crate::types::event::MessageStatus;
-use crate::types::io::{McpCallError, McpCallStatus, WebSearchCallStatus};
+use crate::types::io::{McpCallError, McpCallStatus, WebSearchAction, WebSearchCallStatus};
 
 #[test]
 fn keepalive_passes_through_without_advancing_response_or_item_state() {
@@ -353,11 +353,12 @@ fn collaboration_snapshots_and_encrypted_parts_use_the_shared_ingestion_path() {
         let response = acc.finish("model", None).unwrap();
         assert_eq!(serde_json::to_value(&response.output).unwrap(), json!(items));
         assert_eq!(items[0]["call_id"], items[1]["call_id"]);
+        let registry = ToolRegistry::default();
         assert!(
             response
                 .output
                 .iter()
-                .all(|item| !item.requires_client_action(&crate::tool::ToolRegistry::default()))
+                .all(|item| !registry.requires_client_action(item))
         );
         let mut json_acc = ResponseAccumulator::with_validation(validation);
         json_acc
@@ -1479,7 +1480,10 @@ fn test_accumulator_reasoning_before_web_search_call_preserves_order() {
         panic!("expected web_search_call");
     };
     assert_eq!(call.status, WebSearchCallStatus::Completed);
-    assert_eq!(call.action.as_search().unwrap().query, "rust");
+    let WebSearchAction::Search(search) = &call.action else {
+        panic!("expected a search action");
+    };
+    assert_eq!(search.query, "rust");
 }
 
 #[test]
@@ -2822,7 +2826,8 @@ fn file_search_lifecycle_preserves_typed_output() {
 
 #[test]
 fn file_search_incomplete_done_closes_the_item() {
-    let call = serde_json::json!({"type":"file_search_call","id":"fs_1","status":"incomplete","queries":["policy"]});
+    let mut call =
+        serde_json::json!({"type":"file_search_call","id":"fs_1","status":"incomplete","queries":["policy"]});
     let mut acc = ResponseAccumulator::with_validation(Validation::Strict);
     for frame in [
         serde_json::json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
@@ -2836,6 +2841,7 @@ fn file_search_incomplete_done_closes_the_item() {
         acc.process_line(SseLine::parse(&format!("data: {frame}"))).unwrap();
     }
     let output = serde_json::to_value(acc.finalize("test", None).output).unwrap();
+    call["results"] = serde_json::Value::Null;
     assert_eq!(output, serde_json::json!([call]));
 }
 

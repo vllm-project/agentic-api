@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "agentic-cli-docs"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "clap",
  "url",
@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "agentic-llm-d"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server-core",
  "axum",
@@ -47,6 +47,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "subtle",
  "thiserror 2.0.20",
  "tokio",
  "tokio-util",
@@ -57,14 +58,14 @@ dependencies = [
 
 [[package]]
 name = "agentic-praxis"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server-core",
 ]
 
 [[package]]
 name = "agentic-server"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server-core",
  "axum",
@@ -114,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "agentic-server-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server-core",
  "async-stream",
@@ -165,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "agentic-server-native"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server",
  "agentic-server-core",
@@ -190,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "agentic-vllm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server-core",
  "async-stream",

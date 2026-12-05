@@ -19,7 +19,7 @@ pub(crate) async fn trace_proxy_request(
 ) -> ProxyResponse {
     let mut execution = ExecutionSpan::start(api, Route::Proxy, request.is_streaming(), &state.exec_ctx.metrics);
     let auth = match api {
-        Api::Responses => ProxyAuth::OpenAiBearer,
+        Api::Responses | Api::ChatCompletions | Api::Completions | Api::Embeddings => ProxyAuth::OpenAiBearer,
         Api::Messages => ProxyAuth::Anthropic,
     };
     let response = proxy_request_with_path(request, path, auth, &state.proxy_state)

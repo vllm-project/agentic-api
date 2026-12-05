@@ -25,8 +25,7 @@ async fn fixture(index: PgvectorIndex) -> (DbPool, String, PgvectorSchema) {
         .execute(&pool)
         .await
         .unwrap();
-    // Only the portable chunk columns are prerequisites for this backend step.
-    sqlx::query("CREATE TABLE file_search_chunks (data TEXT NOT NULL)")
+    sqlx::raw_sql(include_str!("../../../migrations/0008_file_search.sql"))
         .execute(&pool)
         .await
         .unwrap();
@@ -89,9 +88,9 @@ async fn postgres_pgvector_supervisor_verifies_without_ddl() {
     assert!(changed.ensure_ready_with_marker(&pool, true).await.is_err());
     schema.ensure_ready_with_marker(&pool, true).await.unwrap();
     for ddl in [
-        "DROP INDEX file_search_chunks_text",
+        "DROP INDEX file_search_pgvector_text",
         "DROP INDEX file_search_vector_2",
-        "ALTER TABLE file_search_chunks DROP COLUMN embedding CASCADE",
+        "DROP TRIGGER file_search_pgvector_project ON file_search_chunks",
     ] {
         read_only(&pool, false).await;
         sqlx::query(ddl).execute(&pool).await.unwrap();
@@ -117,7 +116,20 @@ async fn postgres_pgvector_supervisor_leaves_ivfflat_training_to_operator() {
     schema.ensure_ready_with_marker(&pool, true).await.unwrap();
     schema.maintain_index_with_marker(&pool, true).await.unwrap();
     read_only(&pool, false).await;
-    sqlx::query(r#"INSERT INTO file_search_chunks(data) SELECT '{"embedding":[1.0,0.1],"text":"training"}' FROM generate_series(1,1000)"#).execute(&pool).await.unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO file_search_stores (id, created_at, data, embedding_identity)
+           VALUES ('test-store', 1, '{}', 'index:24:pgvector:cosine-f32:v1:2:fixture');
+           INSERT INTO file_search_files (id, created_at, data, content_type, content_base64)
+           VALUES ('test-file', 1, '{}', 'text/plain', '');
+           INSERT INTO file_search_attachments (store_id, file_id, created_at, usage_bytes, storage_bytes, data)
+           VALUES ('test-store', 'test-file', 1, 0, 0, '{}');
+           INSERT INTO file_search_chunks (store_id, file_id, chunk_index, data)
+           SELECT 'test-store', 'test-file', i, '{"embedding":[1.0,0.1],"text":"training"}'
+           FROM generate_series(1, 1000) AS i"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     read_only(&pool, true).await;
     assert!(schema.ensure_ready_with_marker(&pool, true).await.is_err());
     assert!(schema.maintain_index_with_marker(&pool, true).await.is_err());

@@ -14,10 +14,11 @@ use http::StatusCode;
 use serde::de::DeserializeOwned;
 use tracing::{debug, warn};
 
+use agentic_core::executor::telemetry::Api;
 use agentic_core::executor::{BoxStream, ExecutorError};
 use agentic_core::proxy::{
     ProxyAuth, ProxyBody, ProxyRequest, ProxyResponse, ProxyStreamRequest, error_response_for_auth,
-    proxy_request_with_path, proxy_stream_with_path,
+    proxy_stream_with_path,
 };
 
 use crate::app::AppState;
@@ -84,35 +85,40 @@ pub(super) async fn read_bytes_with_auth(body: Body, auth: ProxyAuth, limit: Non
         .map_err(|_| body_too_large(auth))
 }
 
-fn body_too_large(auth: ProxyAuth) -> Response {
-    convert_response(error_response_for_auth(
-        StatusCode::PAYLOAD_TOO_LARGE,
-        "body_too_large",
-        "request body too large",
-        auth,
-    ))
+pub(super) fn body_too_large(auth: ProxyAuth) -> Response {
+    match auth {
+        ProxyAuth::OpenAiBearer => {
+            executor_error_response(ExecutorError::PayloadTooLarge("request body too large".into()))
+        }
+        ProxyAuth::Anthropic => convert_response(error_response_for_auth(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "body_too_large",
+            "request body too large",
+            auth,
+        )),
+    }
 }
 
 /// Forward one request body to `path` on the configured upstream, unchanged.
 ///
 /// For the stateless endpoints the gateway does not own: no translation, no state, no
 /// gateway tool loop. Streaming responses are relayed as they arrive.
-pub(super) async fn passthrough(state: &AppState, req: Request, path: &'static str) -> Response {
+pub(super) async fn passthrough(state: &AppState, req: Request, path: &'static str, api: Api) -> Response {
     let (parts, body) = req.into_parts();
     let body = match read_bytes(body, state.max_request_body_size).await {
         Ok(body) => body,
         Err(response) => return response,
     };
     convert_response(
-        proxy_request_with_path(
+        crate::telemetry::proxy::trace_proxy_request(
+            api,
             ProxyRequest {
                 headers: parts.headers,
                 body,
                 query: parts.uri.query().map(str::to_owned),
             },
             path,
-            ProxyAuth::OpenAiBearer,
-            &state.proxy_state,
+            state,
         )
         .await,
     )
@@ -215,7 +221,7 @@ impl UploadOverflow {
 #[allow(clippy::result_large_err)]
 pub(super) async fn read_json<T: DeserializeOwned>(body: Body, limit: NonZeroUsize) -> Result<T, Response> {
     let bytes = read_bytes(body, limit).await?;
-    serde_json::from_slice::<T>(&bytes).map_err(|error| executor_error_response(ExecutorError::from(error)))
+    extract_json(&bytes)
 }
 
 pub(super) fn extract_store(bytes: &[u8]) -> bool {
@@ -243,16 +249,6 @@ pub(super) fn error_response(status: StatusCode, error_type: &str, message: &str
         .header("Content-Type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("valid error response")
-}
-
-pub(super) fn extract_bearer(headers: &HeaderMap, config_key: Option<&str>) -> Option<String> {
-    headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| config_key.filter(|s| !s.is_empty()).map(str::to_string))
 }
 
 pub(super) fn sse_response(stream: BoxStream) -> Response {

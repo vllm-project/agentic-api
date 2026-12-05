@@ -1,11 +1,13 @@
-//! Transactional sqlite-vec publication and cleanup.
+//! Transactional sqlite-vec index queries, publication, and orphan recovery.
 
 use std::collections::HashMap;
 
 use sqlx::{SqliteConnection, SqlitePool};
 
-use super::{Collection, PreparedAttachment};
+use super::in_placeholders;
+use crate::storage::file_search::{Collection, PreparedAttachment};
 use crate::types::file_search::FileSearchError;
+use crate::utils::common::utcnow_str;
 
 /// Extension-backed index persistence; metadata and vec0 rows share SQLite transactions.
 pub(crate) struct SqliteVecIndex {
@@ -21,11 +23,17 @@ impl SqliteVecIndex {
         &self.pool
     }
 
+    /// Confirms the `sqlite-vec` extension loaded and metadata tables exist.
+    pub(crate) async fn verify_extension(&self) -> Result<(), FileSearchError> {
+        let _: String = sqlx::query_scalar("SELECT vec_version()").fetch_one(&self.pool).await?;
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM file_search_chunks")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn corpus_stats(&self, store_ids: &[String]) -> Result<(i64, i64), FileSearchError> {
-        let placeholders = (1..=store_ids.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let placeholders = in_placeholders(store_ids.len());
         let sql = format!(
             "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) \
              FROM file_search_chunks WHERE store_id IN ({placeholders})"
@@ -98,7 +106,7 @@ impl SqliteVecIndex {
 
     pub(crate) async fn stage(
         &self,
-        connection: &mut sqlx::SqliteConnection,
+        connection: &mut SqliteConnection,
         store_id: &str,
         attachments: &[PreparedAttachment],
     ) -> Result<(), FileSearchError> {
@@ -153,7 +161,7 @@ impl SqliteVecIndex {
                 .bind(store_id)
                 .bind(&attachment.object.id)
                 .bind(chunk_index)
-                .bind(chrono::Utc::now().timestamp())
+                .bind(utcnow_str())
                 .fetch_optional(&mut *connection)
                 .await?
                 .ok_or_else(|| FileSearchError::Conflict("File is already indexed in this vector store".into()))?;
@@ -178,77 +186,26 @@ impl SqliteVecIndex {
         store_id: Option<&str>,
     ) -> Result<(), FileSearchError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows: Vec<(i64, String)> = match collection {
-            Collection::Files => {
-                sqlx::query_as(
-                    "SELECT indexed.id, indexed.store_id FROM file_search_vec_map AS indexed \
-                     WHERE indexed.file_id = $1 AND NOT EXISTS \
-                     (SELECT 1 FROM file_search_chunks AS chunks WHERE chunks.store_id = indexed.store_id \
-                       AND chunks.file_id = indexed.file_id AND chunks.chunk_index = indexed.chunk_index)",
-                )
-                .bind(id)
-                .fetch_all(&mut *tx)
-                .await?
-            }
-            Collection::Stores => {
-                sqlx::query_as(
-                    "SELECT indexed.id, indexed.store_id FROM file_search_vec_map AS indexed \
-                     WHERE indexed.store_id = $1 AND NOT EXISTS \
-                     (SELECT 1 FROM file_search_chunks AS chunks WHERE chunks.store_id = indexed.store_id \
-                       AND chunks.file_id = indexed.file_id AND chunks.chunk_index = indexed.chunk_index)",
-                )
-                .bind(id)
-                .fetch_all(&mut *tx)
-                .await?
-            }
-            Collection::Attachments => {
-                sqlx::query_as(
-                    "SELECT indexed.id, indexed.store_id FROM file_search_vec_map AS indexed \
-                     WHERE indexed.file_id = $1 AND indexed.store_id = $2 AND NOT EXISTS \
-                     (SELECT 1 FROM file_search_chunks AS chunks WHERE chunks.store_id = indexed.store_id \
-                       AND chunks.file_id = indexed.file_id AND chunks.chunk_index = indexed.chunk_index)",
-                )
-                .bind(id)
-                .bind(store_id.ok_or_else(|| FileSearchError::InvalidRequest("Missing vector store ID".into()))?)
-                .fetch_all(&mut *tx)
-                .await?
-            }
+        let filter = match collection {
+            Collection::Files => "indexed.file_id = $1",
+            Collection::Stores => "indexed.store_id = $1",
+            Collection::Attachments => "indexed.file_id = $1 AND indexed.store_id = $2",
         };
-        let mut tables = HashMap::new();
-        for (row_id, row_store_id) in rows {
-            let table = table_name(&row_store_id)?;
-            let exists = if let Some(exists) = tables.get(&table) {
-                *exists
-            } else {
-                let exists: Option<String> =
-                    sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name = $1")
-                        .bind(&table)
-                        .fetch_optional(&mut *tx)
-                        .await?;
-                tables.insert(table.clone(), exists.is_some());
-                exists.is_some()
-            };
-            if exists {
-                sqlx::query(&format!("DELETE FROM {table} WHERE rowid = $1"))
-                    .bind(row_id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            sqlx::query("DELETE FROM file_search_vec_map WHERE id = $1")
-                .bind(row_id)
-                .execute(&mut *tx)
-                .await?;
+        let sql = format!(
+            "SELECT indexed.id, indexed.store_id FROM file_search_vec_map AS indexed \
+             WHERE {filter} AND NOT EXISTS \
+             (SELECT 1 FROM file_search_chunks AS chunks WHERE chunks.store_id = indexed.store_id \
+               AND chunks.file_id = indexed.file_id AND chunks.chunk_index = indexed.chunk_index)"
+        );
+        let mut query = sqlx::query_as::<_, (i64, String)>(&sql).bind(id);
+        if matches!(collection, Collection::Attachments) {
+            let store_id = store_id.ok_or_else(|| FileSearchError::InvalidRequest("Missing vector store ID".into()))?;
+            query = query.bind(store_id);
         }
+        let rows = query.fetch_all(&mut *tx).await?;
+        delete_orphan_rows(&mut tx, rows).await?;
         if matches!(collection, Collection::Stores) {
-            let live: Option<i64> = sqlx::query_scalar("SELECT 1 FROM file_search_stores WHERE id = $1")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
-            if live.is_none() {
-                sqlx::query(&format!("DROP TABLE IF EXISTS {}", table_name(id)?))
-                    .execute(&mut *tx)
-                    .await?;
-            }
+            drop_table_if_store_deleted(&mut tx, id, &table_name(id)?).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -266,24 +223,7 @@ impl SqliteVecIndex {
         )
         .fetch_all(&mut *tx)
         .await?;
-        for (row_id, store_id) in rows {
-            let table = table_name(&store_id)?;
-            let exists: Option<String> =
-                sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name = $1")
-                    .bind(&table)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            if exists.is_some() {
-                sqlx::query(&format!("DELETE FROM {table} WHERE rowid = $1"))
-                    .bind(row_id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            sqlx::query("DELETE FROM file_search_vec_map WHERE id = $1")
-                .bind(row_id)
-                .execute(&mut *tx)
-                .await?;
-        }
+        delete_orphan_rows(&mut tx, rows).await?;
         // A failed store deletion can leave an empty vec0 table after all map
         // rows have been removed. Reclaim only names generated from store UUIDs.
         let tables: Vec<String> =
@@ -301,19 +241,60 @@ impl SqliteVecIndex {
             if table_name(&store_id)? != table {
                 continue;
             }
-            let live: Option<i64> = sqlx::query_scalar("SELECT 1 FROM file_search_stores WHERE id = $1")
-                .bind(&store_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-            if live.is_none() {
-                sqlx::query(&format!("DROP TABLE IF EXISTS {table}"))
-                    .execute(&mut *tx)
-                    .await?;
-            }
+            drop_table_if_store_deleted(&mut tx, &store_id, &table).await?;
         }
         tx.commit().await?;
         Ok(())
     }
+}
+
+async fn delete_orphan_rows(
+    connection: &mut SqliteConnection,
+    rows: Vec<(i64, String)>,
+) -> Result<(), FileSearchError> {
+    let mut tables = HashMap::new();
+    for (row_id, row_store_id) in rows {
+        let table = table_name(&row_store_id)?;
+        let exists = if let Some(exists) = tables.get(&table) {
+            *exists
+        } else {
+            let exists: Option<String> =
+                sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name = $1")
+                    .bind(&table)
+                    .fetch_optional(&mut *connection)
+                    .await?;
+            tables.insert(table.clone(), exists.is_some());
+            exists.is_some()
+        };
+        if exists {
+            sqlx::query(&format!("DELETE FROM {table} WHERE rowid = $1"))
+                .bind(row_id)
+                .execute(&mut *connection)
+                .await?;
+        }
+        sqlx::query("DELETE FROM file_search_vec_map WHERE id = $1")
+            .bind(row_id)
+            .execute(&mut *connection)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn drop_table_if_store_deleted(
+    connection: &mut SqliteConnection,
+    store_id: &str,
+    table: &str,
+) -> Result<(), FileSearchError> {
+    let live: Option<i64> = sqlx::query_scalar("SELECT 1 FROM file_search_stores WHERE id = $1")
+        .bind(store_id)
+        .fetch_optional(&mut *connection)
+        .await?;
+    if live.is_none() {
+        sqlx::query(&format!("DROP TABLE IF EXISTS {table}"))
+            .execute(&mut *connection)
+            .await?;
+    }
+    Ok(())
 }
 
 pub(crate) fn table_name(store_id: &str) -> Result<String, FileSearchError> {

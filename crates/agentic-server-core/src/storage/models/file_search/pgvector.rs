@@ -1,5 +1,4 @@
-//! PostgreSQL vector projection and bounded ANN candidates. Generated columns keep
-//! legacy data and every metadata publication/deletion transaction consistent.
+//! PostgreSQL vector projection and bounded ANN candidates.
 
 use futures::TryStreamExt;
 use std::collections::HashSet;
@@ -73,7 +72,11 @@ impl PgvectorStorage {
                 if (semantic && mode == SearchMode::Keyword) || (!semantic && mode == SearchMode::Semantic) {
                     continue;
                 }
-                let mut sql = CandidateSql::new("SELECT store_id, data FROM file_search_chunks WHERE store_id IN (");
+                let mut sql = CandidateSql::new(
+                    "SELECT store_id, data FROM file_search_pgvector_chunks \
+                     JOIN file_search_chunks USING (store_id, file_id, chunk_index) \
+                     WHERE file_search_pgvector_chunks.store_id IN (",
+                );
                 for (i, store) in stores.iter().enumerate() {
                     if i > 0 {
                         sql.push(", ");
@@ -90,7 +93,7 @@ impl PgvectorStorage {
                     validate_vector(vector, self.dimensions())?;
                     let dims = self.schema.dimensions();
                     sql.push(format!(
-                        " AND vector_dims(embedding) = {dims} ORDER BY embedding::vector({dims}) <=> "
+                        " AND vector_dims(file_search_pgvector_chunks.embedding) = {dims} ORDER BY file_search_pgvector_chunks.embedding::vector({dims}) <=> "
                     ));
                     sql.push("l2_normalize(")
                         .push_bind(serde_json::to_string(vector)?)
@@ -104,9 +107,9 @@ impl PgvectorStorage {
                     if terms.is_empty() {
                         continue;
                     }
-                    sql.push(" AND to_tsvector('simple', data::jsonb ->> 'text') @@ to_tsquery('simple', ")
+                    sql.push(" AND document @@ to_tsquery('simple', ")
                         .push_bind(terms.clone())
-                        .push(") ORDER BY ts_rank(to_tsvector('simple', data::jsonb ->> 'text'), to_tsquery('simple', ")
+                        .push(") ORDER BY ts_rank(document, to_tsquery('simple', ")
                         .push_bind(terms)
                         .push(")) DESC");
                 }

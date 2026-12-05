@@ -2,10 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::types::file_search::{FileSearchConfig, FileSearchError};
+use crate::utils::{BoundedBodyError, read_bounded_body};
 
 const MAX_DIMENSIONS: usize = 4096;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -111,21 +111,12 @@ impl Embeddings {
                 .map_err(|error| FileSearchError::Provider(error.without_url()))?
                 .error_for_status()
                 .map_err(|error| FileSearchError::Provider(error.without_url()))?;
-            if response
-                .content_length()
-                .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
-            {
-                return Err(FileSearchError::ProviderProtocol);
-            }
-            let mut bytes = Vec::new();
-            let mut body = response.bytes_stream();
-            while let Some(part) = body.next().await {
-                let part = part.map_err(|error| FileSearchError::Provider(error.without_url()))?;
-                if bytes.len().saturating_add(part.len()) > MAX_RESPONSE_BYTES {
-                    return Err(FileSearchError::ProviderProtocol);
-                }
-                bytes.extend_from_slice(&part);
-            }
+            let bytes = read_bounded_body(response, MAX_RESPONSE_BYTES)
+                .await
+                .map_err(|error| match error {
+                    BoundedBodyError::TooLarge => FileSearchError::ProviderProtocol,
+                    BoundedBodyError::Transport(error) => FileSearchError::Provider(error.without_url()),
+                })?;
             let output: EmbeddingResponse = serde_json::from_slice(&bytes).map_err(FileSearchError::ProviderDecode)?;
             let batch = validate_response(output, &self.model, input.len(), dimensions)?;
             dimensions = batch.first().map(Vec::len);

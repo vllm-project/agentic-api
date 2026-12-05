@@ -34,7 +34,8 @@ flowchart LR
         T["🛠️ Server-side tools<br/>web search · web fetch · MCP · code interpreter"]
         P["💾 Persistence<br/>SQLite · PostgreSQL"]
     end
-    A -->|"🚀 <code>POST /v1/responses</code> · <code>/v1/messages</code><br/>⚙️ stateless&nbsp;&nbsp;🤝 OpenAI/Anthropic-compatible"| V(["🚀 vLLM core<br/>inference engine"])
+    A -->|"HTTP upstream<br/><code>/v1/responses</code> · <code>/v1/messages</code>"| V(["🚀 vLLM or compatible<br/>HTTP inference server"])
+    A -->|"Direct inference · source builds<br/>shared vLLM Rust frontend · Responses"| N(["🚀 Managed headless<br/>vLLM EngineCore"])
 
     classDef client fill:#FFE8B3,stroke:#F59E0B,stroke-width:2px,color:#7C2D12
     classDef inner fill:#E0E7FF,stroke:#6366F1,stroke-width:2px,color:#312E81
@@ -42,10 +43,10 @@ flowchart LR
 
     class C client
     class S,T,P inner
-    class V engine
+    class V,N engine
     style A fill:#F5F3FF,stroke:#8B5CF6,stroke-width:2px,color:#5B21B6
     linkStyle 0 stroke:#F59E0B,stroke-width:2px
-    linkStyle 1 stroke:#22C55E,stroke-width:2px
+    linkStyle 1,2 stroke:#22C55E,stroke-width:2px
 ```
 
 > [!TIP]
@@ -59,6 +60,7 @@ flowchart LR
 - 📡 **Every transport**: non-streaming HTTP, SSE streaming, and WebSocket with `stream_id` multiplexing.
 - 🧰 **Codex and Claude Code ready**: Codex-shaped Responses traffic and Anthropic Messages traffic keep the tool declarations and item shapes each client depends on.
 - ⏳ **Background responses**: `background: true` returns a queued response at once; poll or cancel it later ([details](docs/api/index.md#background-mode)).
+- ⚡ **Direct vLLM inference**: source builds can call a managed headless vLLM EngineCore through the shared Rust frontend, alongside the existing HTTP upstream backend. Both reuse Responses state, tools, and compaction ([setup and supported profile](docs/guides/configuration.md#direct-inference-in-source-builds)).
 - 🗜️ **Compaction**: automatic and explicit context compaction through `/v1/responses/compact` ([guide](docs/guides/responses-compaction.md)).
 - 🔭 **Observability**: opt-in OpenTelemetry traces and metrics over OTLP ([guide](docs/deploying/observability.md)).
 - ✅ **Compatibility tested**: validated against the [Open Responses](https://www.openresponses.org/) suite, with replay-cassette tests for OpenAI, vLLM, SGLang, and NVIDIA Dynamo traffic.
@@ -135,25 +137,25 @@ postgresql://...` for a shared session. See the [quickstart guide](docs/guides/q
 
 ## 🐍 Python installation
 
-The [`agentic-api` package on PyPI](https://pypi.org/project/agentic-api/0.10.0/) bundles the Rust gateway, the
+The [`agentic-api` package on PyPI](https://pypi.org/project/agentic-api/0.11.0/) bundles the Rust gateway, the
 `agentic` CLI, and a small Python launcher. Wheels cover Linux x86_64 (glibc 2.17+), macOS Intel, and macOS Apple
 Silicon on Python 3.10+.
 
 ```bash
-uvx --from agentic-api==0.10.0 agentic --version
-uvx --from agentic-api==0.10.0 agentic serve --upstream http://existing-vllm:8000
+uvx --from agentic-api==0.11.0 agentic --version
+uvx --from agentic-api==0.11.0 agentic serve --upstream http://existing-vllm:8000
 
-python -m pip install agentic-api==0.10.0                # remote mode, no vLLM
-python -m pip install "agentic-api[local]==0.10.0"       # also installs the pinned vLLM runtime
+python -m pip install agentic-api==0.11.0                # remote mode, no vLLM
+python -m pip install "agentic-api[local]==0.11.0"       # also installs the pinned vLLM runtime
 ```
 
 With uv:
 
 ```bash
-uv pip install agentic-api==0.10.0
-uv pip install "agentic-api[local]==0.10.0"
-uvx --from agentic-api==0.10.0 agentic-api doctor
-uvx --from agentic-api==0.10.0 agentic-api serve --vllm-base-url http://existing-vllm:8000
+uv pip install agentic-api==0.11.0
+uv pip install "agentic-api[local]==0.11.0"
+uvx --from agentic-api==0.11.0 agentic-api doctor
+uvx --from agentic-api==0.11.0 agentic-api serve --vllm-base-url http://existing-vllm:8000
 ```
 
 See [Python installation and workflows](docs/guides/python-installation.md) for managed vLLM, `doctor` output, and

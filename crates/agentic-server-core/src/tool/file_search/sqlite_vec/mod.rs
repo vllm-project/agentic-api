@@ -8,14 +8,15 @@ use std::{path::Path, str::FromStr, sync::Arc};
 use futures::future::BoxFuture;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
-use super::provider::FileSearchRepository;
+use super::provider::{ExactSearchOptions, FileSearchRepository, exact_search};
 use crate::{
     storage::{
         DbPool,
         file_search::{
-            Collection, FileSearchStorage, PreparedAttachment, SQLITE_VEC_MAX_CORPUS_BYTES, publish_attachment_sqlite,
-            serialize_chunks_with_limit, sqlite_vec_index::SqliteVecIndex, validate_capacity_with_limit,
+            Collection, FileSearchStorage, PreparedAttachment, SQLITE_VEC_MAX_CORPUS_BYTES,
+            serialize_chunks_with_limit, validate_capacity_with_limit,
         },
+        models::file_search::{insert_store_sqlite, publish_attachment_sqlite, sqlite_vec::SqliteVecIndex},
     },
     types::file_search::{FileSearchError, SearchMode, SearchRequest, SearchResult, VectorStoreObject},
 };
@@ -63,13 +64,11 @@ impl SqliteVecRepository {
             .max_connections(4)
             .connect_with(options)
             .await?;
-        let _: String = sqlx::query_scalar("SELECT vec_version()").fetch_one(&index).await?;
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM file_search_chunks")
-            .fetch_one(&index)
-            .await?;
+        let index = SqliteVecIndex::new(index);
+        index.verify_extension().await?;
         let repository = Self {
             metadata: FileSearchStorage::new(pool),
-            index: SqliteVecIndex::new(index),
+            index,
         };
         repository.index.recover_orphans().await?;
         Ok(repository)
@@ -101,13 +100,14 @@ impl FileSearchRepository for SqliteVecRepository {
                 encoded.push(chunks);
             }
             let mut tx = self.index.pool().begin_with("BEGIN IMMEDIATE").await?;
-            sqlx::query("INSERT INTO file_search_stores (id, created_at, data, embedding_identity, embedding_dimensions) VALUES ($1, $2, $3, $4, 0)")
-                .bind(&object.id)
-                .bind(object.created_at)
-                .bind(serde_json::to_string(object)?)
-                .bind(embedding_identity)
-                .execute(&mut *tx)
-                .await?;
+            insert_store_sqlite(
+                &mut tx,
+                &object.id,
+                object.created_at,
+                &serde_json::to_string(object)?,
+                embedding_identity,
+            )
+            .await?;
             self.index.stage(&mut tx, &object.id, attachments).await?;
             for (attachment, (chunks, storage_bytes)) in attachments.iter().zip(encoded) {
                 publish_attachment_sqlite(
@@ -201,13 +201,13 @@ impl FileSearchRepository for SqliteVecRepository {
                 self.semantic_search(store_ids, queries, query_embeddings, expected_dimensions, request)
                     .await
             } else {
-                super::provider::exact_search(
+                exact_search(
                     &self.metadata,
                     store_ids,
                     queries,
                     query_embeddings,
                     request,
-                    super::provider::ExactSearchOptions {
+                    ExactSearchOptions {
                         expected_dimensions,
                         mode,
                         max_bytes: SQLITE_VEC_MAX_CORPUS_BYTES,

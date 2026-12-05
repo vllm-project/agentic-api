@@ -26,11 +26,12 @@ use crate::tool::web_search::WebSearchHandler;
 use crate::types::io::FunctionTool;
 use crate::types::messages::request::ToolParam;
 use crate::types::messages::tool_seam::{
-    NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS, NativeToolVersion, WEB_FETCH_EXECUTOR, WEB_SEARCH_EXECUTOR,
-    is_native_web_fetch_type, tool_result_block,
+    NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS, NativeToolVersion, is_native_web_fetch_type,
+    tool_result_block,
 };
 use crate::types::messages::{GatewayToolResult, UpstreamServerTools};
 use crate::types::tools::WebFetchToolParam;
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
 /// One request-wide `max_uses` budget, counted in the tool's unit of use.
 #[derive(Debug, Default)]
@@ -279,17 +280,17 @@ fn normalize_web_search_declaration(
     let Some(tool_type) = gateway_native_web_search_type(tool, upstream) else {
         return Ok(None);
     };
-    let version = declared_version(WEB_SEARCH_EXECUTOR, NATIVE_WEB_SEARCH_VERSIONS, tool_type)?;
-    validate_domain_list_shape(tool, WEB_SEARCH_EXECUTOR)?;
+    let version = declared_version(WEB_SEARCH_TOOL_NAME, NATIVE_WEB_SEARCH_VERSIONS, tool_type)?;
+    validate_domain_list_shape(tool, WEB_SEARCH_TOOL_NAME)?;
     validate_user_location(tool)?;
-    validate_allowed_callers(tool, WEB_SEARCH_EXECUTOR, version)?;
-    validate_use_cache(tool, WEB_SEARCH_EXECUTOR, version)?;
-    validate_response_inclusion(tool, WEB_SEARCH_EXECUTOR, version)?;
-    *max_uses = fold_max_uses(*max_uses, tool, WEB_SEARCH_EXECUTOR)?;
+    validate_allowed_callers(tool, WEB_SEARCH_TOOL_NAME, version)?;
+    validate_use_cache(tool, WEB_SEARCH_TOOL_NAME, version)?;
+    validate_response_inclusion(tool, WEB_SEARCH_TOOL_NAME, version)?;
+    *max_uses = fold_max_uses(*max_uses, tool, WEB_SEARCH_TOOL_NAME)?;
     let declaration: ToolParam = serde_json::from_value(tool.clone())
         .map_err(|error| invalid(format!("web_search declaration is not a tool: {error}")))?;
     let params = web_search_config(&declaration);
-    handler_function_tool(&WebSearchHandler::spec_only(), WEB_SEARCH_EXECUTOR, &params).map(Some)
+    handler_function_tool(&WebSearchHandler::spec_only(), WEB_SEARCH_TOOL_NAME, &params).map(Some)
 }
 
 /// A native `web_fetch_*` declaration, if `tool` is one. Settings the gateway
@@ -312,14 +313,14 @@ fn normalize_web_fetch_declaration(
     if upstream.contains(Some(tool_type)) {
         return Ok(None);
     }
-    let version = declared_version(WEB_FETCH_EXECUTOR, NATIVE_WEB_FETCH_VERSIONS, tool_type)?;
-    if tool.get("name").and_then(Value::as_str) != Some(WEB_FETCH_EXECUTOR) {
+    let version = declared_version(WEB_FETCH_TOOL_NAME, NATIVE_WEB_FETCH_VERSIONS, tool_type)?;
+    if tool.get("name").and_then(Value::as_str) != Some(WEB_FETCH_TOOL_NAME) {
         return Err(invalid(format!(
-            "{tool_type} declarations must be named {WEB_FETCH_EXECUTOR}"
+            "{tool_type} declarations must be named {WEB_FETCH_TOOL_NAME}"
         )));
     }
-    validate_domain_list_shape(tool, WEB_FETCH_EXECUTOR)?;
-    validate_allowed_callers(tool, WEB_FETCH_EXECUTOR, version)?;
+    validate_domain_list_shape(tool, WEB_FETCH_TOOL_NAME)?;
+    validate_allowed_callers(tool, WEB_FETCH_TOOL_NAME, version)?;
     if let Some(citations) = tool.get("citations") {
         match citations.get("enabled").and_then(Value::as_bool) {
             Some(false) => {}
@@ -331,17 +332,17 @@ fn normalize_web_fetch_declaration(
             }
         }
     }
-    validate_use_cache(tool, WEB_FETCH_EXECUTOR, version)?;
-    validate_response_inclusion(tool, WEB_FETCH_EXECUTOR, version)?;
-    *max_uses = fold_max_uses(*max_uses, tool, WEB_FETCH_EXECUTOR)?;
+    validate_use_cache(tool, WEB_FETCH_TOOL_NAME, version)?;
+    validate_response_inclusion(tool, WEB_FETCH_TOOL_NAME, version)?;
+    *max_uses = fold_max_uses(*max_uses, tool, WEB_FETCH_TOOL_NAME)?;
     let params = WebFetchToolParam::from_declaration(|field| tool.get(field))
         .map_err(|reason| invalid(format!("web_fetch {reason}")))?;
-    handler_function_tool(&WebFetchHandler::spec_only(), WEB_FETCH_EXECUTOR, &params).map(Some)
+    handler_function_tool(&WebFetchHandler::spec_only(), WEB_FETCH_TOOL_NAME, &params).map(Some)
 }
 
 fn gateway_native_web_search_type<'a>(tool: &'a Value, upstream: &UpstreamServerTools) -> Option<&'a str> {
     let tool_type = tool.get("type").and_then(Value::as_str)?;
-    (tool.get("name").and_then(Value::as_str) == Some(WEB_SEARCH_EXECUTOR)
+    (tool.get("name").and_then(Value::as_str) == Some(WEB_SEARCH_TOOL_NAME)
         && tool_type.starts_with("web_search_")
         && !upstream.contains(Some(tool_type)))
     .then_some(tool_type)
@@ -755,9 +756,9 @@ mod tests {
 
     fn tool_name(tool_type: &str) -> &'static str {
         if tool_type.starts_with("web_search_") {
-            WEB_SEARCH_EXECUTOR
+            WEB_SEARCH_TOOL_NAME
         } else {
-            WEB_FETCH_EXECUTOR
+            WEB_FETCH_TOOL_NAME
         }
     }
 
@@ -806,7 +807,7 @@ mod tests {
             anthropic_function_tool(&WebSearchHandler::spec_only().normalize(&WebSearchToolParam::default())[0]);
         let fetch = anthropic_function_tool(&WebFetchHandler::spec_only().normalize(&WebFetchToolParam::default())[0]);
         for (tool_type, ..) in DOCUMENTED {
-            let is_search = tool_name(tool_type) == WEB_SEARCH_EXECUTOR;
+            let is_search = tool_name(tool_type) == WEB_SEARCH_TOOL_NAME;
             let mut request = native_request(
                 tool_type,
                 &direct(&json!({"max_uses": 2, "allowed_domains": ["example.com"]})),
@@ -1018,7 +1019,7 @@ mod tests {
         let versions = DOCUMENTED
             .iter()
             .map(|(tool_type, ..)| *tool_type)
-            .filter(|tool_type| tool_name(tool_type) == WEB_FETCH_EXECUTOR);
+            .filter(|tool_type| tool_name(tool_type) == WEB_FETCH_TOOL_NAME);
         for tool_type in versions {
             let mut request = native_request(tool_type, &direct(&json!({})));
             request["tools"][0]["name"] = json!("fetch");

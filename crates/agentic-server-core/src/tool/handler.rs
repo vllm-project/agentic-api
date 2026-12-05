@@ -3,6 +3,7 @@ use std::pin::Pin;
 
 use super::registry::ToolType;
 
+use crate::types::file_search::FileSearchError;
 use crate::types::io::input::hosted_search_output_text;
 use crate::types::io::output::{FunctionToolCall, GatewayCallStatus, OutputItem};
 use crate::types::io::{FunctionTool, InputItem, InputToolSearchCall, ToolSearchCall, ToolSearchOutputMessage};
@@ -162,7 +163,7 @@ pub enum ToolError {
     #[error("execution failed: {0}")]
     Execution(String),
     #[error("file_search failed: {}", .0.public_message())]
-    FileSearch(#[from] crate::types::file_search::FileSearchError),
+    FileSearch(#[from] FileSearchError),
     #[error("invalid tool config: {0}")]
     Config(String),
     #[error("upstream returned an invalid tool-search call")]
@@ -227,6 +228,14 @@ pub trait GatewayExecutor: ToolHandler + 'static {
     /// declaration but executes one
     /// [`McpDiscoveredToolParam`](crate::types::tools::McpDiscoveredToolParam).
     type ExecutionParams: Clone + Send + Sync + 'static;
+
+    /// Validate request-scoped resources before inference starts.
+    fn prepare<'a>(
+        &'a self,
+        params: &'a Self::ToolParams,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ToolError>> + Send + 'a>> {
+        Box::pin(async move { self.validate(params) })
+    }
 
     /// The discovered MCP parameters bound to this executable tool, when applicable.
     #[must_use]

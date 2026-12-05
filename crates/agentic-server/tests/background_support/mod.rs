@@ -24,7 +24,7 @@ use agentic_core::executor::ExecutionContext;
 use agentic_core::tool::web_search;
 use agentic_core::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput, ToolType};
 use agentic_core::types::io::output::{FunctionToolCall, GatewayCallStatus};
-use agentic_core::types::io::{FunctionTool, OutputItem};
+use agentic_core::types::io::{FunctionTool, FunctionToolType, OutputItem};
 use agentic_core::types::tools::WebSearchToolParam;
 
 use crate::common::{spawn_gateway, test_config, test_state};
@@ -321,7 +321,7 @@ impl ToolHandler for HeldSearch {
 
     fn normalize(&self, _params: &WebSearchToolParam) -> Vec<FunctionTool> {
         vec![FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: "web_search".to_owned(),
             description: Some("Search the web.".to_owned()),
             parameters: Some(json!({

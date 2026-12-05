@@ -233,7 +233,7 @@ async fn custom_tool_type_normalizes_for_the_model_but_remains_client_owned() {
 
     let normalized = tools[0].to_function_tools();
     assert_eq!(normalized.len(), 1);
-    assert_eq!(normalized[0].type_, "function");
+    assert_eq!(serde_json::to_value(&normalized[0]).unwrap()["type"], "function");
     assert_eq!(normalized[0].name, "agentic_raw_echo");
     assert_eq!(
         normalized[0].parameters.as_ref().unwrap()["properties"]["input"]["type"],
