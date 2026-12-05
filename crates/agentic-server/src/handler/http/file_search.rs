@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use http::{StatusCode, header};
-use multipart_limits::BoundedMultipart;
+use multipart_limits::{BoundedMultipart, MultipartLimit};
 use serde::Serialize;
 
 use crate::app::AppState;
@@ -198,12 +198,13 @@ async fn multipart_scalar(field: &mut Field<'_>) -> Result<String, Box<Response>
 }
 
 fn multipart_error(failure: &MultipartError) -> Response {
-    if multipart_limits::is_framing_limit(failure) {
-        executor_error_response(ExecutorError::PayloadTooLarge("Multipart framing exceeds 8 KiB".into()))
-    } else if failure.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        body_too_large(ProxyAuth::OpenAiBearer)
-    } else {
-        rejected("Malformed multipart upload")
+    match multipart_limits::limit_failure(failure) {
+        Some(MultipartLimit::Framing) => {
+            executor_error_response(ExecutorError::PayloadTooLarge("Multipart framing exceeds 8 KiB".into()))
+        }
+        Some(MultipartLimit::Body) => body_too_large(ProxyAuth::OpenAiBearer),
+        None if failure.status() == StatusCode::PAYLOAD_TOO_LARGE => body_too_large(ProxyAuth::OpenAiBearer),
+        None => rejected("Malformed multipart upload"),
     }
 }
 

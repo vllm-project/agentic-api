@@ -29,6 +29,7 @@ clap.workspace = true
 either.workspace = true
 futures.workspace = true
 http.workspace = true
+http-body-util = "0.1"
 multer = "3"
 http-body.workspace = true
 jsonwebtoken.workspace = true
