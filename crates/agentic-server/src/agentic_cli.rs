@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use clap::{
     Args, Parser, Subcommand, ValueEnum,
     builder::{Styles, styling::AnsiColor},
@@ -137,17 +139,14 @@ pub struct ValidateOptions {
 #[derive(Args, Clone, Debug)]
 pub struct SourceOptions {
     /// Connect to an already-running OpenAI-compatible upstream (`http://` or `https://` base URL)
-    #[arg(long, required_unless_present = "model", value_parser = parse_upstream_url)]
+    #[arg(long, value_parser = parse_upstream_url)]
     pub upstream: Option<String>,
 
-    /// Model to start with vLLM, or the model name to use with `--upstream`.
-    /// When omitted alongside `--upstream`, the first model served by the upstream is used.
-    #[arg(long, required_unless_present = "upstream")]
+    /// Override the direct model recipe, or select a model with `--upstream`.
+    /// Direct mode loads model.config in the Agentic API home when omitted.
+    /// HTTP mode selects the first model served by the upstream when omitted.
+    #[arg(long)]
     pub model: Option<String>,
-
-    /// vLLM port when starting a model
-    #[arg(long, default_value_t = 8000)]
-    pub llm_port: u16,
 }
 
 #[derive(Args, Clone, Debug)]
@@ -164,6 +163,11 @@ pub struct CommonOptions {
     /// `SQLite` or `PostgreSQL` storage URL
     #[arg(long, default_value = DEFAULT_DATABASE_URL, env = "DATABASE_URL", hide_env_values = true)]
     pub database_url: String,
+
+    /// Maximum serialized request size in bytes accepted by the gateway.
+    /// Left to the gateway's own configuration chain when omitted.
+    #[arg(long)]
+    pub max_request_body_size_bytes: Option<NonZeroUsize>,
 
     /// API key forwarded to the gateway and harness when configured
     #[arg(long, env = "OPENAI_API_KEY", hide_env_values = true)]
@@ -241,6 +245,7 @@ impl Default for CommonOptions {
             gateway_host: "127.0.0.1".to_owned(),
             gateway_port: 3000,
             database_url: DEFAULT_DATABASE_URL.to_owned(),
+            max_request_body_size_bytes: None,
             api_key: None,
             skip_llm_ready_check: false,
             llm_ready_timeout_s: 600.0,
@@ -473,4 +478,9 @@ mod tests {
 
         assert_eq!(api_key.get_env(), Some(OsStr::new("AGENTIC_GATEWAY_API_KEY")));
     }
+}
+#[test]
+fn model_recipe_can_supply_the_model_for_serve_and_run() {
+    assert!(Cli::try_parse_from(["agentic", "serve"]).is_ok());
+    assert!(Cli::try_parse_from(["agentic", "run", "codex"]).is_ok());
 }

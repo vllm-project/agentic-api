@@ -3,6 +3,7 @@ name = "agentic-server"
 description = "Standalone axum server for agentic-api"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
@@ -10,6 +11,12 @@ repository.workspace = true
 default = ["openapi"]
 openapi = ["agentic-core/openapi", "dep:utoipa", "dep:utoipa-axum", "dep:utoipa-swagger-ui"]
 file-search-pdf = ["agentic-core/file-search-pdf"]
+# Forward the opt-in Eryx interpreter capability to the core request boundary.
+# The operator must provision a matching runtime.cwasm while building and then
+# explicitly enable the executor at runtime.
+embedded-code-interpreter = ["agentic-core/embedded-code-interpreter"]
+# Package Linux wheels without a dependency on system OpenSSL libraries.
+vendored-openssl = ["reqwest/native-tls-vendored"]
 
 [dependencies]
 utoipa = { workspace = true, optional = true }
@@ -22,11 +29,17 @@ clap.workspace = true
 either.workspace = true
 futures.workspace = true
 http.workspace = true
+http-body-util = "0.1"
+multer = "3"
+http-body.workspace = true
 jsonwebtoken.workspace = true
-multer = "3.1"
+opentelemetry.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry_sdk.workspace = true
 reqwest = { workspace = true, default-features = false, features = ["rustls-tls"] }
 serde.workspace = true
 serde_json.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 tempfile = "3"
 tokio.workspace = true
@@ -34,20 +47,32 @@ tokio-util.workspace = true
 toml.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
+tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["signal"] }
+
 [dev-dependencies]
+agentic-core = { workspace = true, features = ["mcp-test-support", "test-support"] }
+base64 = "0.22"
 bytes.workspace = true
+flate2 = "1"
+opentelemetry-proto = { version = "0.32", default-features = false, features = ["gen-tonic-messages", "trace", "metrics"] }
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+prost = "0.14"
 criterion.workspace = true
 futures.workspace = true
 reqwest = { workspace = true, features = ["json", "stream"] }
 rand = "0.8"
 rsa = "0.9"
 serde_json.workspace = true
-sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "any", "sqlite"] }
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "any", "migrate", "sqlite"] }
 serde_yml = "0.0.12"
+serde_yaml = "0.9"
 tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true
 tokio-tungstenite.workspace = true
 jsonschema = "0.28"
 uuid = { version = "1", features = ["v7"] }

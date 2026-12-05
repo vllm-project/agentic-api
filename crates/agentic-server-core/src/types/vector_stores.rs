@@ -14,7 +14,6 @@ pub struct VectorStoresConfig {
     pub chunk_retrieval_params: ChunkRetrievalParams,
     pub contextual_retrieval_params: ContextualRetrievalParams,
     pub rewrite_query_params: Option<RewriteQueryParams>,
-    pub file_batch_params: FileBatchParams,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,25 +33,16 @@ pub struct ModelProvider {
     #[serde(skip)]
     pub api_key: Option<String>,
     #[serde(default)]
-    pub protocol: ModelProtocol,
-    #[serde(default)]
     pub score_interpretation: ScoreInterpretation,
 }
 impl fmt::Debug for ModelProvider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ModelProvider")
             .field("models", &self.models)
-            .field("protocol", &self.protocol)
             .field("score_interpretation", &self.score_interpretation)
             .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
             .finish_non_exhaustive()
     }
-}
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelProtocol {
-    #[default]
-    Vllm,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,46 +56,32 @@ pub enum ScoreInterpretation {
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum Ranker {
+    #[default]
     Auto,
     None,
-    #[default]
-    Rrf,
-    Weighted,
-    Normalized,
     Neural,
     Classifier,
-    #[serde(rename = "default-2024-11-15")]
-    Default20241115,
-    #[serde(rename = "default-2024-08-21", alias = "default_2024_08_21")]
-    Default20240821,
 }
+
 impl Ranker {
     #[must_use]
-    pub const fn uses_model(self) -> bool {
-        matches!(
-            self,
-            Self::Neural | Self::Classifier | Self::Default20241115 | Self::Default20240821
-        )
+    pub(crate) const fn uses_model(self) -> bool {
+        matches!(self, Self::Neural | Self::Classifier)
     }
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChunkRetrievalParams {
     pub chunk_multiplier: usize,
-    pub max_tokens_in_context: usize,
     pub default_reranker_strategy: Ranker,
-    pub rrf_impact_factor: f64,
-    pub weighted_search_alpha: f64,
     pub default_search_mode: Option<SearchMode>,
 }
 impl Default for ChunkRetrievalParams {
     fn default() -> Self {
         Self {
             chunk_multiplier: 5,
-            max_tokens_in_context: 4000,
-            default_reranker_strategy: Ranker::Rrf,
-            rrf_impact_factor: 60.0,
-            weighted_search_alpha: 0.5,
+            default_reranker_strategy: Ranker::Auto,
             default_search_mode: None,
         }
     }
@@ -152,26 +128,18 @@ pub struct RewriteQueryParams {
 }
 impl Default for RewriteQueryParams {
     fn default() -> Self {
-        Self{model:None,max_tokens:100,temperature:0.3,prompt:"Expand this query with relevant synonyms and related terms. Return only the improved query, no explanations:\n\n{query}\n\nImproved query:".into()}
-    }
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct FileBatchParams {
-    pub max_concurrent_files_per_batch: usize,
-    pub file_batch_chunk_size: usize,
-    pub cleanup_interval_seconds: u64,
-}
-impl Default for FileBatchParams {
-    fn default() -> Self {
         Self {
-            max_concurrent_files_per_batch: 3,
-            file_batch_chunk_size: 10,
-            cleanup_interval_seconds: 86400,
+            model: None,
+            max_tokens: 100,
+            temperature: 0.3,
+            prompt: concat!(
+                "Expand this query with relevant synonyms and related terms. ",
+                "Return only the improved query, no explanations:\n\n{query}\n\nImproved query:"
+            )
+            .into(),
         }
     }
 }
-
 impl VectorStoresConfig {
     /// Checks all deployment bounds and registered model references before serving traffic.
     /// # Errors
@@ -224,14 +192,11 @@ impl VectorStoresConfig {
             }
         }
         let retrieval = &self.chunk_retrieval_params;
-        if !(1..=20).contains(&retrieval.chunk_multiplier)
-            || !(1..=32768).contains(&retrieval.max_tokens_in_context)
-            || !retrieval.rrf_impact_factor.is_finite()
-            || !(0.0..=10000.0).contains(&retrieval.rrf_impact_factor)
-            || !retrieval.weighted_search_alpha.is_finite()
-            || !(0.0..=1.0).contains(&retrieval.weighted_search_alpha)
-        {
-            return invalid("invalid chunk retrieval bounds, alpha, or RRF impact factor");
+        if !(1..=20).contains(&retrieval.chunk_multiplier) {
+            return invalid("chunk_multiplier must be between 1 and 20");
+        }
+        if retrieval.default_reranker_strategy.uses_model() && self.default_reranker_model.is_none() {
+            return invalid("default model reranker requires default_reranker_model");
         }
         let ingestion = &self.file_ingestion_params;
         if !(100..=4096).contains(&ingestion.default_chunk_size_tokens)
@@ -246,22 +211,14 @@ impl VectorStoresConfig {
         {
             return invalid("invalid contextual timeout, concurrency, or document bound");
         }
-        if let Some(rewrite) = &self.rewrite_query_params {
-            if !(1..=4096).contains(&rewrite.max_tokens)
+        if let Some(rewrite) = &self.rewrite_query_params
+            && (!(1..=4096).contains(&rewrite.max_tokens)
                 || !rewrite.temperature.is_finite()
                 || !(0.0..=2.0).contains(&rewrite.temperature)
                 || !rewrite.prompt.contains("{query}")
-                || rewrite.prompt.len() > 16384
-            {
-                return invalid("invalid query rewrite token limit, temperature, or prompt (requires {query})");
-            }
-        }
-        let batch = &self.file_batch_params;
-        if !(1..=32).contains(&batch.max_concurrent_files_per_batch)
-            || !(1..=1000).contains(&batch.file_batch_chunk_size)
-            || !(1..=604_800).contains(&batch.cleanup_interval_seconds)
+                || rewrite.prompt.len() > 16384)
         {
-            return invalid("invalid file batch concurrency, chunk size, or cleanup interval");
+            return invalid("invalid query rewrite token limit, temperature, or prompt (requires {query})");
         }
         Ok(())
     }
@@ -322,23 +279,5 @@ impl ModelProvider {
         };
         url.set_path(&format!("{base}/{operation}"));
         Ok(url)
-    }
-}
-
-impl std::str::FromStr for Ranker {
-    type Err = FileSearchError;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "auto" => Ok(Self::Auto),
-            "none" => Ok(Self::None),
-            "rrf" => Ok(Self::Rrf),
-            "weighted" => Ok(Self::Weighted),
-            "normalized" => Ok(Self::Normalized),
-            "neural" => Ok(Self::Neural),
-            "classifier" => Ok(Self::Classifier),
-            "default-2024-11-15" => Ok(Self::Default20241115),
-            "default-2024-08-21" | "default_2024_08_21" => Ok(Self::Default20240821),
-            _ => invalid("unsupported file search ranker"),
-        }
     }
 }

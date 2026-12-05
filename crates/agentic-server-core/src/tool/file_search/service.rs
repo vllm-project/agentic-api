@@ -10,31 +10,33 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-#[path = "files.rs"]
-mod files;
-pub use files::{FileDownload, FileUpload};
-#[path = "stores.rs"]
-mod stores;
-use stores::validate_store_fields;
 
-use super::{embeddings::Embeddings, ingest, models::Models, ranking};
+use super::{
+    embeddings::Embeddings,
+    ingest,
+    models::Models,
+    provider::{FileBlobStore, FileSearchRepository},
+};
+
+mod files;
+mod search;
+mod setup;
+mod stores;
 use crate::{
-    storage::{
-        DbPool,
-        file_search::{Collection, FileSearchStorage, PreparedAttachment, StoredChunk, StoredVectorStore},
-        local_files::LocalFiles,
-    },
+    storage::file_search::{Collection, PreparedAttachment, StoredChunk, StoredVectorStore},
     types::file_search::{
         AttachFileRequest, AttachmentStatus, ChunkingStrategy, CreateVectorStoreRequest, DeleteObject, FileAttributes,
-        FileCounts, FileObject, FileSearchConfig, FileSearchError, ListParams, ListResponse, Ranker, RankingOptions,
-        SearchMode, SearchQuery, SearchRequest, SearchResponse, VectorStoreFileChunkingStrategy, VectorStoreFileObject,
-        VectorStoreObject, VectorStoreStatus, invalid, validate_attributes,
+        FileCounts, FileObject, FileSearchError, ListParams, ListResponse, StaticChunking,
+        VectorStoreFileChunkingStrategy, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus, invalid,
+        validate_attributes, validate_file_id,
     },
+    types::vector_stores::VectorStoresConfig,
 };
+pub use files::{FileDownload, FileUpload};
 
 /// Maximum accepted size for one uploaded file.
 pub const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
-const MAX_INGESTION_BYTES: usize = 20 * 1024 * 1024;
+pub(super) const MAX_BUFFERED_FILE_BYTES: usize = 20 * 1024 * 1024;
 
 struct CancelIngestionOnDrop(Arc<AtomicBool>);
 
@@ -44,15 +46,15 @@ impl Drop for CancelIngestionOnDrop {
     }
 }
 
-/// In-tree exact or indexed retrieval over persistent SQL storage.
+/// File search over interchangeable persistence and blob stores.
 #[derive(Clone)]
 pub struct FileSearchService {
-    storage: FileSearchStorage,
-    files: LocalFiles,
+    storage: Arc<dyn FileSearchRepository>,
+    files: Arc<dyn FileBlobStore>,
     embeddings: Option<Embeddings>,
     workers: Arc<Semaphore>,
     models: Models,
-    config: Arc<crate::types::file_search::VectorStoresConfig>,
+    vector_stores: Arc<VectorStoresConfig>,
 }
 
 impl std::fmt::Debug for FileSearchService {
@@ -65,63 +67,6 @@ impl std::fmt::Debug for FileSearchService {
 }
 
 impl FileSearchService {
-    /// Creates a service; no embeddings configuration selects keyword retrieval.
-    ///
-    /// # Errors
-    /// Returns invalid-request when embedding configuration is incomplete or malformed.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "the shared service constructor owns deployment configuration"
-    )]
-    pub fn new(
-        pool: Arc<DbPool>,
-        client: Arc<reqwest::Client>,
-        config: FileSearchConfig,
-    ) -> Result<Self, FileSearchError> {
-        config.vector_stores.validate()?;
-        let directory = match &config.files_storage_dir {
-            Some(directory) => directory.clone(),
-            None => crate::config::agentic_api_home()
-                .map_err(|error| FileSearchError::Configuration(Box::new(error)))?
-                .join("files"),
-        };
-        if !matches!(config.backend, crate::types::file_search::FileSearchBackend::Exact)
-            && config.embedding_base_url.is_none()
-            && config.vector_stores.default_embedding_model.is_none()
-        {
-            return invalid("pgvector requires configured embeddings");
-        }
-        let embeddings = Embeddings::from_config(client.clone(), &config)?;
-        let vector_config = Arc::new(config.vector_stores);
-        Ok(Self {
-            storage: FileSearchStorage::with_backend(pool, &config.backend)?,
-            files: LocalFiles::new(directory)?,
-            embeddings,
-            models: Models::new(client, vector_config.clone()),
-            config: vector_config,
-            workers: Arc::new(Semaphore::new(4)),
-        })
-    }
-
-    pub(crate) async fn initialize(&self) -> Result<(), FileSearchError> {
-        self.storage.initialize().await
-    }
-
-    async fn prepare_context(
-        &self,
-        data: Vec<crate::types::file_search::SearchResult>,
-        permit: Arc<OwnedSemaphorePermit>,
-    ) -> Result<Vec<crate::types::file_search::SearchResult>, FileSearchError> {
-        let budget = self.config.chunk_retrieval_params.max_tokens_in_context;
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let _cancel_on_drop = CancelIngestionOnDrop(cancelled.clone());
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            ingest::limit_context(data, budget, &cancelled)
-        })
-        .await?
-    }
-
     fn permit(&self) -> Result<Arc<OwnedSemaphorePermit>, FileSearchError> {
         self.workers
             .clone()
@@ -130,10 +75,32 @@ impl FileSearchService {
             .map_err(|_| FileSearchError::Unavailable("File search is busy; retry the request".into()))
     }
 
+    fn chunking_config(&self, strategy: &ChunkingStrategy) -> Result<StaticChunking, FileSearchError> {
+        match strategy {
+            ChunkingStrategy::Auto => Ok(StaticChunking {
+                max_chunk_size_tokens: self.vector_stores.file_ingestion_params.default_chunk_size_tokens,
+                chunk_overlap_tokens: self.vector_stores.file_ingestion_params.default_chunk_overlap_tokens,
+            }),
+            ChunkingStrategy::Contextual { contextual } => {
+                if self.embeddings.is_none() {
+                    return invalid("contextual ingestion requires configured embeddings");
+                }
+                self.vector_stores.resolve(
+                    contextual.model_id.as_deref(),
+                    self.vector_stores.contextual_retrieval_params.model.as_ref(),
+                )?;
+                ingest::chunking_config(strategy)
+            }
+            ChunkingStrategy::Static { .. } => ingest::chunking_config(strategy),
+        }
+    }
+
     fn identity(&self) -> String {
-        self.embeddings
+        let embedding = self
+            .embeddings
             .as_ref()
-            .map_or_else(|| "keyword:cl100k_base:v1".into(), Embeddings::identity)
+            .map_or_else(|| "keyword:cl100k_base:v1".into(), Embeddings::identity);
+        setup::scoped_identity(self.storage.index_identity(), &embedding)
     }
 
     fn compatible(&self, store: &StoredVectorStore) -> Result<(), FileSearchError> {
@@ -143,101 +110,13 @@ impl FileSearchService {
         Ok(())
     }
 
-    /// Stores uploaded bytes locally and publishes their SQL metadata afterwards.
-    ///
-    /// # Errors
-    /// Returns validation, resource-limit, or storage errors.
-    pub async fn upload_file(
-        &self,
-        filename: &str,
-        content_type: &str,
-        purpose: &str,
-        bytes: Vec<u8>,
-    ) -> Result<FileObject, FileSearchError> {
-        let mut upload = self.begin_file_upload(filename, content_type)?;
-        upload.write(&bytes).await?;
-        upload.finish(purpose, None).await
-    }
-
-    /// # Errors
-    /// Returns pagination validation or storage errors.
-    pub async fn list_files(&self, params: &ListParams) -> Result<ListResponse<FileObject>, FileSearchError> {
-        let mut params = params.clone();
-        params.limit = Some(params.limit.unwrap_or(10000));
-        validate_pagination(&params, 10000)?;
-        if params.filter.is_some() {
-            return invalid("filter applies only to vector store file lists");
+    fn compatible_index(&self, store: &StoredVectorStore) -> Result<(), FileSearchError> {
+        if !setup::same_index(self.storage.index_identity(), &store.embedding_identity) {
+            return Err(FileSearchError::Conflict(
+                "Vector store was created with a different search provider; restore that provider or create a new vector store".into(),
+            ));
         }
-        if let Some(purpose) = &params.purpose {
-            files::validate_purpose(purpose)?;
-        }
-        Ok(page(
-            self.storage.list(Collection::Files, None, &params).await?,
-            &params,
-            |file: &FileObject| &file.id,
-        ))
-    }
-
-    /// # Errors
-    /// Returns not-found or storage errors.
-    pub async fn get_file(&self, id: &str) -> Result<FileObject, FileSearchError> {
-        LocalFiles::validate_id(id)?;
-        self.storage.file_object(id).await
-    }
-
-    /// # Errors
-    /// Returns not-found, resource-limit, or storage errors.
-    pub async fn file_content(&self, id: &str) -> Result<Vec<u8>, FileSearchError> {
-        let permit = self.permit()?;
-        LocalFiles::validate_id(id)?;
-        let file = self.storage.file(id).await?;
-        let object: FileObject = serde_json::from_str(&file.data)?;
-        self.read_content(id, object.bytes, file.content_base64, permit).await
-    }
-
-    /// Atomically deletes metadata, attachments, and chunks, then removes the local blob.
-    ///
-    /// # Errors
-    /// Returns not-found or storage errors.
-    pub async fn delete_file(&self, id: &str) -> Result<DeleteObject, FileSearchError> {
-        LocalFiles::validate_id(id)?;
-        let permit = self.permit()?;
-        let storage = self.storage.clone();
-        let files = self.files.clone();
-        let id = id.to_owned();
-        // Once deletion starts, finish SQL cascading deletion and blob cleanup
-        // even if the caller disconnects. A failed SQL commit retains the blob.
-        tokio::spawn(async move {
-            let _permit = permit;
-            storage.delete_file(&id).await?;
-            files.remove(&id).await?;
-            storage.acknowledge_blob_cleanup(&id).await?;
-            Ok(deleted(&id, "file"))
-        })
-        .await?
-    }
-
-    async fn read_content(
-        &self,
-        id: &str,
-        expected_bytes: i64,
-        legacy: String,
-        permit: Arc<OwnedSemaphorePermit>,
-    ) -> Result<Vec<u8>, FileSearchError> {
-        if legacy.is_empty() {
-            let files = self.files.clone();
-            let id = id.to_owned();
-            return tokio::spawn(async move {
-                let _permit = permit;
-                files.read(&id, expected_bytes, MAX_INGESTION_BYTES).await
-            })
-            .await?;
-        }
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            decode_content(&legacy)
-        })
-        .await?
+        Ok(())
     }
 
     /// Creates a vector store, publishing initial file ingestion atomically.
@@ -249,12 +128,16 @@ impl FileSearchService {
         request: CreateVectorStoreRequest,
     ) -> Result<VectorStoreObject, FileSearchError> {
         let permit = self.permit()?;
-        validate_store_fields(
+        stores::validate_store_fields(
             request.name.as_deref(),
-            request.metadata.as_ref(),
+            Some(&request.metadata),
             request.expires_after.as_ref(),
         )?;
-        if request.description.as_ref().is_some_and(|value| value.len() > 512) {
+        if request
+            .description
+            .as_ref()
+            .is_some_and(|description| description.len() > 512)
+        {
             return invalid("description must not exceed 512 bytes");
         }
         if request.file_ids.len() > 16
@@ -263,20 +146,20 @@ impl FileSearchService {
             return invalid("file_ids accepts at most 16 unique file IDs per request");
         }
         let strategy = request.chunking_strategy.unwrap_or_default();
-        ingest::chunking_config(&strategy)?;
+        self.chunking_config(&strategy)?;
         let object = VectorStoreObject {
             id: format!("vs_{}", uuid::Uuid::now_v7()),
             object: "vector_store".into(),
             created_at: chrono::Utc::now().timestamp(),
             name: request.name.unwrap_or_default(),
+            description: request.description,
             usage_bytes: 0,
             file_counts: FileCounts::default(),
             status: VectorStoreStatus::Completed,
-            description: request.description,
+            metadata: Some(request.metadata),
             last_active_at: None,
             expires_at: None,
             expires_after: request.expires_after,
-            metadata: request.metadata,
         };
         let mut attachments = Vec::new();
         let mut dimensions = None;
@@ -297,9 +180,7 @@ impl FileSearchService {
             dimensions = usize::try_from(prepared.dimensions).ok().filter(|value| *value != 0);
             for chunk in &prepared.chunks {
                 total_bytes = total_bytes.saturating_add(
-                    chunk.text.len()
-                        + chunk.embedding_text.as_ref().map_or(0, String::len)
-                        + chunk.embedding.as_ref().map_or(0, |embedding| embedding.len() * 8),
+                    chunk.text.len() + chunk.embedding.as_ref().map_or(0, |embedding| embedding.len() * 8),
                 );
             }
             if total_bytes > 64 * 1024 * 1024 {
@@ -325,12 +206,8 @@ impl FileSearchService {
         if params.filter.is_some() {
             return invalid("filter applies only to vector store file lists");
         }
-        let stores: Vec<VectorStoreObject> = self.storage.list(Collection::Stores, None, params).await?;
-        let mut page = page(stores, params, |store| &store.id);
-        for store in &mut page.data {
-            *store = self.storage.store_object(&store.id).await?;
-        }
-        Ok(page)
+        let stores: Vec<VectorStoreObject> = self.storage.list_stores(params).await?;
+        Ok(page(stores, params, |store| &store.id))
     }
 
     /// # Errors
@@ -357,7 +234,7 @@ impl FileSearchService {
     ) -> Result<VectorStoreFileObject, FileSearchError> {
         let permit = self.permit()?;
         validate_attributes(&request.attributes)?;
-        ingest::chunking_config(request.chunking_strategy.as_ref().unwrap_or(&ChunkingStrategy::Auto))?;
+        self.chunking_config(request.chunking_strategy.as_ref().unwrap_or(&ChunkingStrategy::Auto))?;
         let store = self.storage.store(store_id).await?;
         self.compatible(&store)?;
         if self.storage.attachment(store_id, &request.file_id).await?.is_some() {
@@ -373,10 +250,6 @@ impl FileSearchService {
         Ok(prepared.object)
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "keeps bounded parsing, contextualization, and atomic attachment preparation together"
-    )]
     async fn prepare(
         &self,
         store_id: &str,
@@ -385,30 +258,14 @@ impl FileSearchService {
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Result<PreparedAttachment, FileSearchError> {
         validate_attributes(&request.attributes)?;
-        LocalFiles::validate_id(&request.file_id)?;
+        validate_file_id(&request.file_id)?;
         let uploaded = self.storage.file(&request.file_id).await?;
-        let file: FileObject = serde_json::from_str(&uploaded.data)?;
+        let file = uploaded.object;
         let bytes = self
-            .read_content(&request.file_id, file.bytes, uploaded.content_base64, permit.clone())
+            .read_content(&request.file_id, file.bytes, uploaded.content, permit.clone())
             .await?;
         let strategy = request.chunking_strategy.unwrap_or_default();
-        let chunking = if matches!(strategy, ChunkingStrategy::Auto) {
-            crate::types::file_search::StaticChunking {
-                max_chunk_size_tokens: self.config.file_ingestion_params.default_chunk_size_tokens,
-                chunk_overlap_tokens: self.config.file_ingestion_params.default_chunk_overlap_tokens,
-            }
-        } else {
-            ingest::chunking_config(&strategy)?
-        };
-        if let ChunkingStrategy::Contextual { contextual } = &strategy {
-            if self.embeddings.is_none() {
-                return invalid("contextual ingestion requires configured embeddings");
-            }
-            self.config.resolve(
-                contextual.model_id.as_deref(),
-                self.config.contextual_retrieval_params.model.as_ref(),
-            )?;
-        }
+        let chunking = self.chunking_config(&strategy)?;
         let resolved_chunking = VectorStoreFileChunkingStrategy::Static {
             config: chunking.clone(),
         };
@@ -421,10 +278,10 @@ impl FileSearchService {
             ingest::extract_and_chunk(bytes, &filename, &uploaded.content_type, &chunking, &cancelled)
         })
         .await??;
-        let contextual = if let ChunkingStrategy::Contextual { contextual } = &strategy {
+        let contextualized = if let ChunkingStrategy::Contextual { contextual } = &strategy {
             Some(
                 self.models
-                    .contextualize(&document.text, &document.chunks, contextual)
+                    .contextualize(&document.text, document.token_count, &document.chunks, contextual)
                     .await?,
             )
         } else {
@@ -433,37 +290,26 @@ impl FileSearchService {
         let texts = document.chunks;
         let vectors = if let Some(embeddings) = &self.embeddings {
             embeddings
-                .embed(contextual.as_deref().unwrap_or(&texts), dimensions)
+                .embed(contextualized.as_deref().unwrap_or(&texts), dimensions)
                 .await?
         } else {
             Vec::new()
         };
-        if let Some(expected) = self.storage.vector_dimensions() {
-            for vector in &vectors {
-                crate::storage::pgvector::validate_vector(vector, expected)?;
-            }
-        }
         let embedding_dimensions = vectors.first().map_or(0, Vec::len);
         let mut usage_bytes = 0usize;
         let mut embeddings = vectors.into_iter();
-        let mut contextual = contextual.unwrap_or_default().into_iter();
         let chunks = texts
             .into_iter()
             .enumerate()
             .map(|(chunk_index, text)| {
                 let embedding = embeddings.next();
-                let embedding_text = contextual.next();
-                usage_bytes = usage_bytes.saturating_add(
-                    text.len()
-                        + embedding_text.as_ref().map_or(0, String::len)
-                        + embedding.as_ref().map_or(0, |embedding| embedding.len() * 8),
-                );
+                usage_bytes = usage_bytes
+                    .saturating_add(text.len() + embedding.as_ref().map_or(0, |embedding| embedding.len() * 8));
                 StoredChunk {
                     file_id: file.id.clone(),
                     filename: file.filename.clone(),
                     chunk_index,
                     text,
-                    embedding_text,
                     embedding,
                     attributes: request.attributes.clone(),
                 }
@@ -481,10 +327,10 @@ impl FileSearchService {
             last_error: None,
         };
         Ok(PreparedAttachment {
-            parsed_content: document.text,
             object,
             chunks,
             dimensions: size_i64(embedding_dimensions)?,
+            parsed_content: document.text,
         })
     }
 
@@ -497,13 +343,9 @@ impl FileSearchService {
     ) -> Result<ListResponse<VectorStoreFileObject>, FileSearchError> {
         validate_list(params)?;
         self.storage.store(store_id).await?;
-        Ok(page(
-            self.storage
-                .list(Collection::Attachments, Some(store_id), params)
-                .await?,
-            params,
-            |file: &VectorStoreFileObject| &file.id,
-        ))
+        let files = self.storage.list_attachments(store_id, params).await?;
+        self.storage.store(store_id).await?;
+        Ok(page(files, params, |file| &file.id))
     }
 
     /// # Errors
@@ -530,209 +372,6 @@ impl FileSearchService {
             .await?;
         Ok(deleted(file_id, "vector_store.file.deleted"))
     }
-
-    fn search_mode(&self, request: &SearchRequest) -> Result<SearchMode, FileSearchError> {
-        let mode = request
-            .search_mode
-            .or(self.config.chunk_retrieval_params.default_search_mode)
-            .unwrap_or(if self.embeddings.is_some() {
-                SearchMode::Hybrid
-            } else {
-                SearchMode::Keyword
-            });
-        if mode != SearchMode::Keyword && self.embeddings.is_none() {
-            return Err(FileSearchError::Unavailable(
-                "Semantic and hybrid search require configured embeddings; use keyword search".into(),
-            ));
-        }
-        if mode != SearchMode::Hybrid
-            && request.ranking_options.as_ref().is_some_and(|options| {
-                options.hybrid_search.is_some() || options.weights.is_some() || options.alpha.is_some()
-            })
-        {
-            return invalid("hybrid_search weights require hybrid search mode");
-        }
-        Ok(mode)
-    }
-
-    async fn search_dimensions(
-        &self,
-        store_ids: &[String],
-        mode: SearchMode,
-    ) -> Result<(Option<usize>, bool), FileSearchError> {
-        let mut dimensions = None;
-        for id in store_ids {
-            let store = self.storage.store(id).await?;
-            if mode != SearchMode::Keyword {
-                self.compatible(&store)?;
-                if store.embedding_dimensions != 0 {
-                    let dimension =
-                        usize::try_from(store.embedding_dimensions).map_err(|_| FileSearchError::ProviderProtocol)?;
-                    if dimensions.is_some_and(|expected| expected != dimension) {
-                        return Err(FileSearchError::Conflict(
-                            "Selected vector stores have incompatible embedding dimensions".into(),
-                        ));
-                    }
-                    dimensions = Some(dimension);
-                }
-            }
-        }
-        let has_embeddings = dimensions.is_some() && self.storage.has_chunks(store_ids).await?;
-        if let Some(expected) = self.storage.vector_dimensions() {
-            if dimensions.is_some_and(|actual| actual != expected) {
-                return invalid("stored embeddings do not match configured pgvector dimensions");
-            }
-            dimensions = Some(expected);
-        }
-        Ok((dimensions, has_embeddings))
-    }
-
-    fn ranking_strategy(&self, options: &RankingOptions) -> Result<Ranker, FileSearchError> {
-        let mut ranker = options
-            .ranker
-            .as_deref()
-            .map(str::parse::<Ranker>)
-            .transpose()?
-            .unwrap_or(self.config.chunk_retrieval_params.default_reranker_strategy);
-        if ranker == Ranker::Auto {
-            ranker = self.config.chunk_retrieval_params.default_reranker_strategy;
-            if ranker == Ranker::Auto {
-                ranker = Ranker::Rrf;
-            }
-        }
-        if ranker.uses_model() {
-            self.config
-                .resolve(options.model.as_deref(), self.config.default_reranker_model.as_ref())?;
-        } else if options.model.is_some() {
-            return invalid("model selector requires a model ranker");
-        }
-        Ok(ranker)
-    }
-
-    /// Retrieves and globally ranks deduplicated chunks across selected vector stores.
-    ///
-    /// # Errors
-    /// Returns validation, configuration, provider, resource-limit, or storage errors.
-    pub async fn search(
-        &self,
-        store_ids: &[String],
-        request: &SearchRequest,
-    ) -> Result<SearchResponse, FileSearchError> {
-        self.search_impl(store_ids, request, false).await
-    }
-
-    pub(super) async fn search_for_tool(
-        &self,
-        store_ids: &[String],
-        request: &SearchRequest,
-    ) -> Result<SearchResponse, FileSearchError> {
-        self.search_impl(store_ids, request, true).await
-    }
-
-    async fn search_impl(
-        &self,
-        store_ids: &[String],
-        request: &SearchRequest,
-        prepare_context: bool,
-    ) -> Result<SearchResponse, FileSearchError> {
-        request.validate()?;
-        if store_ids.is_empty() || store_ids.len() > 16 || store_ids.iter().any(|id| id.is_empty() || id.len() > 128) {
-            return invalid("search requires 1 to 16 vector store IDs of at most 128 bytes each");
-        }
-        let permit = self.permit()?;
-        let mode = self.search_mode(request)?;
-        let (dimensions, has_embeddings) = self.search_dimensions(store_ids, mode).await?;
-        let mut queries = match &request.query {
-            SearchQuery::Text(query) => vec![query.clone()],
-            SearchQuery::Texts(queries) => queries.clone(),
-        };
-        let options = request.ranking_options.clone().unwrap_or_default();
-        let ranker = self.ranking_strategy(&options)?;
-        if request.rewrite_query {
-            queries = vec![self.models.rewrite(&queries).await?];
-        }
-        let vectors = if mode == SearchMode::Keyword || !has_embeddings {
-            Vec::new()
-        } else {
-            let embeddings = self
-                .embeddings
-                .as_ref()
-                .ok_or_else(|| FileSearchError::Unavailable("Embeddings are not configured".into()))?;
-            embeddings.embed(&queries, dimensions).await?
-        };
-        let chunks = if mode != SearchMode::Keyword && vectors.is_empty() {
-            Vec::new()
-        } else {
-            self.storage
-                .candidates(store_ids, &queries, &vectors, mode, request.filters.as_ref())
-                .await?
-        };
-        if mode != SearchMode::Keyword {
-            for chunk in &chunks {
-                let vector = chunk.embedding.as_ref().ok_or_else(|| {
-                    FileSearchError::Unavailable("Stored embeddings are missing; recreate this vector store".into())
-                })?;
-                if dimensions.is_some_and(|expected| expected != vector.len())
-                    || vector.is_empty()
-                    || vector.iter().any(|value| !value.is_finite())
-                {
-                    return Err(FileSearchError::Unavailable(
-                        "Stored embeddings are incompatible; recreate this vector store".into(),
-                    ));
-                }
-            }
-        }
-        let worker_queries = queries.clone();
-        let mut candidate_request = request.clone();
-        let limit = request.max_num_results.unwrap_or(10);
-        candidate_request.max_num_results = Some(if ranker.uses_model() {
-            limit * self.config.chunk_retrieval_params.chunk_multiplier
-        } else {
-            limit
-        });
-        if ranker.uses_model() {
-            candidate_request
-                .ranking_options
-                .get_or_insert_with(Default::default)
-                .score_threshold = None;
-        }
-        let config = self.config.clone();
-        let worker_permit = permit.clone();
-        let mut data = tokio::task::spawn_blocking(move || {
-            let _permit = worker_permit;
-            ranking::rank(
-                chunks,
-                &worker_queries,
-                &vectors,
-                mode,
-                &candidate_request,
-                ranker,
-                &config.chunk_retrieval_params,
-            )
-        })
-        .await?;
-        if ranker.uses_model() {
-            data = self
-                .models
-                .rerank(&queries.join(" "), data, options.model.as_deref())
-                .await?;
-            data.retain(|result| result.score >= options.score_threshold.unwrap_or(0.0));
-        }
-        data.truncate(limit);
-        if prepare_context {
-            data = self.prepare_context(data, permit).await?;
-        }
-        self.storage.refresh_activity(store_ids).await?;
-        let visible = self.storage.visible_result_files(store_ids, &data).await?;
-        data.retain(|result| visible.contains(&result.file_id));
-        Ok(SearchResponse {
-            object: "vector_store.search_results.page".into(),
-            search_query: queries,
-            data,
-            has_more: false,
-            next_page: None,
-        })
-    }
 }
 
 fn size_i64(value: usize) -> Result<i64, FileSearchError> {
@@ -747,7 +386,7 @@ fn deleted(id: &str, object: &str) -> DeleteObject {
     }
 }
 fn decode_content(encoded: &str) -> Result<Vec<u8>, FileSearchError> {
-    if encoded.len() > MAX_INGESTION_BYTES.div_ceil(3) * 4 {
+    if encoded.len() > MAX_BUFFERED_FILE_BYTES.div_ceil(3) * 4 {
         return Err(FileSearchError::Unavailable(
             "Stored file exceeds the file size limit".into(),
         ));
@@ -757,15 +396,12 @@ fn decode_content(encoded: &str) -> Result<Vec<u8>, FileSearchError> {
         .map_err(|_| FileSearchError::Unavailable("Stored file content could not be decoded".into()))
 }
 fn validate_list(params: &ListParams) -> Result<(), FileSearchError> {
-    if params.purpose.is_some() {
-        return invalid("purpose applies only to Files lists");
+    if !(1..=100).contains(&params.limit.unwrap_or(20)) {
+        return invalid("limit must be between 1 and 100");
     }
-    validate_pagination(params, 100)
+    validate_cursors(params)
 }
-fn validate_pagination(params: &ListParams, maximum: usize) -> Result<(), FileSearchError> {
-    if !(1..=maximum).contains(&params.limit.unwrap_or(20)) {
-        return invalid(&format!("limit must be between 1 and {maximum}"));
-    }
+fn validate_cursors(params: &ListParams) -> Result<(), FileSearchError> {
     if params.after.is_some() && params.before.is_some() {
         return invalid("provide only one of after and before");
     }
@@ -798,85 +434,10 @@ fn page<T>(mut data: Vec<T>, params: &ListParams, id: impl Fn(&T) -> &str) -> Li
 #[cfg(test)]
 mod local_file_tests {
     use super::*;
-
-    #[test]
-    fn cancelled_context_jobs_retain_all_four_slots_until_blocking_work_exits() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .max_blocking_threads(1)
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let directory = tempfile::tempdir().unwrap();
-            let pool = crate::storage::create_pool_with_schema(Some("sqlite::memory:"))
-                .await
-                .unwrap();
-            let service = FileSearchService::new(
-                pool,
-                Arc::new(reqwest::Client::new()),
-                FileSearchConfig {
-                    files_storage_dir: Some(directory.path().to_owned()),
-                    ..FileSearchConfig::default()
-                },
-            )
-            .unwrap();
-            let (release, resume) = std::sync::mpsc::channel();
-            let (started, waiting) = tokio::sync::oneshot::channel();
-            let blocker = tokio::task::spawn_blocking(move || {
-                started.send(()).unwrap();
-                resume.recv().unwrap();
-            });
-            waiting.await.unwrap();
-            let mut jobs = Vec::new();
-            for _ in 0..4 {
-                let mut job = Box::pin(service.prepare_context(Vec::new(), service.permit().unwrap()));
-                assert!(
-                    tokio::time::timeout(std::time::Duration::from_millis(20), &mut job)
-                        .await
-                        .is_err()
-                );
-                jobs.push(job);
-            }
-            let admitted_slots = service.workers.available_permits();
-            drop(jobs);
-            let cancelled_slots = service.workers.available_permits();
-            let fifth_is_busy = service.permit().is_err();
-            // Always release the blocker before assertions, including on the red run.
-            release.send(()).unwrap();
-            blocker.await.unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(3), async {
-                while service.workers.available_permits() != 4 {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
-            assert_eq!(
-                admitted_slots, 0,
-                "queued context jobs must occupy the four operation slots"
-            );
-            assert_eq!(
-                cancelled_slots, 0,
-                "cancelling the caller cannot release a queued blocking job's slot"
-            );
-            assert!(
-                fifth_is_busy,
-                "new work must be rejected until cancelled blocking work exits"
-            );
-        });
-    }
+    use crate::types::file_search::FileSearchConfig;
 
     #[test]
     fn cancelled_local_read_retains_capacity_until_filesystem_io_finishes() {
-        cancelled_read_retains_capacity(false);
-    }
-
-    #[test]
-    fn cancelled_streaming_download_retains_capacity_until_filesystem_io_finishes() {
-        cancelled_read_retains_capacity(true);
-    }
-
-    fn cancelled_read_retains_capacity(streaming: bool) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .max_blocking_threads(1)
@@ -907,17 +468,12 @@ mod local_file_tests {
                 resume_receiver.recv().unwrap();
             });
             waiting.await.unwrap();
-            let mut read: std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), FileSearchError>>>> =
-                if streaming {
-                    Box::pin(async { service.download_file(&file.id).await.map(|_| ()) })
-                } else {
-                    Box::pin(async {
-                        service
-                            .read_content(&file.id, file.bytes, String::new(), service.permit().unwrap())
-                            .await
-                            .map(|_| ())
-                    })
-                };
+            let mut read = Box::pin(service.read_content(
+                &file.id,
+                file.bytes,
+                crate::storage::file_search::StoredFileContent::Blob,
+                service.permit().unwrap(),
+            ));
             assert!(
                 tokio::time::timeout(std::time::Duration::from_millis(20), &mut read)
                     .await

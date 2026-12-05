@@ -3,58 +3,61 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use sqlx::FromRow;
 use tokio_util::sync::CancellationToken;
 
-use super::{DbPool, DbTransaction};
-#[path = "vector_store_lifecycle.rs"]
-mod lifecycle;
+use super::DbPool;
+pub use super::models::file_search::StoredVectorStore;
+use super::models::file_search::{self as model, blob_cleanup, lifecycle};
 use crate::types::file_search::{
-    FileObject, FileSearchError, ListOrder, ListParams, VectorStoreFileObject, VectorStoreObject,
+    FileObject, FileSearchError, ListParams, VectorStoreFileObject, VectorStoreObject, cancelled_upload_error,
 };
+use crate::utils::common::utcnow_str;
 
-const MAX_CORPUS_BYTES: i64 = 64 * 1024 * 1024;
-const MAX_CORPUS_CHUNKS: i64 = 10_000;
+pub(crate) const MAX_CORPUS_BYTES: i64 = 64 * 1024 * 1024;
+// The indexed provider does not load every vector into memory for normal search.
+pub(crate) const SQLITE_VEC_MAX_CORPUS_BYTES: i64 = 256 * 1024 * 1024;
+pub(crate) const MAX_CORPUS_CHUNKS: i64 = 10_000;
 
+/// The default SQL-backed file metadata and exact chunk repository.
 #[derive(Clone)]
-pub(crate) struct FileSearchStorage {
+pub struct FileSearchStorage {
     pool: Arc<DbPool>,
-    pgvector: Option<super::pgvector::PgvectorStorage>,
 }
 
-#[derive(FromRow)]
-pub(crate) struct UploadedFile {
-    pub data: String,
+/// File metadata returned to the ingestion layer. Older inline uploads retain
+/// their base64 payload until they are migrated to a blob store.
+pub struct UploadedFile {
+    pub object: FileObject,
     pub content_type: String,
-    pub content_base64: String,
+    pub content: StoredFileContent,
 }
 
-pub(crate) enum FilePublicationFailure {
+/// Where an upload's bytes live. Inline content exists only for older data.
+pub enum StoredFileContent {
+    Blob,
+    LegacyInlineBase64(String),
+}
+
+/// Whether a failed metadata publication permits deleting the uploaded blob.
+#[derive(Debug)]
+pub enum FilePublicationFailure {
     SafeToRemove(FileSearchError),
     // A lost connection during COMMIT can leave the outcome unknown. Keeping
     // the blob prevents a successfully committed row from losing its content.
-    Indeterminate(sqlx::Error),
-}
-
-#[derive(FromRow)]
-pub(crate) struct StoredVectorStore {
-    pub embedding_identity: String,
-    pub embedding_dimensions: i64,
+    Indeterminate(FileSearchError),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct StoredChunk {
+pub struct StoredChunk {
     pub file_id: String,
     pub filename: String,
     pub chunk_index: usize,
     pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub embedding_text: Option<String>,
     pub embedding: Option<Vec<f64>>,
     pub attributes: crate::types::file_search::FileAttributes,
 }
 
-pub(crate) struct PreparedAttachment {
+pub struct PreparedAttachment {
     pub object: VectorStoreFileObject,
     pub chunks: Vec<StoredChunk>,
     pub dimensions: i64,
@@ -62,21 +65,22 @@ pub(crate) struct PreparedAttachment {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Collection {
+pub enum Collection {
     Files,
     Stores,
     Attachments,
 }
 
 impl Collection {
-    const fn table(self) -> &'static str {
+    pub(crate) const fn table(self) -> &'static str {
         match self {
             Self::Files => "file_search_files",
             Self::Stores => "file_search_stores",
             Self::Attachments => "file_search_attachments",
         }
     }
-    const fn id(self) -> &'static str {
+
+    pub(crate) const fn id(self) -> &'static str {
         if matches!(self, Self::Attachments) {
             "file_id"
         } else {
@@ -86,193 +90,49 @@ impl Collection {
 }
 
 impl FileSearchStorage {
-    #[cfg(test)]
-    pub(crate) fn new(pool: Arc<DbPool>) -> Self {
-        Self { pool, pgvector: None }
+    /// Creates the default SQL file search repository.
+    #[must_use]
+    pub fn new(pool: Arc<DbPool>) -> Self {
+        Self { pool }
     }
 
-    pub(crate) fn with_backend(
-        pool: Arc<DbPool>,
-        backend: &crate::types::file_search::FileSearchBackend,
-    ) -> Result<Self, FileSearchError> {
-        let pgvector = super::pgvector::PgvectorStorage::from_config(&pool, backend)?;
-        Ok(Self { pool, pgvector })
-    }
-
-    pub(crate) fn vector_dimensions(&self) -> Option<usize> {
-        self.pgvector.as_ref().map(super::pgvector::PgvectorStorage::dimensions)
-    }
-
-    pub(crate) async fn initialize(&self) -> Result<(), FileSearchError> {
-        if let Some(pgvector) = &self.pgvector {
-            pgvector.initialize(&self.pool).await?;
-        }
-        Ok(())
-    }
-
-    async fn file_visibility(&self) -> Result<String, FileSearchError> {
-        let connection = self.pool.acquire().await?;
-        let clock = if connection.backend_name() == "PostgreSQL" {
-            "EXTRACT(EPOCH FROM clock_timestamp())"
-        } else {
-            "CAST(strftime('%s', 'now') AS BIGINT)"
-        };
-        Ok(format!("(expires_at IS NULL OR expires_at > {clock})"))
-    }
-
-    pub(crate) async fn delete_file(&self, id: &str) -> Result<(), FileSearchError> {
-        let mut tx = self.pool.begin().await?;
-        let changed = sqlx::query("UPDATE file_search_files SET id = id WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-        if changed == 0 {
-            return Err(FileSearchError::NotFound("File not found".into()));
-        }
-        delete_file_in_transaction(&mut tx, id).await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
-    pub(crate) async fn expire_files(&self, limit: usize) -> Result<(), FileSearchError> {
-        let mut tx = self.pool.begin().await?;
-        let now = database_now(&mut tx).await?;
-        let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM file_search_files WHERE expires_at <= $1 ORDER BY expires_at, id LIMIT $2",
-        )
-        .bind(now)
-        .bind(i64::try_from(limit).unwrap_or(1000))
-        .fetch_all(&mut *tx)
-        .await?;
-        for id in ids {
-            let locked = sqlx::query("UPDATE file_search_files SET id = id WHERE id = $1")
-                .bind(&id)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-            if locked == 0 {
-                continue;
-            }
-            let now = database_now(&mut tx).await?;
-            let due: Option<String> =
-                sqlx::query_scalar("SELECT id FROM file_search_files WHERE id = $1 AND expires_at <= $2")
-                    .bind(&id)
-                    .bind(now)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            if due.is_some() {
-                delete_file_in_transaction(&mut tx, &id).await?;
-            }
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-
-    pub(crate) async fn pending_blob_cleanup(&self, limit: usize) -> Result<Vec<String>, FileSearchError> {
-        Ok(
-            sqlx::query_scalar("SELECT file_id FROM file_search_blob_cleanup ORDER BY file_id LIMIT $1")
-                .bind(i64::try_from(limit).unwrap_or(1000))
-                .fetch_all(self.pool.as_ref())
-                .await?,
-        )
-    }
-
-    pub(crate) async fn acknowledge_blob_cleanup(&self, id: &str) -> Result<(), FileSearchError> {
-        sqlx::query("DELETE FROM file_search_blob_cleanup WHERE file_id = $1")
-            .bind(id)
-            .execute(self.pool.as_ref())
-            .await?;
-        Ok(())
-    }
-
-    pub(crate) async fn visible_result_files(
-        &self,
-        stores: &[String],
-        results: &[crate::types::file_search::SearchResult],
-    ) -> Result<std::collections::HashSet<String>, FileSearchError> {
-        if results.is_empty() {
-            return Ok(std::collections::HashSet::new());
-        }
-        let store_placeholders = (1..=stores.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let file_placeholders = (stores.len() + 1..=stores.len() + results.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "SELECT DISTINCT file_id FROM file_search_attachments WHERE status = 'completed' AND store_id IN ({store_placeholders}) AND file_id IN ({file_placeholders}) AND store_id IN (SELECT id FROM file_search_stores WHERE lifecycle_status != 'expired' AND {}) AND file_id IN (SELECT id FROM file_search_files WHERE {})",
-            self.file_visibility().await?,
-            self.file_visibility().await?
-        );
-        let mut query = sqlx::query_scalar::<_, String>(&sql);
-        for store in stores {
-            query = query.bind(store);
-        }
-        for result in results {
-            query = query.bind(&result.file_id);
-        }
-        Ok(query.fetch_all(self.pool.as_ref()).await?.into_iter().collect())
-    }
-
-    pub(crate) async fn has_chunks(&self, stores: &[String]) -> Result<bool, FileSearchError> {
-        let placeholders = (1..=stores.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let visibility = self.file_visibility().await?;
-        let sql = format!(
-            "SELECT chunk_index FROM file_search_chunks WHERE (store_id, file_id) IN (SELECT store_id, file_id FROM file_search_attachments WHERE status = 'completed') AND store_id IN ({placeholders}) AND store_id IN (SELECT id FROM file_search_stores WHERE lifecycle_status != 'expired' AND {visibility}) AND file_id IN (SELECT id FROM file_search_files WHERE {visibility}) LIMIT 1"
-        );
-        let mut query = sqlx::query_scalar::<_, i64>(&sql);
-        for store in stores {
-            query = query.bind(store);
-        }
-        Ok(query.fetch_optional(self.pool.as_ref()).await?.is_some())
-    }
-
-    pub(crate) async fn candidates(
-        &self,
-        stores: &[String],
-        queries: &[String],
-        vectors: &[Vec<f64>],
-        mode: crate::types::file_search::SearchMode,
-        filter: Option<&crate::types::file_search::SearchFilter>,
-    ) -> Result<Vec<StoredChunk>, FileSearchError> {
-        match &self.pgvector {
-            Some(pgvector) => {
-                pgvector
-                    .candidates(&self.pool, stores, queries, vectors, mode, filter)
-                    .await
-            }
-            None => self.chunks(stores).await,
-        }
+    pub(crate) fn db_pool(&self) -> &DbPool {
+        &self.pool
     }
 
     pub(crate) async fn upload(
         &self,
         file: &FileObject,
         content_type: &str,
+        owner_token: &str,
         cancelled: &CancellationToken,
     ) -> Result<(), FilePublicationFailure> {
         let data = serde_json::to_string(file).map_err(|error| FilePublicationFailure::SafeToRemove(error.into()))?;
         let mut tx = tokio::select! {
             biased;
-            () = cancelled.cancelled() => return Err(FilePublicationFailure::SafeToRemove(super::local_files::cancelled_error())),
+            () = cancelled.cancelled() => return Err(FilePublicationFailure::SafeToRemove(cancelled_upload_error())),
             result = self.pool.begin() => result.map_err(|error| FilePublicationFailure::SafeToRemove(error.into()))?,
         };
-        let query = sqlx::query("INSERT INTO file_search_files (id, created_at, data, content_type, content_base64, expires_at, purpose) VALUES ($1, $2, $3, $4, '', $5, $6)")
-            .bind(&file.id).bind(file.created_at).bind(data).bind(content_type).bind(file.expires_at).bind(&file.purpose);
+        // Lock the upload intent through metadata publication. A recovery
+        // claimant must wait for this transaction and cannot fence it halfway
+        // between the metadata insert and intent removal.
+        let leased = blob_cleanup::refresh_upload_lease(&mut *tx, &file.id, owner_token, utcnow_str() + 60).await;
+        if let Err(error) = check_upload_row(leased) {
+            let _ = tx.rollback().await;
+            return Err(FilePublicationFailure::SafeToRemove(error));
+        }
         let inserted = tokio::select! {
             biased;
-            () = cancelled.cancelled() => Err(super::local_files::cancelled_error()),
-            result = query.execute(&mut *tx) => result.map(|_| ()).map_err(FileSearchError::from),
+            () = cancelled.cancelled() => Err(cancelled_upload_error()),
+            result = model::insert_file_if_owned_in_tx(&mut tx, file, &data, content_type, owner_token) => {
+                result.map_err(FileSearchError::from)
+            }
         };
-        let inserted = inserted.and_then(|()| {
+        let inserted = inserted.and_then(|rows| {
             if cancelled.is_cancelled() {
-                Err(super::local_files::cancelled_error())
+                Err(cancelled_upload_error())
+            } else if rows == 0 {
+                Err(upload_ownership_expired())
             } else {
                 Ok(())
             }
@@ -283,38 +143,51 @@ impl FileSearchStorage {
             }
             return Err(FilePublicationFailure::SafeToRemove(error));
         }
+        let cleared = blob_cleanup::delete_upload_intent_in_tx(&mut tx, &file.id, owner_token).await;
+        if let Err(error) = check_upload_row(cleared) {
+            let _ = tx.rollback().await;
+            return Err(FilePublicationFailure::SafeToRemove(error));
+        }
         // Complete COMMIT even if the caller cancels at this point. The owned
         // operation task preserves the blob whenever the outcome is uncertain.
-        tx.commit().await.map_err(FilePublicationFailure::Indeterminate)
+        tx.commit()
+            .await
+            .map_err(|error| FilePublicationFailure::Indeterminate(error.into()))
     }
 
     pub(crate) async fn file(&self, id: &str) -> Result<UploadedFile, FileSearchError> {
-        sqlx::query_as(&format!(
-            "SELECT data, content_type, content_base64 FROM file_search_files WHERE id = $1 AND {}",
-            self.file_visibility().await?
-        ))
-        .bind(id)
-        .fetch_optional(self.pool.as_ref())
-        .await?
-        .ok_or_else(|| FileSearchError::NotFound("File not found".into()))
+        let row = model::get_file_row(&self.pool, id)
+            .await?
+            .ok_or_else(|| FileSearchError::NotFound("File not found".into()))?;
+        Ok(UploadedFile {
+            object: serde_json::from_str(&row.0)?,
+            content_type: row.1,
+            content: if row.2.is_empty() {
+                StoredFileContent::Blob
+            } else {
+                StoredFileContent::LegacyInlineBase64(row.2)
+            },
+        })
     }
 
     pub(crate) async fn file_object(&self, id: &str) -> Result<FileObject, FileSearchError> {
-        let data: String = sqlx::query_scalar(&format!(
-            "SELECT data FROM file_search_files WHERE id = $1 AND {}",
-            self.file_visibility().await?
-        ))
-        .bind(id)
-        .fetch_optional(self.pool.as_ref())
-        .await?
-        .ok_or_else(|| FileSearchError::NotFound("File not found".into()))?;
+        let data = model::get_data(&self.pool, Collection::Files, id)
+            .await?
+            .ok_or_else(|| FileSearchError::NotFound("File not found".into()))?;
         Ok(serde_json::from_str(&data)?)
     }
 
     pub(crate) async fn store(&self, id: &str) -> Result<StoredVectorStore, FileSearchError> {
-        sqlx::query_as(&format!("SELECT embedding_identity, embedding_dimensions FROM file_search_stores WHERE id = $1 AND lifecycle_status != 'expired' AND {}", self.file_visibility().await?))
-            .bind(id).fetch_optional(self.pool.as_ref()).await?
-            .ok_or_else(|| FileSearchError::NotFound("Vector store not found or expired".into()))
+        model::get_store(&self.pool, id)
+            .await?
+            .ok_or_else(|| FileSearchError::NotFound("Vector store not found".into()))
+    }
+
+    pub(crate) async fn store_object(&self, id: &str) -> Result<VectorStoreObject, FileSearchError> {
+        lifecycle::store_objects(&self.pool, &[id])
+            .await?
+            .remove(id)
+            .ok_or_else(|| FileSearchError::NotFound("Vector store not found".into()))
     }
 
     pub(crate) async fn create_store(
@@ -323,7 +196,6 @@ impl FileSearchStorage {
         identity: &str,
         attachments: &[PreparedAttachment],
     ) -> Result<(), FileSearchError> {
-        self.initialize().await?;
         let mut encoded = Vec::with_capacity(attachments.len());
         let mut total_bytes = 0;
         for attachment in attachments {
@@ -333,13 +205,9 @@ impl FileSearchStorage {
             encoded.push(chunks);
         }
         let mut tx = self.pool.begin().await?;
-        let now = database_now(&mut tx).await?;
-        let days = object.expires_after.as_ref().map(|policy| i64::from(policy.days));
-        sqlx::query("INSERT INTO file_search_stores (id, created_at, data, embedding_identity, embedding_dimensions, last_active_at, expires_after_days, expires_at) VALUES ($1, $2, $3, $4, 0, $5, $6, $7)")
-            .bind(&object.id).bind(object.created_at).bind(serde_json::to_string(object)?).bind(identity).bind(now).bind(days).bind(days.map(|days| now + days * 86400))
-            .execute(&mut *tx).await?;
+        model::insert_store(&mut tx, object, identity).await?;
         for (attachment, (chunks, storage_bytes)) in attachments.iter().zip(encoded) {
-            publish_attachment(&mut tx, &object.id, identity, attachment, &chunks, storage_bytes).await?;
+            model::publish_attachment(&mut tx, &object.id, identity, attachment, &chunks, storage_bytes).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -351,10 +219,9 @@ impl FileSearchStorage {
         identity: &str,
         attachment: &PreparedAttachment,
     ) -> Result<(), FileSearchError> {
-        self.initialize().await?;
         let (chunks, storage_bytes) = serialize_chunks(&attachment.chunks).await?;
         let mut tx = self.pool.begin().await?;
-        publish_attachment(&mut tx, store_id, identity, attachment, &chunks, storage_bytes).await?;
+        model::publish_attachment(&mut tx, store_id, identity, attachment, &chunks, storage_bytes).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -364,60 +231,11 @@ impl FileSearchStorage {
         store_id: &str,
         file_id: &str,
     ) -> Result<Option<VectorStoreFileObject>, FileSearchError> {
-        let data: Option<String> =
-            sqlx::query_scalar(&format!("SELECT data FROM file_search_attachments WHERE store_id = $1 AND file_id = $2 AND store_id IN (SELECT id FROM file_search_stores WHERE lifecycle_status != 'expired' AND {}) AND file_id IN (SELECT id FROM file_search_files WHERE {})", self.file_visibility().await?, self.file_visibility().await?))
-                .bind(store_id)
-                .bind(file_id)
-                .fetch_optional(self.pool.as_ref())
-                .await?;
+        let data = model::get_attachment_data(&self.pool, store_id, file_id).await?;
         data.as_deref()
             .map(serde_json::from_str)
             .transpose()
             .map_err(Into::into)
-    }
-
-    pub(crate) async fn delete(
-        &self,
-        collection: Collection,
-        id: &str,
-        store_id: Option<&str>,
-    ) -> Result<(), FileSearchError> {
-        let mut tx = self.pool.begin().await?;
-        if let Some(store_id) = store_id {
-            sqlx::query("UPDATE file_search_files SET id = id WHERE id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            lifecycle::lock_store(&mut tx, store_id).await?;
-            let now = database_now(&mut tx).await?;
-            lifecycle::require_live_store(&mut tx, store_id, now).await?;
-            let live: Option<String> = sqlx::query_scalar(
-                "SELECT id FROM file_search_files WHERE id = $1 AND (expires_at IS NULL OR expires_at > $2)",
-            )
-            .bind(id)
-            .bind(now)
-            .fetch_optional(&mut *tx)
-            .await?;
-            if live.is_none() {
-                return Err(FileSearchError::NotFound("File not found or expired".into()));
-            }
-        }
-        let filter = if store_id.is_some() { " AND store_id = $2" } else { "" };
-        let sql = format!(
-            "DELETE FROM {} WHERE {} = $1{filter}",
-            collection.table(),
-            collection.id()
-        );
-        let mut query = sqlx::query(&sql).bind(id);
-        if let Some(store_id) = store_id {
-            query = query.bind(store_id);
-        }
-        let deleted = query.execute(&mut *tx).await?.rows_affected();
-        if deleted == 0 {
-            return Err(FileSearchError::NotFound("File or vector store not found".into()));
-        }
-        tx.commit().await?;
-        Ok(())
     }
 
     /// Keyset pagination orders ties by ID and never fetches uploaded bytes.
@@ -427,144 +245,84 @@ impl FileSearchStorage {
         store_id: Option<&str>,
         params: &ListParams,
     ) -> Result<Vec<T>, FileSearchError> {
-        let ascending = matches!(params.order.unwrap_or_default(), ListOrder::Asc);
-        let cursor = params.after.as_deref().or(params.before.as_deref()).unwrap_or("");
-        let mut created = 0i64;
-        if !cursor.is_empty() {
-            let filter = if store_id.is_some() { " AND store_id = $2" } else { "" };
-            let sql = format!(
-                "SELECT created_at FROM {} WHERE {} = $1{filter}",
-                collection.table(),
-                collection.id()
-            );
-            let mut query = sqlx::query_scalar(&sql).bind(cursor);
-            if let Some(store_id) = store_id {
-                query = query.bind(store_id);
-            }
-            created = query.fetch_optional(self.pool.as_ref()).await?.ok_or_else(|| {
-                FileSearchError::InvalidRequest("Pagination cursor does not exist in this collection".into())
-            })?;
-        }
-        let operator = if ascending == params.before.is_none() { ">" } else { "<" };
-        let order = if ascending == params.before.is_none() {
-            "ASC"
+        // Stores are scoped by `store_id` and files by `purpose`; a listing never
+        // carries both, so they share one bind slot and one column name.
+        let scope = if let Some(store_id) = store_id {
+            Some(("store_id", store_id))
+        } else if matches!(collection, Collection::Files) {
+            params.purpose.as_deref().map(|purpose| ("purpose", purpose))
         } else {
-            "DESC"
+            None
         };
-        let filter = if store_id.is_some() { " AND store_id = $4" } else { "" };
-        let visibility = self.file_visibility().await?;
-        let filter = match collection {
-            Collection::Files => format!(
-                "{filter} AND {visibility} AND ($4 = '' OR purpose = $4 OR (purpose IS NULL AND {purpose_json} = $4))",
-                purpose_json = if self.pool.acquire().await?.backend_name() == "PostgreSQL" {
-                    "data::jsonb ->> 'purpose'"
-                } else {
-                    "json_extract(data, '$.purpose')"
-                }
-            ),
-            Collection::Attachments => {
-                format!(
-                    "{filter} AND ($5 = '' OR status = $5) AND store_id IN (SELECT id FROM file_search_stores WHERE lifecycle_status != 'expired' AND {visibility}) AND file_id IN (SELECT id FROM file_search_files WHERE {visibility})"
-                )
-            }
-            Collection::Stores => filter.to_owned(),
-        };
-        let sql = format!(
-            "SELECT data FROM {table} WHERE ($1 = '' OR created_at {operator} $2 OR (created_at = $2 AND {id} {operator} $1)){filter} ORDER BY created_at {order}, {id} {order} LIMIT $3",
-            table = collection.table(),
-            id = collection.id()
-        );
-        let limit = i64::try_from(params.limit.unwrap_or(20) + 1)
-            .map_err(|_| FileSearchError::InvalidRequest("Invalid page size".into()))?;
-        let mut query = sqlx::query_scalar(&sql).bind(cursor).bind(created).bind(limit);
-        if let Some(store_id) = store_id {
-            query = query.bind(store_id);
-        }
-        if matches!(collection, Collection::Attachments) {
-            query = query.bind(
-                params
-                    .filter
-                    .map_or("", crate::types::file_search::AttachmentStatus::as_str),
-            );
-        }
-        if matches!(collection, Collection::Files) {
-            query = query.bind(params.purpose.as_deref().unwrap_or(""));
-        }
-        let rows: Vec<String> = query.fetch_all(self.pool.as_ref()).await?;
+        let rows = model::list_collection_data(&self.pool, collection, scope, params).await?;
         rows.iter()
             .map(|row| serde_json::from_str(row).map_err(Into::into))
             .collect()
     }
 
+    /// Returns one keyset page with current aggregate counts, using one
+    /// attachment query for the page instead of one query per store.
+    pub(crate) async fn list_stores(&self, params: &ListParams) -> Result<Vec<VectorStoreObject>, FileSearchError> {
+        let stores: Vec<VectorStoreObject> = self.list(Collection::Stores, None, params).await?;
+        let ids: Vec<&str> = stores.iter().map(|store| store.id.as_str()).collect();
+        let mut current = lifecycle::store_objects(&self.pool, &ids).await?;
+        Ok(stores
+            .into_iter()
+            .filter_map(|store| current.remove(&store.id))
+            .collect())
+    }
+
     /// Streaming row decoding bounds corpus memory before deserializing vectors.
-    pub(crate) async fn chunks(&self, store_ids: &[String]) -> Result<Vec<StoredChunk>, FileSearchError> {
-        use futures::TryStreamExt;
-        let placeholders = (1..=store_ids.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let visibility = self.file_visibility().await?;
-        let sql = format!(
-            "SELECT data FROM file_search_chunks WHERE (store_id, file_id) IN (SELECT store_id, file_id FROM file_search_attachments WHERE status = 'completed') AND store_id IN ({placeholders}) AND store_id IN (SELECT id FROM file_search_stores WHERE lifecycle_status != 'expired' AND {visibility}) AND file_id IN (SELECT id FROM file_search_files WHERE {visibility}) ORDER BY store_id, file_id, chunk_index"
-        );
-        let mut query = sqlx::query_scalar::<_, String>(&sql);
-        for id in store_ids {
-            query = query.bind(id);
-        }
-        let mut rows = query.fetch(self.pool.as_ref());
-        let mut chunks = Vec::new();
-        let mut total_bytes = 0usize;
-        while let Some(data) = rows.try_next().await? {
-            total_bytes = total_bytes.saturating_add(data.len());
-            if i64::try_from(total_bytes).unwrap_or(i64::MAX) > MAX_CORPUS_BYTES
-                || i64::try_from(chunks.len()).unwrap_or(i64::MAX) >= MAX_CORPUS_CHUNKS
-            {
-                return Err(FileSearchError::Unavailable(
-                    "Selected corpus exceeds the exact retrieval capacity; search fewer vector stores or files".into(),
-                ));
-            }
-            chunks.push(serde_json::from_str(&data)?);
-        }
-        Ok(chunks)
+    /// The repository passes its own admission limit for exact search.
+    pub(crate) async fn chunks_with_limit(
+        &self,
+        store_ids: &[String],
+        max_bytes: i64,
+    ) -> Result<Vec<StoredChunk>, FileSearchError> {
+        model::chunks_with_limit(&self.pool, store_ids, max_bytes).await
     }
 }
 
-/// Database wall clock, refreshed after contended writes rather than transaction start.
-pub(crate) async fn database_now(connection: &mut sqlx::AnyConnection) -> Result<i64, FileSearchError> {
-    let sql = if connection.backend_name() == "PostgreSQL" {
-        "SELECT CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp())) AS BIGINT)"
-    } else {
-        "SELECT CAST(strftime('%s', 'now') AS BIGINT)"
-    };
-    Ok(sqlx::query_scalar(sql).fetch_one(connection).await?)
+fn upload_ownership_expired() -> FileSearchError {
+    FileSearchError::Unavailable("Upload ownership expired; retry the upload".into())
 }
 
-async fn delete_file_in_transaction(tx: &mut DbTransaction<'_>, id: &str) -> Result<(), FileSearchError> {
-    sqlx::query("INSERT INTO file_search_blob_cleanup (file_id) SELECT id FROM file_search_files WHERE id = $1 AND content_base64 = '' ON CONFLICT (file_id) DO NOTHING")
-        .bind(id).execute(&mut **tx).await?;
-    sqlx::query("DELETE FROM file_search_files WHERE id = $1")
-        .bind(id)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
+fn check_upload_row(result: Result<u64, sqlx::Error>) -> Result<(), FileSearchError> {
+    match result {
+        Ok(1) => Ok(()),
+        Ok(_) => Err(upload_ownership_expired()),
+        Err(error) => Err(error.into()),
+    }
 }
 
-fn validate_capacity(bytes: i64, chunks: i64) -> Result<(), FileSearchError> {
-    if bytes > MAX_CORPUS_BYTES || chunks > MAX_CORPUS_CHUNKS {
-        return Err(FileSearchError::InvalidRequest(
-            "Vector store exceeds 64 MiB of serialized chunks or 10000 chunks; reduce file size or use another vector store".into(),
-        ));
+pub(crate) fn validate_capacity(bytes: i64, chunks: i64) -> Result<(), FileSearchError> {
+    validate_capacity_with_limit(bytes, chunks, MAX_CORPUS_BYTES)
+}
+
+pub(crate) fn validate_capacity_with_limit(bytes: i64, chunks: i64, max_bytes: i64) -> Result<(), FileSearchError> {
+    if bytes > max_bytes || chunks > MAX_CORPUS_CHUNKS {
+        return Err(FileSearchError::InvalidRequest(format!(
+            "Vector store exceeds {} MiB of serialized chunks or 10000 chunks; reduce file size or use another vector store",
+            max_bytes / (1024 * 1024)
+        )));
     }
     Ok(())
 }
 
-async fn serialize_chunks(chunks: &[StoredChunk]) -> Result<(Vec<String>, i64), FileSearchError> {
+pub(crate) async fn serialize_chunks(chunks: &[StoredChunk]) -> Result<(Vec<String>, i64), FileSearchError> {
+    serialize_chunks_with_limit(chunks, MAX_CORPUS_BYTES).await
+}
+
+pub(crate) async fn serialize_chunks_with_limit(
+    chunks: &[StoredChunk],
+    max_bytes: i64,
+) -> Result<(Vec<String>, i64), FileSearchError> {
     let mut encoded = Vec::with_capacity(chunks.len());
     let mut bytes = 0i64;
     for (index, chunk) in chunks.iter().enumerate() {
         let data = serde_json::to_string(chunk)?;
         bytes = bytes.saturating_add(i64::try_from(data.len()).unwrap_or(i64::MAX));
-        validate_capacity(bytes, i64::try_from(index + 1).unwrap_or(i64::MAX))?;
+        validate_capacity_with_limit(bytes, i64::try_from(index + 1).unwrap_or(i64::MAX), max_bytes)?;
         encoded.push(data);
         // Each chunk is bounded. Yield between small groups so cancellation and
         // other requests remain responsive while preparing a large publication.
@@ -575,91 +333,6 @@ async fn serialize_chunks(chunks: &[StoredChunk]) -> Result<(Vec<String>, i64), 
     Ok((encoded, bytes))
 }
 
-async fn publish_attachment(
-    tx: &mut DbTransaction<'_>,
-    store_id: &str,
-    identity: &str,
-    attachment: &PreparedAttachment,
-    chunks: &[String],
-    storage_bytes: i64,
-) -> Result<(), FileSearchError> {
-    let file_id = &attachment.object.id;
-    let locked = sqlx::query("UPDATE file_search_files SET id = id WHERE id = $1")
-        .bind(file_id)
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
-    if locked != 1 {
-        return Err(FileSearchError::NotFound("File was deleted during ingestion".into()));
-    }
-    // The conditional write serializes concurrent ingestions and establishes the
-    // model dimension exactly once; no network work takes place in this transaction.
-    let changed = sqlx::query("UPDATE file_search_stores SET embedding_dimensions = $1 WHERE id = $2 AND embedding_identity = $3 AND (embedding_dimensions = 0 OR embedding_dimensions = $1)")
-        .bind(attachment.dimensions).bind(store_id).bind(identity).execute(&mut **tx).await?.rows_affected();
-    if changed != 1 {
-        return Err(FileSearchError::Conflict(
-            "Vector store embedding configuration changed or the vector store was deleted".into(),
-        ));
-    }
-    // The store guard can wait past the source deadline even while we own the
-    // file row lock. Refresh wall time after both contended parent writes.
-    let now = database_now(&mut *tx).await?;
-    let live: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM file_search_files WHERE id = $1 AND (expires_at IS NULL OR expires_at > $2)",
-    )
-    .bind(file_id)
-    .bind(now)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if live.is_none() {
-        return Err(FileSearchError::NotFound("File expired during ingestion".into()));
-    }
-    lifecycle::require_live_store(tx, store_id, now).await?;
-    let bytes: i64 = sqlx::query_scalar(
-        "SELECT CAST(COALESCE(SUM(storage_bytes), 0) AS BIGINT) FROM file_search_attachments WHERE store_id = $1",
-    )
-    .bind(store_id)
-    .fetch_one(&mut **tx)
-    .await?;
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM file_search_chunks WHERE store_id = $1")
-        .bind(store_id)
-        .fetch_one(&mut **tx)
-        .await?;
-    validate_capacity(
-        bytes.saturating_add(storage_bytes),
-        count.saturating_add(i64::try_from(chunks.len()).unwrap_or(i64::MAX)),
-    )?;
-    let object = &attachment.object;
-    let inserted = sqlx::query("INSERT INTO file_search_attachments (store_id, file_id, created_at, usage_bytes, data, storage_bytes, status, parsed_content) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
-        .bind(store_id).bind(&object.id).bind(object.created_at).bind(object.usage_bytes).bind(serde_json::to_string(object)?)
-        .bind(storage_bytes).bind(object.status.as_str()).bind(&attachment.parsed_content)
-        .execute(&mut **tx).await;
-    if let Err(sqlx::Error::Database(error)) = &inserted {
-        if error.is_unique_violation() {
-            return Err(FileSearchError::Conflict(
-                "File is already attached to this vector store".into(),
-            ));
-        }
-        if error.is_foreign_key_violation() {
-            return Err(FileSearchError::NotFound("File was deleted during ingestion".into()));
-        }
-    }
-    inserted?;
-    lifecycle::touch_store(tx, store_id, now).await?;
-    for (chunk, data) in attachment.chunks.iter().zip(chunks) {
-        let index =
-            i64::try_from(chunk.chunk_index).map_err(|_| FileSearchError::InvalidRequest("Too many chunks".into()))?;
-        sqlx::query("INSERT INTO file_search_chunks (store_id, file_id, chunk_index, data) VALUES ($1, $2, $3, $4)")
-            .bind(store_id)
-            .bind(&object.id)
-            .bind(index)
-            .bind(data)
-            .execute(&mut **tx)
-            .await?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,7 +340,8 @@ mod tests {
         storage::create_pool_with_schema,
         tool::file_search::FileSearchService,
         types::file_search::{
-            CreateVectorStoreRequest, FileAttributes, FileSearchConfig, VectorStoreFileChunkingStrategy,
+            AttachmentStatus, CreateVectorStoreRequest, FileAttributes, FileSearchConfig,
+            VectorStoreFileChunkingStrategy,
         },
     };
 
@@ -682,13 +356,13 @@ mod tests {
             .await
             .unwrap();
         PreparedAttachment {
-            parsed_content: "capacity".into(),
+            parsed_content: "test content".into(),
             object: VectorStoreFileObject {
                 id: file.id.clone(),
                 object: "vector_store.file".into(),
                 created_at: 0,
                 vector_store_id: store_id.into(),
-                status: crate::types::file_search::AttachmentStatus::Completed,
+                status: AttachmentStatus::Completed,
                 usage_bytes: 0,
                 attributes: FileAttributes::default(),
                 chunking_strategy: VectorStoreFileChunkingStrategy::Other,
@@ -697,7 +371,6 @@ mod tests {
             dimensions: i64::try_from(dimensions).unwrap(),
             chunks: (0..count)
                 .map(|chunk_index| StoredChunk {
-                    embedding_text: None,
                     file_id: file.id.clone(),
                     filename: file.filename.clone(),
                     chunk_index,
@@ -710,7 +383,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn serialized_embedding_capacity_is_checked_before_publication() {
+    async fn large_serialized_embedding_is_published_within_capacity() {
         let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
         let files = tempfile::tempdir().unwrap();
         let service = FileSearchService::new(
@@ -726,20 +399,21 @@ mod tests {
             .create_vector_store(CreateVectorStoreRequest::default())
             .await
             .unwrap();
-        let attachment = prepared(&service, &store.id, 1024, 4096).await;
+        let attachment = prepared(&service, &store.id, 512, 4096).await;
         let storage = FileSearchStorage::new(pool);
-        assert!(matches!(
-            storage.attach(&store.id, "keyword:cl100k_base:v1", &attachment).await,
-            Err(FileSearchError::InvalidRequest(_))
-        ));
-        assert!(
+        storage
+            .attach(&store.id, "keyword:cl100k_base:v1", &attachment)
+            .await
+            .unwrap();
+        assert_eq!(
             storage
-                .chunks(std::slice::from_ref(&store.id))
+                .chunks_with_limit(std::slice::from_ref(&store.id), MAX_CORPUS_BYTES)
                 .await
                 .unwrap()
-                .is_empty()
+                .len(),
+            512
         );
-        assert_eq!(service.get_vector_store(&store.id).await.unwrap().file_counts.total, 0);
+        assert_eq!(service.get_vector_store(&store.id).await.unwrap().file_counts.total, 1);
     }
 
     #[tokio::test]
@@ -776,7 +450,11 @@ mod tests {
             Err(FileSearchError::InvalidRequest(_))
         ));
         assert_eq!(
-            storage.chunks(std::slice::from_ref(&store.id)).await.unwrap().len(),
+            storage
+                .chunks_with_limit(std::slice::from_ref(&store.id), MAX_CORPUS_BYTES)
+                .await
+                .unwrap()
+                .len(),
             10000
         );
         assert_eq!(service.get_vector_store(&store.id).await.unwrap().file_counts.total, 5);
@@ -811,7 +489,11 @@ mod tests {
             Err(FileSearchError::InvalidRequest(_))
         ));
         assert_eq!(
-            storage.chunks(std::slice::from_ref(&store.id)).await.unwrap().len(),
+            storage
+                .chunks_with_limit(std::slice::from_ref(&store.id), MAX_CORPUS_BYTES)
+                .await
+                .unwrap()
+                .len(),
             512
         );
         assert_eq!(service.get_vector_store(&store.id).await.unwrap().file_counts.total, 1);

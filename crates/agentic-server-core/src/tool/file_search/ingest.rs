@@ -12,6 +12,8 @@ const TOKENIZATION_BLOCK_BYTES: usize = 256;
 
 pub(super) fn chunking_config(strategy: &ChunkingStrategy) -> Result<StaticChunking, FileSearchError> {
     let config = match strategy {
+        ChunkingStrategy::Auto => StaticChunking::default(),
+        ChunkingStrategy::Static { config } => config.clone(),
         ChunkingStrategy::Contextual { contextual } => {
             contextual.validate()?;
             return Ok(StaticChunking {
@@ -19,8 +21,6 @@ pub(super) fn chunking_config(strategy: &ChunkingStrategy) -> Result<StaticChunk
                 chunk_overlap_tokens: contextual.chunk_overlap_tokens,
             });
         }
-        ChunkingStrategy::Auto => StaticChunking::default(),
-        ChunkingStrategy::Static { config } => config.clone(),
     };
     if !(100..=4096).contains(&config.max_chunk_size_tokens)
         || config.chunk_overlap_tokens > config.max_chunk_size_tokens / 2
@@ -84,9 +84,10 @@ pub(super) fn validate_content_type(filename: &str, content_type: &str) -> Resul
     invalid("Unsupported file type; upload UTF-8 text or a PDF containing extractable text")
 }
 
-pub(super) struct ExtractedDocument {
-    pub text: String,
-    pub chunks: Vec<String>,
+pub(super) struct ParsedDocument {
+    pub(super) text: String,
+    pub(super) chunks: Vec<String>,
+    pub(super) token_count: usize,
 }
 
 pub(super) fn extract_and_chunk(
@@ -95,13 +96,16 @@ pub(super) fn extract_and_chunk(
     content_type: &str,
     chunking: &StaticChunking,
     cancelled: &AtomicBool,
-) -> Result<ExtractedDocument, FileSearchError> {
+) -> Result<ParsedDocument, FileSearchError> {
     let text = extract_text(bytes, filename, content_type, cancelled)?;
-    let chunks = chunks(&text, chunking, cancelled)?;
-    Ok(ExtractedDocument { text, chunks })
+    let (chunks, token_count) = chunks(&text, chunking, cancelled)?;
+    Ok(ParsedDocument {
+        text,
+        chunks,
+        token_count,
+    })
 }
 
-/// Extracts bounded original text without applying a new chunking policy.
 pub(super) fn extract_text(
     bytes: Vec<u8>,
     filename: &str,
@@ -109,7 +113,7 @@ pub(super) fn extract_text(
     cancelled: &AtomicBool,
 ) -> Result<String, FileSearchError> {
     if cancelled.load(Ordering::Relaxed) {
-        return Err(FileSearchError::Unavailable("File ingestion was cancelled".into()));
+        return invalid("File ingestion was cancelled");
     }
     validate_content_type(filename, content_type)?;
     let content_type = content_type.split(';').next().unwrap_or_default().trim();
@@ -127,9 +131,6 @@ pub(super) fn extract_text(
     }
     if text.contains('\0') {
         return invalid("The file contains binary content instead of text");
-    }
-    if cancelled.load(Ordering::Relaxed) {
-        return Err(FileSearchError::Unavailable("File ingestion was cancelled".into()));
     }
     Ok(text)
 }
@@ -194,7 +195,11 @@ fn extract_pdf(bytes: &[u8]) -> Result<String, FileSearchError> {
     Ok(text)
 }
 
-fn chunks(text: &str, config: &StaticChunking, cancelled: &AtomicBool) -> Result<Vec<String>, FileSearchError> {
+fn chunks(
+    text: &str,
+    config: &StaticChunking,
+    cancelled: &AtomicBool,
+) -> Result<(Vec<String>, usize), FileSearchError> {
     let tokenizer = tiktoken_rs::cl100k_base_singleton();
     let max_tokens =
         (MAX_CHUNKS - 1) * (config.max_chunk_size_tokens - config.chunk_overlap_tokens) + config.max_chunk_size_tokens;
@@ -246,84 +251,12 @@ fn chunks(text: &str, config: &StaticChunking, cancelled: &AtomicBool) -> Result
         }
         start = next;
     }
-    Ok(chunks)
-}
-
-/// Keep complete source chunks that fit the remaining model-context budget.
-pub(super) fn limit_context(
-    results: Vec<crate::types::file_search::SearchResult>,
-    mut budget: usize,
-    cancelled: &AtomicBool,
-) -> Result<Vec<crate::types::file_search::SearchResult>, FileSearchError> {
-    if cancelled.load(Ordering::Relaxed) {
-        return Err(FileSearchError::Unavailable(
-            "File search context preparation was cancelled".into(),
-        ));
-    }
-    let tokenizer = tiktoken_rs::cl100k_base_singleton();
-    let mut selected = Vec::with_capacity(results.len());
-    'passages: for result in results {
-        let mut tokens = 0usize;
-        for content in &result.content {
-            let mut text = content.text.as_str();
-            while !text.is_empty() {
-                if cancelled.load(Ordering::Relaxed) {
-                    return Err(FileSearchError::Unavailable(
-                        "File search context preparation was cancelled".into(),
-                    ));
-                }
-                let mut end = text.len().min(TOKENIZATION_BLOCK_BYTES);
-                while !text.is_char_boundary(end) {
-                    end -= 1;
-                }
-                tokens = tokens.saturating_add(tokenizer.encode_ordinary(&text[..end]).len());
-                if tokens > budget {
-                    continue 'passages;
-                }
-                text = &text[end..];
-            }
-        }
-        budget -= tokens;
-        selected.push(result);
-    }
-    Ok(selected)
+    Ok((chunks, token_count))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn original_text_extraction_retains_validation_limits_and_cancellation() {
-        let active = AtomicBool::new(false);
-        let text = b"Original text.\n".to_vec();
-        assert_eq!(
-            extract_text(text.clone(), "source.txt", "text/plain", &active).unwrap(),
-            "Original text.\n"
-        );
-        assert!(matches!(
-            extract_text(text, "source.txt", "text/plain", &AtomicBool::new(true)),
-            Err(FileSearchError::Unavailable(_))
-        ));
-        for bytes in [
-            vec![0xff],
-            vec![0],
-            Vec::new(),
-            b" \n ".to_vec(),
-            vec![b'a'; MAX_EXTRACTED_BYTES + 1],
-        ] {
-            assert!(matches!(
-                extract_text(bytes, "source.txt", "text/plain", &active),
-                Err(FileSearchError::InvalidRequest(_))
-            ));
-        }
-    }
-
-    #[test]
-    fn cancelled_context_preparation_exits_before_tokenizing() {
-        let cancelled = AtomicBool::new(true);
-        assert!(limit_context(Vec::new(), 4000, &cancelled).is_err());
-    }
 
     #[test]
     fn unicode_tokens_never_split_scalars_or_drop_text() {
@@ -353,7 +286,7 @@ mod tests {
             max_chunk_size_tokens: 100,
             chunk_overlap_tokens: 25,
         };
-        let windows = chunks(&text, &config, &AtomicBool::new(false)).unwrap();
+        let (windows, _) = chunks(&text, &config, &AtomicBool::new(false)).unwrap();
         assert!(windows.len() > 2);
         let tokenizer = tiktoken_rs::cl100k_base_singleton();
         assert!(
@@ -399,7 +332,7 @@ mod tests {
             max_chunk_size_tokens: 100,
             chunk_overlap_tokens: 0,
         };
-        let windows = chunks(&text, &config, &AtomicBool::new(false)).unwrap();
+        let (windows, _) = chunks(&text, &config, &AtomicBool::new(false)).unwrap();
         assert_eq!(windows.concat(), text);
         assert!(windows.iter().all(|window| window.len() <= 800));
 

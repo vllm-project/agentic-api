@@ -3,7 +3,8 @@
 
 mod common;
 
-use agentic_server::app::{AppState, ServerConfig, build_router};
+use agentic_core::types::RequestPayload;
+use agentic_server::app::{AppState, ServerConfig, build_router_with_auth};
 use common::{spawn_mock_llm, test_config, test_state};
 use tokio::net::TcpListener;
 
@@ -12,7 +13,7 @@ async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinH
         enable_openapi_docs: true,
         ..ServerConfig::from_env()
     };
-    let router = build_router(state, &config);
+    let router = build_router_with_auth(state, &config, None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -21,11 +22,89 @@ async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinH
 
 async fn fetch_spec() -> serde_json::Value {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/openapi.json")).await.unwrap();
     assert_eq!(resp.status(), 200);
     resp.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn function_tool_type_is_the_function_tag() {
+    let spec = fetch_spec().await;
+    let schemas = &spec["components"]["schemas"];
+    assert_eq!(
+        schemas["FunctionTool"]["properties"]["type"]["$ref"],
+        "#/components/schemas/FunctionToolType"
+    );
+    assert_eq!(schemas["FunctionToolType"]["enum"], serde_json::json!(["function"]));
+    assert!(
+        schemas["FunctionTool"]["required"]
+            .as_array()
+            .is_some_and(|required| required.iter().any(|field| field == "type"))
+    );
+}
+
+#[tokio::test]
+async fn prompt_cache_options_schema_exposes_the_closed_mode_ttl_contract() {
+    let spec = fetch_spec().await;
+    let schemas = &spec["components"]["schemas"];
+    assert_eq!(
+        schemas["PromptCacheMode"]["enum"],
+        serde_json::json!(["implicit", "explicit"])
+    );
+    assert_eq!(schemas["PromptCacheTtl"]["enum"], serde_json::json!(["30m"]));
+    let options = &schemas["PromptCacheOptions"];
+    assert_eq!(options["additionalProperties"], false);
+    let properties = options["properties"].as_object().unwrap();
+    assert_eq!(properties.len(), 2);
+    assert!(properties.contains_key("mode"));
+    assert!(properties.contains_key("ttl"));
+    for name in ["RequestPayload", "CompactRequest", "ResponsePayload"] {
+        assert!(!schemas[name]["properties"]["prompt_cache_options"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn responses_capability_parameter_schemas_match_typed_decoding() {
+    let spec = fetch_spec().await;
+    let schema = serde_json::json!({
+        "$ref":"#/components/schemas/RequestPayload", "components":spec["components"]
+    });
+    let validator = jsonschema::validator_for(&schema).expect("Responses request schema");
+    for fields in [
+        serde_json::json!({}),
+        serde_json::json!({"top_logprobs":null,"reasoning":{"effort":null},"service_tier":null}),
+        serde_json::json!({"top_logprobs":-1,"reasoning":{"effort":"none"},"service_tier":"fast"}),
+        serde_json::json!({"top_logprobs":21,"reasoning":{"effort":"minimal"},"service_tier":"ultrafast"}),
+        serde_json::json!({"reasoning":{"effort":"max"},"service_tier":"scale"}),
+    ] {
+        let mut wire = serde_json::json!({"model":"test-model","input":"hi"});
+        wire.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(validator.is_valid(&wire), "schema rejected {wire}");
+        assert!(serde_json::from_value::<RequestPayload>(wire).is_ok());
+    }
+    for fields in [
+        serde_json::json!({"top_logprobs":"3"}),
+        serde_json::json!({"top_logprobs":1.5}),
+        serde_json::json!({"reasoning":{"effort":"hgih"}}),
+        serde_json::json!({"service_tier":"custom"}),
+    ] {
+        let mut wire = serde_json::json!({"model":"test-model","input":"hi"});
+        wire.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(!validator.is_valid(&wire), "schema accepted {wire}");
+        assert!(serde_json::from_value::<RequestPayload>(wire).is_err());
+    }
+    let compact = serde_json::json!({
+        "$ref":"#/components/schemas/CompactRequest", "components":spec["components"]
+    });
+    let validator = jsonschema::validator_for(&compact).expect("compact request schema");
+    assert!(validator.is_valid(&serde_json::json!({"model":"test-model","service_tier":"flex"})));
+    assert!(!validator.is_valid(&serde_json::json!({"model":"test-model","service_tier":"custom"})));
 }
 
 #[tokio::test]
@@ -37,6 +116,10 @@ async fn openapi_json_returns_valid_spec() {
         "must be OpenAPI 3.x"
     );
     assert_eq!(body["info"]["title"], "vLLM Agentic API");
+    assert_eq!(
+        body["components"]["schemas"]["RequestPayload"]["additionalProperties"],
+        true
+    );
 
     let paths = body["paths"].as_object().expect("paths must be an object");
     for expected in [
@@ -45,6 +128,8 @@ async fn openapi_json_returns_valid_spec() {
         "/v1/models",
         "/v1/responses",
         "/v1/responses/compact",
+        "/v1/responses/{response_id}",
+        "/v1/responses/{response_id}/cancel",
         "/v1/conversations",
         "/v1/messages",
         "/v1/messages/count_tokens",
@@ -89,6 +174,32 @@ async fn streaming_endpoints_declare_dual_media_types() {
             media_types.contains(&"text/event-stream"),
             "{path} 200 missing text/event-stream, got: {media_types:?}"
         );
+    }
+}
+
+#[tokio::test]
+async fn messages_tool_choice_schema_matches_the_typed_boundary() {
+    let spec = fetch_spec().await;
+    let schema = serde_json::json!({"components":spec["components"], "$ref":"#/components/schemas/MessagesToolChoice"});
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for choice in [
+        serde_json::json!({"type":"auto"}),
+        serde_json::json!({"type":"any", "name":"extension", "disable_parallel_tool_use":false}),
+        serde_json::json!({"type":"tool", "name":"client_echo", "disable_parallel_tool_use":true, "extension":[1,2]}),
+        serde_json::json!({"type":"none"}),
+    ] {
+        assert!(validator.is_valid(&choice), "{choice}");
+    }
+    for choice in [
+        serde_json::json!([]),
+        serde_json::json!(false),
+        serde_json::json!({"type":"future"}),
+        serde_json::json!({"type":"tool"}),
+        serde_json::json!({"type":"tool", "name":""}),
+        serde_json::json!({"type":"tool", "name":42}),
+        serde_json::json!({"type":"auto", "disable_parallel_tool_use":null}),
+    ] {
+        assert!(!validator.is_valid(&choice), "{choice}");
     }
 }
 
@@ -189,20 +300,32 @@ async fn tagged_enum_discriminators_present() {
                 .or_else(|| variant["allOf"][0]["properties"]["type"]["enum"][0].as_str())
         })
         .collect();
-    assert!(
-        type_values.contains(&"compaction_trigger"),
-        "InputItem missing 'compaction_trigger', got: {type_values:?}"
+    for expected in ["compaction_trigger", "message", "web_search_call", "mcp_call"] {
+        assert!(
+            type_values.contains(&expected),
+            "InputItem missing '{expected}', got: {type_values:?}"
+        );
+    }
+    assert!(schemas.get("ConversationItem").is_none());
+    assert_eq!(schemas["InOutItem"]["$ref"], "#/components/schemas/InputItem");
+    assert_eq!(
+        schemas["ResponsesInput"]["oneOf"][1]["items"]["$ref"],
+        "#/components/schemas/InOutItem"
     );
-    assert!(
-        type_values.contains(&"message"),
-        "InputItem missing 'message', got: {type_values:?}"
-    );
+    let output_types = schemas["OutputItem"]["oneOf"].as_array().unwrap();
+    for kind in ["web_search_call", "mcp_call"] {
+        assert!(
+            output_types
+                .iter()
+                .any(|variant| variant["allOf"][0]["properties"]["type"]["enum"][0] == kind)
+        );
+    }
 }
 
 #[tokio::test]
 async fn swagger_ui_returns_html() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/swagger-ui/")).await.unwrap();
     assert_eq!(resp.status(), 200);
@@ -219,21 +342,50 @@ async fn swagger_ui_returns_html() {
 }
 
 #[tokio::test]
-async fn vector_store_schema_preserves_required_nullable_contracts() {
+async fn collaboration_input_schemas_allow_omitted_ids_without_weakening_output() {
     let spec = fetch_spec().await;
     let schemas = &spec["components"]["schemas"];
-    let required = schemas["VectorStoreObject"]["required"].as_array().unwrap();
-    assert!(required.iter().any(|field| field == "last_active_at"));
-    assert!(required.iter().any(|field| field == "metadata"));
+    for name in ["MultiAgentCall", "MultiAgentCallOutput", "AgentMessage"] {
+        let has_required_id = |name: &str| {
+            schemas[name]["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value == "id")
+        };
+        assert!(has_required_id(name), "{name} output requires id");
+        assert!(
+            !has_required_id(&format!("Input{name}")),
+            "{name} input allows omitted id"
+        );
+    }
+}
+
+#[tokio::test]
+async fn prompt_cache_retention_schema_matches_request_validation() {
+    let spec = fetch_spec().await;
+    let schemas = &spec["components"]["schemas"];
     assert_eq!(
-        schemas["UpdateVectorStoreFileRequest"]["required"],
-        serde_json::json!(["attributes"])
+        schemas["PromptCacheRetention"]["enum"],
+        serde_json::json!(["in_memory", "24h"])
     );
-    assert!(schemas["UpdateVectorStoreRequest"]["required"].is_null());
-    let chunking = schemas["VectorStoreFileChunkingStrategy"]["oneOf"].as_array().unwrap();
-    let kinds: Vec<_> = chunking
-        .iter()
-        .filter_map(|variant| variant["properties"]["type"]["enum"][0].as_str())
-        .collect();
-    assert_eq!(kinds, ["static", "other"]);
+    for name in ["RequestPayload", "CompactRequest"] {
+        let property = &schemas[name]["properties"]["prompt_cache_retention"];
+        assert!(!property.is_null(), "{name} must expose retention");
+        let alternatives = property["oneOf"].as_array().expect("nullable retention alternatives");
+        assert!(alternatives.iter().any(|schema| schema["type"] == "null"));
+        assert!(
+            alternatives
+                .iter()
+                .any(|schema| schema["enum"] == serde_json::json!(["in_memory", "24h"])
+                    || schema["$ref"] == "#/components/schemas/PromptCacheRetention")
+        );
+        assert!(
+            !schemas[name]["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field == "prompt_cache_retention")
+        );
+    }
 }
