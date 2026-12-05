@@ -161,6 +161,52 @@ fn web_search_selector_normalizes_to_function_choice() {
 }
 
 #[test]
+fn stop_extensions_reach_the_decoder_and_engine_independently() {
+    let chat = prepare_request(json!({
+        "stop": [" END", "\n"], "include_stop_str_in_output":true, "stop_token_ids":[17,9,17],
+        "ignore_eos":true
+    }))
+    .unwrap();
+    assert_eq!(chat.decode_options.stop_strings.unwrap(), [" END", "\n"]);
+    assert!(chat.decode_options.include_stop_str_in_output);
+    assert_eq!(chat.sampling_params.stop_token_ids, Some(vec![17, 9]));
+    assert!(chat.sampling_params.ignore_eos);
+
+    let scalar = prepare_request(json!({"stop":"終"})).unwrap();
+    assert_eq!(scalar.decode_options.stop_strings.unwrap(), ["終"]);
+    assert!(!scalar.decode_options.include_stop_str_in_output);
+    for fields in [json!({}), json!({"stop":null, "stop_token_ids":null})] {
+        let chat = prepare_request(fields).unwrap();
+        assert!(chat.decode_options.stop_strings.is_none());
+        assert!(chat.sampling_params.stop_token_ids.is_none());
+    }
+    let empty = prepare_request(json!({"stop":[], "stop_token_ids":[]})).unwrap();
+    assert!(empty.decode_options.stop_strings.unwrap().is_empty());
+    assert!(empty.sampling_params.stop_token_ids.unwrap().is_empty());
+    assert!(prepare_request(json!({"stop":"END","unknown_option":true})).is_err());
+}
+
+#[test]
+fn invalid_stop_extensions_name_the_parameter() {
+    for (param, value) in [
+        ("stop", json!("")),
+        ("stop", json!(["END", ""])),
+        ("stop", json!([4])),
+        ("stop", json!(true)),
+        ("include_stop_str_in_output", json!("true")),
+        ("include_stop_str_in_output", Value::Null),
+        ("stop_token_ids", json!(12)),
+        ("stop_token_ids", json!([-1])),
+        ("stop_token_ids", json!([4_294_967_296_u64])),
+    ] {
+        let error = prepare_request(json!({(param):value})).unwrap_err();
+        assert_eq!(error.http_status(), StatusCode::BAD_REQUEST);
+        let body: Value = serde_json::from_slice(&error.into_response_body()).unwrap();
+        assert_eq!(body["error"]["param"], param, "{body}");
+    }
+}
+
+#[test]
 fn unsupported_requests_fail_before_engine_submission() {
     for fields in [
         json!({"top_logprobs":1}),

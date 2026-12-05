@@ -1,13 +1,18 @@
 //! Check live native/HTTP captures against the same public item, storage and SSE contract.
 //! Model-generated wording and token counts may differ between frontend implementations.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::Ordering;
 
 use agentic_core::types::io::OutputItem;
 use agentic_core::types::request_response::ResponsePayload;
 use serde_json::Value;
 
-use super::{array, events, text, value_str};
+use super::gateway::{self, Generation};
+use super::{array, client, events, output, streamed, text, value_str};
+
+const STOP_HTTP: &str = include_str!("../cassettes/stopping/http.yaml");
+const STOP_NATIVE: &str = include_str!("../cassettes/stopping/native.yaml");
 
 fn response(turn: &Value) -> Value {
     assert_eq!(turn["response"]["status_code"], 200);
@@ -132,4 +137,131 @@ fn live_native_and_http_recordings_preserve_the_same_responses_contract() {
     for capture in &captures[1..] {
         assert_eq!(check(capture), expected);
     }
+}
+
+#[test]
+fn native_and_http_recordings_agree_on_stop_conditions() {
+    for (capture, native) in [(STOP_HTTP, false), (STOP_NATIVE, true)] {
+        let cassette: Value = serde_yaml::from_str(capture).unwrap();
+        let turns = array(&cassette["turns"]);
+        assert_eq!(turns.len(), 10);
+        for (index, expected, sampled_tokens) in [
+            (0, "alpha beta gamma", 4),
+            (1, "alpha b", 3),
+            (3, "alpha beta gamma", 4),
+            (5, "alpha beta ga", 3),
+            (6, "alpha", 2),
+            (7, "alpha beta", 2),
+        ] {
+            let turn = &turns[index];
+            let result = response(turn);
+            assert_eq!(result["status"], "completed");
+            assert_eq!(result["usage"]["output_tokens"], sampled_tokens);
+            assert_eq!(text(output(&result)), expected);
+            if turn["request"]["body"]["stream"] == true {
+                let frames = events(
+                    array(&turn["response"]["sse"])
+                        .iter()
+                        .flat_map(|raw| value_str(raw).lines()),
+                );
+                let deltas: String = frames
+                    .iter()
+                    .filter(|frame| frame["type"] == "response.output_text.delta")
+                    .map(|frame| value_str(&frame["delta"]))
+                    .collect();
+                assert_eq!(deltas, expected);
+            }
+        }
+        let stopped = response(&turns[1]);
+        assert_eq!(response(&turns[2])["output"], stopped["output"]);
+        assert_eq!(turns[3]["request"]["body"]["previous_response_id"], stopped["id"]);
+        assert!(array(&response(&turns[4])["data"]).contains(output(&stopped)));
+        let immediate = response(&turns[8]);
+        assert_eq!(immediate["status"], "completed");
+        assert_eq!(immediate["usage"]["output_tokens"], 1);
+        if native {
+            assert!(array(&immediate["output"]).is_empty());
+        } else {
+            let message = output(&immediate);
+            assert_eq!(message["type"], "message");
+            assert!(array(&message["content"]).is_empty());
+        }
+        assert_eq!(turns[9]["response"]["status_code"], 400);
+        assert_eq!(turns[9]["response"]["body"]["error"]["param"], "stop_token_ids");
+    }
+}
+
+#[tokio::test]
+async fn stopped_text_survives_streaming_retrieval_and_continuation() {
+    let cassette: Value = serde_yaml::from_str(STOP_HTTP).unwrap();
+    let turns = array(&cassette["turns"]);
+    let control = response(&turns[0]);
+    // The fixture always generates the full control text. "eta g" straddles its two token batches.
+    let sample = || Generation::text(text(output(&control)));
+    let mut continued = sample();
+    continued.previous_message = Some(text(output(&response(&turns[1]))).to_owned());
+    let model = value_str(&turns[0]["request"]["body"]["model"]);
+    let (url, queue, observations, server) =
+        gateway::start(VecDeque::from([sample(), continued, sample(), sample()]), model, |_| {}).await;
+    let client = client();
+    let mut parent = Value::Null;
+    for index in [1, 3, 5, 8, 9] {
+        let mut body = turns[index]["request"]["body"].clone();
+        if index == 3 {
+            body["previous_response_id"] = parent["id"].clone();
+        }
+        let reply = client
+            .post(format!("{url}/v1/responses"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        if index == 9 {
+            assert_eq!(reply.status(), 400);
+            assert_eq!(reply.json::<Value>().await.unwrap()["error"]["param"], "stop_token_ids");
+            continue;
+        }
+        let reply = reply.error_for_status().unwrap();
+        let actual = if body["stream"] == true {
+            streamed(reply.text().await.unwrap().lines())
+        } else {
+            reply.json().await.unwrap()
+        };
+        assert_eq!(actual["status"], "completed");
+        if index == 8 {
+            assert!(array(&actual["output"]).is_empty());
+            continue;
+        }
+        assert_eq!(text(output(&actual)), text(output(&response(&turns[index]))));
+        let id = value_str(&actual["id"]);
+        if index == 1 {
+            let stored: Value = client
+                .get(format!("{url}/v1/responses/{id}"))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(stored["output"], actual["output"]);
+            parent = actual;
+        } else if index == 3 {
+            let history: Value = client
+                .get(format!("{url}/v1/responses/{id}/input_items"))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert!(array(&history["data"]).contains(output(&parent)));
+        }
+    }
+    assert!(queue.lock().unwrap().is_empty());
+    assert_eq!(observations.admitted.load(Ordering::SeqCst), 4);
+    server.abort();
 }
