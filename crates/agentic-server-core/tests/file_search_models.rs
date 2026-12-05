@@ -3,8 +3,8 @@ use agentic_core::{
     storage::create_pool_with_schema,
     tool::file_search::FileSearchService,
     types::file_search::{
-        AttachFileRequest, ChunkingStrategy, CreateVectorStoreRequest, FileSearchConfig, SearchMode, SearchQuery,
-        SearchRequest,
+        AttachFileRequest, AttributeValue, ChunkingStrategy, CreateVectorStoreRequest, FileSearchConfig, SearchMode,
+        SearchQuery, SearchRequest,
     },
 };
 use axum::{Json, extract::State, http::StatusCode};
