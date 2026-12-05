@@ -68,7 +68,7 @@ impl UpstreamServerTools {
             .map(|version| version.type_name)
             .collect();
         let mut types = HashSet::new();
-        for entry in raw.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
+        for entry in crate::utils::split_comma_list(raw) {
             if !supported.contains(&entry) {
                 return Err(format!(
                     "unknown native server tool '{entry}' in {UPSTREAM_SERVER_TOOLS_ENV}; \
