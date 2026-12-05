@@ -2129,3 +2129,17 @@ async fn expired_uploads_are_hidden_before_blob_reclamation() {
 async fn postgres_expired_uploads_are_hidden_before_blob_reclamation() {
     exercise_file_expiration(&std::env::var("TEST_POSTGRES_URL").unwrap()).await;
 }
+
+#[tokio::test]
+async fn files_default_list_exceeds_the_previous_twenty_item_page() {
+    let service = service().await;
+    for _ in 0..21 {
+        service
+            .upload_file("page.txt", "text/plain", "user_data", b"page".to_vec())
+            .await
+            .unwrap();
+    }
+    let page = service.list_files(&ListParams::default()).await.unwrap();
+    assert_eq!(page.data.len(), 21);
+    assert!(!page.has_more);
+}

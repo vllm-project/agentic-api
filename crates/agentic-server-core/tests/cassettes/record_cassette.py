@@ -2653,9 +2653,15 @@ def _record_files_expiration(client: httpx.Client, proxy_url: str) -> None:
             if file_id is not None:
                 uploaded.append(file_id)
                 _files_request(client, proxy_url, "GET", f"/v1/files/{file_id}")
+        batch_request = {
+            "custom_id": "file-expiration-probe",
+            "method": "POST",
+            "url": "/v1/responses",
+            "body": {"model": "gpt-4o-mini", "input": "Say hello."},
+        }
         batch = _files_upload(
-            client, proxy_url, "requests.jsonl", b'{"custom_id":"file-expiration-probe"}\n',
-            "application/jsonl", "batch"
+            client, proxy_url, "requests.jsonl", (json.dumps(batch_request) + "\n").encode(),
+            "application/jsonl", "batch",
         )
         if (batch_id := _payload_id(batch)) is not None:
             uploaded.append(batch_id)

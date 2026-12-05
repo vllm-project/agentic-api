@@ -2,10 +2,12 @@
 
 mod chunking;
 mod config;
+mod files;
 mod filter;
 mod id;
 pub use chunking::{ChunkingStrategy, ContextualChunking, StaticChunking};
 pub use config::{FileSearchConfig, PgvectorConfig, PgvectorIndex};
+pub use files::{FILE_PURPOSES, FileExpirationAnchor, FileExpiresAfter, FileObject};
 pub(crate) use id::cancelled_upload_error;
 pub use id::validate_file_id;
 
@@ -14,9 +16,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{error::Error, types::vector_stores::Ranker};
-
-/// Upload purposes the Files API accepts, in the order `OpenAI` reports them.
-pub const FILE_PURPOSES: [&str; 6] = ["fine-tune", "assistants", "batch", "user_data", "vision", "evals"];
 
 /// Failures retain diagnostic sources without returning provider or database details to callers.
 #[derive(Debug, thiserror::Error)]
@@ -263,37 +262,6 @@ pub struct SearchContent {
     #[serde(rename = "type")]
     pub type_: String,
     pub text: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct FileObject {
-    pub id: String,
-    pub object: String,
-    pub bytes: i64,
-    pub created_at: i64,
-    pub filename: String,
-    pub purpose: String,
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<i64>,
-}
-
-/// The only time anchor supported by Files upload expiration.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub enum FileExpirationAnchor {
-    CreatedAt,
-}
-
-/// Requests deletion after a number of seconds from file creation.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct FileExpiresAfter {
-    pub anchor: FileExpirationAnchor,
-    pub seconds: u32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
