@@ -343,6 +343,7 @@ pub enum WebSearchProviderKind {
     Serply,
     Keenable,
     Sofya,
+    Epochal,
 }
 
 impl WebSearchProviderKind {
@@ -355,6 +356,7 @@ impl WebSearchProviderKind {
         Self::Serply,
         Self::Keenable,
         Self::Sofya,
+        Self::Epochal,
     ];
 
     /// Environment variable that conventionally carries this provider's API key.
@@ -368,6 +370,7 @@ impl WebSearchProviderKind {
             Self::Serply => "SERPLY_API_KEY",
             Self::Keenable => "KEENABLE_API_KEY",
             Self::Sofya => "SOFYA_API_KEY",
+            Self::Epochal => "EPOCHAL_API_KEY",
         }
     }
 
@@ -384,18 +387,21 @@ impl WebSearchProviderKind {
             Self::Serply => Some("https://api.serply.io"),
             Self::Keenable => Some("https://api.keenable.ai"),
             Self::Sofya => Some("https://sofya.co"),
+            Self::Epochal => Some("https://api.epochal.com"),
         }
     }
 
     /// Provider-imposed default ceiling on concurrent search requests. `None`
     /// inherits the gateway-wide limit. Brave's free plan allows roughly one
     /// request per second, so it defaults to serial queries; Tavily's plans
-    /// are metered per minute, Serply's, Keenable's and Sofya's per request, and
-    /// SearXNG is operator-hosted, so all five inherit the gateway limit.
+    /// are metered per minute, Serply's, Keenable's, Sofya's and Epochal's per
+    /// request, and SearXNG is operator-hosted, so all six inherit the gateway limit.
     #[must_use]
     pub const fn default_max_concurrent_queries(self) -> Option<NonZeroUsize> {
         match self {
-            Self::You | Self::Tavily | Self::Searxng | Self::Serply | Self::Keenable | Self::Sofya => None,
+            Self::You | Self::Tavily | Self::Searxng | Self::Serply | Self::Keenable | Self::Sofya | Self::Epochal => {
+                None
+            }
             Self::Brave => Some(DEFAULT_BRAVE_MAX_CONCURRENT_QUERIES),
         }
     }
@@ -411,11 +417,12 @@ impl WebSearchProviderKind {
             Self::Serply => "Serply",
             Self::Keenable => "Keenable",
             Self::Sofya => "Sofya",
+            Self::Epochal => "Epochal",
         }
     }
 
-    /// Configuration label (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`) matching the
-    /// serialized form.
+    /// Configuration label (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`, `epochal`)
+    /// matching the serialized form.
     #[must_use]
     pub const fn config_name(self) -> &'static str {
         match self {
@@ -426,6 +433,7 @@ impl WebSearchProviderKind {
             Self::Serply => "serply",
             Self::Keenable => "keenable",
             Self::Sofya => "sofya",
+            Self::Epochal => "epochal",
         }
     }
 
@@ -791,6 +799,15 @@ mod tests {
         );
         assert_eq!(WebSearchProviderKind::Sofya.default_max_concurrent_queries(), None);
         assert!(!WebSearchProviderKind::Sofya.is_you());
+
+        assert_eq!(WebSearchProviderKind::Epochal.to_string(), "Epochal");
+        assert_eq!(WebSearchProviderKind::Epochal.default_api_key_env(), "EPOCHAL_API_KEY");
+        assert_eq!(
+            WebSearchProviderKind::Epochal.default_base_url(),
+            Some("https://api.epochal.com")
+        );
+        assert_eq!(WebSearchProviderKind::Epochal.default_max_concurrent_queries(), None);
+        assert!(!WebSearchProviderKind::Epochal.is_you());
     }
 
     #[test]
@@ -816,7 +833,7 @@ mod tests {
         let error = "bing".parse::<WebSearchProviderKind>().unwrap_err();
         assert_eq!(
             error.to_string(),
-            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable, sofya"
+            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable, sofya, epochal"
         );
 
         assert_eq!(

@@ -12,9 +12,9 @@ upstream model must support function tool selection. See
 | Setting | Environment variable | `config.toml` key | Default |
 | :--- | :--- | :--- | :--- |
 | Provider | `AGENTIC_WEB_SEARCH_PROVIDER` | `[web_search] provider` | `you` |
-| API key | variable named by `api_key_env` | `[web_search] api_key_env` | `YOU_API_KEY` / `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SERPLY_API_KEY` / `KEENABLE_API_KEY` (optional) / `SOFYA_API_KEY` / `SEARXNG_API_KEY` (optional) |
-| Endpoint | `AGENTIC_WEB_SEARCH_BASE_URL` (or `YOU_API_BASE_URL` for You.com) | `[web_search] base_url` | none for You.com; `https://api.search.brave.com` for Brave; `https://api.tavily.com` for Tavily; `https://api.serply.io` for Serply; `https://api.keenable.ai` for Keenable; `https://sofya.co` for Sofya; **required** for SearXNG |
-| Concurrent queries | `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES` | `[web_search] max_concurrent_queries` | You.com, Tavily, Serply, Keenable, Sofya and SearXNG inherit `max_concurrent_gateway_calls`; Brave `1` |
+| API key | variable named by `api_key_env` | `[web_search] api_key_env` | `YOU_API_KEY` / `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SERPLY_API_KEY` / `KEENABLE_API_KEY` (optional) / `SOFYA_API_KEY` / `EPOCHAL_API_KEY` / `SEARXNG_API_KEY` (optional) |
+| Endpoint | `AGENTIC_WEB_SEARCH_BASE_URL` (or `YOU_API_BASE_URL` for You.com) | `[web_search] base_url` | none for You.com; `https://api.search.brave.com` for Brave; `https://api.tavily.com` for Tavily; `https://api.serply.io` for Serply; `https://api.keenable.ai` for Keenable; `https://sofya.co` for Sofya; `https://api.epochal.com` for Epochal; **required** for SearXNG |
+| Concurrent queries | `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES` | `[web_search] max_concurrent_queries` | You.com, Tavily, Serply, Keenable, Sofya, Epochal and SearXNG inherit `max_concurrent_gateway_calls`; Brave `1` |
 
 **You.com** (`provider = "you"`) is the default and behaves exactly as before: domain filters are applied by the
 provider, `count` accepts 1–100, and the You.com-specific `livecrawl`, `livecrawl_formats`, `crawl_timeout`, and
@@ -120,9 +120,33 @@ gateway adapts the shared tool contract to Sofya:
   of credits, or the key reached its spending limit) and a rate-limited request (HTTP 429, reported with its
   `Retry-After` value) fail that `web_search_call` without an automatic retry.
 
-If you switch an existing deployment to Brave, Tavily, Serply, or Sofya, update `api_key_env` if an older `config.toml` pins
-it (or remove it) and drop a You.com `base_url`; a mismatched key variable is reported in the failed `web_search_call`
-message. Example:
+**Epochal** (`provider = "epochal"`) needs only `EPOCHAL_API_KEY`; keys are created in its
+[API console](https://console.epochal.com/keys). Requests are `POST` bodies against
+`https://api.epochal.com/v1/search` with the key sent in the `x-api-key` header. The gateway adapts the shared tool
+contract to Epochal:
+
+- `allowed_domains` / `blocked_domains` (and the model's `include_domains` / `exclude_domains`) are forwarded to
+  Epochal's native `domains` / `exclude_domains` and re-checked by the gateway on the response as defense in depth,
+  so a filtered search can return fewer than `count` results. Epochal takes at most 200 entries across both lists:
+  only the first 200 are forwarded, and the rest is applied by the gateway alone. With more than 200 allowed domains
+  the search itself covers only the first 200.
+- `count` is clamped to Epochal's maximum of 20 (`num_results`); `freshness` becomes a `published_after` instant one
+  day, seven days, one calendar month, or one year before the request, and a date range becomes `published_after` at
+  the start of its first day plus `published_before` at the start of the day after its last, since
+  `published_before` is exclusive and the gateway's range is inclusive.
+- `country` (or the tool's `user_location.country`) maps to `location`, and `language` is sent as a one-entry
+  `languages`.
+- `safesearch` and the You.com-specific arguments are ignored (logged at debug level).
+- All hits land in `results.web` and `results.news` is always empty. A result's description is Epochal's `snippet`,
+  and `page_age` carries `published_at`.
+- Each per-query `metadata[]` entry carries `"provider": "epochal"` plus Epochal's `request_id` as `search_uuid`.
+- Batched queries inherit the gateway concurrency limit. A 401/403 names `EPOCHAL_API_KEY`; a 402 (the organization
+  is out of free requests or credits) and a rate-limited request (HTTP 429, reported with its `Retry-After` value)
+  fail that `web_search_call` without an automatic retry.
+
+If you switch an existing deployment to Brave, Tavily, Serply, Sofya, or Epochal, update `api_key_env` if an older
+`config.toml` pins it (or remove it) and drop a You.com `base_url`; a mismatched key variable is reported in the failed
+`web_search_call` message. Example:
 
 ```toml
 [web_search]

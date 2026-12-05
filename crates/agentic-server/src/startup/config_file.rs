@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct WebSearchFileConfig {
-    /// Search backend (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, or `sofya`); unset selects
-    /// You.com.
+    /// Search backend (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`, or `epochal`); unset
+    /// selects You.com.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<WebSearchProviderKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -27,8 +27,8 @@ pub(crate) struct WebSearchFileConfig {
     /// Environment variable holding the provider's API key; unset uses the
     /// provider's conventional variable (`YOU_API_KEY`, `BRAVE_API_KEY`,
     /// `TAVILY_API_KEY`, `SEARXNG_API_KEY`, `SERPLY_API_KEY`, `KEENABLE_API_KEY`,
-    /// `SOFYA_API_KEY`); SearXNG needs no key unless a proxy demands one, and Keenable falls back
-    /// to its key-free public endpoint without one.
+    /// `SOFYA_API_KEY`, `EPOCHAL_API_KEY`); SearXNG needs no key unless a proxy demands one, and Keenable
+    /// falls back to its key-free public endpoint without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
     /// Ceiling on concurrent provider requests within one batched search.

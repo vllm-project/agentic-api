@@ -465,6 +465,9 @@ keyed endpoint.
 Sofya works like Tavily and Serply with `value: sofya`, a `SOFYA_API_KEY` variable read from a `sofya-api-key` secret
 key, and the default endpoint `https://sofya.co`.
 
+Epochal works the same way with `value: epochal`, an `EPOCHAL_API_KEY` variable read from an `epochal-api-key` secret
+key, and the default endpoint `https://api.epochal.com`.
+
 To avoid a search vendor account altogether, point the gateway at a self-hosted
 [SearXNG](https://docs.searxng.org/) Service instead. The gateway only talks to that
 instance; SearXNG forwards queries to the engines enabled in its `settings.yml`, so an

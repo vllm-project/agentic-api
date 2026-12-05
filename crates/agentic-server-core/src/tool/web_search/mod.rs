@@ -4,10 +4,11 @@
 //! mapping to public `web_search_call` output items. [`provider`] defines the
 //! private provider contract, normalized result types, and the response helpers every provider shares. [`args`]
 //! parses the model's arguments; provider modules ([`you`], [`brave`], [`tavily`], [`searxng`],
-//! [`serply`], [`keenable`], [`sofya`]) shape requests and map responses.
+//! [`serply`], [`keenable`], [`sofya`], [`epochal`]) shape requests and map responses.
 
 pub(crate) mod args;
 pub(crate) mod brave;
+pub(crate) mod epochal;
 pub(crate) mod keenable;
 pub(crate) mod provider;
 pub(crate) mod searxng;
@@ -30,6 +31,7 @@ use tokio::sync::Semaphore;
 
 use self::args::{MAX_WEB_SEARCH_QUERIES, WebSearchArguments};
 use self::brave::BraveSearchProvider;
+use self::epochal::EpochalSearchProvider;
 use self::keenable::KeenableSearchProvider;
 use self::provider::{
     ApiKey, WebSearchProvider, WebSearchProviderMetadata, WebSearchProviderResponse, clean_base_url, null_as_default,
@@ -262,6 +264,12 @@ impl WebSearchHandler {
                 provider_ceiling,
             )),
             WebSearchProviderKind::Sofya => Arc::new(SofyaSearchProvider::from_values(
+                client,
+                config.api_key.clone(),
+                config.base_url.clone(),
+                provider_ceiling,
+            )),
+            WebSearchProviderKind::Epochal => Arc::new(EpochalSearchProvider::from_values(
                 client,
                 config.api_key.clone(),
                 config.base_url.clone(),
