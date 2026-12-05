@@ -72,12 +72,17 @@ fn search_call() -> Value {
 }
 
 fn upstream(items: Vec<Value>, streaming: bool) -> support::MockResponse {
-    upstream_with_message_events(items, streaming, 0, true)
+    upstream_with_deltas(items, streaming, &[])
+}
+
+fn upstream_with_deltas(items: Vec<Value>, streaming: bool, deltas: &[String]) -> support::MockResponse {
+    upstream_with_message_events(items, streaming, deltas, 0, true)
 }
 
 fn upstream_with_message_events(
     items: Vec<Value>,
     streaming: bool,
+    deltas: &[String],
     content_index: u32,
     part_done: bool,
 ) -> support::MockResponse {
@@ -99,7 +104,12 @@ fn upstream_with_message_events(
         if item["type"] == "message" {
             let text = item["content"][0]["text"].as_str().unwrap();
             events.push(json!({"type":"response.content_part.added","output_index":index,"content_index":content_index,"item_id":item["id"],"part":{"type":"output_text","text":"","annotations":[]}}));
-            events.push(json!({"type":"response.output_text.delta","output_index":index,"content_index":content_index,"item_id":item["id"],"delta":text}));
+            let default_delta = [text.to_owned()];
+            let deltas = if deltas.is_empty() { &default_delta } else { deltas };
+            assert_eq!(deltas.concat(), text);
+            for delta in deltas {
+                events.push(json!({"type":"response.output_text.delta","output_index":index,"content_index":content_index,"item_id":item["id"],"delta":delta}));
+            }
             events.push(json!({"type":"response.output_text.done","output_index":index,"content_index":content_index,"item_id":item["id"],"text":text}));
             if part_done {
                 events.push(json!({"type":"response.content_part.done","output_index":index,"content_index":content_index,"item_id":item["id"],"part":item["content"][0]}));
@@ -276,7 +286,7 @@ async fn file_search_stream_projects_citations_when_the_provider_only_completes_
     let (service, store_id, file_id, _files) = fixture().await;
     let llm = support::MockServer::start_deque(vec![
         upstream(vec![search_call()], true),
-        upstream_with_message_events(vec![answer(&file_id)], true, 1, false),
+        upstream_with_message_events(vec![answer(&file_id)], true, &[], 1, false),
     ])
     .await;
     let ctx = context(service, llm.url()).await;
