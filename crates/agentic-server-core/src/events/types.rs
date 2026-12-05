@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::types::io::{AgentAttribution, AgentMessageContent, OutputItem, ResponseUsage};
+use crate::types::websocket::SteeringEvent;
 
 /// Classification of SSE event types from the Responses API.
 ///
@@ -21,6 +22,11 @@ pub enum SSEEventType {
     ResponseIncomplete,
     /// Response-level liveness, with no output-item or agent lifecycle transition.
     Keepalive,
+
+    // Local steering controls; no response or output-item lifecycle transition.
+    ResponseSteerAccepted,
+    ResponseSteerPending,
+    ResponseSteerFailed,
 
     // Output item lifecycle
     OutputItemAdded,
@@ -50,6 +56,7 @@ pub enum SSEEventType {
     ReasoningSummaryTextDone,
 
     // Built-in tool calls
+    FileSearchCallInProgress,
     FileSearchCallSearching,
     FileSearchCallCompleted,
     WebSearchCallInProgress,
@@ -73,6 +80,16 @@ pub enum SSEEventType {
     Other,
 }
 
+impl From<&SteeringEvent> for SSEEventType {
+    fn from(event: &SteeringEvent) -> Self {
+        match event {
+            SteeringEvent::Accepted { .. } => Self::ResponseSteerAccepted,
+            SteeringEvent::Pending { .. } => Self::ResponseSteerPending,
+            SteeringEvent::Failed { .. } => Self::ResponseSteerFailed,
+        }
+    }
+}
+
 impl From<&str> for SSEEventType {
     fn from(value: &str) -> Self {
         match value {
@@ -82,6 +99,9 @@ impl From<&str> for SSEEventType {
             "response.failed" => Self::ResponseFailed,
             "response.incomplete" => Self::ResponseIncomplete,
             "keepalive" => Self::Keepalive,
+            "response.steer.accepted" => Self::ResponseSteerAccepted,
+            "response.steer.pending" => Self::ResponseSteerPending,
+            "response.steer.failed" => Self::ResponseSteerFailed,
             "response.output_item.added" => Self::OutputItemAdded,
             "response.output_item.done" => Self::OutputItemDone,
             "response.output_text.delta" => Self::OutputTextDelta,
@@ -101,6 +121,7 @@ impl From<&str> for SSEEventType {
             "response.reasoning_part.done" => Self::ReasoningPartDone,
             "response.reasoning_summary_text.delta" => Self::ReasoningSummaryTextDelta,
             "response.reasoning_summary_text.done" => Self::ReasoningSummaryTextDone,
+            "response.file_search_call.in_progress" => Self::FileSearchCallInProgress,
             "response.file_search_call.searching" => Self::FileSearchCallSearching,
             "response.file_search_call.completed" => Self::FileSearchCallCompleted,
             "response.web_search_call.in_progress" => Self::WebSearchCallInProgress,
@@ -135,6 +156,9 @@ impl TryFrom<SSEEventType> for &'static str {
             SSEEventType::ResponseFailed => Ok("response.failed"),
             SSEEventType::ResponseIncomplete => Ok("response.incomplete"),
             SSEEventType::Keepalive => Ok("keepalive"),
+            SSEEventType::ResponseSteerAccepted => Ok("response.steer.accepted"),
+            SSEEventType::ResponseSteerPending => Ok("response.steer.pending"),
+            SSEEventType::ResponseSteerFailed => Ok("response.steer.failed"),
             SSEEventType::OutputItemAdded => Ok("response.output_item.added"),
             SSEEventType::OutputItemDone => Ok("response.output_item.done"),
             SSEEventType::OutputTextDelta => Ok("response.output_text.delta"),
@@ -154,6 +178,7 @@ impl TryFrom<SSEEventType> for &'static str {
             SSEEventType::ReasoningPartDone => Ok("response.reasoning_part.done"),
             SSEEventType::ReasoningSummaryTextDelta => Ok("response.reasoning_summary_text.delta"),
             SSEEventType::ReasoningSummaryTextDone => Ok("response.reasoning_summary_text.done"),
+            SSEEventType::FileSearchCallInProgress => Ok("response.file_search_call.in_progress"),
             SSEEventType::FileSearchCallSearching => Ok("response.file_search_call.searching"),
             SSEEventType::FileSearchCallCompleted => Ok("response.file_search_call.completed"),
             SSEEventType::WebSearchCallInProgress => Ok("response.web_search_call.in_progress"),
@@ -482,6 +507,7 @@ mod tests {
     #[test]
     fn sse_item_type_is_derived_from_typed_output_items() {
         let item = OutputItem::FunctionCall(FunctionToolCall {
+            async_execution: false,
             agent: None,
             id: "fc_1".to_owned(),
             call_id: "call_1".to_owned(),
@@ -504,6 +530,9 @@ mod tests {
             SSEEventType::ResponseFailed,
             SSEEventType::ResponseIncomplete,
             SSEEventType::Keepalive,
+            SSEEventType::ResponseSteerAccepted,
+            SSEEventType::ResponseSteerPending,
+            SSEEventType::ResponseSteerFailed,
             SSEEventType::OutputItemAdded,
             SSEEventType::OutputItemDone,
             SSEEventType::OutputTextDelta,
@@ -523,6 +552,7 @@ mod tests {
             SSEEventType::ReasoningPartDone,
             SSEEventType::ReasoningSummaryTextDelta,
             SSEEventType::ReasoningSummaryTextDone,
+            SSEEventType::FileSearchCallInProgress,
             SSEEventType::FileSearchCallSearching,
             SSEEventType::FileSearchCallCompleted,
             SSEEventType::WebSearchCallInProgress,

@@ -4,7 +4,7 @@
 //! The Messages-native loop never touches `RequestPayload`/`ResponsePayload`; it
 //! only needs to (1) classify declared tools as gateway-owned vs client-owned so
 //! it knows what to execute, (2) turn an assistant `tool_use` block into the
-//! `FunctionToolCall` that `ToolRegistry::dispatch` consumes, and (3) turn the
+//! `FunctionToolCall` used to resolve a typed gateway binding, and (3) turn the
 //! resulting `ToolOutput` back into a `tool_result` block to feed the next round.
 //! Mapping declared tools to the registry's declarations is the tool layer's
 //! (`tool::registry_tools`).
@@ -12,111 +12,91 @@
 //! These are pure conversions with no I/O — the loop (`executor::messages_loop`)
 //! and the registry supply the behaviour around them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
 use crate::types::event::MessageStatus;
 use crate::types::io::output::FunctionToolCall;
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
 use super::request::{GatewayToolResult, ToolParam};
+use super::tool_call::parse_input;
 
-/// The built-in gateway executor every `/v1/messages` request may name. The
-/// registry keys it under this exact name (`tool::web_search`).
-pub const WEB_SEARCH_EXECUTOR: &str = "web_search";
+// Preserve the public import paths for the shared version policy.
+pub use super::tools::{NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS, NativeToolVersion};
 
 /// Claude's basic native web-search server tool version. Every version the
 /// gateway executes is listed in [`NATIVE_WEB_SEARCH_VERSIONS`].
-pub const NATIVE_WEB_SEARCH_TYPE: &str = "web_search_20250305";
+pub use super::tools::NATIVE_WEB_SEARCH_TYPE;
 
-/// The second built-in gateway executor on `/v1/messages`, reachable only
-/// through a native `web_fetch_*` declaration (`tool::web_fetch`).
-pub const WEB_FETCH_EXECUTOR: &str = "web_fetch";
+/// Env var naming the native server-tool versions the upstream endpoint runs
+/// itself, e.g. `MESSAGES_UPSTREAM_SERVER_TOOLS=web_search_20250305`. Empty by
+/// default: every supported native declaration is rewritten into a function
+/// tool and run by the gateway. See [`UpstreamServerTools`].
+pub const UPSTREAM_SERVER_TOOLS_ENV: &str = "MESSAGES_UPSTREAM_SERVER_TOOLS";
 
-/// Claude's basic native web-fetch server tool version. Every version the
-/// gateway executes is listed in [`NATIVE_WEB_FETCH_VERSIONS`].
-pub const NATIVE_WEB_FETCH_TYPE: &str = "web_fetch_20250910";
-
-/// One version of a native server tool that the Messages gateway executes, and
-/// what it defines beyond its tool's basic version, as Anthropic documents
-/// each version. The Messages adapter (`executor::messages_request`) accepts a
-/// setting only on a version that defines it and rewrites every listed version
-/// into the basic version's function tool.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct NativeToolVersion {
-    /// The declared `type`, such as `web_search_20260209`.
-    pub type_name: &'static str,
-    /// Dynamic filtering: the version's default caller is code execution
-    /// rather than the model, so a declaration runs here only when its
-    /// `allowed_callers` includes `"direct"`.
-    pub dynamic_filtering: bool,
-    /// Whether the version defines `use_cache`.
-    pub use_cache: bool,
-    /// Whether the version defines `response_inclusion`.
-    pub response_inclusion: bool,
+/// The native server-tool versions the configured upstream executes itself,
+/// rather than the gateway.
+///
+/// A listed declaration is forwarded to the upstream unchanged — its `type`,
+/// settings, calls, and result blocks all pass through — and the gateway does
+/// not bind an executor for it. A declaration the gateway still runs is
+/// rewritten and executed exactly as without this policy. The decision is per
+/// declared version, so one request can mix both owners.
+///
+/// Only versions the gateway itself supports can be listed: a typo fails at
+/// configuration load instead of silently falling back to gateway execution.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpstreamServerTools {
+    /// Native tool `type` names the upstream runs itself.
+    types: HashSet<String>,
 }
 
-impl NativeToolVersion {
-    /// The version in `versions` that a declared tool `type` names, if any.
-    #[must_use]
-    pub fn find(versions: &[Self], tool_type: Option<&str>) -> Option<Self> {
-        versions
+impl UpstreamServerTools {
+    /// Parse the `MESSAGES_UPSTREAM_SERVER_TOOLS` value: a comma-separated
+    /// list of supported native tool types. Whitespace is trimmed and empty
+    /// entries ignored.
+    ///
+    /// # Errors
+    /// Returns a message naming the offending entry and the supported types
+    /// when an entry is not a version the gateway recognises.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let supported: Vec<&str> = NATIVE_WEB_SEARCH_VERSIONS
             .iter()
-            .copied()
-            .find(|version| Some(version.type_name) == tool_type)
+            .chain(NATIVE_WEB_FETCH_VERSIONS.iter())
+            .map(|version| version.type_name)
+            .collect();
+        let mut types = HashSet::new();
+        for entry in crate::utils::split_comma_list(raw) {
+            if !supported.contains(&entry) {
+                return Err(format!(
+                    "unknown native server tool '{entry}' in {UPSTREAM_SERVER_TOOLS_ENV}; \
+                     supported types are {}",
+                    supported.join(", ")
+                ));
+            }
+            types.insert(entry.to_owned());
+        }
+        Ok(Self { types })
+    }
+
+    /// Whether the upstream runs a declaration of `tool_type` itself.
+    #[must_use]
+    pub fn contains(&self, tool_type: Option<&str>) -> bool {
+        tool_type.is_some_and(|tool_type| self.types.contains(tool_type))
+    }
+
+    /// Whether no version is listed as upstream-run.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.types.is_empty()
     }
 }
 
-/// Every native web-search version the Messages gateway executes, oldest first.
-pub const NATIVE_WEB_SEARCH_VERSIONS: &[NativeToolVersion] = &[
-    NativeToolVersion {
-        type_name: NATIVE_WEB_SEARCH_TYPE,
-        dynamic_filtering: false,
-        use_cache: false,
-        response_inclusion: false,
-    },
-    NativeToolVersion {
-        type_name: "web_search_20260209",
-        dynamic_filtering: true,
-        use_cache: false,
-        response_inclusion: false,
-    },
-    NativeToolVersion {
-        type_name: "web_search_20260318",
-        dynamic_filtering: true,
-        use_cache: false,
-        response_inclusion: true,
-    },
-];
-
-/// Every native web-fetch version the Messages gateway executes, oldest first.
-pub const NATIVE_WEB_FETCH_VERSIONS: &[NativeToolVersion] = &[
-    NativeToolVersion {
-        type_name: NATIVE_WEB_FETCH_TYPE,
-        dynamic_filtering: false,
-        use_cache: false,
-        response_inclusion: false,
-    },
-    NativeToolVersion {
-        type_name: "web_fetch_20260209",
-        dynamic_filtering: true,
-        use_cache: false,
-        response_inclusion: false,
-    },
-    NativeToolVersion {
-        type_name: "web_fetch_20260309",
-        dynamic_filtering: true,
-        use_cache: true,
-        response_inclusion: false,
-    },
-    NativeToolVersion {
-        type_name: "web_fetch_20260318",
-        dynamic_filtering: true,
-        use_cache: true,
-        response_inclusion: true,
-    },
-];
+/// Claude's basic native web-fetch server tool version. Every version the
+/// gateway executes is listed in [`NATIVE_WEB_FETCH_VERSIONS`].
+pub use super::tools::NATIVE_WEB_FETCH_TYPE;
 
 /// Whether a declared tool `type` names a native web-fetch server tool, of
 /// any version. Version support is decided when the request is normalized.
@@ -159,7 +139,7 @@ impl GatewayToolMap {
         let aliases = pairs
             .into_iter()
             .map(|(name, exec)| (name.trim(), exec.trim()))
-            .filter(|(name, exec)| !name.is_empty() && *exec == WEB_SEARCH_EXECUTOR)
+            .filter(|(name, exec)| !name.is_empty() && *exec == WEB_SEARCH_TOOL_NAME)
             .map(|(name, exec)| (name.to_owned(), exec.to_owned()))
             .collect();
         Self {
@@ -189,10 +169,10 @@ impl GatewayToolMap {
     /// gateway-owned: the built-in `web_search`, or a configured alias.
     #[must_use]
     pub fn canonical_executor(&self, name: &str) -> Option<&str> {
-        if name == WEB_SEARCH_EXECUTOR {
-            Some(WEB_SEARCH_EXECUTOR)
-        } else if self.web_fetch && name == WEB_FETCH_EXECUTOR {
-            Some(WEB_FETCH_EXECUTOR)
+        if name == WEB_SEARCH_TOOL_NAME {
+            Some(WEB_SEARCH_TOOL_NAME)
+        } else if self.web_fetch && name == WEB_FETCH_TOOL_NAME {
+            Some(WEB_FETCH_TOOL_NAME)
         } else {
             self.aliases.get(name).map(String::as_str)
         }
@@ -207,13 +187,19 @@ impl GatewayToolMap {
 /// True if the request declares at least one gateway-owned tool — the routing
 /// gate that decides loop vs. transparent proxy. Gateway ownership is resolved
 /// against the operator-configured [`GatewayToolMap`], plus the native server
-/// tools only the gateway can execute.
+/// tools the gateway runs; a native version listed in [`UpstreamServerTools`]
+/// stays with the upstream and never routes here by itself.
 #[must_use]
-pub fn has_gateway_tool(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap) -> bool {
+pub fn has_gateway_tool(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap, upstream: &UpstreamServerTools) -> bool {
     tools.is_some_and(|tools| {
-        tools
-            .iter()
-            .any(|t| map.is_gateway_owned(&t.name) || is_native_web_fetch_type(t.type_.as_deref()))
+        tools.iter().any(|tool| {
+            if upstream.contains(tool.tool_type()) {
+                return false;
+            }
+            matches!(tool, ToolParam::McpToolset(_))
+                || tool.name().is_some_and(|name| map.is_gateway_owned(name))
+                || is_native_web_fetch_type(tool.tool_type())
+        })
     })
 }
 
@@ -229,12 +215,13 @@ pub fn has_gateway_tool(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap) ->
 #[must_use]
 pub fn tool_use_to_call(id: &str, name: &str, input: &Value, map: &GatewayToolMap) -> FunctionToolCall {
     let canonical = map.canonical_executor(name).unwrap_or(name);
-    let adapted = if canonical == WEB_SEARCH_EXECUTOR && name != WEB_SEARCH_EXECUTOR {
+    let adapted = if canonical == WEB_SEARCH_TOOL_NAME && name != WEB_SEARCH_TOOL_NAME {
         adapt_web_search_input(input)
     } else {
         input.clone()
     };
     FunctionToolCall {
+        async_execution: false,
         agent: None,
         id: id.to_owned(),
         call_id: id.to_owned(),
@@ -287,13 +274,9 @@ pub fn tool_result_block(tool_use_id: &str, output: String, is_error: bool) -> G
 /// # Errors
 /// Returns a human-readable reason when the input is not a valid JSON object.
 pub fn parse_tool_input(input_json: &str) -> Result<Value, String> {
-    let value: Value =
-        serde_json::from_str(input_json).map_err(|e| format!("could not parse tool arguments as JSON: {e}"))?;
-    if value.is_object() {
-        Ok(value)
-    } else {
-        Err("tool arguments must be a JSON object".to_owned())
-    }
+    parse_input(input_json)
+        .map(Value::Object)
+        .map_err(|error| error.to_string())
 }
 
 /// Split an assistant turn's content blocks into (client-visible, gateway
@@ -340,8 +323,15 @@ mod tests {
     use super::*;
     use crate::types::messages::request::MessagesRequest;
 
+    fn has_gateway_tool(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap) -> bool {
+        super::has_gateway_tool(tools, map, &UpstreamServerTools::default())
+    }
+
     fn tools_of(json_req: Value) -> Option<Vec<ToolParam>> {
-        serde_json::from_value::<MessagesRequest>(json_req).unwrap().tools
+        serde_json::from_value::<MessagesRequest>(json_req)
+            .unwrap()
+            .tools
+            .into_option()
     }
 
     /// Default map: only the built-in `web_search` executor, no aliases.
@@ -454,9 +444,70 @@ mod tests {
         assert_eq!(out["include_domains"], json!(["a.com"]));
     }
 
+    #[test]
+    fn upstream_server_tools_policy_lists_versions_the_gateway_skips() {
+        assert!(UpstreamServerTools::parse("").unwrap().is_empty());
+        assert!(UpstreamServerTools::parse(" , ").unwrap().is_empty());
+        let upstream = UpstreamServerTools::parse(" web_search_20250305 , web_fetch_20250910 ").unwrap();
+        assert!(upstream.contains(Some("web_search_20250305")));
+        assert!(upstream.contains(Some("web_fetch_20250910")));
+        assert!(!upstream.contains(Some("web_search_20260209")));
+        assert!(!upstream.contains(None));
+        let error = UpstreamServerTools::parse("web_search_20250305,not_a_tool").unwrap_err();
+        assert!(error.contains("not_a_tool"), "{error}");
+        assert!(error.contains("web_search_20250305"), "lists supported types: {error}");
+        assert!(error.contains(UPSTREAM_SERVER_TOOLS_ENV), "{error}");
+
+        // A version the upstream runs itself does not route to the gateway.
+        let tools = tools_of(json!({
+            "model": "m", "max_tokens": 10, "messages": [],
+            "tools": [{"type": "web_search_20250305", "name": "web_search"}]
+        }));
+        assert!(has_gateway_tool(tools.as_ref(), &default_map()));
+        assert!(!super::has_gateway_tool(tools.as_ref(), &default_map(), &upstream));
+
+        let fetches = tools_of(json!({
+            "model": "m", "max_tokens": 10, "messages": [],
+            "tools": [{"type": "web_fetch_20250910", "name": "web_fetch"}]
+        }));
+        assert!(has_gateway_tool(fetches.as_ref(), &default_map()));
+        assert!(!super::has_gateway_tool(fetches.as_ref(), &default_map(), &upstream));
+
+        // A mixed request still routes: only the gateway-run declaration counts.
+        let mixed = tools_of(json!({
+            "model": "m", "max_tokens": 10, "messages": [],
+            "tools": [
+                {"type": "web_search_20250305", "name": "web_search"},
+                {"type": "web_fetch_20260318", "name": "web_fetch",
+                 "allowed_callers": ["direct"]}
+            ]
+        }));
+        assert!(super::has_gateway_tool(mixed.as_ref(), &default_map(), &upstream));
+
+        // An operator alias stays gateway-owned next to an upstream tool.
+        let aliased = tools_of(json!({
+            "model": "m", "max_tokens": 10, "messages": [],
+            "tools": [
+                {"type": "web_search_20250305", "name": "web_search"},
+                {"name": "WebSearch", "input_schema": {"type": "object"}}
+            ]
+        }));
+        assert!(super::has_gateway_tool(aliased.as_ref(), &alias_map(), &upstream));
+
+        let connector = tools_of(json!({
+            "model": "m", "max_tokens": 10, "messages": [],
+            "tools": [
+                {"type": "web_search_20250305", "name": "web_search"},
+                {"type": "mcp_toolset", "mcp_server_name": "counter"}
+            ]
+        }));
+        assert!(super::has_gateway_tool(connector.as_ref(), &default_map(), &upstream));
+    }
+
     // M1 + M3: tool_use object args -> stringified; id seeds id + call_id.
     #[test]
     fn tool_use_maps_to_function_call() {
+        // M1 + M3: tool_use object args -> stringified; id seeds id + call_id.
         let call = tool_use_to_call("toolu_1", "web_search", &json!({"query": "rust"}), &default_map());
         assert_eq!(call.id, "toolu_1");
         assert_eq!(call.call_id, "toolu_1");

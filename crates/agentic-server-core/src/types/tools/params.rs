@@ -1,6 +1,13 @@
 use std::collections::HashMap;
 
+mod file_search;
+#[cfg(feature = "openapi")]
+mod openapi;
+pub use file_search::FileSearchToolParam;
+
 use super::domain::DomainFilters;
+use super::mcp_approval::McpApprovalPolicy;
+pub use super::tool_search::{ToolSearchExecution, ToolSearchStatus, ToolSearchToolParam};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -26,25 +33,6 @@ impl NonEmptyToolName {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-}
-
-#[cfg(feature = "openapi")]
-impl utoipa::PartialSchema for NonEmptyToolName {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        utoipa::openapi::ObjectBuilder::new()
-            .schema_type(utoipa::openapi::schema::SchemaType::new(
-                utoipa::openapi::schema::Type::String,
-            ))
-            .min_length(Some(1))
-            .into()
-    }
-}
-
-#[cfg(feature = "openapi")]
-impl utoipa::ToSchema for NonEmptyToolName {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("NonEmptyToolName")
     }
 }
 
@@ -146,15 +134,28 @@ pub struct FunctionToolParam {
     pub strict: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub defer_loading: Option<bool>,
+    /// `async: true` lets the model keep working after it emits a call; the client returns the
+    /// output later on the original `call_id`.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    pub async_execution: Option<bool>,
     #[serde(default)]
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
 }
 
+impl FunctionToolParam {
+    /// Whether calls to this tool are async: the model continues without waiting for the output.
+    #[must_use]
+    pub fn is_async(&self) -> bool {
+        self.async_execution.unwrap_or(false)
+    }
+}
+
 /// Parameters for a freeform (`type: "custom"`) tool.
 ///
-/// The function-tool adapter carries grammar formats as model instructions.
-/// Public declarations retain their format for response metadata and continuation.
+/// `format` remains opaque at the wire boundary so declarations round-trip,
+/// but the gateway rejects formatted custom tools before normalization because
+/// it cannot preserve their constrained-decoding semantics upstream.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CustomToolParam {
@@ -162,50 +163,34 @@ pub struct CustomToolParam {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub format: Option<super::CustomToolInputFormat>,
+    pub format: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub defer_loading: Option<bool>,
+    /// `async: true` lets the model keep working after it emits a call; the client returns the
+    /// output later on the original `call_id`.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    pub async_execution: Option<bool>,
     #[serde(default)]
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
 }
 
-/// Only client-executed tool search is part of the public gateway contract.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum ToolSearchExecution {
-    #[default]
-    Client,
-    // TODO: Support `Server` execution type for gateway built-in tool
-}
-
-/// Lifecycle status of a public tool-search call or output item.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum ToolSearchStatus {
-    InProgress,
-    #[default]
-    Completed,
-    Incomplete,
-}
-
-/// Parameters for a client-executed tool-search declaration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct ToolSearchToolParam {
-    pub execution: ToolSearchExecution,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parameters: Option<Value>,
+impl CustomToolParam {
+    /// Whether calls to this tool are async: the model continues without waiting for the output.
+    #[must_use]
+    pub fn is_async(&self) -> bool {
+        self.async_execution.unwrap_or(false)
+    }
 }
 
 /// Parameters for a gateway MCP built-in tool declaration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct McpToolParam {
+    /// Request-scoped tool selection, applied before registration.
+    #[serde(skip)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub(crate) tool_filter: Option<McpToolFilter>,
     pub server_label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_url: Option<String>,
@@ -218,9 +203,17 @@ pub struct McpToolParam {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_tools: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub require_approval: Option<String>,
+    pub require_approval: Option<McpApprovalPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defer_loading: Option<bool>,
+    /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub unsupported_async: Option<bool>,
+    /// Catalog text for a deferred server; hosted tool search returns it as the
+    /// description of the server's `mcp_<server_label>` namespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_description: Option<String>,
     /// Request-scoped `tools/list` results used by MCP normalization. This
     /// field is populated internally and ignored on the public request wire.
     #[serde(
@@ -231,6 +224,12 @@ pub struct McpToolParam {
     )]
     #[cfg_attr(feature = "openapi", schema(ignore))]
     pub(crate) discovered_tools: Vec<McpDiscoveredToolParam>,
+    /// For a server deferred behind hosted tool search, the discovered tools
+    /// loaded so far; upstream normalization exposes only these. `None` for a
+    /// server that is not deferred. Internal and never on the wire.
+    #[serde(skip)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub(crate) loaded_tool_names: Option<Vec<String>>,
 }
 
 /// Parameters for a discovered MCP (Model Context Protocol) server tool.
@@ -240,6 +239,31 @@ pub struct McpDiscoveredToolParam {
     pub tool_name: String,
     pub internal_name: String,
     pub tool: rmcp::model::Tool,
+}
+
+/// A tool-name policy, independent of the API that declared it.
+#[derive(Debug, Clone)]
+pub(crate) enum McpToolFilter {
+    Allow(Vec<String>),
+    Deny(Vec<String>),
+}
+
+impl McpToolFilter {
+    pub(crate) fn allows(&self, name: &str) -> bool {
+        match self {
+            Self::Allow(names) => names.iter().any(|candidate| candidate == name),
+            Self::Deny(names) => !names.iter().any(|candidate| candidate == name),
+        }
+    }
+}
+
+impl std::fmt::Debug for McpToolParam {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpToolParam")
+            .field("server_label", &self.server_label)
+            .field("authorization", &self.authorization.as_ref().map(|_| "[REDACTED]"))
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -279,13 +303,10 @@ pub struct WebSearchToolParam {
     pub search_context_size: Option<WebSearchContextSize>,
     pub filters: Option<DomainFilters>,
     pub user_location: Option<WebSearchUserLocation>,
-}
-
-/// Parameters for a file search tool.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct FileSearchToolParam {
-    pub vector_store_ids: Option<Vec<String>>,
+    /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub unsupported_async: Option<bool>,
 }
 
 /// The only `OpenAI` container selector supported by the gateway.
@@ -313,6 +334,10 @@ pub enum CodeInterpreterAutoContainerType {
 #[serde(deny_unknown_fields)]
 pub struct CodeInterpreterToolParam {
     pub container: CodeInterpreterAutoContainer,
+    /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub unsupported_async: Option<bool>,
 }
 
 /// Parameters for the shell built-in tool.
@@ -322,6 +347,10 @@ pub struct ShellToolParam {
     pub environment: ShellEnvironment,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_callers: Option<Vec<String>>,
+    /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub unsupported_async: Option<bool>,
     #[serde(default, flatten)]
     pub extra: HashMap<String, Value>,
 }
@@ -332,35 +361,6 @@ pub struct ShellToolParam {
 pub enum ShellEnvironment {
     Local(LocalShellEnvironment),
     Unknown(Value),
-}
-
-#[cfg(feature = "openapi")]
-impl utoipa::PartialSchema for ShellEnvironment {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        use utoipa::openapi::Ref;
-        use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, SchemaType, Type};
-
-        AllOfBuilder::new()
-            .item(
-                ObjectBuilder::new()
-                    .property(
-                        "type",
-                        ObjectBuilder::new()
-                            .schema_type(SchemaType::new(Type::String))
-                            .enum_values(Some(["local"])),
-                    )
-                    .required("type"),
-            )
-            .item(Ref::from_schema_name("LocalShellEnvironment"))
-            .into()
-    }
-}
-
-#[cfg(feature = "openapi")]
-impl utoipa::ToSchema for ShellEnvironment {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("ShellEnvironment")
-    }
 }
 
 impl Serialize for ShellEnvironment {
@@ -415,6 +415,10 @@ pub struct CodexNamespaceToolParam {
     pub description: Option<String>,
     #[serde(default)]
     pub tools: Vec<CodexNamespaceMember>,
+    /// `async` belongs on member functions, not the namespace; captured so declaration validation can reject it.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub unsupported_async: Option<bool>,
     #[serde(default)]
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
@@ -429,133 +433,7 @@ pub enum CodexNamespaceMember {
     Unknown,
 }
 
-#[cfg(feature = "openapi")]
-impl utoipa::PartialSchema for ResponsesTool {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        use utoipa::openapi::Ref;
-        use utoipa::openapi::schema::{AdditionalProperties, AllOfBuilder, ObjectBuilder, SchemaType, Type};
-
-        fn tagged(type_value: &str, schema: &str) -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-            AllOfBuilder::new()
-                .item(
-                    ObjectBuilder::new()
-                        .property(
-                            "type",
-                            ObjectBuilder::new()
-                                .schema_type(SchemaType::new(Type::String))
-                                .enum_values(Some([type_value])),
-                        )
-                        .required("type"),
-                )
-                .item(Ref::from_schema_name(schema))
-                .into()
-        }
-
-        // Keep the tagged declaration in one closed object so its schema
-        // matches the serde tagged enum variant.
-        fn code_interpreter_tagged() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-            ObjectBuilder::new()
-                .property(
-                    "type",
-                    ObjectBuilder::new()
-                        .schema_type(SchemaType::new(Type::String))
-                        .enum_values(Some(["code_interpreter"])),
-                )
-                .property("container", Ref::from_schema_name("CodeInterpreterAutoContainer"))
-                .required("type")
-                .required("container")
-                .additional_properties(Some(AdditionalProperties::FreeForm(false)))
-                .into()
-        }
-
-        utoipa::openapi::schema::OneOfBuilder::new()
-            .discriminator(Some(utoipa::openapi::schema::Discriminator::new("type")))
-            .item(tagged("function", "FunctionToolParam"))
-            .item(tagged("tool_search", "ToolSearchToolParam"))
-            .item(tagged("mcp", "McpToolParam"))
-            .item(
-                AllOfBuilder::new()
-                    .item(
-                        ObjectBuilder::new()
-                            .property(
-                                "type",
-                                ObjectBuilder::new()
-                                    .schema_type(SchemaType::new(Type::String))
-                                    .enum_values(Some([
-                                        "web_search_preview",
-                                        "web_search",
-                                        "web_search_preview_2025_03_11",
-                                        "web_search_2025_08_26",
-                                    ])),
-                            )
-                            .required("type"),
-                    )
-                    .item(Ref::from_schema_name("WebSearchToolParam")),
-            )
-            .item(tagged("file_search", "FileSearchToolParam"))
-            .item(code_interpreter_tagged())
-            .item(tagged("shell", "ShellToolParam"))
-            .item(tagged("namespace", "CodexNamespaceToolParam"))
-            .item(tagged("custom", "CustomToolParam"))
-            .into()
-    }
-}
-#[cfg(feature = "openapi")]
-impl utoipa::ToSchema for ResponsesTool {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("ResponsesTool")
-    }
-}
-
-#[cfg(feature = "openapi")]
-impl utoipa::PartialSchema for CodexNamespaceMember {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        use utoipa::openapi::Ref;
-        use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, SchemaType, Type};
-
-        utoipa::openapi::schema::OneOfBuilder::new()
-            .discriminator(Some(utoipa::openapi::schema::Discriminator::new("type")))
-            .item(
-                AllOfBuilder::new()
-                    .item(
-                        ObjectBuilder::new()
-                            .property(
-                                "type",
-                                ObjectBuilder::new()
-                                    .schema_type(SchemaType::new(Type::String))
-                                    .enum_values(Some(["function"])),
-                            )
-                            .required("type"),
-                    )
-                    .item(Ref::from_schema_name("FunctionToolParam")),
-            )
-            .into()
-    }
-}
-#[cfg(feature = "openapi")]
-impl utoipa::ToSchema for CodexNamespaceMember {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("CodexNamespaceMember")
-    }
-}
-
 impl ResponsesTool {
-    #[must_use]
-    pub fn original_type(&self) -> Option<&str> {
-        match self {
-            Self::Function(_) => Some("function"),
-            Self::ToolSearch(_) => Some("tool_search"),
-            Self::Mcp(_) => Some("mcp"),
-            Self::WebSearch(_) => Some("web_search_preview"),
-            Self::FileSearch(_) => Some("file_search"),
-            Self::CodeInterpreter(_) => Some("code_interpreter"),
-            Self::Shell(_) => Some("shell"),
-            Self::Namespace(_) => Some("namespace"),
-            Self::Custom(_) => Some("custom"),
-            Self::Unknown => None,
-        }
-    }
-
     /// Removes request-scoped MCP state before a tool declaration is persisted
     /// as effective response metadata.
     pub(crate) fn sanitize_for_persistence(&mut self) {
@@ -570,6 +448,29 @@ impl ResponsesTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn async_declarations_round_trip_as_typed_fields() {
+        for declaration in [
+            serde_json::json!({"type": "function", "name": "get_weather", "async": true}),
+            serde_json::json!({"type": "custom", "name": "echo", "async": true}),
+        ] {
+            let tool: ResponsesTool = serde_json::from_value(declaration.clone()).unwrap();
+            match &tool {
+                ResponsesTool::Function(param) => assert!(param.is_async() && !param.extra.contains_key("async")),
+                ResponsesTool::Custom(param) => assert!(param.is_async() && !param.extra.contains_key("async")),
+                other => panic!("unexpected declaration {other:?}"),
+            }
+            assert_eq!(serde_json::to_value(&tool).unwrap(), declaration, "echoed unchanged");
+        }
+
+        let ResponsesTool::Function(param) =
+            serde_json::from_value(serde_json::json!({"type": "function", "name": "get_weather"})).unwrap()
+        else {
+            panic!("function declaration");
+        };
+        assert!(!param.is_async(), "async defaults to false");
+    }
 
     #[test]
     fn non_empty_name_accepts_valid() {
@@ -696,29 +597,8 @@ mod tests {
         });
 
         let tool: ResponsesTool = serde_json::from_value(declaration.clone()).expect("valid tool-search declaration");
-        let normalized = crate::tool::ToolDeclaration::from(&tool);
 
-        assert_eq!(tool.original_type(), Some("tool_search"));
-        assert_eq!(normalized.tool_type(), Some(crate::tool::ToolType::ToolSearch));
-        assert!(
-            !normalized.is_gateway_owned(),
-            "client-executed tool search must bypass gateway dispatch"
-        );
-        assert_eq!(
-            serde_json::to_value(normalized.to_function_tools()).unwrap(),
-            serde_json::json!([{
-                "type": "function",
-                "name": "tool_search",
-                "description": "Find a tool for the requested task",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"query": {"type": "string"}},
-                    "required": ["query"]
-                },
-                "strict": false
-            }]),
-            "the upstream-normalization boundary lowers tool search exactly once"
-        );
+        assert!(matches!(tool, ResponsesTool::ToolSearch(_)));
         assert_eq!(serde_json::to_value(tool).expect("tool serializes"), declaration);
     }
 
@@ -731,32 +611,32 @@ mod tests {
 
         let tool: ResponsesTool = serde_json::from_value(declaration.clone()).expect("valid minimal declaration");
 
-        crate::tool::ToolDeclaration::from(&tool)
-            .validate()
-            .expect("omitted optional fields are valid");
         assert_eq!(serde_json::to_value(tool).expect("tool serializes"), declaration);
     }
 
     #[test]
-    fn responses_tool_search_declaration_rejects_invalid_wire_shapes() {
+    fn responses_tool_search_declaration_defaults_to_hosted_and_echoes_like_openai() {
         for declaration in [
-            serde_json::json!({
-                "type": "tool_search",
-                "description": "Missing execution",
-                "parameters": {"type": "object"}
-            }),
-            serde_json::json!({
-                "type": "tool_search",
-                "execution": "server",
-                "description": "Hosted execution is excluded",
-                "parameters": {"type": "object"}
-            }),
+            serde_json::json!({"type": "tool_search"}),
+            serde_json::json!({"type": "tool_search", "execution": "server"}),
+            serde_json::json!({"type": "tool_search", "description": null, "parameters": null}),
         ] {
-            assert!(
-                serde_json::from_value::<ResponsesTool>(declaration).is_err(),
-                "invalid tool-search wire shape must not fall back to an unknown tool"
+            let tool: ResponsesTool = serde_json::from_value(declaration).expect("hosted declaration");
+            let ResponsesTool::ToolSearch(param) = &tool else {
+                panic!("expected a tool-search declaration");
+            };
+            assert!(param.is_hosted());
+            // Recorded OpenAI echo: `execution` is dropped, the optional fields are null.
+            assert_eq!(
+                serde_json::to_value(&tool).expect("tool serializes"),
+                serde_json::json!({"type": "tool_search", "description": null, "parameters": null})
             );
         }
+        assert!(
+            serde_json::from_value::<ResponsesTool>(serde_json::json!({"type": "tool_search", "execution": "remote"}))
+                .is_err(),
+            "an unknown execution must not fall back to an unknown tool"
+        );
     }
 
     #[test]
@@ -769,13 +649,6 @@ mod tests {
         let tool: ResponsesTool = serde_json::from_value(declaration.clone()).expect("wire value is retained");
 
         assert_eq!(serde_json::to_value(&tool).expect("tool serializes"), declaration);
-        assert!(
-            crate::tool::ToolDeclaration::from(&tool)
-                .validate()
-                .expect_err("private function lowering requires an object schema")
-                .to_string()
-                .contains("parameters must be a JSON object")
-        );
     }
 
     #[test]
@@ -785,17 +658,13 @@ mod tests {
             ("Find a tool", serde_json::json!({})),
             ("Find a tool", serde_json::json!({"type": "array"})),
         ] {
-            let tool: ResponsesTool = serde_json::from_value(serde_json::json!({
+            serde_json::from_value::<ResponsesTool>(serde_json::json!({
                 "type": "tool_search",
                 "execution": "client",
                 "description": description,
                 "parameters": parameters
             }))
             .expect("structurally valid declaration");
-
-            crate::tool::ToolDeclaration::from(&tool)
-                .validate()
-                .expect("typed public values are normalized only when building the private synthetic function");
         }
     }
 
@@ -862,6 +731,32 @@ mod tests {
         let back = serde_json::to_value(&tool).unwrap();
         assert_eq!(back["type"], "file_search");
         assert_eq!(back["vector_store_ids"][0], "vs_abc");
+    }
+
+    #[test]
+    fn responses_tool_file_search_omits_absent_vector_store_ids() {
+        let tool: ResponsesTool = serde_json::from_value(serde_json::json!({"type": "file_search"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(tool).unwrap(),
+            serde_json::json!({"type": "file_search"})
+        );
+    }
+
+    #[test]
+    fn file_search_preserves_typed_options_and_rejects_unsupported_fields() {
+        let wire = serde_json::json!({
+            "type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 3,
+            "filters": {"type":"eq","key":"category","value":"policy"},
+            "ranking_options": {"ranker":"auto","score_threshold":0.4,"hybrid_search":null}
+        });
+        let tool: ResponsesTool = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(tool).unwrap(), wire);
+        assert!(
+            serde_json::from_value::<ResponsesTool>(serde_json::json!({
+                "type":"file_search","vector_store_ids":["vs_1"],"rewrite_query":true
+            }))
+            .is_err()
+        );
     }
 
     #[test]

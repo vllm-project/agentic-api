@@ -1,12 +1,11 @@
 //! Gateway-executed Python code interpreter and backend-independent public projection.
 
 use super::declaration::ToolDeclaration;
-use crate::types::io::FunctionTool;
+use crate::types::io::{FunctionTool, FunctionToolType};
 use crate::types::tools::CodeInterpreterToolParam;
+use crate::types::tools::names::CODE_INTERPRETER_FUNCTION_NAME;
 
 use super::{ToolError, ToolHandler, ToolType};
-
-pub(crate) const CODE_INTERPRETER_FUNCTION_NAME: &str = "code_interpreter";
 
 /// Declaration handler used by request validation and normalization.
 #[derive(Debug)]
@@ -44,7 +43,7 @@ impl CodeInterpreterHandler {
     #[must_use]
     fn function_tool() -> FunctionTool {
         FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
             description: Some(
                 "Execute Python in a fresh, network-isolated sandbox. Use print(...) to return text.".to_owned(),
@@ -112,7 +111,7 @@ pub fn prepare_embedded_runtime() -> std::io::Result<()> {
     isolation::prepare()
 }
 
-mod provider;
+pub(crate) mod provider;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -121,13 +120,14 @@ use std::sync::Arc;
 use tokio::sync::{Semaphore, oneshot};
 
 use crate::config::CodeInterpreterRuntimeConfig;
-use crate::tool::{GatewayExecutor, GatewayToolEventPlan, ToolOutput};
+use crate::tool::{GatewayExecutor, ToolOutput};
+use crate::types::io::code_interpreter::{ExecutionOutput, ExecutionStatus};
 use crate::types::io::{
     CodeInterpreterCall, CodeInterpreterCallOutput, CodeInterpreterCallStatus, FunctionToolCall, GatewayCallStatus,
     OutputItem,
 };
 use crate::types::tools::CodeInterpreterCallArguments;
-use provider::{CodeInterpreterProvider, ExecutionCancellation, ExecutionOutput, ExecutionStatus};
+use provider::{CodeInterpreterProvider, ExecutionCancellation};
 
 pub(crate) struct CodeInterpreterExecutor {
     config: CodeInterpreterRuntimeConfig,
@@ -270,13 +270,13 @@ impl GatewayExecutor for CodeInterpreterExecutor {
         true
     }
 
-    fn plan_gateway_events(&self, call: &FunctionToolCall, _params: &Self::ExecutionParams) -> GatewayToolEventPlan {
-        GatewayToolEventPlan::new(Some(output_item(
+    fn started_output(&self, call: &FunctionToolCall, _params: &Self::ExecutionParams) -> Option<OutputItem> {
+        Some(output_item(
             call,
             self.config.max_source_bytes,
             CodeInterpreterCallStatus::InProgress,
             None,
-        )))
+        ))
     }
 
     fn public_output(
@@ -289,11 +289,7 @@ impl GatewayExecutor for CodeInterpreterExecutor {
         let parsed = serde_json::from_str::<ExecutionOutput>(&output.output).ok();
         let (status, outputs) = match (status, parsed) {
             (GatewayCallStatus::Completed, Some(execution)) => {
-                let status = match execution.status {
-                    ExecutionStatus::Completed => CodeInterpreterCallStatus::Completed,
-                    ExecutionStatus::Failed => CodeInterpreterCallStatus::Failed,
-                    ExecutionStatus::Incomplete => CodeInterpreterCallStatus::Incomplete,
-                };
+                let status = CodeInterpreterCallStatus::from(execution.status);
                 let outputs = [execution.stdout, execution.stderr]
                     .into_iter()
                     .filter(|logs| !logs.is_empty())
@@ -343,7 +339,6 @@ fn output_item(
         code,
         status,
         outputs,
-        origin: crate::types::io::code_interpreter::CodeInterpreterCallOrigin::Gateway,
     })
 }
 
@@ -369,156 +364,4 @@ fn call_output_id_suffix(call: &FunctionToolCall) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn normalizes_to_a_closed_function_contract() {
-        let function = CodeInterpreterHandler::function_tool();
-        assert_eq!(function.name, CODE_INTERPRETER_FUNCTION_NAME);
-        assert_eq!(function.strict, Some(true));
-        assert_eq!(function.parameters.expect("schema")["additionalProperties"], false);
-    }
-
-    struct FakeProvider;
-
-    impl CodeInterpreterProvider for FakeProvider {
-        fn check_ready(&self) -> Result<(), ToolError> {
-            Ok(())
-        }
-
-        fn max_concurrency(&self) -> std::num::NonZeroUsize {
-            std::num::NonZeroUsize::new(1).expect("nonzero")
-        }
-
-        fn execute(
-            &self,
-            _code: String,
-            _cancellation: Arc<ExecutionCancellation>,
-        ) -> Pin<Box<dyn Future<Output = Result<ExecutionOutput, ToolError>> + Send + '_>> {
-            Box::pin(async {
-                Ok(ExecutionOutput {
-                    status: ExecutionStatus::Completed,
-                    stdout: "x".repeat(128),
-                    stderr: String::new(),
-                })
-            })
-        }
-    }
-
-    #[tokio::test]
-    async fn fake_provider_executes_through_handler_with_bounded_public_output() {
-        let config = CodeInterpreterRuntimeConfig {
-            max_stdout_bytes: std::num::NonZeroUsize::new(32).expect("nonzero"),
-            ..CodeInterpreterRuntimeConfig::default()
-        };
-        let handler = CodeInterpreterExecutor::with_provider(config, Arc::new(FakeProvider)).expect("provider ready");
-        let params: CodeInterpreterToolParam =
-            serde_json::from_value(serde_json::json!({"container": {"type": "auto"}})).expect("valid declaration");
-        let call = FunctionToolCall {
-            agent: Some(crate::types::io::AgentAttribution {
-                agent_name: "/root/worker".to_owned(),
-            }),
-            id: "fc_123".to_owned(),
-            call_id: "call_123".to_owned(),
-            name: CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
-            namespace: None,
-            arguments: r#"{"code":"print(42)"}"#.to_owned(),
-            status: crate::types::event::MessageStatus::Completed,
-        };
-        let output = handler
-            .execute(&call.call_id, &call.name, &call.arguments, &params)
-            .await
-            .expect("fake provider execution");
-        let parsed: ExecutionOutput = serde_json::from_str(&output.output).expect("typed output");
-        assert!(matches!(parsed.status, ExecutionStatus::Incomplete));
-        assert!(parsed.stdout.len() <= config.max_stdout_bytes.get());
-        assert!(parsed.stdout.contains("[output truncated]"));
-        let OutputItem::CodeInterpreterCall(item) = handler
-            .public_output(&call, &output, GatewayCallStatus::Completed, &params)
-            .expect("public call item")
-        else {
-            panic!("expected code interpreter call");
-        };
-        assert_eq!(item.id, "ci_123");
-        assert_eq!(
-            item.agent.as_ref().map(|agent| agent.agent_name.as_str()),
-            Some("/root/worker")
-        );
-        assert!(matches!(item.status, CodeInterpreterCallStatus::Incomplete));
-        assert_eq!(item.outputs.expect("output").len(), 1);
-    }
-
-    #[test]
-    fn gateway_code_interpreter_ids_match_across_started_and_completed_items() {
-        let config = CodeInterpreterRuntimeConfig::default();
-        let mut public_ids = Vec::new();
-        for (id, call_id, expected_suffix) in [
-            ("fc_123", "call_456", Some("123")),
-            ("fc_fc_123", "call_456", None),
-            ("provider-item", "call_123", None),
-            ("provider-item", "provider-call", None),
-        ] {
-            let call = FunctionToolCall {
-                agent: None,
-                id: id.to_owned(),
-                call_id: call_id.to_owned(),
-                name: CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
-                namespace: None,
-                arguments: r#"{"code":"print(42)"}"#.to_owned(),
-                status: crate::types::event::MessageStatus::Completed,
-            };
-            let started_output = output_item(
-                &call,
-                config.max_source_bytes,
-                CodeInterpreterCallStatus::InProgress,
-                None,
-            );
-            assert!(
-                started_output.to_input_item().is_none(),
-                "gateway projection must not replay"
-            );
-            let stored = String::try_from(&crate::storage::InOutItem::Output(started_output.clone()))
-                .expect("serialize gateway projection for history");
-            let stored: serde_json::Value = serde_json::from_str(&stored).expect("stored gateway projection");
-            assert_eq!(stored["_agentic_code_interpreter_origin"], "gateway");
-            assert!(
-                serde_json::to_value(&started_output)
-                    .expect("public projection serializes")
-                    .get("_agentic_code_interpreter_origin")
-                    .is_none()
-            );
-            let OutputItem::CodeInterpreterCall(started) = started_output else {
-                panic!("expected code interpreter item");
-            };
-            let OutputItem::CodeInterpreterCall(completed) = output_item(
-                &call,
-                config.max_source_bytes,
-                CodeInterpreterCallStatus::Completed,
-                Some(vec![CodeInterpreterCallOutput::logs("42\n".to_owned())]),
-            ) else {
-                panic!("expected code interpreter item");
-            };
-
-            assert_eq!(started.id, completed.id);
-            assert_eq!(started.container_id, completed.container_id);
-            assert_eq!(started.code, completed.code);
-            assert!(started.id.starts_with("ci_"));
-            assert!(started.container_id.starts_with("cntr_"));
-            assert!(!started.container_id.starts_with("cntr_fc_"));
-            if let Some(suffix) = expected_suffix {
-                assert_eq!(started.id, format!("ci_{suffix}"));
-                assert_eq!(started.container_id, format!("cntr_{suffix}"));
-            } else {
-                assert!(started.id.starts_with("ci_h"));
-                assert_eq!(
-                    started.id.strip_prefix("ci_"),
-                    completed.container_id.strip_prefix("cntr_")
-                );
-            }
-            public_ids.push(started.id);
-        }
-        assert_ne!(public_ids[0], public_ids[1]);
-        assert_ne!(public_ids[0], public_ids[2]);
-    }
-}
+mod tests;

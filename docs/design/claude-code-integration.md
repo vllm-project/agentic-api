@@ -1,7 +1,22 @@
 # Design: Claude Code Integration (Anthropic Messages API)
 
 > **References:** [ROADMAP §4 Messages API](https://github.com/vllm-project/agentic-api/blob/main/ROADMAP.md), [Codex CLI Integration](./codex-integration.md), [Tool Framework](./tool-framework.md), [Anthropic LLM Gateway Protocol](https://code.claude.com/docs/en/llm-gateway-protocol) (the authoritative contract for what Claude Code sends a gateway), [Connect Claude Code to a gateway](https://code.claude.com/docs/en/llm-gateway-connect) (dev-side config and the troubleshooting table), [Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway) (Anthropic's reference gateway), [vLLM Claude Code integration](https://docs.vllm.ai/en/latest/serving/integrations/claude_code/) (the zero-gateway baseline).
-> **Status:** Proposal
+> **Status:** Historical proposal and probe findings. See the implementation status below for current behavior.
+
+## Current implementation
+
+Both `/v1/messages` and `/v1/messages/count_tokens` are implemented. Messages uses HTTP upstream inference;
+direct vLLM mode currently serves Responses only. Gateway execution supports configured client-tool aliases,
+native web search/fetch, and explicit MCP toolsets. Native tools can instead be delegated upstream by exact version.
+Public native-tool and MCP blocks are preserved for clients and continuation; the blanket hiding rule in the
+original probe below describes the earlier client-function path.
+
+Ordinary requests replay client-managed history. Optional `thread` requests now provide durable Messages
+checkpoints and continuation, so the proposal's no-storage scope is historical. See the current
+[Messages API](../api/index.md#messages), [server-tools guide](../guides/messages-server-tools.md),
+[MCP connector](mcp-gateway-integration.md#messages-mcp-connector), and
+[harness setup](../guides/harness-cli-testing.md). The remaining sections retain the original design rationale
+and recorded probe observations rather than claiming current feature coverage.
 
 ---
 
@@ -86,7 +101,7 @@ Per the [Anthropic Gateway Protocol reference](https://code.claude.com/docs/en/l
 
 Forward `anthropic-version` (currently `2023-06-01`) and `anthropic-beta` to vLLM unchanged. Do not allowlist beta values — the set changes per release, so treat it as open.
 
-The gateway may consume rather than forward `Authorization` / `x-api-key` (accept either; Claude Code sends the credential in one or both depending on `ANTHROPIC_AUTH_TOKEN` vs `ANTHROPIC_API_KEY`). Claude Code also sends `x-claude-code-session-id` / `x-claude-code-agent-id` / `x-claude-code-parent-agent-id` attribution headers; the gateway can log them for observability but does not act on them (no session state). Extra headers (`ANTHROPIC_CUSTOM_HEADERS`) should be tolerated.
+The gateway may consume rather than forward `Authorization` / `x-api-key` (accept either; Claude Code sends the credential in one or both depending on `ANTHROPIC_AUTH_TOKEN` vs `ANTHROPIC_API_KEY`). Claude Code also sends `x-claude-code-session-id` / `x-claude-code-agent-id` / `x-claude-code-parent-agent-id` attribution headers. They are forwarded unchanged and the gateway keeps no session state, but it derives one tenant-scoped `X-Session-ID` from `x-claude-code-session-id` for the upstream (see [Messages](../api/index.md#messages)). Extra headers (`ANTHROPIC_CUSTOM_HEADERS`) should be tolerated.
 
 ### Feature pass-through
 
@@ -132,7 +147,7 @@ So the whole gateway is stateless orchestration: accept Messages, map tool calls
 - Serve a `/v1/messages` endpoint that Claude Code targets via `ANTHROPIC_BASE_URL` (transparent proxy landed in [#99](https://github.com/vllm-project/agentic-api/pull/99)).
 - Execute gateway-owned tools server-side, reusing the existing tool loop rather than forking a Messages-specific one.
 - Support what Claude Code uses: streaming, `tool_use`/`tool_result`, `system` prompt, `thinking`.
-- Keep the gateway stateless — the raw pass-through path stays transparent, mirroring the Responses `store=false` proxy.
+- Keep the gateway stateless — the raw pass-through path stays transparent, while HTTP Responses uses typed execution even with `store:false`.
 
 ### Non-goals
 
@@ -188,10 +203,23 @@ Recommendation: ship A.
 | `tools: [{name, description, input_schema}]` | normalized to registry tool entries (as Responses `function` tools) |
 | `tool_use` content block | a tool call the loop classifies gateway-owned vs. client-owned |
 | gateway-owned `tool_use` (web_search, MCP) | gateway executes, appends a `tool_result`, loops |
+| executed call to a native `web_search` / `web_fetch` declaration | also shown to the client as `server_tool_use` (`srvtoolu_gw_<upstream id>`) and `web_search_tool_result` / `web_fetch_tool_result`, turned back into the round when a later turn sends them |
 | client-owned `tool_use` | returned to the client, which executes and resends `tool_result` |
 | `tool_result` content block (may carry `is_error: true`) | fed into the next upstream turn |
 | `tool_choice` (`auto`/`any`/`tool`/`none`, `disable_parallel_tool_use`) | forwarded on the first round; a fulfilled forced choice becomes `auto` after gateway tool results are appended; parallel-use settings remain unchanged |
 | `usage` | after hidden gateway rounds, the returned message (JSON) and the terminal `message_delta` (SSE) report the saturating sum of `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, and `cache_read_input_tokens` across every inference round, each streamed round being its `message_start.usage` overlaid by its `message_delta.usage`; a counter no round reported stays absent, other fields pass through from the final round, `message_start.usage` is the first round's snapshot, a single-round turn is unchanged, and a final round that omits `usage` still reports the hidden rounds' counters |
+
+Both Messages tool loops enforce `tools.max_concurrent_gateway_calls` (default 5,
+overridden by `AGENTIC_MAX_CONCURRENT_GATEWAY_CALLS`) for each inference round.
+Calls to the same bound handler overlap only when it declares parallel execution safe;
+aliases of that handler share the same exclusion. A call waiting for same-tool exclusion
+does not occupy a round slot. Messages also shares the execution context's 16-permit
+materialization window with Responses and MCP discovery. The 60-second per-call timeout
+starts after permit acquisition; it does not bound time spent waiting for capacity.
+Results enter the next upstream request in model call order, regardless of completion order.
+Dropping the loop cancels its local active and waiting calls and releases their permits.
+This bounds active executions; aggregate retained content, tool outputs, and pending-call
+limits remain separate work in [#313](https://github.com/vllm-project/agentic-api/issues/313).
 
 vLLM may label a completed named tool call `end_turn`. The gateway accepts that stop only when the explicitly
 selected gateway tool appears in the round; streaming also requires `message_stop`. Rounds containing

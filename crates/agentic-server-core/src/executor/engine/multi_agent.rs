@@ -7,6 +7,7 @@ mod context;
 mod control;
 mod delivery;
 mod guidance;
+mod history;
 mod rounds;
 pub(super) use context::prepare_without_inference;
 use context::{RestoredAgents, fork_history, mail_input, prepare_agent, restore_agents};
@@ -32,13 +33,17 @@ use crate::executor::{
     relay::{AgentFrame, AgentRoundId},
     request::ExecutionContext,
     response_budget::ExecutorResponseBudget,
+    telemetry::{
+        Api,
+        metrics::{ExecutionClock, RoundCounter},
+    },
 };
 use crate::tool::ToolSearchState;
 use crate::types::{
     agent::{AgentIdentity, AgentTurnKey},
     agent_commands::{AgentListingStatus, CollaborationResult},
     agent_tree::{StoredAgent, StoredTreeSnapshot},
-    io::{MultiAgentAction, MultiAgentConfig, OutputItem},
+    io::{InputItem, MultiAgentAction, MultiAgentConfig, OutputItem},
     request_response::{RequestPayload, ResponsePayload},
 };
 use crate::utils::common::utcnow_str;
@@ -57,6 +62,9 @@ struct AgentContext {
     generation: u64,
     compacted_generation: Option<u64>,
     compacting: bool,
+    /// Outputs accepted while this agent's inference round runs. Completing the round replaces the
+    /// history with the round's own input, so these are applied again after it.
+    inputs_during_round: Vec<InputItem>,
     stored: StoredAgent,
     execution: AgentExecutionState,
     request: RequestPayload,
@@ -89,6 +97,10 @@ pub(super) struct MultiAgentRun {
     sealer: TranscriptSealer,
     payload: ResponsePayload,
     rounds: usize,
+    /// Every agent's upstream rounds, recorded once for the execution.
+    round_counter: RoundCounter,
+    /// The execution's timing state, shared with each round's pipeline.
+    clock: Option<ExecutionClock>,
     max_retained_bytes: usize,
     frame_sender: mpsc::Sender<AgentFrame>,
     frames: mpsc::Receiver<AgentFrame>,
@@ -116,48 +128,25 @@ impl MultiAgentRun {
             agents,
             ..
         } = restored;
-        if registry
-            .agents()
-            .filter(|agent| !agent.identity.is_root() && matches!(agent.state, AgentState::Active(_)))
-            .count()
-            > limit
-        {
+        if registry.active_subagents() > limit {
             return Err(invalid(
                 "max_concurrent_subagents is below the stored active-agent count",
             ));
         }
         let mut contexts = IndexMap::new();
         for stored in agents {
-            let context = prepare_agent(stored, &pipeline.request, exec, &budget).await?;
+            let context = prepare_agent(stored, &mut pipeline.request, exec, &budget).await?;
             contexts.insert(context.stored.identity.clone(), context);
         }
-        let payload = ResponsePayload {
-            id: pipeline.request.response_id.clone(),
-            object: "response".into(),
-            created_at: utcnow_str(),
-            model: pipeline.request.enriched_request.model.clone(),
-            status: "completed".into(),
-            output: Vec::new(),
-            usage: None,
-            incomplete_details: None,
-            error: None,
-            previous_response_id: pipeline.request.original_request.previous_response_id.clone(),
-            conversation: pipeline.request.conversation_id.clone(),
-            instructions: pipeline.request.original_request.instructions.clone(),
-            max_tool_calls: None,
-            service_tier: None,
-            tools: pipeline.request.enriched_request.tools.clone(),
-            tool_choice: pipeline.request.enriched_request.tool_choice.clone(),
-            standard_fields: {
-                let mut fields = crate::types::request_response::StandardResponseFields::default();
-                fields.apply_request(&pipeline.request.original_request);
-                fields
-            },
-        };
+        let request = &pipeline.request;
+        let mut payload = request.response_shell(request.enriched_request.model.clone(), "completed");
+        payload.instructions.clone_from(&request.original_request.instructions);
+        payload.tools.clone_from(&request.enriched_request.tools);
+        payload.tool_choice.clone_from(&request.enriched_request.tool_choice);
         // One bounded event in flight, plus one size-limited awaited frame per
         // active worker. Client backpressure reaches upstream readers.
         let (frame_sender, frames) = mpsc::channel(1);
-        Ok(Self {
+        let mut run = Self {
             control: pipeline.control.take(),
             frame_sender,
             frames,
@@ -173,22 +162,26 @@ impl MultiAgentRun {
             sealer: TranscriptSealer::new()?,
             payload,
             rounds: 0,
+            round_counter: exec.metrics.rounds(Api::Responses),
+            clock: pipeline.execution_clock().cloned(),
             max_retained_bytes: exec.responses_config.max_retained_bytes,
-        })
+        };
+        // Late async outputs from this request, or parked by an earlier one at the subagent limit.
+        run.resume_unread_agents();
+        Ok(run)
     }
 
     pub(super) async fn run(
         mut self,
         pipeline: &mut AgentPipeline,
         exec: &ExecutionContext,
-        auth: Option<&str>,
     ) -> ExecutorResult<ResponsePayload> {
         // A retained (WebSocket) owner cancels through the pipeline token, and the
         // tasks are still cancelled and joined below. A dropped HTTP stream drops
         // this future instead, and `RunOwner`'s drop aborts the tasks unjoined.
         let cancellation = pipeline.cancellation_token();
         let result = tokio::select! {
-            result = tokio::time::timeout(Duration::from_secs(3600), self.drive(pipeline, exec, auth)) => {
+            result = tokio::time::timeout(Duration::from_secs(3600), self.drive(pipeline, exec)) => {
                 result.unwrap_or_else(|_| Err(ExecutorError::StreamError("multi-agent response exceeded its one-hour runtime limit".into())))
             }
             () = cancellation.cancelled() => Err(ExecutorError::StreamError("multi-agent response cancelled".into())),
@@ -206,32 +199,28 @@ impl MultiAgentRun {
         }
         result?;
         let mut agents = Vec::with_capacity(self.contexts.len());
-        for (_, mut context) in self.contexts {
+        for (_, mut context) in std::mem::take(&mut self.contexts) {
             self.registry
                 .checkpoint_agent(&mut context.stored)
                 .map_err(registry_error)?;
             agents.push(context.stored);
         }
-        pipeline.request.multi_agent_tree = Some(ValidatedTreeCheckpoint::from_stored(
+        let tree = ValidatedTreeCheckpoint::from_stored(
             StoredTreeSnapshot {
                 version: 1,
-                config: self.config,
+                config: self.config.clone(),
                 agents,
                 client_calls: self.pending.checkpoint(),
             },
             &CheckpointLimits::for_response(self.max_retained_bytes),
-        )?);
+        )?;
+        pipeline.request.multi_agent_tree = Some(tree);
         self.payload.output = self.completed_items.into_values().collect();
         self.payload.standard_fields.completed_at = (self.payload.status == "completed").then(utcnow_str);
         Ok(self.payload)
     }
 
-    async fn drive(
-        &mut self,
-        pipeline: &mut AgentPipeline,
-        exec: &ExecutionContext,
-        auth: Option<&str>,
-    ) -> ExecutorResult<()> {
+    async fn drive(&mut self, pipeline: &mut AgentPipeline, exec: &ExecutionContext) -> ExecutorResult<()> {
         emit_response_start_events(&self.payload, pipeline.relay_mut()).await?;
         let discovery = self
             .contexts
@@ -254,7 +243,7 @@ impl MultiAgentRun {
                 self.complete(completion, pipeline).await?;
             }
             self.wake_waiters(pipeline).await?;
-            self.schedule(exec, auth, pipeline)?;
+            self.schedule(exec, pipeline)?;
             if self.tasks.is_empty() {
                 let waiting = self
                     .contexts
@@ -263,8 +252,8 @@ impl MultiAgentRun {
                     .map(|wait| wait.deadline_ms)
                     .min();
                 // A live socket does not keep an otherwise quiescent response open.
-                // Pending client outputs are persisted for explicit continuation.
-                if self.pending.pending().next().is_some() || waiting.is_none() {
+                // Pending synchronous client outputs are persisted for explicit continuation.
+                if self.pending.awaiting_outputs().next().is_some() || waiting.is_none() {
                     let waiters = self
                         .contexts
                         .iter()
@@ -364,4 +353,4 @@ fn call_error(error: ClientCallError) -> ExecutorError {
 
 #[cfg(test)]
 #[path = "multi_agent_tests.rs"]
-mod tests;
+pub(super) mod tests;

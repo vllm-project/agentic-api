@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agentic_core::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::WebSearchHandler;
 use agentic_core::types::io::ResponsesInput;
 use agentic_core::types::request_response::{MaxToolCalls, RequestPayload, ResponsePayload};
@@ -44,17 +45,19 @@ async fn execution_context(llm_url: &str, search_url: &str) -> Arc<ExecutionCont
     let pool = support::setup_pool().await;
     let client = Arc::new(reqwest::Client::new());
     Arc::new(
-        ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(pool)),
-            Arc::clone(&client),
-            llm_url.to_owned(),
-        )
-        .with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
-            client,
-            "test-key".to_owned(),
-            search_url,
-        ))),
+        TestContext::new(llm_url.to_owned())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .client(Arc::clone(&client))
+            .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+                client,
+                "test-key".to_owned(),
+                search_url,
+            )))
+            .build()
+            .await,
     )
 }
 
@@ -427,12 +430,10 @@ async fn a_round_with_client_calls_and_a_refusal_continues_with_a_fresh_budget()
     assert_eq!(second.status, "completed");
     let bodies = llm.request_bodies().await;
     assert_eq!(bodies.len(), 2);
+    // Both stored web_search_call items are lowered from their public form, so the
+    // refused call replays without its refusal text, beside the client's output.
     let outputs = tool_outputs(&bodies[1]);
-    assert!(
-        outputs
-            .iter()
-            .any(|output| output.contains("UserError: Reached tool call limit of 1"))
-    );
+    assert_eq!(outputs.len(), 3);
     assert!(outputs.iter().any(|output| output == "sunny"));
     assert!(
         bodies[1]["tools"]

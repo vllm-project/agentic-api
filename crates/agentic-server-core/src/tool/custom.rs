@@ -1,8 +1,11 @@
 use std::collections::HashMap;
 
+use serde_json::Value;
+
+use super::async_execution::async_description;
 use super::declaration::ToolDeclaration;
-use crate::types::io::{CustomToolCall, FunctionTool, FunctionToolCall, OutputItem, ToolChoice};
-use crate::types::tools::{CustomToolGrammarSyntax, CustomToolInputFormat, CustomToolParam};
+use crate::types::io::{CustomToolCall, FunctionTool, FunctionToolCall, FunctionToolType, OutputItem, ToolChoice};
+use crate::types::tools::CustomToolParam;
 
 use super::{ToolEntry, ToolError, ToolHandler, ToolType};
 
@@ -66,7 +69,7 @@ impl CustomHandler {
     #[must_use]
     pub fn to_function_call(param: &CustomToolParam) -> FunctionTool {
         FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: param.name.as_str().to_owned(),
             description: Some(model_visible_description(param)),
             parameters: Some(serde_json::json!({
@@ -93,6 +96,7 @@ impl CustomHandler {
             call_id: call.call_id.clone(),
             name: call.name.clone(),
             input: input_from_arguments(&call.arguments),
+            async_execution: call.async_execution,
         })
     }
 }
@@ -119,17 +123,6 @@ fn model_visible_description(param: &CustomToolParam) -> String {
 
     fragments.push("Provide the raw tool input in the `input` string field.".to_owned());
 
-    if let Some(CustomToolInputFormat::Grammar { syntax, definition, .. }) = &param.format {
-        let syntax = match syntax {
-            CustomToolGrammarSyntax::Lark => "Lark",
-            CustomToolGrammarSyntax::Regex => "regex",
-        };
-        fragments.push(format!(
-            "The decoded `input` string must match the following {syntax} grammar. \
-             Apply the grammar to the raw input, not the JSON argument envelope.\n{definition}"
-        ));
-    }
-
     if !param.extra.is_empty()
         && let Ok(extra) = serde_json::to_string(&param.extra)
     {
@@ -138,7 +131,12 @@ fn model_visible_description(param: &CustomToolParam) -> String {
         ));
     }
 
-    fragments.join("\n\n")
+    let description = fragments.join("\n\n");
+    if param.is_async() {
+        async_description(Some(&description))
+    } else {
+        description
+    }
 }
 
 impl ToolHandler for CustomHandler {
@@ -155,11 +153,13 @@ impl ToolHandler for CustomHandler {
                 params.name
             )));
         }
-        if let Some(CustomToolInputFormat::Grammar { definition, .. }) = &params.format
-            && definition.trim().is_empty()
+        if params
+            .format
+            .as_ref()
+            .is_some_and(|format| format.get("type").and_then(Value::as_str) != Some("text"))
         {
             return Err(ToolError::Config(format!(
-                "custom tool '{}' must declare a non-empty grammar definition",
+                "custom tool '{}' uses an unsupported format; gateway normalization cannot preserve constrained decoding",
                 params.name
             )));
         }
@@ -174,7 +174,7 @@ impl ToolHandler for CustomHandler {
 pub(crate) fn insert_custom_entry(entries: &mut HashMap<String, ToolEntry>, param: &CustomToolParam) {
     entries.insert(
         param.name.as_str().to_owned(),
-        ToolEntry::client(ToolType::Custom, None),
+        ToolEntry::client(ToolType::Custom, None).with_async_execution(param.is_async()),
     );
 }
 
@@ -223,6 +223,7 @@ mod tests {
     #[test]
     fn function_fallback_uses_public_custom_tool_shape() {
         let call = FunctionToolCall {
+            async_execution: false,
             agent: None,
             id: "fc_1".to_owned(),
             call_id: "call_1".to_owned(),
@@ -259,7 +260,7 @@ mod tests {
         let mut tools = CustomHandler.normalize(&param);
         let tool = tools.pop().expect("normalized custom tool");
 
-        assert_eq!(tool.type_, "function");
+        assert_eq!(serde_json::to_value(&tool).unwrap()["type"], "function");
         assert_eq!(tool.name, "raw_echo");
         assert_eq!(
             tool.parameters.as_ref().unwrap()["properties"]["input"]["type"],
@@ -274,37 +275,20 @@ mod tests {
     }
 
     #[test]
-    fn grammar_formats_are_carried_as_model_instructions() {
-        for (syntax, definition) in [("lark", "start: \"hello\""), ("regex", "^hello$")] {
+    fn grammar_formats_are_rejected() {
+        for syntax in ["lark", "regex"] {
             let param = serde_json::from_value::<CustomToolParam>(serde_json::json!({
                 "name": "constrained_input",
                 "format": {
                     "type": "grammar",
                     "syntax": syntax,
-                    "definition": definition
+                    "definition": "start: value"
                 }
             }))
             .expect("custom tool");
 
-            CustomHandler
-                .validate(&param)
-                .expect("grammar declaration is supported");
-            let tool = CustomHandler::to_function_call(&param);
-            let description = tool.description.as_deref().expect("model instructions");
-            assert!(description.contains(definition));
-            assert!(description.contains("not the JSON argument envelope"));
-        }
-    }
-
-    #[test]
-    fn empty_grammar_definitions_are_rejected() {
-        for definition in ["", " \n\t"] {
-            let param: CustomToolParam = serde_json::from_value(serde_json::json!({
-                "name": "apply_patch",
-                "format": {"type": "grammar", "syntax": "lark", "definition": definition}
-            }))
-            .expect("custom tool");
-            assert!(CustomHandler.validate(&param).is_err());
+            let error = CustomHandler.validate(&param).expect_err("grammar must be rejected");
+            assert!(error.to_string().contains("cannot preserve constrained decoding"));
         }
     }
 

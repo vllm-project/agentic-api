@@ -1,9 +1,10 @@
-use crate::types::io::input::model_items;
+use std::borrow::{Borrow, Cow};
+
+use crate::types::io::input::{SearchHistory, expand_carried_windows, is_search_item, model_items};
 use crate::types::io::{
-    CodeInterpreterCallOutput, InputContent, InputFileContent, InputItem, InputMessageContent, ResponsesInput,
-    ToolCallOutput, ToolOutputContent,
+    CodeInterpreterCallOutput, InputContent, InputFileContent, InputItem, InputMessageContent, ReasoningOutput,
+    ReasoningStatus, ResponsesInput, ToolCallOutput, ToolOutputContent,
 };
-use crate::types::tools::ResponsesTool;
 use crate::utils::common::serialize_to_value;
 
 const ESTIMATED_BYTES_PER_TOKEN: u64 = 4;
@@ -62,171 +63,179 @@ impl InputTokenEstimate {
     }
 
     fn total_tokens(self) -> u64 {
-        let text_tokens =
-            self.text_bytes / ESTIMATED_BYTES_PER_TOKEN + u64::from(self.text_bytes % ESTIMATED_BYTES_PER_TOKEN != 0);
+        let text_tokens = self.text_bytes / ESTIMATED_BYTES_PER_TOKEN
+            + u64::from(!self.text_bytes.is_multiple_of(ESTIMATED_BYTES_PER_TOKEN));
         self.fixed_tokens.saturating_add(text_tokens)
     }
-}
 
-fn add_message_content(estimate: &mut InputTokenEstimate, content: &InputMessageContent) {
-    match content {
-        InputMessageContent::Text(text) => estimate.add_text(text),
-        InputMessageContent::Parts(parts) => {
-            for part in parts {
-                match part {
-                    InputContent::InputText(text)
-                    | InputContent::OutputText(text)
-                    | InputContent::ReasoningText(text) => {
-                        estimate.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
-                        estimate.add_text(&text.text);
-                    }
-                    InputContent::Refusal(refusal) => {
-                        estimate.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
-                        estimate.add_text(&refusal.refusal);
-                    }
-                    InputContent::InputImage(_) => estimate.add_tokens(ESTIMATED_IMAGE_TOKENS),
-                    InputContent::InputFile(file) => add_file_content(estimate, file),
-                    InputContent::Unknown(_) => estimate.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS),
-                }
-            }
-        }
-    }
-}
-
-fn add_file_content(estimate: &mut InputTokenEstimate, file: &InputFileContent) {
-    estimate.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
-    estimate.add_optional_text(file.file_data.as_deref());
-    estimate.add_optional_text(file.file_id.as_deref());
-    estimate.add_optional_text(file.file_url.as_deref());
-    estimate.add_optional_text(file.filename.as_deref());
-    estimate.add_optional_text(file.detail.as_deref());
-}
-
-fn add_tool_definition(estimate: &mut InputTokenEstimate, tool: &ResponsesTool) {
-    // Serialize only declarations, preserving nested schemas and extra fields without
-    // copying image-bearing input. An unrepresentable declaration must not undercount.
-    match serialize_to_value(tool) {
-        Ok(value) => estimate.add_json_value(&value),
-        Err(_) => estimate.add_tokens(u64::MAX),
-    }
-}
-
-fn add_tool_call_output(estimate: &mut InputTokenEstimate, output: &ToolCallOutput) {
-    match output {
-        ToolCallOutput::Text(text) => estimate.add_text(text),
-        ToolCallOutput::Content(parts) => {
-            for part in parts {
-                match part {
-                    ToolOutputContent::InputText(text) => {
-                        estimate.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
-                        estimate.add_text(&text.text);
-                    }
-                    ToolOutputContent::InputImage(_) => estimate.add_tokens(ESTIMATED_IMAGE_TOKENS),
-                    ToolOutputContent::InputFile(file) => add_file_content(estimate, file),
-                }
-            }
-        }
-    }
-}
-
-fn add_input_item(estimate: &mut InputTokenEstimate, item: &InputItem) {
-    if !item.is_model_visible() {
-        return;
-    }
-    estimate.add_tokens(ESTIMATED_ITEM_OVERHEAD_TOKENS);
-
-    match item {
-        InputItem::Message(message) => {
-            estimate.add_optional_text(message.id.as_deref());
-            estimate.add_text(&message.role);
-            add_message_content(estimate, &message.content);
-        }
-        InputItem::FunctionCall(call) => {
-            estimate.add_optional_text(call.id.as_deref());
-            estimate.add_text(&call.call_id);
-            estimate.add_text(&call.name);
-            estimate.add_optional_text(call.namespace.as_deref());
-            estimate.add_text(&call.arguments);
-        }
-        InputItem::FunctionCallOutput(output) => {
-            estimate.add_text(&output.call_id);
-            add_tool_call_output(estimate, &output.output);
-        }
-        InputItem::CodeInterpreterCall(call) => {
-            estimate.add_text(&call.id);
-            estimate.add_text(&call.container_id);
-            estimate.add_text(&call.code);
-            if let Some(outputs) = &call.outputs {
-                for output in outputs {
-                    match output {
-                        CodeInterpreterCallOutput::Logs { logs } => estimate.add_text(logs),
-                        CodeInterpreterCallOutput::Image { .. } => estimate.add_tokens(ESTIMATED_IMAGE_TOKENS),
+    fn add_message_content(&mut self, content: &InputMessageContent) {
+        match content {
+            InputMessageContent::Text(text) => self.add_text(text),
+            InputMessageContent::Parts(parts) => {
+                for part in parts {
+                    match part {
+                        InputContent::InputText(text)
+                        | InputContent::OutputText(text)
+                        | InputContent::ReasoningText(text) => {
+                            self.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
+                            self.add_text(&text.text);
+                        }
+                        InputContent::Refusal(refusal) => {
+                            self.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
+                            self.add_text(&refusal.refusal);
+                        }
+                        InputContent::InputImage(_) => self.add_tokens(ESTIMATED_IMAGE_TOKENS),
+                        InputContent::InputFile(file) => self.add_file_content(file),
+                        InputContent::Unknown(_) => self.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS),
                     }
                 }
             }
         }
-        InputItem::ToolSearchCall(call) => {
-            estimate.add_text(&call.id);
-            estimate.add_text(&call.call_id);
-            estimate.add_json_value(&call.arguments);
-        }
-        InputItem::ToolSearchOutput(output) => {
-            estimate.add_text(&output.call_id);
-            for tool in &output.tools {
-                add_tool_definition(estimate, tool);
+    }
+
+    fn add_file_content(&mut self, file: &InputFileContent) {
+        self.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
+        self.add_optional_text(file.file_data.as_deref());
+        self.add_optional_text(file.file_id.as_deref());
+        self.add_optional_text(file.file_url.as_deref());
+        self.add_optional_text(file.filename.as_deref());
+        self.add_optional_text(file.detail.as_deref());
+    }
+
+    fn add_tool_call_output(&mut self, output: &ToolCallOutput) {
+        match output {
+            ToolCallOutput::Text(text) => self.add_text(text),
+            ToolCallOutput::Content(parts) => {
+                for part in parts {
+                    match part {
+                        ToolOutputContent::InputText(text) => {
+                            self.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
+                            self.add_text(&text.text);
+                        }
+                        ToolOutputContent::InputImage(_) => self.add_tokens(ESTIMATED_IMAGE_TOKENS),
+                        ToolOutputContent::InputFile(file) => self.add_file_content(file),
+                    }
+                }
             }
         }
-        InputItem::CustomToolCall(call) => {
-            estimate.add_text(&call.id);
-            estimate.add_text(&call.call_id);
-            estimate.add_text(&call.name);
-            estimate.add_text(&call.input);
+    }
+
+    fn add_item(&mut self, item: &InputItem) {
+        if !item.is_model_visible() {
+            return;
         }
-        InputItem::CustomToolCallOutput(output) => {
-            estimate.add_text(&output.call_id);
-            estimate.add_optional_text(output.name.as_deref());
-            add_tool_call_output(estimate, &output.output);
-        }
-        InputItem::ShellCall(_) | InputItem::ShellCallOutput(_) => {
-            // Shell items carry textual commands and outputs, without image payloads.
-            match serialize_to_value(item) {
-                Ok(value) => estimate.add_json_value(&value),
-                Err(_) => estimate.add_tokens(u64::MAX),
+        self.add_tokens(ESTIMATED_ITEM_OVERHEAD_TOKENS);
+
+        match item {
+            InputItem::Message(message) => {
+                self.add_optional_text(message.id.as_deref());
+                self.add_text(&message.role);
+                self.add_message_content(&message.content);
             }
-        }
-        InputItem::Reasoning(reasoning) => {
-            estimate.add_text(&reasoning.id);
-            estimate.add_optional_text(reasoning.status.map(crate::types::io::ReasoningStatus::as_str));
-            for content in &reasoning.content {
-                estimate.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
-                estimate.add_text(&content.text);
+            InputItem::FunctionCall(call) => {
+                self.add_optional_text(call.id.as_deref());
+                self.add_text(&call.call_id);
+                self.add_text(&call.name);
+                self.add_optional_text(call.namespace.as_deref());
+                self.add_text(&call.arguments);
             }
-            for summary in &reasoning.summary {
-                // Match the previous JSON estimate: one object, two strings,
-                // and the literal field names, without reconstructing JSON.
-                estimate.add_tokens(3 * ESTIMATED_JSON_VALUE_OVERHEAD_TOKENS);
-                estimate.add_text("type");
-                estimate.add_text("summary_text");
-                estimate.add_text("text");
-                estimate.add_text(&summary.text);
+            InputItem::FunctionCallOutput(output) => {
+                self.add_text(&output.call_id);
+                self.add_tool_call_output(&output.output);
             }
-            if let Some(encrypted_content) = &reasoning.encrypted_content {
-                estimate.add_tokens(ESTIMATED_JSON_VALUE_OVERHEAD_TOKENS);
-                estimate.add_text(encrypted_content.as_str());
+            InputItem::CodeInterpreterCall(call) => {
+                self.add_text(&call.id);
+                self.add_text(&call.container_id);
+                self.add_text(&call.code);
+                if let Some(outputs) = &call.outputs {
+                    for output in outputs {
+                        match output {
+                            CodeInterpreterCallOutput::Logs { logs } => self.add_text(logs),
+                            CodeInterpreterCallOutput::Image { .. } => self.add_tokens(ESTIMATED_IMAGE_TOKENS),
+                        }
+                    }
+                }
             }
+            InputItem::CustomToolCall(call) => {
+                self.add_text(&call.id);
+                self.add_text(&call.call_id);
+                self.add_text(&call.name);
+                self.add_text(&call.input);
+            }
+            InputItem::CustomToolCallOutput(output) => {
+                self.add_text(&output.call_id);
+                self.add_optional_text(output.name.as_deref());
+                self.add_tool_call_output(&output.output);
+            }
+            InputItem::ShellCall(_) | InputItem::ShellCallOutput(_) => {
+                // Shell items carry textual commands and outputs, without image payloads.
+                match serialize_to_value(item) {
+                    Ok(value) => self.add_json_value(&value),
+                    Err(_) => self.add_tokens(u64::MAX),
+                }
+            }
+            InputItem::Reasoning(reasoning) => self.add_reasoning(reasoning),
+            InputItem::WebSearchCall(call) => {
+                self.add_text(&call.id);
+                if let Ok(action) = serialize_to_value(&call.action) {
+                    self.add_json_value(&action);
+                }
+            }
+            InputItem::FileSearchCall(call) => {
+                self.add_text(&call.id);
+                for query in &call.queries {
+                    self.add_text(query);
+                }
+                if let Some(results) = &call.results
+                    && let Ok(results) = serialize_to_value(results)
+                {
+                    self.add_json_value(&results);
+                }
+            }
+            InputItem::McpCall(call) => {
+                self.add_text(&call.id);
+                self.add_text(&call.server_label);
+                self.add_text(&call.name);
+                self.add_text(&call.arguments);
+                self.add_optional_text(call.output.as_deref());
+            }
+            InputItem::Compaction(compaction) => {
+                // `model_input` presents the checkpoint as one assistant output-text message.
+                self.add_text("assistant");
+                self.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
+                self.add_text(&compaction.encrypted_content);
+            }
+            // `from_items` counts a search item as the function call or output the model reads.
+            InputItem::ToolSearchCall(_)
+            | InputItem::ToolSearchOutput(_)
+            | InputItem::MultiAgentCall(_)
+            | InputItem::MultiAgentCallOutput(_)
+            | InputItem::AgentMessage(_)
+            | InputItem::McpListTools(_)
+            | InputItem::CompactionTrigger => {}
         }
-        InputItem::Compaction(compaction) => {
-            // `model_input` presents the checkpoint as one assistant output-text message.
-            estimate.add_text("assistant");
-            estimate.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
-            estimate.add_text(&compaction.encrypted_content);
+    }
+
+    fn add_reasoning(&mut self, reasoning: &ReasoningOutput) {
+        self.add_text(&reasoning.id);
+        self.add_optional_text(reasoning.status.map(ReasoningStatus::as_str));
+        for content in &reasoning.content {
+            self.add_tokens(ESTIMATED_CONTENT_PART_OVERHEAD_TOKENS);
+            self.add_text(&content.text);
         }
-        InputItem::MultiAgentCall(_)
-        | InputItem::MultiAgentCallOutput(_)
-        | InputItem::AgentMessage(_)
-        | InputItem::Unknown
-        | InputItem::McpListTools(_)
-        | InputItem::CompactionTrigger => {}
+        for summary in &reasoning.summary {
+            // Match the previous JSON estimate: one object, two strings,
+            // and the literal field names, without reconstructing JSON.
+            self.add_tokens(3 * ESTIMATED_JSON_VALUE_OVERHEAD_TOKENS);
+            self.add_text("type");
+            self.add_text("summary_text");
+            self.add_text("text");
+            self.add_text(&summary.text);
+        }
+        if let Some(encrypted_content) = &reasoning.encrypted_content {
+            self.add_tokens(ESTIMATED_JSON_VALUE_OVERHEAD_TOKENS);
+            self.add_text(encrypted_content.as_str());
+        }
     }
 }
 
@@ -244,15 +253,77 @@ pub(crate) fn estimate_input_tokens(input: &ResponsesInput) -> u64 {
             estimate.add_text(text);
             estimate.total_tokens()
         }
-        ResponsesInput::Items(items) => estimate_history_tokens(items),
+        ResponsesInput::Items(_) => estimate_items(input.input_items()),
     }
 }
 
 pub(crate) fn estimate_history_tokens(items: &[InputItem]) -> u64 {
-    let mut estimate = InputTokenEstimate::default();
-    estimate.add_tokens(ESTIMATED_INPUT_OVERHEAD_TOKENS);
-    for item in model_items(items) {
-        add_input_item(&mut estimate, item);
+    estimate_items(items.iter().map(Cow::Borrowed))
+}
+
+/// Estimates items as the model reads them: a compaction that carries its window counts as that window.
+fn estimate_items<'a>(items: impl IntoIterator<Item = Cow<'a, InputItem>>) -> u64 {
+    InputTokenEstimate::from_items(expand_carried_windows(items)).total_tokens()
+}
+
+impl InputTokenEstimate {
+    /// Estimates what the model reads: a search item counts as the function call or output it is lowered to.
+    fn from_items<T: Borrow<InputItem>>(items: Vec<T>) -> Self {
+        let mut estimate = Self::default();
+        estimate.add_tokens(ESTIMATED_INPUT_OVERHEAD_TOKENS);
+        let items: Vec<T> = model_items(items).collect();
+        let search_history = SearchHistory::scan(&items);
+        for (position, item) in items.iter().enumerate() {
+            let item = item.borrow();
+            if is_search_item(item) {
+                if let Some(lowered) = search_history.lowered(position, item) {
+                    estimate.add_item(&lowered);
+                }
+            } else {
+                estimate.add_item(item);
+            }
+        }
+        estimate
     }
-    estimate.total_tokens()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::multi_agent::CompactionPlan;
+    use crate::types::agent::AgentIdentity;
+    use crate::types::io::{CompactionItem, InputMessage, InputMessageContent};
+    use crate::types::request_response::RequestPayload;
+
+    fn user_message(text: &str) -> InputItem {
+        InputItem::Message(InputMessage {
+            role: "user".to_owned(),
+            content: InputMessageContent::Text(text.to_owned()),
+            ..Default::default()
+        })
+    }
+
+    /// A subagent counts a carried compaction window as the model reads it, as single-agent automatic compaction
+    /// does, so both compact at the same threshold.
+    #[test]
+    fn multi_agent_compaction_counts_a_carried_window_like_single_agent() {
+        let carrying = CompactionItem::carrying(
+            Some("cmp_1".to_owned()),
+            "summary".to_owned(),
+            vec![user_message(&"kept ".repeat(200))],
+        )
+        .unwrap();
+        let history = vec![InputItem::Compaction(carrying), user_message("next")];
+        let single_agent = estimate_input_tokens(&ResponsesInput::from(history.clone()));
+        for (threshold, compacts) in [(single_agent, false), (single_agent - 1, true)] {
+            let mut request = RequestPayload::default();
+            request.set_default_compact_threshold(threshold);
+            let plan = CompactionPlan::prepare(&AgentIdentity::root(), 0, &history, &request).unwrap();
+            assert_eq!(
+                plan.is_some(),
+                compacts,
+                "threshold {threshold}, single-agent estimate {single_agent}"
+            );
+        }
+    }
 }

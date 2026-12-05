@@ -1,37 +1,39 @@
-//! Cumulative retained-byte budget for one Responses request.
+//! Retained-size accounting and the cumulative budget for one Responses request.
 //!
 //! Two owners share this module. [`ExecutorResponseBudget`] is the per-request
 //! ceiling, charged by synchronous ingestion for retained output items and by
 //! the gateway for tool outputs. [`RetainedSize`] is the single measurement of
-//! how many bytes an output item keeps in memory; ingestion charges growth
-//! incrementally and reconciles against this measurement at completion, so a
-//! new variable-sized field is added in exactly one place.
+//! the logical retained size of output items and steering input. Ingestion
+//! charges growth incrementally and reconciles against this measurement at
+//! completion, so a new variable-sized field is added in exactly one place.
+mod annotation;
 mod client_outputs;
+mod file_search;
+mod input;
 mod reasoning;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 
 use crate::executor::error::{ExecutorError, ExecutorResult, ResourceLimit};
+use crate::types::file_search::AttributeValue;
 use crate::types::io::output::{McpListTool, McpListTools, McpToolExecutionError};
 use crate::types::io::{
     AgentAttribution, AgentMessage, AgentMessageContent, CodeInterpreterCall, CodeInterpreterCallOutput,
-    CompactionItem, CustomToolCall, FunctionToolCall, McpCall, McpCallError, MultiAgentCall, MultiAgentCallOutput,
-    MultiAgentCallOutputContent, OutputItem, OutputMessage, OutputMessageContent, OutputTextContent, OutputTextLogprob,
-    ShellCall, ToolSearchCall, TopLogprob, WebSearchAction, WebSearchCall,
+    CompactionItem, CustomToolCall, FileSearchCall, FileSearchCallResult, FunctionToolCall, McpCall, McpCallError,
+    MultiAgentCall, MultiAgentCallOutput, MultiAgentCallOutputContent, OutputItem, OutputMessage, OutputMessageContent,
+    OutputTextContent, OutputTextLogprob, ShellCall, ToolSearchCall, TopLogprob, WebSearchAction, WebSearchCall,
 };
 use crate::types::request_response::IncompleteDetails;
 #[cfg(test)]
 use crate::types::request_response::ResponsePayload;
+use crate::utils::common::try_add_within;
 
-#[cfg(test)]
-pub use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
-#[cfg(test)]
-pub(super) const MAX_EXECUTOR_RESPONSE_BYTES: usize = DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
-
-/// Fixed charge for every retained container: an output item, a content part,
+/// Fixed charge for every retained container: an input message, output item, content part,
 /// a shell command, a JSON array or object. It bounds structural growth that
 /// carries no text, such as an empty content part.
 pub(super) const RETAINED_CONTAINER_OVERHEAD_BYTES: usize = 32;
@@ -43,11 +45,6 @@ pub(super) struct ExecutorResponseBudget {
 }
 
 impl ExecutorResponseBudget {
-    #[cfg(test)]
-    pub(super) fn new() -> Self {
-        Self::with_limit(MAX_EXECUTOR_RESPONSE_BYTES)
-    }
-
     pub(super) fn with_limit(limit: usize) -> Self {
         Self {
             limit,
@@ -61,17 +58,14 @@ impl ExecutorResponseBudget {
     }
 
     pub(super) fn consume(&self, bytes: usize) -> ExecutorResult<()> {
-        let limit = self.limit;
-        self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                let next = used.checked_add(bytes)?;
-                if next > limit { None } else { Some(next) }
-            })
-            .map(|_| ())
-            .map_err(|_| ExecutorError::ResourceLimitExceeded {
+        if try_add_within(&self.used, bytes, self.limit) {
+            Ok(())
+        } else {
+            Err(ExecutorError::ResourceLimitExceeded {
                 limit: ResourceLimit::ResponseBudget,
-                max_bytes: limit,
+                max_bytes: self.limit,
             })
+        }
     }
 }
 
@@ -190,7 +184,7 @@ impl RetainedSize for OutputTextContent {
             + "output_text".len()
             + self.text.len()
             + self.annotations.as_ref().map_or(0, sum_retained)
-            + self.logprobs.as_ref().map_or(0, sum_retained)
+            + sum_retained(&self.logprobs)
     }
 }
 
@@ -279,7 +273,7 @@ impl RetainedSize for ToolSearchCall {
         RETAINED_CONTAINER_OVERHEAD_BYTES
             + self.agent.retained_bytes()
             + self.id.len()
-            + self.call_id.len()
+            + opt_len(self.call_id.as_ref())
             + self.arguments.retained_bytes()
     }
 }
@@ -451,15 +445,7 @@ impl RetainedSize for AgentMessageContent {
             Self::OutputText(part) => part.retained_bytes(),
             Self::InputImage(part) | Self::ComputerScreenshot(part) => part.retained_bytes(),
             Self::InputFile(part) => part.retained_bytes(),
-            Self::Refusal(part) => {
-                RETAINED_CONTAINER_OVERHEAD_BYTES
-                    + part.refusal.len()
-                    + part
-                        .extra
-                        .iter()
-                        .map(|(key, value)| key.len() + value.retained_bytes())
-                        .sum::<usize>()
-            }
+            Self::Refusal(part) => part.retained_bytes(),
             Self::EncryptedContent { encrypted_content } => RETAINED_CONTAINER_OVERHEAD_BYTES + encrypted_content.len(),
         }
     }
@@ -486,6 +472,8 @@ impl RetainedSize for OutputItem {
             Self::ShellCall(item) => item.retained_bytes(),
             Self::Reasoning(item) => item.retained_bytes(),
             Self::ToolSearchCall(item) => item.retained_bytes(),
+            Self::FileSearchCall(item) => item.retained_bytes(),
+            Self::ToolSearchOutput(item) => item.retained_bytes(),
             Self::WebSearchCall(item) => item.retained_bytes(),
             Self::McpCall(item) => item.retained_bytes(),
             Self::McpListTools(item) => item.retained_bytes(),
@@ -498,28 +486,34 @@ impl RetainedSize for OutputItem {
     }
 }
 
-#[cfg(test)]
-pub(in crate::executor) fn retained_output_item_bytes(item: &OutputItem) -> usize {
-    item.retained_bytes()
-}
-
 pub(in crate::executor) fn retained_response_parts_bytes(
     response_id: &str,
     output: &[OutputItem],
     service_tier: Option<&str>,
+    incomplete_details: Option<&IncompleteDetails>,
+    error: Option<&Value>,
 ) -> usize {
     RETAINED_CONTAINER_OVERHEAD_BYTES
         + response_id.len()
         + sum_retained(output)
         + service_tier.map_or(0, |tier| RETAINED_CONTAINER_OVERHEAD_BYTES + tier.len())
+        + incomplete_details.map_or(0, RetainedSize::retained_bytes)
+        + error.map_or(0, RetainedSize::retained_bytes)
 }
 
 #[cfg(test)]
 pub(in crate::executor) fn retained_response_bytes(response: &ResponsePayload) -> usize {
-    retained_response_parts_bytes(&response.id, &response.output, response.service_tier.as_deref())
-        + response.incomplete_details.retained_bytes()
-        + response.error.retained_bytes()
+    retained_response_parts_bytes(
+        &response.id,
+        &response.output,
+        response.service_tier.as_deref(),
+        response.incomplete_details.as_ref(),
+        response.error.as_ref(),
+    )
 }
+
+#[cfg(test)]
+pub(super) mod test_support;
 
 #[cfg(test)]
 mod tests {
@@ -528,7 +522,106 @@ mod tests {
         McpListTool, McpListTools, ReasoningOutput, ReasoningTextContent, WebSearchActionOpenPage,
         WebSearchActionSearch, WebSearchCall, WebSearchCallStatus,
     };
-    use crate::types::io::{CodeInterpreterCallStatus, McpCall, McpCallStatus, OpaqueReasoning};
+    use crate::types::io::{
+        CodeInterpreterCallStatus, InputTextContent, McpCall, McpCallStatus, OpaqueReasoning, ToolOutputContent,
+    };
+    use crate::types::io::{InputContent, InputItem, InputMessage, InputMessageContent, ResponsesInput};
+    use crate::types::websocket::SteeringInput;
+    use crate::utils::common::deserialize_from_value;
+
+    fn steering_message(content: InputMessageContent) -> SteeringInput {
+        SteeringInput::try_from(ResponsesInput::from(vec![InputItem::Message(InputMessage {
+            role: "user".to_owned(),
+            content,
+            ..InputMessage::default()
+        })]))
+        .unwrap()
+    }
+
+    #[test]
+    fn steering_text_counts_utf8_bytes_and_empty_input() {
+        let empty = SteeringInput::try_from(ResponsesInput::Text(String::new())).unwrap();
+        let text = "é🙂".repeat(256);
+        let expected_growth = text.len();
+        let input = SteeringInput::try_from(ResponsesInput::Text(text)).unwrap();
+        assert_eq!(empty.retained_bytes(), RETAINED_CONTAINER_OVERHEAD_BYTES);
+        assert_eq!(input.retained_bytes() - empty.retained_bytes(), expected_growth);
+    }
+
+    #[test]
+    fn steering_media_reuses_tool_output_sizes_and_counts_every_field() {
+        for (wire, fields) in [
+            (serde_json::json!({"type":"input_text", "text":""}), &["text"][..]),
+            (
+                serde_json::json!({"type":"input_image", "file_id":"", "image_url":"", "detail":""}),
+                &["file_id", "image_url", "detail"][..],
+            ),
+            (
+                serde_json::json!({"type":"input_file", "file_data":"", "file_id":"", "file_url":"",
+                    "filename":"", "detail":""}),
+                &["file_data", "file_id", "file_url", "filename", "detail"][..],
+            ),
+        ] {
+            let input_part: InputContent = deserialize_from_value(wire.clone()).unwrap();
+            let tool_part: ToolOutputContent = deserialize_from_value(wire.clone()).unwrap();
+            assert_eq!(input_part.retained_bytes(), tool_part.retained_bytes());
+            let small = steering_message(InputMessageContent::Parts(vec![input_part]));
+            for field in fields {
+                let mut larger_wire = wire.clone();
+                larger_wire[field] = Value::String("x".repeat(1024));
+                let input_part = deserialize_from_value(larger_wire).unwrap();
+                let large = steering_message(InputMessageContent::Parts(vec![input_part]));
+                assert_eq!(large.retained_bytes() - small.retained_bytes(), 1024, "field: {field}");
+            }
+        }
+    }
+
+    #[test]
+    fn steering_nested_extensions_cannot_bypass_the_measured_budget() {
+        for mut wire in [
+            serde_json::json!({"type":"input_text", "text":""}),
+            serde_json::json!({"type":"input_image", "image_url":""}),
+            serde_json::json!({"type":"input_file", "file_data":""}),
+        ] {
+            wire["extension"] = serde_json::json!({"nested":[{"payload":""}]});
+            let part = deserialize_from_value(wire.clone()).unwrap();
+            let small = steering_message(InputMessageContent::Parts(vec![part]));
+            wire["extension"]["nested"][0]["payload"] = Value::String("x".repeat(4096));
+            let part = deserialize_from_value(wire).unwrap();
+            let large = steering_message(InputMessageContent::Parts(vec![part]));
+            assert_eq!(large.retained_bytes() - small.retained_bytes(), 4096);
+            let budget = ExecutorResponseBudget::with_limit(small.retained_bytes());
+            assert!(matches!(
+                budget.consume(large.retained_bytes()),
+                Err(ExecutorError::ResourceLimitExceeded {
+                    limit: ResourceLimit::ResponseBudget,
+                    ..
+                })
+            ));
+            assert_eq!(budget.used(), 0);
+        }
+    }
+
+    #[test]
+    fn steering_empty_messages_and_parts_still_consume_retained_capacity() {
+        let message = InputItem::Message(InputMessage {
+            role: "user".to_owned(),
+            content: InputMessageContent::Text(String::new()),
+            ..InputMessage::default()
+        });
+        let one = SteeringInput::try_from(ResponsesInput::from(vec![message.clone()])).unwrap();
+        let many = SteeringInput::try_from(ResponsesInput::from(vec![message; 128])).unwrap();
+        assert!(one.retained_bytes() > RETAINED_CONTAINER_OVERHEAD_BYTES);
+        assert!(many.retained_bytes() - one.retained_bytes() >= 127 * RETAINED_CONTAINER_OVERHEAD_BYTES);
+
+        let empty_parts = steering_message(InputMessageContent::Parts(Vec::new()));
+        let many_parts = steering_message(InputMessageContent::Parts(
+            (0..128)
+                .map(|_| InputContent::InputText(InputTextContent::new("")))
+                .collect(),
+        ));
+        assert!(many_parts.retained_bytes() - empty_parts.retained_bytes() >= 128 * RETAINED_CONTAINER_OVERHEAD_BYTES);
+    }
 
     #[test]
     fn retained_accounting_for_code_interpreter_call_and_outputs() {
@@ -544,11 +637,10 @@ mod tests {
                     url: "https://example.test/plot.png".to_owned(),
                 },
             ]),
-            origin: crate::types::io::code_interpreter::CodeInterpreterCallOrigin::default(),
         });
 
         assert_eq!(
-            retained_output_item_bytes(&call),
+            call.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES * 4
                 + "ci_1".len()
                 + "cntr_1".len()
@@ -606,7 +698,7 @@ mod tests {
         );
         let mut part = OutputTextContent::new("OK");
         let base = part.retained_bytes();
-        part.logprobs = Some(vec![OutputTextLogprob {
+        part.logprobs = vec![OutputTextLogprob {
             token: "OK".into(),
             bytes: vec![79, 75],
             logprob: -0.5,
@@ -615,7 +707,7 @@ mod tests {
                 bytes: vec![78, 79],
                 logprob: -1.5,
             }],
-        }]);
+        }];
         assert_eq!(part.retained_bytes() - base, 2 * RETAINED_CONTAINER_OVERHEAD_BYTES + 8);
         let opaque = "x".repeat(1024);
         for wire in [
@@ -658,7 +750,7 @@ mod tests {
         let expected = RETAINED_CONTAINER_OVERHEAD_BYTES + "resp_test".len() + RETAINED_CONTAINER_OVERHEAD_BYTES;
         assert_eq!(retained_response_bytes(&payload), expected);
         assert_eq!(
-            retained_response_parts_bytes(&payload.id, &payload.output, None),
+            retained_response_parts_bytes(&payload.id, &payload.output, None, None, None),
             expected
         );
 
@@ -679,7 +771,7 @@ mod tests {
         });
         // `query` mirrors the first entry of `queries` and is retained separately.
         assert_eq!(
-            retained_output_item_bytes(&ws_search),
+            ws_search.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES * 3
                 + "search".len()
                 + "ws_1".len()
@@ -696,7 +788,7 @@ mod tests {
             }),
         });
         assert_eq!(
-            retained_output_item_bytes(&ws_open),
+            ws_open.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES + "ws_2".len() + "https://example.com".len()
         );
 
@@ -712,7 +804,7 @@ mod tests {
             error: Some(McpCallError::Text("error_msg".to_owned())),
         });
         assert_eq!(
-            retained_output_item_bytes(&mcp_call),
+            mcp_call.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES
                 + "mcp_1".len()
                 + "srv".len()
@@ -734,7 +826,7 @@ mod tests {
             }],
             error: Some("list_err".to_owned()),
         });
-        assert!(retained_output_item_bytes(&mcp_list) > RETAINED_CONTAINER_OVERHEAD_BYTES + "list_1".len());
+        assert!(mcp_list.retained_bytes() > RETAINED_CONTAINER_OVERHEAD_BYTES + "list_1".len());
 
         let reasoning = OutputItem::Reasoning(ReasoningOutput {
             agent: None,
@@ -745,7 +837,7 @@ mod tests {
             encrypted_content: Some(OpaqueReasoning::try_from("encrypted_blob".to_owned()).unwrap()),
         });
         assert_eq!(
-            retained_output_item_bytes(&reasoning),
+            reasoning.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES
                 + "rs_1".len()
                 + "encrypted_blob".len()
@@ -758,11 +850,11 @@ mod tests {
     fn retained_accounting_covers_annotations_compaction_and_nested_arguments() {
         let annotation = serde_json::json!({"type": "url_citation", "url": "https://example.com", "title": "x"});
         let mut part = OutputTextContent::new("body");
-        part.annotations = Some(vec![annotation.clone()]);
+        part.annotations = Some(vec![crate::types::io::OutputAnnotation::Other(annotation.clone())]);
         let mut message = OutputMessage::new("msg_1", crate::types::event::MessageStatus::Completed);
         message.content = vec![part.into()];
         assert_eq!(
-            retained_output_item_bytes(&OutputItem::Message(message)),
+            OutputItem::Message(message).retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES
                 + "msg_1".len()
                 + "assistant".len()
@@ -779,7 +871,7 @@ mod tests {
             encrypted_content: "x".repeat(1000),
         });
         assert_eq!(
-            retained_output_item_bytes(&compaction),
+            compaction.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES + "cmp_1".len() + 1000
         );
 
@@ -787,14 +879,14 @@ mod tests {
         let tool_search = OutputItem::ToolSearchCall(ToolSearchCall {
             agent: None,
             id: "ts_1".to_owned(),
-            call_id: "call_1".to_owned(),
+            call_id: Some("call_1".to_owned()),
             execution: crate::types::tools::ToolSearchExecution::Client,
             arguments: nested.clone(),
             status: crate::types::tools::ToolSearchStatus::Completed,
         });
         assert!(nested.retained_bytes() >= 300);
         assert_eq!(
-            retained_output_item_bytes(&tool_search),
+            tool_search.retained_bytes(),
             RETAINED_CONTAINER_OVERHEAD_BYTES + "ts_1".len() + "call_1".len() + nested.retained_bytes()
         );
     }

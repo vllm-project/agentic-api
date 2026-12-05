@@ -41,8 +41,8 @@ fn response_output(turn: &support::Turn) -> Vec<OutputItem> {
             .find(|response| response["status"] == "completed" && response["output"].is_array())
             .expect("completed streaming response payload")
     };
-    let accumulator = ResponseAccumulator::from_json(&response.to_string(), None).expect("valid completed response");
-    let payload = accumulator.finalize(MODEL, None, None);
+    let accumulator = ResponseAccumulator::from_json(&response.to_string()).expect("valid completed response");
+    let payload = accumulator.finalize(MODEL, None);
     assert_eq!(payload.status, "completed");
     payload.output
 }
@@ -233,7 +233,7 @@ async fn custom_tool_type_normalizes_for_the_model_but_remains_client_owned() {
 
     let normalized = tools[0].to_function_tools();
     assert_eq!(normalized.len(), 1);
-    assert_eq!(normalized[0].type_, "function");
+    assert_eq!(serde_json::to_value(&normalized[0]).unwrap()["type"], "function");
     assert_eq!(normalized[0].name, "agentic_raw_echo");
     assert_eq!(
         normalized[0].parameters.as_ref().unwrap()["properties"]["input"]["type"],
@@ -242,7 +242,7 @@ async fn custom_tool_type_normalizes_for_the_model_but_remains_client_owned() {
 }
 
 #[test]
-fn custom_tool_grammar_format_is_adapted() {
+fn custom_tool_grammar_format_is_rejected() {
     let tool = serde_json::from_value::<ResponsesTool>(serde_json::json!({
         "type": "custom",
         "name": "constrained_input",
@@ -254,11 +254,10 @@ fn custom_tool_grammar_format_is_adapted() {
     }))
     .expect("custom declaration");
 
-    let tool = ToolDeclaration::from(&tool);
-    tool.validate().expect("grammar format must be supported");
-    let normalized = tool.to_function_tools();
-    assert_eq!(normalized[0].type_, "function");
-    assert!(normalized[0].description.as_deref().unwrap().contains("start: value"));
+    let error = ToolDeclaration::from(&tool)
+        .validate()
+        .expect_err("unsupported grammar must fail closed");
+    assert!(error.to_string().contains("cannot preserve constrained decoding"));
 }
 
 #[test]

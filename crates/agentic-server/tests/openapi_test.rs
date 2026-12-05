@@ -3,7 +3,8 @@
 
 mod common;
 
-use agentic_server::app::{AppState, ServerConfig, build_router};
+use agentic_core::types::RequestPayload;
+use agentic_server::app::{AppState, ServerConfig, build_router_with_auth};
 use common::{spawn_mock_llm, test_config, test_state};
 use tokio::net::TcpListener;
 
@@ -12,7 +13,7 @@ async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinH
         enable_openapi_docs: true,
         ..ServerConfig::from_env()
     };
-    let router = build_router(state, &config);
+    let router = build_router_with_auth(state, &config, None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -21,11 +22,89 @@ async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinH
 
 async fn fetch_spec() -> serde_json::Value {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/openapi.json")).await.unwrap();
     assert_eq!(resp.status(), 200);
     resp.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn function_tool_type_is_the_function_tag() {
+    let spec = fetch_spec().await;
+    let schemas = &spec["components"]["schemas"];
+    assert_eq!(
+        schemas["FunctionTool"]["properties"]["type"]["$ref"],
+        "#/components/schemas/FunctionToolType"
+    );
+    assert_eq!(schemas["FunctionToolType"]["enum"], serde_json::json!(["function"]));
+    assert!(
+        schemas["FunctionTool"]["required"]
+            .as_array()
+            .is_some_and(|required| required.iter().any(|field| field == "type"))
+    );
+}
+
+#[tokio::test]
+async fn prompt_cache_options_schema_exposes_the_closed_mode_ttl_contract() {
+    let spec = fetch_spec().await;
+    let schemas = &spec["components"]["schemas"];
+    assert_eq!(
+        schemas["PromptCacheMode"]["enum"],
+        serde_json::json!(["implicit", "explicit"])
+    );
+    assert_eq!(schemas["PromptCacheTtl"]["enum"], serde_json::json!(["30m"]));
+    let options = &schemas["PromptCacheOptions"];
+    assert_eq!(options["additionalProperties"], false);
+    let properties = options["properties"].as_object().unwrap();
+    assert_eq!(properties.len(), 2);
+    assert!(properties.contains_key("mode"));
+    assert!(properties.contains_key("ttl"));
+    for name in ["RequestPayload", "CompactRequest", "ResponsePayload"] {
+        assert!(!schemas[name]["properties"]["prompt_cache_options"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn responses_capability_parameter_schemas_match_typed_decoding() {
+    let spec = fetch_spec().await;
+    let schema = serde_json::json!({
+        "$ref":"#/components/schemas/RequestPayload", "components":spec["components"]
+    });
+    let validator = jsonschema::validator_for(&schema).expect("Responses request schema");
+    for fields in [
+        serde_json::json!({}),
+        serde_json::json!({"top_logprobs":null,"reasoning":{"effort":null},"service_tier":null}),
+        serde_json::json!({"top_logprobs":-1,"reasoning":{"effort":"none"},"service_tier":"fast"}),
+        serde_json::json!({"top_logprobs":21,"reasoning":{"effort":"minimal"},"service_tier":"ultrafast"}),
+        serde_json::json!({"reasoning":{"effort":"max"},"service_tier":"scale"}),
+    ] {
+        let mut wire = serde_json::json!({"model":"test-model","input":"hi"});
+        wire.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(validator.is_valid(&wire), "schema rejected {wire}");
+        assert!(serde_json::from_value::<RequestPayload>(wire).is_ok());
+    }
+    for fields in [
+        serde_json::json!({"top_logprobs":"3"}),
+        serde_json::json!({"top_logprobs":1.5}),
+        serde_json::json!({"reasoning":{"effort":"hgih"}}),
+        serde_json::json!({"service_tier":"custom"}),
+    ] {
+        let mut wire = serde_json::json!({"model":"test-model","input":"hi"});
+        wire.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(!validator.is_valid(&wire), "schema accepted {wire}");
+        assert!(serde_json::from_value::<RequestPayload>(wire).is_err());
+    }
+    let compact = serde_json::json!({
+        "$ref":"#/components/schemas/CompactRequest", "components":spec["components"]
+    });
+    let validator = jsonschema::validator_for(&compact).expect("compact request schema");
+    assert!(validator.is_valid(&serde_json::json!({"model":"test-model","service_tier":"flex"})));
+    assert!(!validator.is_valid(&serde_json::json!({"model":"test-model","service_tier":"custom"})));
 }
 
 #[tokio::test]
@@ -37,6 +116,10 @@ async fn openapi_json_returns_valid_spec() {
         "must be OpenAPI 3.x"
     );
     assert_eq!(body["info"]["title"], "vLLM Agentic API");
+    assert_eq!(
+        body["components"]["schemas"]["RequestPayload"]["additionalProperties"],
+        true
+    );
 
     let paths = body["paths"].as_object().expect("paths must be an object");
     for expected in [
@@ -46,6 +129,7 @@ async fn openapi_json_returns_valid_spec() {
         "/v1/responses",
         "/v1/responses/compact",
         "/v1/responses/{response_id}",
+        "/v1/responses/{response_id}/cancel",
         "/v1/conversations",
         "/v1/messages",
         "/v1/messages/count_tokens",
@@ -216,20 +300,32 @@ async fn tagged_enum_discriminators_present() {
                 .or_else(|| variant["allOf"][0]["properties"]["type"]["enum"][0].as_str())
         })
         .collect();
-    assert!(
-        type_values.contains(&"compaction_trigger"),
-        "InputItem missing 'compaction_trigger', got: {type_values:?}"
+    for expected in ["compaction_trigger", "message", "web_search_call", "mcp_call"] {
+        assert!(
+            type_values.contains(&expected),
+            "InputItem missing '{expected}', got: {type_values:?}"
+        );
+    }
+    assert!(schemas.get("ConversationItem").is_none());
+    assert_eq!(schemas["InOutItem"]["$ref"], "#/components/schemas/InputItem");
+    assert_eq!(
+        schemas["ResponsesInput"]["oneOf"][1]["items"]["$ref"],
+        "#/components/schemas/InOutItem"
     );
-    assert!(
-        type_values.contains(&"message"),
-        "InputItem missing 'message', got: {type_values:?}"
-    );
+    let output_types = schemas["OutputItem"]["oneOf"].as_array().unwrap();
+    for kind in ["web_search_call", "mcp_call"] {
+        assert!(
+            output_types
+                .iter()
+                .any(|variant| variant["allOf"][0]["properties"]["type"]["enum"][0] == kind)
+        );
+    }
 }
 
 #[tokio::test]
 async fn swagger_ui_returns_html() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/swagger-ui/")).await.unwrap();
     assert_eq!(resp.status(), 200);

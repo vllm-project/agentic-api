@@ -1,10 +1,12 @@
+use crate::types::io::InOutItem;
+use std::borrow::Cow;
 use std::{collections::HashSet, num::NonZeroUsize};
 
 use super::super::agent_turn::AgentTurn;
 use crate::executor::{
     error::{ExecutorError, ExecutorResult},
     multi_agent::{
-        AgentPhase, AgentRegistry, AgentState, CheckpointLimits, PendingClientCalls, RegistryLimits,
+        AgentPhase, AgentRegistry, AgentState, CheckpointLimits, ClientCallError, PendingClientCalls, RegistryLimits,
         ValidatedTreeCheckpoint,
     },
     pipeline::AgentPipeline,
@@ -12,13 +14,12 @@ use crate::executor::{
     request::{ExecutionContext, RequestContext},
     response_budget::ExecutorResponseBudget,
 };
-use crate::tool::ToolSearchHandler;
+use crate::tool::{ToolError, ToolSearchHandler};
 use crate::types::{
     agent::{AgentCompletion, AgentIdentity, AgentMail, AgentMailContent, AgentTurnKey},
     agent_tree::{StoredAgent, StoredTreeSnapshot},
     client_calls::{ClientToolOutput, ClientToolOutputBatch},
     io::{InputItem, InputMessage, InputMessageContent, OutputItem, ResponsesInput},
-    request_response::ContextManagement,
 };
 use crate::utils::common::serialized_size_up_to;
 
@@ -52,16 +53,13 @@ pub(in crate::executor::engine) fn prepare_without_inference(
     settings.input = ResponsesInput::Items(Vec::new());
     for agent in &mut restored.agents {
         let mut effective = settings.clone();
-        effective.input = ResponsesInput::Items(std::mem::take(&mut agent.history));
+        effective.input = ResponsesInput::from(std::mem::take(&mut agent.history));
         let search = ToolSearchHandler::prepare_request(
             &mut effective,
             &agent.loaded_tools,
             request.original_request.tools.is_some(),
         )?;
-        agent.history = match effective.input {
-            ResponsesInput::Items(history) => history,
-            input @ ResponsesInput::Text(_) => Vec::from(&input),
-        };
+        agent.history = effective.input.input_items().map(Cow::into_owned).collect();
         if let Some(search) = search {
             agent.loaded_tools = search.into_public_metadata().loaded_tools;
         }
@@ -80,16 +78,27 @@ pub(in crate::executor::engine) fn prepare_without_inference(
 }
 
 impl RestoredAgents {
-    pub(super) fn continue_input(&mut self, response_id: &str, input: &[InputItem]) -> ExecutorResult<()> {
+    pub(super) fn continue_input(&mut self, response_id: &str, input: &[InOutItem]) -> ExecutorResult<()> {
         let mut outputs = Vec::new();
         let mut root_input = Vec::new();
         for item in input {
             match item {
-                InputItem::FunctionCallOutput(output) => outputs.push(ClientToolOutput::Function(output.clone())),
-                InputItem::ShellCallOutput(output) => outputs.push(ClientToolOutput::Shell(output.clone())),
-                InputItem::CustomToolCallOutput(output) => outputs.push(ClientToolOutput::Custom(output.clone())),
-                InputItem::ToolSearchOutput(output) => outputs.push(ClientToolOutput::ToolSearch(output.clone())),
-                InputItem::Message(_) => root_input.push(item.clone()),
+                InOutItem::Input(InputItem::FunctionCallOutput(output)) => {
+                    outputs.push(ClientToolOutput::Function(output.clone()));
+                }
+                InOutItem::Input(InputItem::ShellCallOutput(output)) => {
+                    outputs.push(ClientToolOutput::Shell(output.clone()));
+                }
+                InOutItem::Input(InputItem::CustomToolCallOutput(output)) => {
+                    outputs.push(ClientToolOutput::Custom(output.clone()));
+                }
+                InOutItem::Input(InputItem::ToolSearchOutput(output)) => {
+                    outputs.push(ClientToolOutput::ToolSearch(output.clone()));
+                }
+                InOutItem::Input(message @ InputItem::Message(_)) => root_input.push(message.clone()),
+                InOutItem::Output(OutputItem::Message(message)) => {
+                    root_input.push(InputItem::Message(message.clone().into()));
+                }
                 _ => {
                     return Err(invalid(
                         "multi-agent continuation accepts new messages and pending function, shell, custom, or tool-search outputs",
@@ -101,25 +110,37 @@ impl RestoredAgents {
             .iter()
             .map(|output| output.call_id().to_owned())
             .collect::<Vec<_>>();
-        if self
+        // Pending async calls may stay unanswered; their outputs can arrive in a later request.
+        // Missing and unknown outputs use the same errors as a single-agent continuation.
+        if let Some(call) = self
             .pending
-            .pending()
-            .any(|call| !ids.iter().any(|id| id == call.call_id.as_str()))
+            .awaiting_outputs()
+            .find(|call| !ids.iter().any(|id| id == call.call_id.as_str()))
         {
-            return Err(invalid("provide outputs for every outstanding multi-agent client call"));
+            return Err(ToolError::MissingOutput {
+                call_id: call.call_id.as_str().to_owned(),
+            }
+            .into());
         }
         self.pending
             .accept_outputs(ClientToolOutputBatch {
                 response_id: response_id.to_owned(),
                 outputs,
             })
-            .map_err(|error| invalid(&error.to_string()))?;
+            .map_err(|rejected| match rejected.reason {
+                ClientCallError::UnknownCall(call_id) => ToolError::UnknownCallOutput { call_id }.into(),
+                reason => invalid(&reason.to_string()),
+            })?;
         let mut resumed = HashSet::new();
+        let mut resume_root = !root_input.is_empty();
         for id in ids {
             let routed = self
                 .pending
                 .take_accepted(&id)
                 .expect("accepted output retained until transfer");
+            // A late async output is new information for the root, like a new message. An idle
+            // subagent reads its late output in a turn the run starts (`resume_unread_agents`).
+            resume_root |= routed.owner.async_execution && routed.owner.agent_turn.agent.is_root();
             let key = routed.owner.agent_turn;
             self.agents
                 .iter_mut()
@@ -145,7 +166,7 @@ impl RestoredAgents {
         }
         // Client outputs resume only their owners. Parents parked at the previous
         // response boundary remain asleep until registry mailbox delivery wakes them.
-        if !root_input.is_empty() {
+        if resume_root {
             self.registry.resume_root();
             self.agents
                 .iter_mut()
@@ -162,6 +183,8 @@ pub(super) struct RestoredAgents {
     pub(super) pending: PendingClientCalls,
     pub(super) agents: Vec<StoredAgent>,
     pub(super) continuing_tree: bool,
+    /// Historical interruptions settle after their in-flight output has been retained.
+    pub(super) interrupted: HashSet<AgentTurnKey>,
 }
 
 pub(super) fn restore_agents(
@@ -178,6 +201,7 @@ pub(super) fn restore_agents(
         .take()
         .map(ValidatedTreeCheckpoint::into_snapshot);
     let continuing_tree = tree.is_some();
+    let supplied_agents = !continuing_tree && request.original_request.input.has_multi_agent_history();
     if let Some(tree) = &tree {
         let bytes = serialized_size_up_to(tree, exec.responses_config.max_retained_bytes)
             .map_err(ExecutorError::JsonError)?
@@ -207,9 +231,15 @@ pub(super) fn restore_agents(
             turn: root.turn,
             state: AgentState::Active(AgentPhase::Runnable),
             mailbox: Vec::new(),
-            history: match &request.enriched_request.input {
-                ResponsesInput::Items(items) => items.clone(),
-                ResponsesInput::Text(_) => Vec::from(&request.enriched_request.input),
+            history: if supplied_agents {
+                Vec::new()
+            } else {
+                request
+                    .enriched_request
+                    .input
+                    .input_items()
+                    .map(Cow::into_owned)
+                    .collect()
             },
             loaded_tools: Vec::new(),
             last_task: String::new(),
@@ -218,57 +248,56 @@ pub(super) fn restore_agents(
             wait: None,
         }]
     };
-    Ok(RestoredAgents {
+    let mut restored = RestoredAgents {
         registry,
         pending,
         agents,
         continuing_tree,
-    })
+        interrupted: HashSet::new(),
+    };
+    if supplied_agents {
+        restored.apply_responses(request, budget, exec.responses_config.max_retained_bytes)?;
+    }
+    Ok(restored)
 }
 
 pub(super) async fn prepare_agent(
     mut stored: StoredAgent,
-    parent: &RequestContext,
+    parent: &mut RequestContext,
     exec: &ExecutionContext,
     budget: &ExecutorResponseBudget,
 ) -> ExecutorResult<AgentContext> {
     let mut request = parent.enriched_request.clone();
-    request.input = ResponsesInput::Items(stored.history.clone());
+    request.input = ResponsesInput::from(stored.history.clone());
+    request.input.validate()?;
     request.previous_response_id = None;
     request.conversation = None;
-    let management = request.context_management.get_or_insert_with(Vec::new);
-    if let Some(entry) = management.iter_mut().find(|entry| entry.type_ == "compaction") {
-        entry.compact_threshold.get_or_insert(DEFAULT_COMPACT_THRESHOLD);
-    } else {
-        management.push(ContextManagement {
-            type_: "compaction".into(),
-            compact_threshold: Some(DEFAULT_COMPACT_THRESHOLD),
-        });
-    }
+    request.set_default_compact_threshold(DEFAULT_COMPACT_THRESHOLD);
     let tool_search = ToolSearchHandler::prepare_request(
         &mut request,
         &stored.loaded_tools,
         parent.original_request.tools.is_some(),
     )?;
-    // Discovery resolves public search pairs before this private history is used for inference.
-    stored.history = match &request.input {
-        ResponsesInput::Items(items) => items.clone(),
-        ResponsesInput::Text(_) => Vec::from(&request.input),
-    };
-    let ctx = RequestContext {
-        multi_agent_tree: None,
-        original_request: request.clone(),
-        enriched_request: request,
-        new_input_items: Vec::new(),
-        response_id: parent.response_id.clone(),
-        conversation_id: None,
-        conversation_version: None,
-        continuation: None,
-    };
-    let mut pipeline = AgentPipeline::new(ctx, tool_search, StreamRelay::detached());
-    let turn = AgentTurn::new(&mut pipeline, exec, budget, MAX_ROUNDS).await?;
+    // Preparation loads the definitions its public search pairs carry; the upstream projection lowers the pairs.
+    stored.history = request.input.input_items().map(Cow::into_owned).collect();
+    let ctx = RequestContext::fresh(request.clone(), request, parent.response_id.clone());
+    // Preparation discovers tools and makes no inference call, so it sends no upstream headers.
+    let mut pipeline = AgentPipeline::new(ctx, tool_search, StreamRelay::detached(), None);
+    let turn = AgentTurn::new(
+        &mut pipeline,
+        exec,
+        budget,
+        MAX_ROUNDS,
+        Some(&parent.enriched_request.input),
+    )
+    .await?;
     let mut execution = turn.execution_state();
-    let discovery = execution.take_discovery_output();
+    let discovery = execution.take_discovery_output(&parent.enriched_request.input);
+    // Later agents reuse this response's discovery without inheriting another agent's conversation.
+    parent
+        .enriched_request
+        .input
+        .extend(discovery.iter().filter_map(OutputItem::to_input_item));
     stored
         .history
         .extend(discovery.iter().filter_map(OutputItem::to_input_item));
@@ -280,6 +309,7 @@ pub(super) async fn prepare_agent(
         generation: 0,
         compacted_generation: None,
         compacting: false,
+        inputs_during_round: Vec::new(),
         stored,
         execution,
         request: ctx.enriched_request,
@@ -311,7 +341,7 @@ pub(super) fn fork_history(history: &[InputItem], fork_turns: &str) -> ExecutorR
             InputItem::FunctionCallOutput(output) => Some(output.call_id.as_str()),
             InputItem::ShellCallOutput(output) => Some(output.call_id.as_str()),
             InputItem::CustomToolCallOutput(output) => Some(output.call_id.as_str()),
-            InputItem::ToolSearchOutput(output) => Some(output.call_id.as_str()),
+            InputItem::ToolSearchOutput(output) => output.call_id.as_deref(),
             _ => None,
         })
         .collect::<HashSet<_>>();
@@ -321,7 +351,7 @@ pub(super) fn fork_history(history: &[InputItem], fork_turns: &str) -> ExecutorR
             InputItem::FunctionCall(call) => Some(call.call_id.as_str()),
             InputItem::ShellCall(call) => Some(call.call_id.as_str()),
             InputItem::CustomToolCall(call) => Some(call.call_id.as_str()),
-            InputItem::ToolSearchCall(call) => Some(call.call_id.as_str()),
+            InputItem::ToolSearchCall(call) => call.call_id.as_deref(),
             _ => None,
         })
         .collect::<HashSet<_>>();
@@ -331,11 +361,12 @@ pub(super) fn fork_history(history: &[InputItem], fork_turns: &str) -> ExecutorR
             InputItem::FunctionCall(call) => completed.contains(call.call_id.as_str()),
             InputItem::ShellCall(call) => completed.contains(call.call_id.as_str()),
             InputItem::CustomToolCall(call) => completed.contains(call.call_id.as_str()),
-            InputItem::ToolSearchCall(call) => completed.contains(call.call_id.as_str()),
+            // A hosted search item has no call id and is retained with its pair.
+            InputItem::ToolSearchCall(call) => call.call_id.as_deref().is_none_or(|id| completed.contains(id)),
             InputItem::FunctionCallOutput(output) => calls.contains(output.call_id.as_str()),
             InputItem::ShellCallOutput(output) => calls.contains(output.call_id.as_str()),
             InputItem::CustomToolCallOutput(output) => calls.contains(output.call_id.as_str()),
-            InputItem::ToolSearchOutput(output) => calls.contains(output.call_id.as_str()),
+            InputItem::ToolSearchOutput(output) => output.call_id.as_deref().is_none_or(|id| calls.contains(id)),
             _ => item.is_model_visible(),
         })
         .cloned()

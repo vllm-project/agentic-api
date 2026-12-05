@@ -2,11 +2,11 @@ use super::{ToolEvent, ToolTranslator, TranslationContext, ensure_function_call_
 use crate::events::{EventFrame, EventPayload, SSEEventType, SSEItemType};
 use crate::executor::accumulator::AccumulatedFunctionCall;
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::gateway_accumulator::synthetic_event;
-use crate::tool::{ToolType, tool_search};
+use crate::executor::gateway_accumulator::synthetic_event_at;
+use crate::tool::tool_search::{self, SearchOutputRules};
 use crate::types::event::ResponseStatus;
 use crate::types::io::OutputItem;
-use crate::types::tools::ToolSearchStatus;
+use crate::types::tools::{ToolSearchExecution, ToolSearchStatus};
 use crate::utils::common::{serialize_to_string, serialize_to_value};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -144,7 +144,7 @@ impl ToolSearchStreamState {
             } if item
                 .get("name")
                 .and_then(Value::as_str)
-                .is_some_and(|name| context.tool_type(name) == ToolType::ToolSearch) =>
+                .is_some_and(|name| context.is_client_tool_search(name)) =>
             {
                 tool_search::strict_function_call(item)?;
             }
@@ -171,34 +171,23 @@ impl ToolSearchStreamState {
         else {
             return Ok(());
         };
-        let completed = frame.event_type == SSEEventType::ResponseCompleted;
-        let mut call_ids = HashSet::new();
+        let mut rules = SearchOutputRules::new(frame.event_type == SSEEventType::ResponseCompleted);
         for item in output {
             match item.get("type").and_then(Value::as_str) {
                 Some("function_call") => {
                     let name = item.get("name").and_then(Value::as_str).unwrap_or_default();
                     tool_search::ensure_function_is_available(context.is_withheld_function(name))?;
-                    if context.tool_type(name) == ToolType::ToolSearch {
-                        let call = tool_search::strict_function_call(item)?;
-                        if !call_ids.insert(call.call_id.clone()) {
-                            return Err(tool_search::invalid_upstream_search_call().into());
-                        }
+                    if context.is_client_tool_search(name) {
+                        let call = rules.synthetic_call(item)?;
                         ensure_function_call_size(&call.arguments)?;
-                        if completed && call.status != crate::types::event::MessageStatus::Completed {
-                            return Err(tool_search::invalid_upstream_search_call().into());
-                        }
+                        rules.ensure_finished(call.status == crate::types::event::MessageStatus::Completed)?;
                     }
                 }
                 Some("tool_search_call") => {
-                    let call = tool_search::strict_native_call(item.clone())?;
-                    if !call_ids.insert(call.call_id.clone()) {
-                        return Err(tool_search::invalid_upstream_search_call().into());
-                    }
+                    let call = rules.native_call(item)?;
                     let arguments = serialize_to_string(&call.arguments).map_err(ExecutorError::JsonError)?;
                     ensure_function_call_size(&arguments)?;
-                    if completed && call.status != crate::types::tools::ToolSearchStatus::Completed {
-                        return Err(tool_search::invalid_upstream_search_call().into());
-                    }
+                    rules.ensure_finished(call.status == crate::types::tools::ToolSearchStatus::Completed)?;
                 }
                 _ => {}
             }
@@ -217,7 +206,7 @@ impl ToolSearchStreamState {
                 self.start_tool_search_call(
                     ToolSearchCallSource::Native,
                     resolved_output_index(*output_index)?,
-                    &call.call_id,
+                    tool_search::native_call_id(&call)?,
                 )?;
                 self.active_native_tool_search
                     .insert(resolved_output_index(*output_index)?);
@@ -231,7 +220,7 @@ impl ToolSearchStreamState {
                 self.observe_tool_search_call(
                     ToolSearchCallSource::Native,
                     resolved_output_index(*output_index)?,
-                    &call.call_id,
+                    tool_search::native_call_id(&call)?,
                 )?;
                 if call.status == crate::types::tools::ToolSearchStatus::Completed {
                     self.active_native_tool_search
@@ -327,9 +316,7 @@ fn tool_search_frame(
     call: &crate::types::io::ToolSearchCall,
 ) -> ExecutorResult<EventFrame> {
     let item = serialize_to_value(&OutputItem::ToolSearchCall(call.clone())).map_err(ExecutorError::JsonError)?;
-    let mut frame = synthetic_event(event_type, [("item".to_owned(), item)])?;
-    frame.wire.output_index = Some(u64::from(output_index));
-    Ok(frame)
+    synthetic_event_at(event_type, u64::from(output_index), [("item".to_owned(), item)])
 }
 
 /// Normalize native and synthetic upstream tool-search calls into the
@@ -342,15 +329,15 @@ pub(super) fn normalize_response_output(
 ) -> ExecutorResult<()> {
     let discard_unidentified_unfinished = matches!(status, ResponseStatus::Error | ResponseStatus::Incomplete);
     let mut normalized = Vec::with_capacity(output.len());
-    let mut call_ids = HashSet::new();
+    // The typed items already passed strict parsing at their transport; the projections below
+    // apply the finish rule with the round's status.
+    let mut rules = SearchOutputRules::new(false);
     for item in std::mem::take(output) {
         match item {
             OutputItem::FunctionCall(call) => {
                 tool_search::ensure_function_is_available(context.is_withheld_function(&call.name))?;
-                if context.tool_type(&call.name) == ToolType::ToolSearch {
-                    if !call_ids.insert(call.call_id.clone()) {
-                        return Err(tool_search::invalid_upstream_search_call().into());
-                    }
+                if context.is_client_tool_search(&call.name) {
+                    rules.claim(&call.call_id)?;
                     if let Some(public) = tool_search::project_synthetic_call(
                         &call,
                         status,
@@ -362,10 +349,12 @@ pub(super) fn normalize_response_output(
                     normalized.push(OutputItem::FunctionCall(call));
                 }
             }
+            // Hosted search items are produced by the gateway, not upstream.
+            OutputItem::ToolSearchCall(call) if call.execution == ToolSearchExecution::Server => {
+                normalized.push(OutputItem::ToolSearchCall(call));
+            }
             OutputItem::ToolSearchCall(call) => {
-                if !call_ids.insert(call.call_id.clone()) {
-                    return Err(tool_search::invalid_upstream_search_call().into());
-                }
+                rules.claim(tool_search::native_call_id(&call)?)?;
                 if let Some(public) = tool_search::project_native_call(&call, status)? {
                     normalized.push(OutputItem::ToolSearchCall(public));
                 }
@@ -396,9 +385,9 @@ pub(super) fn restore_response_tools(
     let Some(response) = wire.rest.get_mut("response").and_then(Value::as_object_mut) else {
         return Ok(());
     };
-    if !response.contains_key("tools") {
-        return Ok(());
-    }
+    // The model server echoes its own declarations, and built-in tools reach it as lowered
+    // function schemas. Replace that internal form with the public declarations, and insert
+    // them on lifecycle snapshots that omit `tools` so every public frame stays complete.
     if let Some(tools) = tools {
         response.insert(
             "tools".to_owned(),

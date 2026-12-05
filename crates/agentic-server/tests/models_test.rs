@@ -4,16 +4,132 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use agentic_core::executor::inference::direct::{DirectInferenceBackend, EventStream, GenerationControl};
+use agentic_core::executor::{ExecutorError, ExecutorResult};
+use agentic_core::types::messages::ReasoningEffortLevel;
+use agentic_core::types::request_response::UpstreamRequest;
 use agentic_server::app::AppState;
-use agentic_server::model_capabilities::{CodexCatalogCapabilities, InputModalities, ModelCapabilities};
+use agentic_server::model_capabilities::{
+    CodexCatalogCapabilities, InputModalities, ModelCapabilities, ModelOverride, ServedModel, SupportedReasoningLevels,
+};
+use agentic_server::server::DirectInferenceStatus;
 use axum::Router;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use common::{spawn_gateway, test_config, test_state};
+use futures::future::BoxFuture;
 use http::StatusCode;
 use serde_json::Value;
 use tokio::net::TcpListener;
+
+#[derive(Debug, Default)]
+struct NativeAdmission(AtomicBool);
+
+impl DirectInferenceBackend for NativeAdmission {
+    fn generate<'a>(
+        &'a self,
+        _request: UpstreamRequest<'a>,
+        _control: GenerationControl,
+    ) -> BoxFuture<'a, ExecutorResult<EventStream>> {
+        self.0.store(true, Ordering::SeqCst);
+        Box::pin(async { Err(ExecutorError::InvalidRequest("native admission reached".to_owned())) })
+    }
+}
+
+#[tokio::test]
+async fn direct_gateway_uses_native_catalog_readiness_authentication_and_admission() {
+    // An invalid URL makes any accidental HTTP upstream access fail.
+    let mut state = test_state(&test_config("invalid-http-url")).await;
+    let native = Arc::new(NativeAdmission::default());
+    let executor = Arc::try_unwrap(state.exec_ctx).expect("unique fixture context");
+    state.exec_ctx = Arc::new(executor.with_direct_inference(native.clone()));
+    let (readiness, receiver) = tokio::sync::watch::channel(true);
+    state.direct_status = Some(Arc::new(DirectInferenceStatus::new(
+        ServedModel::new("org/assistant".to_owned(), 8192),
+        receiver,
+    )));
+    let shutdown = state.shutdown_token.clone();
+    let (url, gateway) = spawn_gateway(state).await;
+    let client = reqwest::Client::new();
+    assert_eq!(
+        client.get(format!("{url}/ready")).send().await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        client.get(format!("{url}/v1/models")).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    for path in ["/v1/models", "/v1/models?client_version=1", "/v1/models/org/assistant"] {
+        let response = client
+            .get(format!("{url}{path}"))
+            .bearer_auth("test-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = response.json().await.unwrap();
+        if path.contains('?') {
+            assert_eq!(body["models"][0]["slug"], "org/assistant");
+            assert_eq!(body["models"][0]["context_window"], 8192);
+            let catalog: CodexCatalogCapabilities = serde_json::from_value(body).unwrap();
+            assert!(!catalog.models[0].supports_reasoning_summaries);
+        } else if path.ends_with("assistant") {
+            assert_eq!(body["id"], "org/assistant");
+        } else {
+            assert_eq!(body["data"][0]["id"], "org/assistant");
+        }
+    }
+    assert_eq!(
+        client
+            .get(format!("{url}/v1/models/missing"))
+            .bearer_auth("test-key")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let response = client
+        .post(format!("{url}/v1/responses"))
+        .bearer_auth("test-key")
+        .json(&serde_json::json!({"model":"org/assistant","input":"hello","store":false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(response.text().await.unwrap().contains("native admission reached"));
+    assert!(native.0.load(Ordering::SeqCst));
+    for path in ["/v1/chat/completions", "/v1/messages", "/v1/embeddings"] {
+        let response = client
+            .post(format!("{url}{path}"))
+            .bearer_auth("test-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    }
+    for (ready, expected) in [(false, StatusCode::SERVICE_UNAVAILABLE), (true, StatusCode::OK)] {
+        readiness.send(ready).unwrap();
+        assert_eq!(
+            client.get(format!("{url}/ready")).send().await.unwrap().status(),
+            expected
+        );
+    }
+    drop(readiness);
+    assert_eq!(
+        client.get(format!("{url}/ready")).send().await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    shutdown.cancel();
+    assert_eq!(
+        client.get(format!("{url}/ready")).send().await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    gateway.abort();
+    let _ = gateway.await;
+}
 
 /// Deliberately irregular whitespace and an unknown field, so a pass-through response can be
 /// compared byte for byte against what the upstream actually sent.
@@ -50,36 +166,69 @@ async fn spawn_upstream_models(body: &'static str, status: StatusCode) -> (Strin
     (format!("http://{addr}"), upstream)
 }
 
-fn state_with_overrides(llm_url: &str, overrides: &[(&str, InputModalities)]) -> AppState {
+/// An override carrying only the listed input modalities.
+fn with_modalities(modalities: InputModalities) -> ModelOverride {
+    ModelOverride {
+        input_modalities: Some(modalities),
+        ..ModelOverride::default()
+    }
+}
+
+/// An override carrying only the listed reasoning levels.
+fn with_levels(levels: &[ReasoningEffortLevel]) -> ModelOverride {
+    ModelOverride {
+        supported_reasoning_levels: Some(SupportedReasoningLevels::try_new(levels).expect("valid reasoning levels")),
+        ..ModelOverride::default()
+    }
+}
+
+async fn state_with_overrides(llm_url: &str, overrides: &[(&str, ModelOverride)]) -> AppState {
     let config = test_config(llm_url);
     let overrides = overrides
         .iter()
-        .map(|(model_id, modalities)| ((*model_id).to_owned(), *modalities))
+        .map(|(model_id, overrides)| ((*model_id).to_owned(), overrides.clone()))
         .collect::<BTreeMap<_, _>>();
-    AppState {
-        model_capabilities: Arc::new(ModelCapabilities::new(overrides)),
-        ..test_state(&config)
-    }
+    let mut state = test_state(&config).await;
+    Arc::get_mut(&mut state.exec_ctx).unwrap().model_capabilities = ModelCapabilities::new(overrides);
+    state
 }
 
 async fn spawn_configured_gateway(
     body: &'static str,
     status: StatusCode,
-    overrides: &[(&str, InputModalities)],
+    overrides: &[(&str, ModelOverride)],
 ) -> (String, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>) {
     let (upstream_url, upstream) = spawn_upstream_models(body, status).await;
-    let (gateway_url, gateway) = spawn_gateway(state_with_overrides(&upstream_url, overrides)).await;
+    let (gateway_url, gateway) = spawn_gateway(state_with_overrides(&upstream_url, overrides).await).await;
     (gateway_url, upstream, gateway)
 }
 
-fn modalities(catalog: &Value, slug: &str) -> Value {
+fn field(catalog: &Value, slug: &str, name: &str) -> Value {
     catalog["models"]
         .as_array()
         .expect("models array")
         .iter()
         .find(|model| model["slug"] == slug)
-        .unwrap_or_else(|| panic!("catalog must contain {slug}"))["input_modalities"]
+        .unwrap_or_else(|| panic!("catalog must contain {slug}"))[name]
         .clone()
+}
+
+fn modalities(catalog: &Value, slug: &str) -> Value {
+    field(catalog, slug, "input_modalities")
+}
+
+fn reasoning_levels(catalog: &Value, slug: &str) -> Value {
+    field(catalog, slug, "supported_reasoning_levels")
+}
+
+/// Fetch the Codex catalog from `gateway_url`.
+async fn fetch_catalog(gateway_url: &str) -> Value {
+    reqwest::get(format!("{gateway_url}/v1/models?client_version=1.2.3"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -87,7 +236,7 @@ async fn ordinary_model_listing_is_passed_through_unchanged() {
     let (gateway_url, _upstream, _gateway) = spawn_configured_gateway(
         UPSTREAM_MODELS,
         StatusCode::OK,
-        &[("vision-model", InputModalities::TextAndImage)],
+        &[("vision-model", with_modalities(InputModalities::TextAndImage))],
     )
     .await;
 
@@ -108,8 +257,8 @@ async fn codex_catalog_resolves_capabilities_by_precedence() {
         UPSTREAM_MODELS,
         StatusCode::OK,
         &[
-            ("vision-model", InputModalities::TextAndImage),
-            ("pinned-text-model", InputModalities::Text),
+            ("vision-model", with_modalities(InputModalities::TextAndImage)),
+            ("pinned-text-model", with_modalities(InputModalities::Text)),
         ],
     )
     .await;
@@ -139,6 +288,74 @@ async fn codex_catalog_resolves_capabilities_by_precedence() {
     assert_eq!(
         catalog["models"][0]["supports_image_detail_original"],
         serde_json::json!(false)
+    );
+}
+
+#[tokio::test]
+async fn codex_catalog_lists_configured_reasoning_levels_in_order() {
+    let (gateway_url, _upstream, _gateway) = spawn_configured_gateway(
+        UPSTREAM_MODELS,
+        StatusCode::OK,
+        &[(
+            "plain-model",
+            with_levels(&[
+                ReasoningEffortLevel::Low,
+                ReasoningEffortLevel::High,
+                ReasoningEffortLevel::Max,
+            ]),
+        )],
+    )
+    .await;
+
+    let catalog = fetch_catalog(&gateway_url).await;
+
+    assert_eq!(
+        reasoning_levels(&catalog, "plain-model"),
+        serde_json::json!([
+            {"effort": "low", "description": "Fast responses with lighter reasoning"},
+            {"effort": "high", "description": "Greater reasoning depth for complex problems"},
+            {"effort": "max", "description": "Maximum reasoning depth for the hardest problems"}
+        ]),
+        "a configured model must advertise its levels with their descriptions, in the configured order"
+    );
+}
+
+#[tokio::test]
+async fn codex_catalog_keeps_the_default_reasoning_levels_without_configuration() {
+    let (gateway_url, _upstream, _gateway) = spawn_configured_gateway(UPSTREAM_MODELS, StatusCode::OK, &[]).await;
+
+    let catalog = fetch_catalog(&gateway_url).await;
+
+    assert_eq!(
+        reasoning_levels(&catalog, "plain-model"),
+        serde_json::json!([
+            {"effort": "low", "description": "Fast responses with lighter reasoning"},
+            {"effort": "medium", "description": "Balances speed and reasoning depth"},
+            {"effort": "high", "description": "Greater reasoning depth for complex problems"}
+        ]),
+        "an unconfigured model must keep the default levels and descriptions"
+    );
+}
+
+#[tokio::test]
+async fn codex_catalog_keeps_the_default_reasoning_levels_for_a_modalities_only_override() {
+    let (gateway_url, _upstream, _gateway) = spawn_configured_gateway(
+        UPSTREAM_MODELS,
+        StatusCode::OK,
+        &[("vision-model", with_modalities(InputModalities::TextAndImage))],
+    )
+    .await;
+
+    let catalog = fetch_catalog(&gateway_url).await;
+
+    assert_eq!(
+        reasoning_levels(&catalog, "vision-model"),
+        serde_json::json!([
+            {"effort": "low", "description": "Fast responses with lighter reasoning"},
+            {"effort": "medium", "description": "Balances speed and reasoning depth"},
+            {"effort": "high", "description": "Greater reasoning depth for complex problems"}
+        ]),
+        "an override that sets only input modalities must not change the advertised levels"
     );
 }
 
@@ -212,8 +429,8 @@ async fn launcher_capability_view_parses_the_served_catalog() {
         UPSTREAM_MODELS,
         StatusCode::OK,
         &[
-            ("vision-model", InputModalities::TextAndImage),
-            ("pinned-text-model", InputModalities::Text),
+            ("vision-model", with_modalities(InputModalities::TextAndImage)),
+            ("pinned-text-model", with_modalities(InputModalities::Text)),
         ],
     )
     .await;

@@ -1,17 +1,22 @@
 //! Synthetic inference integration; reference cassettes belong to integration qualification.
 use super::*;
+use crate::test_support::TestContext;
 #[path = "multi_agent_tests/client_tools.rs"]
 mod client_tools;
 #[path = "multi_agent_tests/explicit_compaction.rs"]
 mod explicit_compaction;
 #[path = "multi_agent_tests/live_control.rs"]
 mod live_control;
+#[path = "multi_agent_tests/metrics.rs"]
+mod metrics;
 #[path = "multi_agent_tests/root_completion.rs"]
 mod root_completion;
 #[path = "multi_agent_tests/service_tier.rs"]
 mod service_tier;
 #[path = "multi_agent_tests/shell_continuation.rs"]
 mod shell_continuation;
+#[path = "multi_agent_tests/stateless_replay.rs"]
+mod stateless_replay;
 use crate::executor::{
     ExecuteRequest,
     modes::{ConversationHandler, ResponseHandler},
@@ -19,7 +24,6 @@ use crate::executor::{
 use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
 use crate::types::io::{FunctionToolResultMessage, InputItem, MessagePhase, ResponsesInput, ToolCallOutput};
 use crate::types::request_response::ContextManagement;
-use crate::types::tools::{FunctionToolParam, ResponsesTool};
 use crate::utils::common::uuid7_str;
 use axum::body::Body;
 use axum::response::IntoResponse;
@@ -29,8 +33,8 @@ use futures::StreamExt;
 use root_completion::{reasoning_only_recovery_output, root_completion_output};
 use serde_json::{Value, json};
 use shell_continuation::shell_review_output;
+use std::fmt::Write;
 use std::sync::Arc;
-use std::{collections::HashMap, fmt::Write};
 use tokio::sync::{Barrier, Semaphore};
 
 #[test]
@@ -143,6 +147,7 @@ async fn setup_with_compaction_gate(
         let compaction_gate = compaction_gate.clone();
         async move {
             assert!(request.get("multi_agent").is_none());
+            assert!(!request.to_string().contains("enc_"), "encrypted replay state must not reach inference");
             assert!(request["input"].as_array().unwrap().iter().all(|item| !matches!(
                 item["type"].as_str(), Some("multi_agent_call" | "multi_agent_call_output" | "agent_message"))));
             let input = request["input"].as_array().unwrap();
@@ -165,7 +170,14 @@ async fn setup_with_compaction_gate(
             } else if let Some(output) = shell_review_output(&request) {
                 output
             } else if input.iter().any(|item| has_message_text(item, "simple compaction test")) {
-                vec![message("finished")]
+                // vLLM can use bare hexadecimal message IDs. Returned public
+                // messages must remain valid on the next full-history request.
+                let mut output = message("finished");
+                let bare_id = output["id"].as_str().unwrap().strip_prefix("msg_").unwrap().to_owned();
+                output["id"] = json!(bare_id);
+                vec![output]
+            } else if let Some(output) = stateless_replay::client_agent_message_output(&request) {
+                output
             } else if let Some(child) = child {
                 let call_id = format!("proposal_{child}");
                 let resumed = input.iter().any(|item| item["type"] == "function_call_output" && item["call_id"] == call_id);
@@ -221,39 +233,14 @@ async fn setup_with_compaction_gate(
         axum::serve(listener, app).await.unwrap();
     });
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-    let exec = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(pool.clone())),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        format!("http://{address}"),
-    );
+    let exec = TestContext::new(format!("http://{address}"))
+        .handlers(
+            ConversationHandler::new(ConversationStore::new(pool.clone())),
+            ResponseHandler::new(ResponseStore::new(pool)),
+        )
+        .build()
+        .await;
     (Arc::new(exec), server)
-}
-
-#[tokio::test]
-async fn automatic_compaction_is_attributed_and_usage_is_counted_once() {
-    let (exec, server) = setup().await;
-    let request = RequestPayload {
-        model: "test".into(),
-        store: true,
-        input: ResponsesInput::Text("simple compaction test".into()),
-        multi_agent: Some(MultiAgentConfig {
-            enabled: true,
-            max_concurrent_subagents: Some(3),
-        }),
-        context_management: Some(vec![ContextManagement {
-            type_: "compaction".into(),
-            compact_threshold: Some(1),
-        }]),
-        ..Default::default()
-    };
-    let result = tokio::time::timeout(Duration::from_secs(10), response(request, exec)).await;
-    server.abort();
-    let result = result.unwrap();
-    assert_eq!(result.usage.unwrap().total_tokens, 6);
-    assert!(matches!(result.output.first(), Some(OutputItem::Compaction(item))
-        if item.agent.as_ref().is_some_and(|agent| agent.agent_name == "/root")));
-    assert_eq!(result.output.len(), 2);
 }
 
 #[tokio::test]
@@ -358,7 +345,7 @@ async fn dropping_multi_agent_stream_aborts_round_tasks_without_storing() {
         assert!(closed.is_ok(), "both child upstream bodies must close after the drop");
         let response_id = response_id.expect("response.created");
         assert!(
-            exec.resp_handler.retrieve(&response_id).await.is_err(),
+            exec.resp_handler.get_snapshot(&response_id).await.is_err(),
             "a dropped stream must not store its response"
         );
     };
@@ -406,7 +393,7 @@ async fn response(request: RequestPayload, exec: Arc<ExecutionContext>) -> Respo
     }
 }
 
-fn upstream_events(payload: &Value) -> String {
+pub(crate) fn upstream_events(payload: &Value) -> String {
     let mut events =
         vec![json!({"type":"response.created","response":{"id":"upstream","status":"in_progress","output":[]}})];
     for (index, item) in payload["output"].as_array().unwrap().iter().enumerate() {
@@ -453,14 +440,11 @@ async fn concurrent_children_pause_and_resume_from_durable_tree_json_and_sse() {
                     enabled: true,
                     max_concurrent_subagents: Some(2),
                 }),
-                tools: Some(vec![ResponsesTool::Function(FunctionToolParam {
-                    name: "get_proposal".try_into().unwrap(),
-                    description: None,
-                    parameters: Some(json!({"type":"object","properties":{"proposal":{"type":"string"}}})),
-                    strict: None,
-                    defer_loading: None,
-                    extra: HashMap::default(),
-                })]),
+                tools: Some(vec![
+                    serde_json::from_value(json!({"type":"function","name":"get_proposal",
+                    "parameters":{"type":"object","properties":{"proposal":{"type":"string"}}}}))
+                    .unwrap(),
+                ]),
                 ..Default::default()
             };
             let first = response(request, exec.clone()).await;
@@ -480,16 +464,18 @@ async fn concurrent_children_pause_and_resume_from_durable_tree_json_and_sse() {
                 store: true,
                 stream,
                 previous_response_id: Some(first.id.clone()),
-                input: ResponsesInput::Items(
+                input: ResponsesInput::from(
                     calls
                         .iter()
                         .map(|call| {
                             InputItem::FunctionCallOutput(FunctionToolResultMessage {
+                                id: None,
+                                status: None,
                                 call_id: call.call_id.clone(),
                                 output: ToolCallOutput::Text("proposal details".into()),
                             })
                         })
-                        .collect(),
+                        .collect::<Vec<_>>(),
                 ),
                 ..Default::default()
             };
@@ -511,7 +497,7 @@ async fn concurrent_children_pause_and_resume_from_durable_tree_json_and_sse() {
 #[test]
 fn forks_do_not_duplicate_pending_parent_calls() {
     let history: Vec<InputItem> = serde_json::from_value(json!([
-        {"role":"user","content":"context"},
+        {"type":"message","role":"user","content":"context"},
         {"type":"function_call","call_id":"open","name":"get_proposal","arguments":"{}"},
         {"type":"function_call","call_id":"closed","name":"get_proposal","arguments":"{}"},
         {"type":"function_call_output","call_id":"closed","output":"value"},

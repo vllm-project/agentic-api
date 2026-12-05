@@ -12,9 +12,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agentic_core::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
+use agentic_core::tool::web_search;
 use agentic_core::tool::{
     GatewayExecutor, ToolError, ToolHandler, ToolOutput, ToolType, model_visible_namespace_member_name,
 };
+use agentic_core::types::io::output::{FunctionToolCall, GatewayCallStatus};
 use agentic_core::types::io::{FunctionTool, OutputItem};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use agentic_core::types::tools::WebSearchToolParam;
@@ -51,6 +54,20 @@ impl ToolHandler for CountingWebSearch {
 
 impl GatewayExecutor for CountingWebSearch {
     type ExecutionParams = WebSearchToolParam;
+
+    fn started_output(&self, call: &FunctionToolCall, _params: &WebSearchToolParam) -> Option<OutputItem> {
+        web_search::started_output_item(call)
+    }
+
+    fn public_output(
+        &self,
+        call: &FunctionToolCall,
+        output: &ToolOutput,
+        status: GatewayCallStatus,
+        _params: &WebSearchToolParam,
+    ) -> Option<OutputItem> {
+        web_search::output_item(call, output, status.into())
+    }
 
     fn execute(
         &self,
@@ -376,13 +393,8 @@ async fn run(request: RequestPayload, context: Arc<ExecutionContext>) -> Respons
     }
 }
 
-fn disabled_execution_context(llm_url: String) -> Arc<ExecutionContext> {
-    Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ))
+async fn disabled_execution_context(llm_url: String) -> Arc<ExecutionContext> {
+    Arc::new(TestContext::new(llm_url).build().await)
 }
 
 fn assert_public_search_call(response: &ResponsePayload) -> Value {
@@ -390,7 +402,7 @@ fn assert_public_search_call(response: &ResponsePayload) -> Value {
         panic!("normalized search call must be public")
     };
     assert_eq!(search_call.id, "tsc_search_1");
-    assert_eq!(search_call.call_id, "call_search_1");
+    assert_eq!(search_call.call_id.as_deref(), Some("call_search_1"));
     assert_eq!(search_call.arguments, json!(["weather", "timezone"]));
     let public_search_call = serde_json::to_value(&response.output[0]).expect("public search call serializes");
     assert_eq!(public_search_call["execution"], "client");
@@ -519,12 +531,7 @@ fn loaded_weather_namespace_subset() -> Value {
 async fn function_only_streaming_search_has_public_lifecycle_terminal_and_private_lowering() {
     let (llm_url, requests, _server) =
         spawn_sequenced_streaming_llm(vec![streaming_search_response(r#"["weather","timezone"]"#)]).await;
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ));
+    let context = Arc::new(TestContext::new(llm_url).build().await);
     let mut payload = request(
         &json!("find weather"),
         &json!([array_search_declaration(), deferred_weather()]),
@@ -681,7 +688,7 @@ async fn streaming_incomplete_search_preserves_public_item_in_terminal_response(
 
     for (case, upstream, expected_arguments) in cases {
         let (llm_url, _requests, _server) = spawn_sequenced_streaming_llm(vec![upstream]).await;
-        let context = disabled_execution_context(llm_url);
+        let context = disabled_execution_context(llm_url).await;
         let mut payload = request(
             &json!("find weather"),
             &json!([search_declaration(), deferred_weather()]),
@@ -742,7 +749,7 @@ async fn streaming_rejects_duplicate_search_call_ids_before_their_added_event() 
             json!({"type": "response.output_item.added", "output_index": 1, "item": second}),
         ]);
         let (llm_url, _requests, _server) = spawn_sequenced_streaming_llm(vec![upstream]).await;
-        let context = disabled_execution_context(llm_url);
+        let context = disabled_execution_context(llm_url).await;
         let mut payload = request(
             &json!("find weather"),
             &json!([search_declaration(), deferred_weather()]),
@@ -768,12 +775,7 @@ async fn streaming_rejects_duplicate_search_call_ids_before_their_added_event() 
 async fn malformed_streaming_search_finishes_with_response_failed_not_completed() {
     let (llm_url, _requests, _server) =
         spawn_sequenced_streaming_llm(vec![streaming_search_response("not valid JSON")]).await;
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ));
+    let context = Arc::new(TestContext::new(llm_url).build().await);
     let mut payload = request(
         &json!("find weather"),
         &json!([search_declaration(), deferred_weather()]),
@@ -828,12 +830,15 @@ async fn withheld_function_streams_fail_without_public_call_or_persistence() {
             let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
                 .await
                 .expect("storage schema");
-            let context = Arc::new(ExecutionContext::new(
-                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-                ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
-                Arc::new(reqwest::Client::new()),
-                llm_url,
-            ));
+            let context = Arc::new(
+                TestContext::new(llm_url)
+                    .handlers(
+                        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                        ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
+                    )
+                    .build()
+                    .await,
+            );
             let mut payload = request(&json!("find a tool"), &tools);
             payload.stream = true;
             payload.store = true;
@@ -869,12 +874,7 @@ async fn withheld_function_streams_fail_without_public_call_or_persistence() {
 async fn upstream_failure_after_partial_search_preserves_provider_error_without_normalized_output() {
     let (llm_url, _requests, _server) =
         spawn_sequenced_streaming_llm(vec![streaming_partial_search_failure_response()]).await;
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ));
+    let context = Arc::new(TestContext::new(llm_url).build().await);
     let mut immediate_weather = deferred_weather();
     immediate_weather
         .as_object_mut()
@@ -912,15 +912,16 @@ async fn malformed_streaming_search_is_not_dispatched_or_persisted_after_start()
         .expect("storage schema");
     let calls = Arc::new(AtomicUsize::new(0));
     let context = Arc::new(
-        ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
-            Arc::new(reqwest::Client::new()),
-            llm_url,
-        )
-        .with_gateway_executor(Arc::new(CountingWebSearch {
-            calls: Arc::clone(&calls),
-        })),
+        TestContext::new(llm_url)
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
+            )
+            .gateway_executor(Arc::new(CountingWebSearch {
+                calls: Arc::clone(&calls),
+            }))
+            .build()
+            .await,
     );
     let mut payload = request(
         &json!("find weather"),
@@ -968,7 +969,7 @@ async fn blocking_incomplete_search_preserves_a_non_replayable_public_item() {
             "output": [item]
         })])
         .await;
-        let context = disabled_execution_context(llm_url);
+        let context = disabled_execution_context(llm_url).await;
 
         let response = run(
             request(
@@ -984,7 +985,7 @@ async fn blocking_incomplete_search_preserves_a_non_replayable_public_item() {
             panic!("{case}: incomplete search call must use the public shape");
         };
         assert_eq!(call.id, "tsc_partial", "{case}");
-        assert_eq!(call.call_id, "call_partial", "{case}");
+        assert_eq!(call.call_id.as_deref(), Some("call_partial"), "{case}");
         assert_eq!(call.arguments, expected_arguments, "{case}");
         assert_eq!(call.status, agentic_core::types::ToolSearchStatus::Incomplete, "{case}");
         assert!(response.output[0].to_input_item().is_none(), "{case}");
@@ -1014,7 +1015,7 @@ async fn blocking_accepts_distinct_search_calls_in_native_synthetic_or_mixed_out
             "output": output
         })])
         .await;
-        let context = disabled_execution_context(llm_url);
+        let context = disabled_execution_context(llm_url).await;
         let request = request(
             &json!("find weather"),
             &json!([search_declaration(), deferred_weather()]),
@@ -1082,12 +1083,7 @@ async fn function_only_nonstreaming_manual_three_request_flow() {
         }),
     ])
     .await;
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ));
+    let context = Arc::new(TestContext::new(llm_url).build().await);
     let user = json!({"type": "message", "role": "user", "content": "find weather"});
 
     let first = run(
@@ -1176,15 +1172,12 @@ async fn function_only_nonstreaming_malformed_search_is_atomic_before_gateway_si
         .await;
         let calls = Arc::new(AtomicUsize::new(0));
         let context = Arc::new(
-            ExecutionContext::new(
-                ConversationHandler::new(ConversationStore::disabled()),
-                ResponseHandler::new(ResponseStore::disabled()),
-                Arc::new(reqwest::Client::new()),
-                llm_url,
-            )
-            .with_gateway_executor(Arc::new(CountingWebSearch {
-                calls: Arc::clone(&calls),
-            })),
+            TestContext::new(llm_url)
+                .gateway_executor(Arc::new(CountingWebSearch {
+                    calls: Arc::clone(&calls),
+                }))
+                .build()
+                .await,
         );
         let request = request(
             &json!("find weather"),
@@ -1224,15 +1217,12 @@ async fn declaration_free_replay_malformed_search_is_atomic_before_gateway_side_
     .await;
     let calls = Arc::new(AtomicUsize::new(0));
     let context = Arc::new(
-        ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            llm_url,
-        )
-        .with_gateway_executor(Arc::new(CountingWebSearch {
-            calls: Arc::clone(&calls),
-        })),
+        TestContext::new(llm_url)
+            .gateway_executor(Arc::new(CountingWebSearch {
+                calls: Arc::clone(&calls),
+            }))
+            .build()
+            .await,
     );
     let request = request(&completed_search_replay(), &json!([{"type": "web_search_preview"}]));
 
@@ -1277,12 +1267,7 @@ async fn namespace_nonstreaming_manual_flow_reuses_flattening_and_restoration() 
         }),
     ])
     .await;
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ));
+    let context = Arc::new(TestContext::new(llm_url).build().await);
     let user = json!({"type": "message", "role": "user", "content": "find forecast"});
     let first = run(
         request(
@@ -1371,15 +1356,12 @@ async fn withheld_function_calls_fail_before_gateway_side_effects() {
         .await;
         let calls = Arc::new(AtomicUsize::new(0));
         let context = Arc::new(
-            ExecutionContext::new(
-                ConversationHandler::new(ConversationStore::disabled()),
-                ResponseHandler::new(ResponseStore::disabled()),
-                Arc::new(reqwest::Client::new()),
-                llm_url,
-            )
-            .with_gateway_executor(Arc::new(CountingWebSearch {
-                calls: Arc::clone(&calls),
-            })),
+            TestContext::new(llm_url)
+                .gateway_executor(Arc::new(CountingWebSearch {
+                    calls: Arc::clone(&calls),
+                }))
+                .build()
+                .await,
         );
         let payload = request(
             &json!("find weather"),
@@ -1402,12 +1384,7 @@ async fn withheld_namespace_history_calls_fail_before_inference() {
     let member_name = namespace["tools"][1]["name"].as_str().expect("member name");
     let flat_name = model_visible_namespace_member_name(namespace_name, member_name);
     let (llm_url, requests, _server) = spawn_sequenced_llm(Vec::new()).await;
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ));
+    let context = Arc::new(TestContext::new(llm_url).build().await);
 
     for call in [
         json!({
@@ -1436,12 +1413,7 @@ async fn dynamic_namespace_forward_references_fail_before_inference() {
     let flat_name = model_visible_namespace_member_name(namespace_name, member_name);
     let loaded_subset = loaded_weather_namespace_subset();
     let (llm_url, requests, _server) = spawn_sequenced_llm(Vec::new()).await;
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ));
+    let context = Arc::new(TestContext::new(llm_url).build().await);
 
     for call in [
         json!({

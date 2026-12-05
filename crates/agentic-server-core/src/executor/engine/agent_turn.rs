@@ -5,27 +5,30 @@
 //! pipeline. The pipeline owns ingestion, not tool-loop or agent-tree decisions.
 //! These steps neither spawn agents nor finalize/persist a public response.
 
+mod hosted_search;
+mod round_policy;
+
 use super::accumulate_usage;
+use round_policy::{AsyncContinuations, ClientCalls, classify_round};
 use std::{collections::HashMap, num::NonZeroUsize};
 
-use tracing::{Instrument as _, debug};
+use tracing::Instrument as _;
 
 use crate::executor::compaction::maybe_compact_context;
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::gateway::history::append_input_item;
 use crate::executor::gateway::{
-    BuiltInToolCallBudget, GatewayCallResult, GatewayScheduler, append_gateway_calls_to_new_input,
-    append_output_items_to_input, append_tool_outputs, emit_gateway_start_events, execute_and_emit_output_calls,
-    has_client_owned_calls, public_output_items, relay_round_events,
+    BuiltInToolCallBudget, GatewayCallResult, GatewayScheduler, emit_gateway_start_events,
+    execute_and_emit_output_calls, public_output_items, relay_round_events,
 };
 use crate::executor::pipeline::AgentPipeline;
-use crate::executor::rehydrate::prepare_reasoning_for_vllm;
 use crate::executor::relay::Release;
-use crate::executor::request::{ExecutionContext, RequestContext};
+use crate::executor::request::ExecutionContext;
 use crate::executor::response_budget::ExecutorResponseBudget;
+use crate::executor::telemetry::metrics::Stage;
+use crate::executor::telemetry::stages::inference_round;
 use crate::executor::upstream::{fetch_blocking_payload, fetch_stream_payload};
-use crate::tool::{ToolRegistry, mcp, record_discovered_mcp_tools, responses_declarations};
-use crate::types::io::{InputItem, OutputItem, ResponsesInput, ToolChoice};
+use crate::tool::{ToolRegistry, record_discovered_mcp_tools, responses_declarations};
+use crate::types::io::{OutputItem, ResponseUsage, ResponsesInput};
 use crate::types::request_response::ResponsePayload;
 
 /// Outcome of inspecting one inference round's output, deciding whether the
@@ -54,38 +57,21 @@ pub(super) struct RoundResult {
     pub(super) decision: RoundDecision,
 }
 
-/// Classify one turn's output into a [`RoundDecision`].
-///
-/// Order matters: client-owned calls take precedence (they must be handed back
-/// even when gateway calls are also present in the same turn), then a
-/// no-gateway-work turn is `Done`. Otherwise gateway tools ran — the loop would
-/// continue, unless this was the last permitted round, in which case the budget
-/// is exhausted and the turn is `Incomplete`.
-///
-/// `round` is zero-based; `max_rounds` is the total budget.
-fn classify_round(
-    has_client_owned_calls: bool,
-    gateway_results: &[GatewayCallResult],
-    round: usize,
-    max_rounds: usize,
-) -> RoundDecision {
-    if has_client_owned_calls {
-        RoundDecision::RequiresClientAction
-    } else if gateway_results.is_empty() {
-        RoundDecision::Done
-    } else if round + 1 >= max_rounds {
-        RoundDecision::Incomplete(format!("gateway tool execution exceeded {max_rounds} rounds"))
-    } else {
-        RoundDecision::Continue
-    }
-}
-
+/// Builds the agent's registry. With tool search active, the registry takes the request's prepared catalog.
 pub(super) async fn build_tool_registry(
     agent: &mut AgentPipeline,
     exec_ctx: &ExecutionContext,
     response_budget: &ExecutorResponseBudget,
+    history: Option<&ResponsesInput>,
 ) -> ExecutorResult<ToolRegistry> {
     let mut executors = exec_ctx.gateway_executors.request_scoped();
+    executors.include_file_search_results = agent
+        .request
+        .original_request
+        .include
+        .as_ref()
+        .is_some_and(|include| include.iter().any(|field| field == "file_search_call.results"));
+    let history = history.unwrap_or(&agent.request.enriched_request.input);
     let mut registry: ToolRegistry = match agent.request.enriched_request.tools.as_mut() {
         Some(tools) => {
             // The Responses adapter boundary: the registry is built from the
@@ -97,6 +83,7 @@ pub(super) async fn build_tool_registry(
             let registry = ToolRegistry::build_with_handlers_guarded(
                 &mut declarations,
                 &mut executors,
+                Some(history),
                 |bytes| response_budget.consume(bytes),
                 move || policy.acquire_materialization_permit(),
             )
@@ -106,47 +93,9 @@ pub(super) async fn build_tool_registry(
         }
         None => ToolRegistry::default(),
     };
-    if let Some(state) = agent.tool_search_state().filter(|state| state.is_active()) {
-        registry
-            .validate_tool_availability(state.withheld_function_names(), state.synthetic_tool_search().is_some())?;
-    }
-    registry.cache_listed_mcp_tools(&agent.request.enriched_request.input);
+    registry.cache_listed_mcp_tools(history);
+    hosted_search::attach_tool_search(agent, &mut registry)?;
     Ok(registry)
-}
-
-fn prepare_initial_reasoning_for_vllm(input: &mut ResponsesInput, round: usize, compacted: bool) -> ExecutorResult<()> {
-    if round == 0 && !compacted {
-        return prepare_reasoning_for_vllm(input);
-    }
-    Ok(())
-}
-
-fn record_round_history(
-    ctx: &mut RequestContext,
-    output_items: &[OutputItem],
-    registry: &ToolRegistry,
-    public_output_count: usize,
-) {
-    // Explicit conversations append public output through their durable handler;
-    // the session lease still serializes execution but must not record it twice.
-    if let Some(continuation) = ctx
-        .continuation
-        .as_mut()
-        .filter(|_| ctx.original_request.conversation.is_none())
-    {
-        // The canonical sequence includes reasoning and intermediate messages in
-        // their original positions, followed by this round's tool call outputs.
-        // Discovery records are appended separately from the public response.
-        ctx.new_input_items.extend(
-            output_items
-                .iter()
-                .filter(|item| !matches!(item, OutputItem::McpListTools(_)))
-                .filter_map(OutputItem::to_input_item),
-        );
-        continuation.mark_outputs_recorded(public_output_count);
-    } else {
-        append_gateway_calls_to_new_input(ctx, output_items, registry);
-    }
 }
 
 /// One agent's tool registry and execution state, retained across its rounds.
@@ -156,11 +105,12 @@ fn record_round_history(
 /// therefore remain shared across independently constructed turns as well.
 pub(super) struct AgentTurn<'a> {
     pub(super) pipeline: &'a mut AgentPipeline,
-    registry: ToolRegistry,
+    pub(super) registry: ToolRegistry,
     exec_ctx: &'a ExecutionContext,
     max_rounds: NonZeroUsize,
     next_round: usize,
     tool_call_budget: BuiltInToolCallBudget,
+    async_continuations: AsyncContinuations,
 }
 
 /// A resumable execution snapshot. Canonical input remains with the coordinator
@@ -171,6 +121,7 @@ pub(super) struct AgentExecutionState {
     max_rounds: NonZeroUsize,
     next_round: usize,
     tool_call_budget: BuiltInToolCallBudget,
+    async_continuations: AsyncContinuations,
 }
 
 impl AgentExecutionState {
@@ -181,24 +132,29 @@ impl AgentExecutionState {
         exec: &ExecutionContext,
         budget: &ExecutorResponseBudget,
     ) -> ExecutorResult<()> {
-        self.registry = build_tool_registry(agent, exec, budget).await?;
+        self.registry = build_tool_registry(agent, exec, budget, None).await?;
         Ok(())
     }
 
-    pub(super) fn take_discovery_output(&mut self) -> Vec<OutputItem> {
+    pub(super) fn take_discovery_output(&mut self, history: &ResponsesInput) -> Vec<OutputItem> {
+        // Discovery belongs to the response, including agents whose forked
+        // context omits the root's already-published discovery item.
+        self.registry.cache_listed_mcp_tools(history);
         let output = self
             .registry
             .mcp_list_tool_items()
-            .map(mcp::handler::list_tools_output_item)
+            .cloned()
+            .map(OutputItem::McpListTools)
             .collect();
         self.registry.clear_mcp_list_tool_items();
         output
     }
     pub(super) fn requires_client_action(&self, item: &OutputItem) -> bool {
-        item.requires_client_action(&self.registry)
+        self.registry.requires_client_action(item)
     }
     pub(super) fn restart(&mut self) {
         self.next_round = 0;
+        self.async_continuations = AsyncContinuations::default();
     }
 }
 
@@ -215,6 +171,7 @@ impl<'a> AgentTurn<'a> {
             max_rounds: state.max_rounds,
             next_round: state.next_round,
             tool_call_budget: state.tool_call_budget,
+            async_continuations: state.async_continuations,
         }
     }
 
@@ -224,6 +181,7 @@ impl<'a> AgentTurn<'a> {
             max_rounds: self.max_rounds,
             next_round: self.next_round,
             tool_call_budget: self.tool_call_budget.clone(),
+            async_continuations: self.async_continuations,
         }
     }
     pub(super) async fn new(
@@ -231,8 +189,10 @@ impl<'a> AgentTurn<'a> {
         exec_ctx: &'a ExecutionContext,
         response_budget: &ExecutorResponseBudget,
         max_rounds: NonZeroUsize,
+        history: Option<&ResponsesInput>,
     ) -> ExecutorResult<Self> {
-        let registry = build_tool_registry(agent, exec_ctx, response_budget).await?;
+        let registry = build_tool_registry(agent, exec_ctx, response_budget, history).await?;
+        hosted_search::reject_failed_mcp_listing(&registry)?;
         let tool_call_budget = BuiltInToolCallBudget::new(agent.request.original_request.max_tool_calls_limit()?);
         Ok(Self {
             pipeline: agent,
@@ -241,14 +201,8 @@ impl<'a> AgentTurn<'a> {
             max_rounds,
             next_round: 0,
             tool_call_budget,
+            async_continuations: AsyncContinuations::default(),
         })
-    }
-
-    pub(super) fn discovery_output(&self) -> Vec<OutputItem> {
-        self.registry
-            .mcp_list_tool_items()
-            .map(mcp::handler::list_tools_output_item)
-            .collect()
     }
 
     /// Advance through one inference round and its gateway-executed tools.
@@ -257,8 +211,6 @@ impl<'a> AgentTurn<'a> {
     pub(super) async fn run_round(
         &mut self,
         output_offset: usize,
-        auth: Option<&str>,
-        stream_upstream: bool,
         response_budget: &ExecutorResponseBudget,
     ) -> ExecutorResult<RoundResult> {
         let round = self.next_round;
@@ -268,55 +220,52 @@ impl<'a> AgentTurn<'a> {
             ));
         }
         self.next_round += 1;
-        let multi_agent = self
-            .pipeline
-            .request
-            .enriched_request
-            .multi_agent
-            .as_ref()
-            .is_some_and(|config| config.enabled);
-        // The tree coordinator commits multi-agent summaries by generation.
-        let compaction_usage = if multi_agent {
+        let multi_agent = self.pipeline.request.enriched_request.multi_agent_enabled();
+        // The tree coordinator commits multi-agent summaries by generation. A compaction item is the round's first
+        // output, as on OpenAI; the model's output follows it.
+        let (compaction, compaction_usage) = if multi_agent {
             None
         } else {
-            maybe_compact_context(&mut self.pipeline.request, self.exec_ctx, auth).await?
-        };
-        prepare_initial_reasoning_for_vllm(
-            &mut self.pipeline.request.enriched_request.input,
-            round,
-            compaction_usage.is_some(),
-        )?;
-        let round_span = crate::executor::telemetry::stages::inference_round(round);
-        let mut payload = if stream_upstream {
-            let payload = fetch_stream_payload(
+            self.compact(output_offset).await?
+        }
+        .unzip();
+        if compaction.is_some()
+            && let Some(continuation) = &mut self.pipeline.request.continuation
+        {
+            continuation.mark_outputs_compacted(output_offset);
+        }
+        let output_offset = output_offset + usize::from(compaction.is_some());
+        let round_span = inference_round(round);
+        let timer = self.exec_ctx.metrics.stage(Stage::Inference);
+        let stream_upstream = self.pipeline.is_streaming();
+        let fetched = if stream_upstream {
+            fetch_stream_payload(
                 self.pipeline,
                 self.exec_ctx,
-                auth,
                 &self.registry,
                 output_offset,
                 response_budget,
             )
             .instrument(round_span)
-            .await?;
-            if round == 0 {
-                self.registry.clear_mcp_list_tool_items();
-            }
-            payload
+            .await
         } else {
-            fetch_blocking_payload(
-                self.pipeline,
-                self.exec_ctx,
-                auth,
-                &self.registry,
-                Some(response_budget),
-            )
-            .instrument(round_span)
-            .await?
+            fetch_blocking_payload(self.pipeline, self.exec_ctx, &self.registry, Some(response_budget))
+                .instrument(round_span)
+                .await
         };
+        timer.finish_result(&fetched);
+        let mut payload = fetched?;
+        if stream_upstream && round == 0 {
+            self.registry.clear_mcp_list_tool_items();
+        }
+        // Only what this round's upstream response reported; an absent
+        // `usage` records nothing.
+        self.exec_ctx.metrics.record_response_usage(payload.usage.as_ref());
         let mut round_usage = compaction_usage;
         accumulate_usage(&mut round_usage, payload.usage.take());
         payload.usage = round_usage;
         if matches!(payload.status.as_str(), "error" | "failed") {
+            payload.output.splice(0..0, compaction);
             // A failed round skips tool execution, but its deferred public events
             // (including upstream diagnostics) still precede the terminal event.
             let (ctx, relay) = self.pipeline.parts_mut();
@@ -328,38 +277,101 @@ impl<'a> AgentTurn<'a> {
         }
 
         let current_output = std::mem::take(&mut payload.output);
-        log_custom_tool_calls(&current_output, &self.pipeline.request.response_id);
-        let has_client_owned = has_client_owned_calls(&current_output, &self.registry);
+        self.registry.ensure_loaded_calls(&current_output)?;
+        let client_calls = ClientCalls::of(&current_output, &self.registry);
         let gateway_results = self
             .execute_round_output(&current_output, output_offset, response_budget)
             .await?;
         payload.output = public_output_items(&current_output, &self.registry, &gateway_results)?;
+        payload.output.splice(0..0, compaction);
         if self.tool_call_budget.has_refused() {
             self.pipeline.withhold_builtin_tools();
         }
-        record_round_history(
-            &mut self.pipeline.request,
-            &current_output,
-            &self.registry,
-            output_offset + payload.output.len(),
-        );
 
-        // Completed gateway calls still need their outputs recorded when an
-        // incomplete response or client call prevents another inference round.
-        let decision = if payload.status == "incomplete" {
-            RoundDecision::UpstreamTerminal
-        } else {
-            classify_round(has_client_owned, &gateway_results, round, self.max_rounds.get())
-        };
+        let decision = self.round_decision(&mut payload, client_calls, &gateway_results, round);
         if matches!(decision, RoundDecision::Continue) || multi_agent {
             self.append_round_input(&current_output, &payload.output, multi_agent);
         }
+        let hosted_loads = hosted_search::hosted_search_loads(&gateway_results);
         self.record_gateway_results(gateway_results);
+        // Loads persist with the response whatever this round decided.
+        self.load_hosted_tools(&hosted_loads).await?;
         Ok(RoundResult { payload, decision })
     }
 
+    /// Compacts the turn's model input together with its final output once they pass the compaction threshold, as
+    /// `OpenAI` does after answering, so the next turn starts from that summary. The compaction item is presented at
+    /// `output_offset` as the turn's last output.
+    pub(super) async fn compact_after_turn(
+        &mut self,
+        final_output: &[OutputItem],
+        output_offset: usize,
+    ) -> ExecutorResult<Option<(OutputItem, ResponseUsage)>> {
+        // A compaction this round made is already the start of the model input.
+        let answer = final_output
+            .iter()
+            .filter(|item| !matches!(item, OutputItem::Compaction(_)))
+            .filter_map(OutputItem::to_input_item);
+        self.pipeline.request.enriched_request.input.extend(answer);
+        self.compact(output_offset).await
+    }
+
+    /// Compacts the model input once it passes the compaction threshold, and presents the compaction item at
+    /// `output_offset` of the public output.
+    async fn compact(&mut self, output_offset: usize) -> ExecutorResult<Option<(OutputItem, ResponseUsage)>> {
+        let Some((item, usage)) = maybe_compact_context(self.pipeline, self.exec_ctx).await? else {
+            return Ok(None);
+        };
+        let item = OutputItem::Compaction(item);
+        self.pipeline
+            .relay_mut()
+            .present_compaction(&item, output_offset)
+            .await?;
+        Ok(Some((item, usage)))
+    }
+
+    fn round_decision(
+        &mut self,
+        payload: &mut ResponsePayload,
+        client_calls: ClientCalls,
+        gateway_results: &[GatewayCallResult],
+        round: usize,
+    ) -> RoundDecision {
+        // Completed gateway calls still need their outputs recorded when an
+        // incomplete response or client call prevents another inference round.
+        let reason = payload
+            .incomplete_details
+            .as_ref()
+            .and_then(|details| details.reason.as_deref());
+        let locally_steered = self.pipeline.steering_requested() && reason == Some("steered");
+        if locally_steered && client_calls.synchronous {
+            // A completed client call still requires its actual output. Keep
+            // the ordinary completed parent available for explicit continuation.
+            "completed".clone_into(&mut payload.status);
+            payload.incomplete_details = None;
+            RoundDecision::RequiresClientAction
+        } else if payload.status == "incomplete" {
+            RoundDecision::UpstreamTerminal
+        } else if self.pipeline.steering_requested()
+            && !client_calls.synchronous
+            && (!gateway_results.is_empty() || client_calls.asynchronous)
+        {
+            // The entire admitted gateway batch has settled and its events have
+            // been emitted. Do not start another inference round after steering.
+            RoundDecision::Incomplete("steered".to_owned())
+        } else {
+            classify_round(
+                client_calls,
+                gateway_results,
+                round,
+                self.max_rounds.get(),
+                &mut self.async_continuations,
+            )
+        }
+    }
+
     fn append_round_input(&mut self, output: &[OutputItem], public: &[OutputItem], multi_agent: bool) {
-        self.pipeline.request.enriched_request.tool_choice = Some(ToolChoice::Auto);
+        self.pipeline.request.relax_tool_choice();
         if multi_agent {
             // Preserve client-call kinds for checkpoint validation and output routing.
             // Reuse the public projection; built-in calls retain their canonical history.
@@ -368,34 +380,35 @@ impl<'a> AgentTurn<'a> {
                 .filter_map(|item| match item {
                     OutputItem::ShellCall(call) => Some((call.call_id.as_str(), item)),
                     OutputItem::CustomToolCall(call) => Some((call.call_id.as_str(), item)),
-                    OutputItem::ToolSearchCall(call) => Some((call.call_id.as_str(), item)),
+                    OutputItem::ToolSearchCall(call) => call.call_id.as_deref().map(|call_id| (call_id, item)),
                     _ => None,
                 })
                 .collect();
-            for item in output {
+            for item in output.iter().filter(|item| self.registry.records_output_item(item)) {
                 let item = match item {
                     OutputItem::FunctionCall(call) => client_calls.get(call.call_id.as_str()).copied().unwrap_or(item),
                     item => item,
                 };
-                let input = match item {
-                    OutputItem::ShellCall(call) => Some(InputItem::ShellCall(call.clone())),
-                    OutputItem::CustomToolCall(call) => Some(InputItem::CustomToolCall(call.clone())),
-                    item => item.to_input_item(),
-                };
-                if let Some(input) = input {
-                    append_input_item(&mut self.pipeline.request.enriched_request.input, input);
-                }
+                self.pipeline
+                    .request
+                    .enriched_request
+                    .input
+                    .extend(item.to_input_item());
             }
         } else {
-            append_output_items_to_input(&mut self.pipeline.request.enriched_request.input, output);
+            let recorded = output
+                .iter()
+                .filter(|item| self.registry.records_output_item(item))
+                .filter_map(OutputItem::to_input_item);
+            self.pipeline.request.enriched_request.input.extend(recorded);
         }
     }
 
+    /// Give the model each built-in tool's output; history keeps the public output items.
     fn record_gateway_results(&mut self, results: Vec<GatewayCallResult>) {
-        append_tool_outputs(
-            &mut self.pipeline.request,
-            results.into_iter().map(|result| result.input_item).collect(),
-        );
+        for result in results {
+            self.pipeline.request.enriched_request.input.extend(result.input);
+        }
     }
 
     async fn execute_round_output(
@@ -404,14 +417,13 @@ impl<'a> AgentTurn<'a> {
         output_offset: usize,
         response_budget: &ExecutorResponseBudget,
     ) -> ExecutorResult<Vec<GatewayCallResult>> {
-        let policy = self.exec_ctx.gateway_scheduler_policy.clone();
         let (ctx, relay) = self.pipeline.parts_mut();
         if !relay.has_deferred() {
             return execute_and_emit_output_calls(
                 output_items,
                 &self.registry,
                 output_offset,
-                policy,
+                self.exec_ctx,
                 response_budget,
                 &mut self.tool_call_budget,
                 relay,
@@ -419,21 +431,21 @@ impl<'a> AgentTurn<'a> {
             .await;
         }
 
-        let mut scheduler = GatewayScheduler::plan_with_budget(
+        let scheduler = GatewayScheduler::plan_with_budget(
             output_items,
             &self.registry,
             output_offset,
-            policy,
+            self.exec_ctx.gateway_scheduler_policy.clone(),
             &mut self.tool_call_budget,
-        );
+        )
+        .with_metrics(&self.exec_ctx.metrics);
         let initial_event_run_len = scheduler.initial_event_run_len(output_items, &self.registry);
         emit_gateway_start_events(scheduler.event_plans().take(initial_event_run_len), relay).await?;
 
-        let gateway_results = scheduler.execute_with_budget(response_budget).await?;
-        // Calls ran concurrently; the wire still follows output order.
-        relay_round_events(
+        // Calls run concurrently; the wire still follows output order.
+        let gateway_results = relay_round_events(
             &scheduler,
-            &gateway_results,
+            response_budget,
             output_items.len(),
             relay,
             ctx,
@@ -441,51 +453,5 @@ impl<'a> AgentTurn<'a> {
         )
         .await?;
         Ok(gateway_results)
-    }
-}
-
-fn log_custom_tool_calls(output: &[OutputItem], response_id: &str) {
-    for item in output {
-        if let OutputItem::CustomToolCall(call) = item {
-            debug!(
-                response_id,
-                call_id = %call.call_id,
-                name = %call.name,
-                input_bytes = call.input.len(),
-                "custom tool call requires client execution"
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::types::io::InputItem;
-
-    #[test]
-    fn round_policy_keeps_client_handoff_precedence_and_uses_the_turns_limit() {
-        let results = [GatewayCallResult {
-            item_index: 0,
-            input_item: InputItem::Unknown,
-            public_output: None,
-            omitted: false,
-        }];
-        assert!(matches!(
-            classify_round(true, &results, 0, 1),
-            RoundDecision::RequiresClientAction
-        ));
-        assert!(matches!(classify_round(false, &[], 0, 1), RoundDecision::Done));
-        assert!(matches!(classify_round(false, &results, 0, 2), RoundDecision::Continue));
-        assert!(matches!(
-            classify_round(false, &results, 1, 2),
-            RoundDecision::Incomplete(_)
-        ));
-        // The legacy ten-round policy is supplied by the single-agent adapter,
-        // not hardcoded into shared turn execution or used as a tree budget.
-        assert!(matches!(
-            classify_round(false, &results, 10, 12),
-            RoundDecision::Continue
-        ));
     }
 }

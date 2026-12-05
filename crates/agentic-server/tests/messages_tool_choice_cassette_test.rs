@@ -245,7 +245,7 @@ async fn replay(kind: &str, stream: bool) {
     config.tools.web_search.api_key = Some("local-key".to_owned());
     config.tools.web_search.base_url = Some(url);
     let context = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&context);
     let (url, gateway) = common::spawn_gateway(state).await;
     let gateway = Server(gateway);
@@ -272,9 +272,10 @@ async fn replay(kind: &str, stream: bool) {
     {
         let actual = upstream.requests.lock().await;
         assert_eq!(actual.len(), 4);
-        for rounds in actual.chunks_exact(2) {
+        for rounds in actual.as_chunks::<2>().0 {
             assert_eq!(
-                rounds, expected_requests,
+                rounds.as_slice(),
+                expected_requests.as_slice(),
                 "complete provider requests must match the recording"
             );
         }

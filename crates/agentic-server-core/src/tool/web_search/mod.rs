@@ -3,47 +3,59 @@
 //! `mod.rs` owns the OpenAI-facing adapter: the [`WebSearchHandler`], the
 //! mapping to public `web_search_call` output items. [`provider`] defines the
 //! private provider contract, normalized result types, and the response helpers every provider shares. [`args`]
-//! parses the model's arguments; provider modules ([`you`], [`brave`], [`tavily`], [`searxng`]) shape requests and
-//! map responses.
+//! parses the model's arguments; provider modules ([`you`], [`brave`], [`tavily`], [`searxng`],
+//! [`serply`], [`keenable`], [`sofya`]) shape requests and map responses.
 
 pub(crate) mod args;
 pub(crate) mod brave;
-mod provider;
+pub(crate) mod keenable;
+pub(crate) mod provider;
+mod query_timeout;
 pub(crate) mod searxng;
+pub(crate) mod serply;
+pub(crate) mod sofya;
 pub(crate) mod tavily;
 pub(crate) mod you;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt};
-use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use self::args::{MAX_WEB_SEARCH_QUERIES, WebSearchArguments};
 use self::brave::BraveSearchProvider;
+use self::keenable::KeenableSearchProvider;
 use self::provider::{
-    ApiKey, WebSearchProvider, WebSearchProviderMetadata, WebSearchProviderResponse, WebSearchResult, clean_base_url,
-    null_as_default, read_response_limited,
+    ApiKey, WebSearchProvider, WebSearchProviderMetadata, WebSearchProviderResponse, clean_base_url, null_as_default,
+    read_response_limited,
 };
+use self::query_timeout::WEB_SEARCH_QUERY_TIMEOUT;
 use self::searxng::SearxngSearchProvider;
+use self::serply::SerplySearchProvider;
+use self::sofya::SofyaSearchProvider;
 use self::tavily::TavilySearchProvider;
-use self::you::{YOU_API_BASE_URL, YOU_API_KEY, YouSearchProvider};
+use self::you::YouSearchProvider;
 use super::handler::MAX_GATEWAY_TOOL_OUTPUT_BYTES;
-use super::handler::{GatewayExecutor, GatewayToolEventPlan, ToolError, ToolHandler, ToolOutput};
+use super::handler::{GatewayExecutor, ToolError, ToolHandler, ToolOutput};
 use super::ownership::GatewayBinding;
 use super::registry::{ToolEntry, ToolType};
 use crate::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, WebSearchProviderConfig, WebSearchProviderKind};
 use crate::types::io::output::{
     FunctionToolCall, GatewayCallStatus, WebSearchCall, WebSearchCallStatus, WebSearchSource,
 };
-use crate::types::io::{FunctionTool, OutputItem};
+use crate::types::io::web_search::{WebSearchResult, WebSearchResultSections, WebSearchToolOutput};
+use crate::types::io::{FunctionTool, FunctionToolType, OutputItem};
 use crate::types::tools::WebSearchToolParam;
+use crate::types::tools::names::WEB_SEARCH_TOOL_NAME;
+use crate::utils::uuid7_str;
 
 #[derive(Default)]
 struct CountingWriter {
@@ -73,7 +85,7 @@ pub(crate) fn insert_web_search_entry(
     executor: Arc<WebSearchExecutor>,
 ) {
     entries.insert(
-        "web_search".to_owned(),
+        WEB_SEARCH_TOOL_NAME.to_owned(),
         ToolEntry::gateway(
             ToolType::WebSearch,
             None,
@@ -85,8 +97,8 @@ pub(crate) fn insert_web_search_entry(
 #[must_use]
 pub(crate) fn web_search_function_tool() -> FunctionTool {
     FunctionTool {
-        type_: "function".to_owned(),
-        name: "web_search".to_owned(),
+        type_: FunctionToolType::Function,
+        name: WEB_SEARCH_TOOL_NAME.to_owned(),
         description: Some(
             "Search the public web for current information and return structured web and news results.".to_owned(),
         ),
@@ -140,12 +152,10 @@ pub(crate) fn web_search_function_tool() -> FunctionTool {
     }
 }
 
+/// The `web_search_call` for a completed or failed search, for a web search executor's
+/// [`GatewayExecutor::public_output`].
 #[must_use]
-pub(crate) fn output_item(
-    call: &FunctionToolCall,
-    output: &ToolOutput,
-    status: WebSearchCallStatus,
-) -> Option<OutputItem> {
+pub fn output_item(call: &FunctionToolCall, output: &ToolOutput, status: WebSearchCallStatus) -> Option<OutputItem> {
     let parsed_output = serde_json::from_str::<Value>(&output.output).ok();
     let queries = parsed_output
         .as_ref()
@@ -158,8 +168,9 @@ pub(crate) fn output_item(
         .ok()
 }
 
+/// The in-progress `web_search_call`, for a web search executor's [`GatewayExecutor::started_output`].
 #[must_use]
-pub(crate) fn started_output_item(call: &FunctionToolCall) -> Option<OutputItem> {
+pub fn started_output_item(call: &FunctionToolCall) -> Option<OutputItem> {
     WebSearchCall::try_new(
         call_output_id(call),
         WebSearchCallStatus::InProgress,
@@ -175,19 +186,10 @@ pub struct WebSearchHandler {
     provider: Option<Arc<dyn WebSearchProvider>>,
     max_concurrent_queries: NonZeroUsize,
     query_permits: Arc<Semaphore>,
+    query_timeout: Duration,
 }
 
 impl WebSearchHandler {
-    #[must_use]
-    pub fn from_env(client: Arc<reqwest::Client>) -> Self {
-        Self::from_values(
-            client,
-            std::env::var(YOU_API_KEY).ok(),
-            std::env::var(YOU_API_BASE_URL).ok(),
-            DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
-        )
-    }
-
     /// Builds the You.com-backed handler.
     ///
     /// `max_concurrent_queries` is the gateway-wide ceiling; the provider's own
@@ -220,6 +222,12 @@ impl WebSearchHandler {
             .map_or(max_concurrent_gateway_calls, |ceiling| {
                 ceiling.min(max_concurrent_gateway_calls)
             });
+        // What a provider with its own request ceiling is built with: the
+        // operator's override, else the provider default, else the gateway limit.
+        let provider_ceiling = config
+            .max_concurrent_queries
+            .or(config.provider.default_max_concurrent_queries())
+            .unwrap_or(max_concurrent_gateway_calls);
         let provider: Arc<dyn WebSearchProvider> = match config.provider {
             WebSearchProviderKind::You => Arc::new(YouSearchProvider::from_values(
                 client,
@@ -230,29 +238,38 @@ impl WebSearchHandler {
                 client,
                 config.api_key.clone(),
                 config.base_url.clone(),
-                config
-                    .max_concurrent_queries
-                    .or(WebSearchProviderKind::Brave.default_max_concurrent_queries())
-                    .unwrap_or(max_concurrent_gateway_calls),
+                provider_ceiling,
             )),
             WebSearchProviderKind::Tavily => Arc::new(TavilySearchProvider::from_values(
                 client,
                 config.api_key.clone(),
                 config.base_url.clone(),
-                config
-                    .max_concurrent_queries
-                    .or(WebSearchProviderKind::Tavily.default_max_concurrent_queries())
-                    .unwrap_or(max_concurrent_gateway_calls),
+                provider_ceiling,
             )),
             // SearXNG deliberately does not take `client`: it builds its own
             // client with redirects disabled (see `redirect_free_client`).
             WebSearchProviderKind::Searxng => Arc::new(SearxngSearchProvider::from_values(
                 config.api_key.clone(),
                 config.base_url.clone(),
-                config
-                    .max_concurrent_queries
-                    .or(WebSearchProviderKind::Searxng.default_max_concurrent_queries())
-                    .unwrap_or(max_concurrent_gateway_calls),
+                provider_ceiling,
+            )),
+            WebSearchProviderKind::Serply => Arc::new(SerplySearchProvider::from_values(
+                client,
+                config.api_key.clone(),
+                config.base_url.clone(),
+                provider_ceiling,
+            )),
+            WebSearchProviderKind::Keenable => Arc::new(KeenableSearchProvider::from_values(
+                client,
+                config.api_key.clone(),
+                config.base_url.clone(),
+                provider_ceiling,
+            )),
+            WebSearchProviderKind::Sofya => Arc::new(SofyaSearchProvider::from_values(
+                client,
+                config.api_key.clone(),
+                config.base_url.clone(),
+                provider_ceiling,
             )),
         };
         let effective = effective_query_concurrency(provider.as_ref(), requested);
@@ -276,6 +293,7 @@ impl WebSearchHandler {
             provider: None,
             max_concurrent_queries: DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
             query_permits: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS.get())),
+            query_timeout: WEB_SEARCH_QUERY_TIMEOUT,
         }
     }
 
@@ -292,6 +310,7 @@ impl WebSearchHandler {
             provider: Some(provider),
             max_concurrent_queries,
             query_permits: Arc::new(Semaphore::new(max_concurrent_queries.get())),
+            query_timeout: WEB_SEARCH_QUERY_TIMEOUT,
         }
     }
 
@@ -313,11 +332,13 @@ impl WebSearchHandler {
                 .map(|query| {
                     let provider = Arc::clone(provider);
                     let query_permits = Arc::clone(&self.query_permits);
+                    let query_timeout = self.query_timeout;
                     async move {
                         let _permit = query_permits.acquire_owned().await.map_err(|error| {
                             ToolError::Execution(format!("web_search query scheduler closed: {error}"))
                         })?;
-                        provider.search(&query, args_ref, params).await
+                        query_timeout::with_query_timeout(query_timeout, provider.search(&query, args_ref, params))
+                            .await?
                     }
                 })
                 .buffered(self.max_concurrent_queries.get()),
@@ -343,10 +364,10 @@ impl WebSearchHandler {
             metadata.push(response.metadata);
         }
         let output = serde_json::to_string(&WebSearchToolOutput {
-            query: &queries[0],
-            queries,
+            query: Cow::Borrowed(&queries[0]),
+            queries: Cow::Borrowed(queries),
             results,
-            metadata,
+            metadata: Some(metadata),
         })
         .map_err(|e| ToolError::Execution(format!("failed to serialize web_search output: {e}")))?;
         if output.len() > MAX_GATEWAY_TOOL_OUTPUT_BYTES {
@@ -364,21 +385,6 @@ fn effective_query_concurrency(provider: &dyn WebSearchProvider, requested: NonZ
     provider
         .max_concurrent_requests()
         .map_or(requested, |ceiling| requested.min(ceiling))
-}
-
-#[derive(Debug, Default, Serialize)]
-struct WebSearchResultSections {
-    web: Vec<WebSearchResult>,
-    news: Vec<WebSearchResult>,
-}
-
-/// Model-facing `web_search` tool output; field order is the wire contract.
-#[derive(Debug, Serialize)]
-struct WebSearchToolOutput<'a> {
-    query: &'a str,
-    queries: &'a [String],
-    results: WebSearchResultSections,
-    metadata: Vec<WebSearchProviderMetadata>,
 }
 
 impl ToolHandler for WebSearchHandler {
@@ -412,7 +418,7 @@ impl GatewayExecutor for WebSearchHandler {
         let arguments = arguments.to_owned();
         let params = params.clone();
         Box::pin(async move {
-            if tool_name != "web_search" {
+            if tool_name != WEB_SEARCH_TOOL_NAME {
                 return Err(ToolError::Config(format!(
                     "web_search handler cannot execute tool '{tool_name}'"
                 )));
@@ -425,8 +431,8 @@ impl GatewayExecutor for WebSearchHandler {
         true
     }
 
-    fn plan_gateway_events(&self, call: &FunctionToolCall, _params: &WebSearchToolParam) -> GatewayToolEventPlan {
-        GatewayToolEventPlan::new(started_output_item(call))
+    fn started_output(&self, call: &FunctionToolCall, _params: &WebSearchToolParam) -> Option<OutputItem> {
+        started_output_item(call)
     }
 
     fn public_output(
@@ -455,7 +461,7 @@ fn call_output_id(call: &FunctionToolCall) -> String {
     if let Some(suffix) = call.call_id.strip_prefix("call_").filter(|suffix| !suffix.is_empty()) {
         return format!("ws_{suffix}");
     }
-    crate::utils::uuid7_str("ws_")
+    uuid7_str("ws_")
 }
 
 fn queries_from_value(value: &Value) -> Option<Vec<String>> {
@@ -507,6 +513,14 @@ mod tests {
             search_uuid: None,
             latency: None,
         }
+    }
+
+    /// Handler with a custom per-query deadline so the timeout path can be
+    /// exercised without waiting for the production 10s budget.
+    fn with_query_timeout(provider: Arc<dyn WebSearchProvider>, query_timeout: Duration) -> WebSearchHandler {
+        let mut handler = WebSearchHandler::with_provider(provider);
+        handler.query_timeout = query_timeout;
+        handler
     }
 
     #[derive(Debug)]
@@ -664,6 +678,47 @@ mod tests {
         assert_eq!(body["metadata"].as_array().unwrap().len(), 2);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn web_search_handler_bounds_each_query_with_a_timeout() {
+        #[derive(Debug)]
+        struct HangingProvider;
+
+        impl WebSearchProvider for HangingProvider {
+            fn search<'a>(
+                &'a self,
+                _query: &'a str,
+                _args: &'a WebSearchArguments,
+                _config: &'a WebSearchToolParam,
+            ) -> Pin<Box<dyn Future<Output = Result<WebSearchProviderResponse, ToolError>> + Send + 'a>> {
+                Box::pin(async move {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    Ok(WebSearchProviderResponse {
+                        web: Vec::new(),
+                        news: Vec::new(),
+                        metadata: metadata("hanging"),
+                    })
+                })
+            }
+        }
+
+        let deadline = Duration::from_secs(3);
+        let handler = with_query_timeout(Arc::new(HangingProvider), deadline);
+        let error = handler
+            .execute(
+                "call_search",
+                "web_search",
+                r#"{"query":" potato "}"#,
+                &WebSearchToolParam::default(),
+            )
+            .await
+            .expect_err("a hanging provider must be cut off by the timeout");
+
+        assert!(
+            error.to_string().contains("web_search query timed out after 3s"),
+            "unexpected error: {error}"
+        );
+    }
+
     #[tokio::test]
     async fn web_search_handler_bounds_aggregate_query_results() {
         let handler = WebSearchHandler::with_provider(Arc::new(LargeSearchProvider));
@@ -717,40 +772,6 @@ mod tests {
         first.expect("first batched call");
         second.expect("second batched call");
         assert_eq!(provider.max_active.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn web_search_output_serializes_in_wire_order() {
-        let output = WebSearchToolOutput {
-            query: "potato",
-            queries: &["potato".to_owned()],
-            results: WebSearchResultSections {
-                web: vec![WebSearchResult {
-                    url: "https://example.com/potato".to_owned(),
-                    title: Some("Potato".to_owned()),
-                    description: Some("A tuber".to_owned()),
-                    snippets: vec!["Starchy.".to_owned()],
-                    page_age: None,
-                    contents: None,
-                }],
-                news: vec![WebSearchResult::default()],
-            },
-            metadata: vec![WebSearchProviderMetadata {
-                provider: WebSearchProviderKind::You,
-                query: "potato".to_owned(),
-                search_uuid: Some("s1".to_owned()),
-                latency: Some(0.12),
-            }],
-        };
-        assert_eq!(
-            serde_json::to_string(&output).unwrap(),
-            concat!(
-                r#"{"query":"potato","queries":["potato"],"#,
-                r#""results":{"web":[{"url":"https://example.com/potato","title":"Potato","#,
-                r#""description":"A tuber","snippets":["Starchy."]}],"news":[{}]},"#,
-                r#""metadata":[{"query":"potato","search_uuid":"s1","latency":0.12}]}"#
-            )
-        );
     }
 
     #[test]
@@ -862,5 +883,58 @@ mod tests {
         first.expect("first batched call");
         second.expect("second batched call");
         assert_eq!(provider.max_active.load(Ordering::SeqCst), 1);
+    }
+
+    fn sections() -> WebSearchResultSections {
+        WebSearchResultSections {
+            web: vec![WebSearchResult {
+                url: "https://example.com/potato".to_owned(),
+                title: Some("Potato".to_owned()),
+                description: Some("A tuber".to_owned()),
+                snippets: vec!["Starchy.".to_owned()],
+                page_age: None,
+                contents: None,
+            }],
+            news: vec![WebSearchResult::default()],
+        }
+    }
+
+    #[test]
+    fn web_search_output_serializes_in_wire_order() {
+        let queries = ["potato".to_owned()];
+        let output = WebSearchToolOutput {
+            query: Cow::Borrowed("potato"),
+            queries: Cow::Borrowed(&queries),
+            results: sections(),
+            metadata: Some(vec![WebSearchProviderMetadata {
+                provider: WebSearchProviderKind::You,
+                query: "potato".to_owned(),
+                search_uuid: Some("s1".to_owned()),
+                latency: Some(0.12),
+            }]),
+        };
+        let text = serde_json::to_string(&output).unwrap();
+        assert_eq!(
+            text,
+            concat!(
+                r#"{"query":"potato","queries":["potato"],"#,
+                r#""results":{"web":[{"url":"https://example.com/potato","title":"Potato","#,
+                r#""description":"A tuber","snippets":["Starchy."]}],"news":[{}]},"#,
+                r#""metadata":[{"query":"potato","search_uuid":"s1","latency":0.12}]}"#
+            )
+        );
+
+        // Read back without its metadata, it serializes as a native call shows it.
+        let read: WebSearchToolOutput<'_> = serde_json::from_str(&text).unwrap();
+        assert!(read.metadata.is_none());
+        assert_eq!(read.queries.as_ref(), ["potato".to_owned()]);
+        assert_eq!(
+            serde_json::to_string(&read).unwrap(),
+            concat!(
+                r#"{"query":"potato","queries":["potato"],"#,
+                r#""results":{"web":[{"url":"https://example.com/potato","title":"Potato","#,
+                r#""description":"A tuber","snippets":["Starchy."]}],"news":[{}]}}"#
+            )
+        );
     }
 }

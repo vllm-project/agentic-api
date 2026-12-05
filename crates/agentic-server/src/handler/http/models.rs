@@ -1,3 +1,6 @@
+mod source;
+
+use source::model_list;
 use std::future::Future;
 
 use axum::extract::{Path, Query, State};
@@ -9,12 +12,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tracing::{debug, info, warn};
 
-use agentic_core::proxy::{ProxyBody, ProxyResponse, error_response, processed_response_headers, proxy_get};
+use agentic_core::proxy::{ProxyBody, ProxyResponse, error_response, processed_response_headers};
 use agentic_core::readiness::{LLM_READINESS_PROBE_TIMEOUT, LlmReadiness, probe_llm_readiness};
+use agentic_core::types::messages::ReasoningEffortLevel;
 
 use super::super::common::convert_response;
 use crate::app::AppState;
-use crate::model_capabilities::{InputModalities, ModelCapabilities, UpstreamCapabilities};
+use crate::model_capabilities::{
+    CodexReasoningLevel, DEFAULT_REASONING_LEVELS, InputModalities, ModelCapabilities, UpstreamCapabilities,
+};
 
 /// One model entry of an upstream OpenAI-compatible `/v1/models` payload.
 ///
@@ -54,20 +60,9 @@ struct UpstreamModelId {
     id: Option<String>,
 }
 
-/// Reasoning effort levels Codex offers for a model.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum ReasoningEffort {
-    Low,
-    Medium,
-    High,
-}
-
-/// One selectable reasoning level with its Codex-facing description.
-#[derive(Debug, Serialize)]
-struct SupportedReasoningLevel {
-    effort: ReasoningEffort,
-    description: &'static str,
+/// Describe `levels` in the order the catalog lists them.
+fn supported_reasoning_levels(levels: &[ReasoningEffortLevel]) -> Vec<CodexReasoningLevel> {
+    levels.iter().copied().map(CodexReasoningLevel::from_effort).collect()
 }
 
 /// How Codex truncates oversized tool output for a model.
@@ -100,7 +95,7 @@ struct CodexModelInfo {
     shell_type: &'static str,
     visibility: &'static str,
     base_instructions: &'static str,
-    supported_reasoning_levels: Vec<SupportedReasoningLevel>,
+    supported_reasoning_levels: Vec<CodexReasoningLevel>,
     supports_reasoning_summaries: bool,
     default_reasoning_summary: &'static str,
     support_verbosity: bool,
@@ -138,20 +133,7 @@ impl Default for CodexModelInfo {
             shell_type: "shell_command",
             visibility: "list",
             base_instructions: "",
-            supported_reasoning_levels: vec![
-                SupportedReasoningLevel {
-                    effort: ReasoningEffort::Low,
-                    description: "Fast responses with lighter reasoning",
-                },
-                SupportedReasoningLevel {
-                    effort: ReasoningEffort::Medium,
-                    description: "Balances speed and reasoning depth",
-                },
-                SupportedReasoningLevel {
-                    effort: ReasoningEffort::High,
-                    description: "Greater reasoning depth for complex problems",
-                },
-            ],
+            supported_reasoning_levels: supported_reasoning_levels(DEFAULT_REASONING_LEVELS),
             supports_reasoning_summaries: false,
             default_reasoning_summary: "auto",
             support_verbosity: false,
@@ -197,6 +179,7 @@ fn upstream_model_to_codex(model: &UpstreamModel, capabilities: &ModelCapabiliti
         auto_review_model_override: id.to_owned(),
         supports_reasoning_summaries: upstream.reasoning,
         input_modalities: capabilities.resolve(id, upstream),
+        supported_reasoning_levels: supported_reasoning_levels(capabilities.resolve_reasoning_levels(id)),
         context_window,
         max_context_window: context_window,
         ..CodexModelInfo::default()
@@ -257,10 +240,11 @@ pub async fn health() -> impl IntoResponse {
 }
 
 async fn upstream_is_ready(state: &AppState) -> bool {
+    let config = &state.proxy_state.config;
     match probe_llm_readiness(
         &state.llm_readiness_client,
-        &state.llm_api_base,
-        state.openai_api_key.as_deref(),
+        &config.llm_api_base,
+        config.openai_api_key.as_deref(),
         LLM_READINESS_PROBE_TIMEOUT,
     )
     .await
@@ -290,7 +274,11 @@ async fn upstream_is_ready(state: &AppState) -> bool {
 }
 
 async fn configured_upstream_is_ready(state: &AppState) -> bool {
-    state.skip_llm_ready_check || upstream_is_ready(state).await
+    if let Some(status) = &state.direct_status {
+        status.is_ready()
+    } else {
+        state.proxy_state.config.skip_llm_ready_check || upstream_is_ready(state).await
+    }
 }
 
 async fn dependencies_are_ready(
@@ -332,6 +320,9 @@ async fn dependencies_are_ready(
     tag = "health",
 ))]
 pub async fn ready(State(state): State<AppState>) -> impl IntoResponse {
+    if state.shutdown_token.is_cancelled() || state.direct_status.as_ref().is_some_and(|status| !status.is_ready()) {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
     let Some(probe) = state.readiness_tracker.try_start_probe() else {
         let cached_ready = state.readiness_tracker.last_result().unwrap_or(false);
         debug!(
@@ -377,9 +368,9 @@ pub struct ModelsParams {
 /// GET /v1/models — Codex-aware model list.
 ///
 /// When `?client_version` is present (Codex CLI), fetches vLLM's model list via
-/// [`proxy_get`] and transforms it into the Codex `ModelsResponse` shape
+/// [`agentic_core::proxy::proxy_get`] and transforms it into the Codex `ModelsResponse` shape
 /// (`{ "models": [...] }` with rich metadata). Without `client_version`, the
-/// upstream response is returned unchanged via [`proxy_get`].
+/// upstream response is returned unchanged via [`agentic_core::proxy::proxy_get`].
 #[cfg_attr(feature = "openapi", utoipa::path(
     get,
     path = "/v1/models",
@@ -397,7 +388,7 @@ pub struct ModelsParams {
     tag = "models",
 ))]
 pub async fn models(State(state): State<AppState>, headers: HeaderMap, Query(params): Query<ModelsParams>) -> Response {
-    let upstream = proxy_get("/v1/models", &headers, &state.proxy_state).await;
+    let upstream = model_list(&state, &headers).await;
 
     if params.client_version.is_none() {
         return convert_response(upstream);
@@ -408,7 +399,7 @@ pub async fn models(State(state): State<AppState>, headers: HeaderMap, Query(par
         Err(response) => return response,
     };
 
-    match build_codex_models_response(&upstream_bytes, &state.model_capabilities) {
+    match build_codex_models_response(&upstream_bytes, &state.exec_ctx.model_capabilities) {
         Ok(response) => axum::Json(response).into_response(),
         Err(error) => invalid_model_list(&error),
     }
@@ -435,7 +426,7 @@ pub async fn models(State(state): State<AppState>, headers: HeaderMap, Query(par
     tag = "models",
 ))]
 pub async fn retrieve_model(State(state): State<AppState>, headers: HeaderMap, Path(model): Path<String>) -> Response {
-    let upstream = proxy_get("/v1/models", &headers, &state.proxy_state).await;
+    let upstream = model_list(&state, &headers).await;
     let mut response_headers = processed_response_headers(&upstream.headers);
     let upstream_bytes = match model_list_body(upstream) {
         Ok(bytes) => bytes,
@@ -499,9 +490,11 @@ mod tests {
 
     use serde_json::{Value, json};
 
+    use agentic_core::types::{ReasoningEffortLevel, ServiceTier};
+
     use super::{build_codex_models_response, dependencies_are_ready, find_upstream_model};
     use crate::app::ReadinessTracker;
-    use crate::model_capabilities::{InputModalities, ModelCapabilities};
+    use crate::model_capabilities::{InputModalities, ModelCapabilities, ModelOverride, SupportedReasoningLevels};
 
     const UPSTREAM_MODELS: &str = r#"{
         "object": "list",
@@ -513,10 +506,45 @@ mod tests {
         ]
     }"#;
 
+    /// An override carrying only the listed input modalities.
+    fn modalities(modalities: InputModalities) -> ModelOverride {
+        ModelOverride {
+            input_modalities: Some(modalities),
+            ..ModelOverride::default()
+        }
+    }
+
+    /// An override carrying only the listed reasoning levels.
+    fn levels(levels: &[ReasoningEffortLevel]) -> ModelOverride {
+        ModelOverride {
+            supported_reasoning_levels: Some(
+                SupportedReasoningLevels::try_new(levels).expect("valid reasoning levels"),
+            ),
+            ..ModelOverride::default()
+        }
+    }
+
     fn configured_capabilities() -> ModelCapabilities {
         ModelCapabilities::new(BTreeMap::from([
-            ("vision-model".to_owned(), InputModalities::TextAndImage),
-            ("pinned-text-model".to_owned(), InputModalities::Text),
+            (
+                "vision-model".to_owned(),
+                ModelOverride {
+                    sampling_supported: Some(false),
+                    logprobs_supported: Some(false),
+                    service_tiers: Some(vec![ServiceTier::Default]),
+                    prompt_cache_options_supported: Some(true),
+                    prompt_cache_retention_supported: Some(false),
+                    ..modalities(InputModalities::TextAndImage)
+                },
+            ),
+            (
+                "unlisted-model".to_owned(),
+                ModelOverride {
+                    sampling_supported: Some(false),
+                    ..ModelOverride::default()
+                },
+            ),
+            ("pinned-text-model".to_owned(), modalities(InputModalities::Text)),
         ]))
     }
 
@@ -557,6 +585,44 @@ mod tests {
             entry(&models, "plain-model")["input_modalities"],
             json!(["text"]),
             "an unknown model without metadata must stay text-only"
+        );
+    }
+
+    #[test]
+    fn catalog_lists_configured_reasoning_levels_in_order() {
+        let capabilities = ModelCapabilities::new(BTreeMap::from([(
+            "plain-model".to_owned(),
+            levels(&[
+                ReasoningEffortLevel::Low,
+                ReasoningEffortLevel::High,
+                ReasoningEffortLevel::Max,
+            ]),
+        )]));
+        let models = catalog(UPSTREAM_MODELS, &capabilities);
+
+        assert_eq!(
+            entry(&models, "plain-model")["supported_reasoning_levels"],
+            json!([
+                {"effort": "low", "description": "Fast responses with lighter reasoning"},
+                {"effort": "high", "description": "Greater reasoning depth for complex problems"},
+                {"effort": "max", "description": "Maximum reasoning depth for the hardest problems"}
+            ]),
+            "a configured model must advertise its levels in the configured order"
+        );
+    }
+
+    #[test]
+    fn catalog_keeps_the_default_reasoning_levels_without_configuration() {
+        let models = catalog(UPSTREAM_MODELS, &ModelCapabilities::default());
+
+        assert_eq!(
+            entry(&models, "plain-model")["supported_reasoning_levels"],
+            json!([
+                {"effort": "low", "description": "Fast responses with lighter reasoning"},
+                {"effort": "medium", "description": "Balances speed and reasoning depth"},
+                {"effort": "high", "description": "Greater reasoning depth for complex problems"}
+            ]),
+            "an unconfigured model must keep the default levels"
         );
     }
 
@@ -611,6 +677,11 @@ mod tests {
     #[test]
     fn catalog_entries_keep_the_codex_key_set() {
         let models = catalog(UPSTREAM_MODELS, &configured_capabilities());
+        assert_eq!(
+            models.len(),
+            4,
+            "configured capabilities do not advertise unlisted upstream models"
+        );
         let model = entry(&models, "vision-model");
         let mut keys: Vec<&str> = model
             .as_object()
@@ -798,6 +869,18 @@ mod tests {
         )
         .await
         .expect("upstream failure must win before the pending storage check");
+
+        assert!(!result);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dependency_check_fails_fast_when_storage_is_unready() {
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            dependencies_are_ready(future::ready(false), future::pending()),
+        )
+        .await
+        .expect("storage failure must win before the pending upstream check");
 
         assert!(!result);
     }

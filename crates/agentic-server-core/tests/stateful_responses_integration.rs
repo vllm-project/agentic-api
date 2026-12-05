@@ -1,15 +1,15 @@
 //! Cassette-based integration tests for the Responses API (cases 1–5).
 //!
 //! Mirrors `test_responses_api.py`. Each test replays a YAML cassette
-//! against a mock HTTP server and verifies `execute()` output.
+//! against a mock HTTP server and verifies `ExecuteRequest::run` output.
 
 mod support;
 
 use agentic_core::executor::request::RequestContext;
-use agentic_core::executor::{
-    ExecutionContext, ExecutorError, execute, persist_response, persist_turn, rehydrate_conversation,
-};
-use agentic_core::storage::InOutItem;
+use agentic_core::executor::{ExecuteRequest, ExecutionContext, ExecutorError, commit, persist_turn, rehydrate};
+use agentic_core::storage::{ResponseStore, StorageError};
+use agentic_core::types::conversations::ConversationMetadata;
+use agentic_core::types::io::InOutItem;
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use agentic_core::types::tools::{FunctionToolParam, NonEmptyToolName};
 use agentic_core::{
@@ -39,10 +39,11 @@ async fn test_single_turn_nonstreaming() {
 
     // Act
     let payload = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t1.request.body.input, t1.request.body.store, false, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("execute"),
     );
@@ -63,10 +64,11 @@ async fn test_single_turn_streaming() {
 
     // Act
     let payload = collect_stream(
-        execute(
+        ExecuteRequest::new(
             make_request(&t1.request.body.input, t1.request.body.store, true, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("execute"),
     )
@@ -84,10 +86,11 @@ async fn test_single_turn_streaming_emits_response_completed_event() {
     let t1 = &cassette.turns[0];
     let fixture = TestFixture::new(&[t1]).await;
 
-    let result = execute(
+    let result = ExecuteRequest::new(
         make_request(&t1.request.body.input, t1.request.body.store, true, None, None),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await
     .expect("execute");
     let Either::Right(stream) = result else {
@@ -124,10 +127,11 @@ async fn test_stream_persists_when_client_disconnects_after_completion_event() {
     let responses = vec![t1, t1];
     let fixture = TestFixture::new(&responses).await;
 
-    let result = execute(
+    let result = ExecuteRequest::new(
         make_request(&t1.request.body.input, true, true, None, None),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await
     .expect("execute");
     let Either::Right(stream) = result else {
@@ -150,10 +154,11 @@ async fn test_stream_persists_when_client_disconnects_after_completion_event() {
     // immediately after receiving the terminal response event.
     drop(stream);
 
-    let follow_up = execute(
+    let follow_up = ExecuteRequest::new(
         make_request("follow up", true, true, Some(response_id), None),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await
     .expect("response must be persisted before response.completed is emitted");
     assert!(matches!(follow_up, Either::Right(_)));
@@ -169,18 +174,20 @@ async fn test_two_turn_nonstreaming_previous_response_id() {
 
     // Act
     let p1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t1.request.body.input, true, false, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("t1"),
     );
     let p2 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t2.request.body.input, true, false, Some(p1.id.clone()), None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("t2"),
     );
@@ -205,19 +212,21 @@ async fn test_two_turn_streaming_previous_response_id() {
 
     // Act
     let p1 = collect_stream(
-        execute(
+        ExecuteRequest::new(
             make_request(&t1.request.body.input, true, true, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("t1"),
     )
     .await;
     let p2 = collect_stream(
-        execute(
+        ExecuteRequest::new(
             make_request(&t2.request.body.input, true, true, Some(p1.id.clone()), None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("t2"),
     )
@@ -242,20 +251,22 @@ async fn test_store_disabled_not_reusable_as_previous_response_id() {
 
     // Act — turn 1, store=false
     let p1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&t1.request.body.input, false, false, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("t1"),
     );
     assert_eq!(p1.status, "completed");
 
     // Act — follow-up with the unstored id
-    let result = execute(
+    let result = ExecuteRequest::new(
         make_request("follow up", false, false, Some(p1.id.clone()), None),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await;
 
     // Assert — executor errors at rehydrate, before calling the LLM
@@ -272,26 +283,29 @@ async fn test_previous_response_id_rehydrates_full_checkpoint_history() {
     .await;
 
     let p1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request("turn 1", true, false, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("t1"),
     );
     let p2 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request("turn 2", true, false, Some(p1.id.clone()), None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("t2"),
     );
     let p3 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request("turn 3", true, false, Some(p2.id), None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("t3"),
     );
@@ -324,16 +338,27 @@ async fn test_codex_namespace_tool_shape_rehydrates_from_previous_response_metad
 
     let mut first = make_request("seed", true, false, None, None);
     first.tools = Some(tools);
-    let p1 = unwrap_blocking(execute(first, Arc::clone(&fixture.exec_ctx)).await.expect("first turn"));
+    let p1 = unwrap_blocking(
+        ExecuteRequest::new(first, Arc::clone(&fixture.exec_ctx))
+            .run()
+            .await
+            .expect("first turn"),
+    );
 
     let second = make_request("next", true, false, Some(p1.id), None);
     let p2 = unwrap_blocking(
-        execute(second, Arc::clone(&fixture.exec_ctx))
+        ExecuteRequest::new(second, Arc::clone(&fixture.exec_ctx))
+            .run()
             .await
             .expect("second turn"),
     );
     let third = make_request("third", true, false, Some(p2.id), None);
-    let _p3 = unwrap_blocking(execute(third, Arc::clone(&fixture.exec_ctx)).await.expect("third turn"));
+    let _p3 = unwrap_blocking(
+        ExecuteRequest::new(third, Arc::clone(&fixture.exec_ctx))
+            .run()
+            .await
+            .expect("third turn"),
+    );
 
     let requests = fixture.request_bodies().await;
     for request in &requests {
@@ -361,7 +386,7 @@ async fn test_codex_namespace_collision_with_top_level_function_is_rejected() {
     let mut request = make_request("run pwd", true, false, None, None);
     request.tools = Some(tools);
 
-    let Err(err) = execute(request, Arc::clone(&fixture.exec_ctx)).await else {
+    let Err(err) = ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx)).run().await else {
         panic!("colliding namespace member should be rejected");
     };
 
@@ -382,12 +407,18 @@ async fn test_previous_response_id_explicit_tool_choice_overrides_stored_choice(
 
     let mut first = make_request("seed", true, false, None, None);
     first.tool_choice = Some(ToolChoice::Required);
-    let p1 = unwrap_blocking(execute(first, Arc::clone(&fixture.exec_ctx)).await.expect("first turn"));
+    let p1 = unwrap_blocking(
+        ExecuteRequest::new(first, Arc::clone(&fixture.exec_ctx))
+            .run()
+            .await
+            .expect("first turn"),
+    );
 
     let mut second = make_request("next", true, false, Some(p1.id), None);
     second.tool_choice = Some(ToolChoice::None);
     let _p2 = unwrap_blocking(
-        execute(second, Arc::clone(&fixture.exec_ctx))
+        ExecuteRequest::new(second, Arc::clone(&fixture.exec_ctx))
+            .run()
             .await
             .expect("second turn"),
     );
@@ -427,15 +458,23 @@ async fn test_previous_response_id_rehydrates_function_call_before_tool_output()
     let fixture = TestFixture::new_with_responses(vec![tool_call_response, text_response("tool result handled")]).await;
 
     let first = make_request("run pwd", true, false, None, None);
-    let p1 = unwrap_blocking(execute(first, Arc::clone(&fixture.exec_ctx)).await.expect("first turn"));
+    let p1 = unwrap_blocking(
+        ExecuteRequest::new(first, Arc::clone(&fixture.exec_ctx))
+            .run()
+            .await
+            .expect("first turn"),
+    );
 
     let mut second = make_request("ignored", true, false, Some(p1.id), None);
-    second.input = ResponsesInput::Items(vec![InputItem::FunctionCallOutput(FunctionToolResultMessage {
+    second.input = ResponsesInput::from(vec![InputItem::FunctionCallOutput(FunctionToolResultMessage {
+        id: None,
+        status: None,
         call_id: "call_1".to_string(),
         output: "{\"stdout\":\"/workspace\"}".into(),
     })]);
     let _p2 = unwrap_blocking(
-        execute(second, Arc::clone(&fixture.exec_ctx))
+        ExecuteRequest::new(second, Arc::clone(&fixture.exec_ctx))
+            .run()
             .await
             .expect("second turn"),
     );
@@ -482,21 +521,26 @@ async fn test_summary_only_reasoning_is_not_replayed() {
 async fn test_encrypted_only_persisted_reasoning_fails_before_upstream() {
     let fixture = TestFixture::new_with_responses(vec![reasoning_response(false, &[], true)]).await;
     let first = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request("historical user", true, false, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("persist encrypted-only reasoning"),
     );
 
     for stream in [false, true] {
         let mut continuation = make_request("continue", true, stream, Some(first.id.clone()), None);
-        continuation.input = ResponsesInput::Items(vec![InputItem::FunctionCallOutput(FunctionToolResultMessage {
+        continuation.input = ResponsesInput::from(vec![InputItem::FunctionCallOutput(FunctionToolResultMessage {
+            id: None,
+            status: None,
             call_id: "call_prior".to_owned(),
             output: "tool output".into(),
         })]);
-        let result = execute(continuation, Arc::clone(&fixture.exec_ctx)).await;
+        let result = ExecuteRequest::new(continuation, Arc::clone(&fixture.exec_ctx))
+            .run()
+            .await;
         let Err(error) = result else {
             panic!("encrypted-only reasoning must be rejected before inference");
         };
@@ -547,7 +591,12 @@ async fn test_mcp_namespace_showcase_round_trip_rehydrates_calls_tools_and_outpu
 
     let mut first = make_request("use the agentic_fixture MCP toolbox", true, false, None, None);
     first.tools = Some(tools);
-    let p1 = unwrap_blocking(execute(first, Arc::clone(&fixture.exec_ctx)).await.expect("first turn"));
+    let p1 = unwrap_blocking(
+        ExecuteRequest::new(first, Arc::clone(&fixture.exec_ctx))
+            .run()
+            .await
+            .expect("first turn"),
+    );
 
     let output = serde_json::to_value(&p1.output).expect("output serializes");
     assert_namespaced_calls(
@@ -556,7 +605,7 @@ async fn test_mcp_namespace_showcase_round_trip_rehydrates_calls_tools_and_outpu
     );
 
     let mut second = make_request("ignored", true, false, Some(p1.id), None);
-    second.input = ResponsesInput::Items(vec![
+    second.input = ResponsesInput::from(vec![
         tool_output(
             "call_echo",
             r#"{"echo":"NAMESPACE SHOWCASE","characters":18,"words":2}"#,
@@ -573,7 +622,8 @@ async fn test_mcp_namespace_showcase_round_trip_rehydrates_calls_tools_and_outpu
         ),
     ]);
     let p2 = unwrap_blocking(
-        execute(second, Arc::clone(&fixture.exec_ctx))
+        ExecuteRequest::new(second, Arc::clone(&fixture.exec_ctx))
+            .run()
             .await
             .expect("second turn"),
     );
@@ -611,18 +661,20 @@ async fn test_store_false_with_previous_response_id_hydrates_but_does_not_persis
     .await;
 
     let p1 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request("seed", true, false, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("stored turn"),
     );
     let p2 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request("follow up", false, false, Some(p1.id.clone()), None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("store=false follow-up"),
     );
@@ -637,16 +689,20 @@ async fn test_store_false_with_previous_response_id_hydrates_but_does_not_persis
     );
 
     // Assert — the child left no row: continuing from it fails before inference.
-    let Err(error) = execute(
+    let Err(error) = ExecuteRequest::new(
         make_request("should not find stateless response", true, false, Some(p2.id), None),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await
     else {
         panic!("store=false response must not be persisted");
     };
     assert!(
-        matches!(&error, ExecutorError::Storage(source) if source.is_not_found()),
+        matches!(
+            &error,
+            ExecutorError::Storage(StorageError::PreviousResponseNotFound { .. })
+        ),
         "expected a missing previous response, got {error}"
     );
     assert_eq!(
@@ -657,10 +713,11 @@ async fn test_store_false_with_previous_response_id_hydrates_but_does_not_persis
 
     // Assert — the stored parent is still continuable.
     let p3 = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request("again", true, false, Some(p1.id), None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("stored parent stays continuable"),
     );
@@ -673,13 +730,14 @@ async fn test_store_false_with_previous_response_id_hydrates_but_does_not_persis
     );
 }
 
-/// The composable persist steps apply the same storage policy as `execute`.
+/// The composable persist steps apply the same storage policy as `ExecuteRequest::run`.
 #[tokio::test]
 async fn test_public_persist_steps_honor_the_storage_policy() {
     let fixture = TestFixture::new_with_responses(vec![text_response("stored answer")]).await;
     let exec_ctx = Arc::clone(&fixture.exec_ctx);
     let parent = unwrap_blocking(
-        execute(make_request("seed", true, false, None, None), Arc::clone(&exec_ctx))
+        ExecuteRequest::new(make_request("seed", true, false, None, None), Arc::clone(&exec_ctx))
+            .run()
             .await
             .expect("stored turn"),
     );
@@ -687,7 +745,7 @@ async fn test_public_persist_steps_honor_the_storage_policy() {
     for store in [false, true] {
         let follow_up = || make_request("follow up", store, false, Some(parent.id.clone()), None);
 
-        let ctx = rehydrate_conversation(follow_up(), &exec_ctx)
+        let ctx = rehydrate(follow_up(), &exec_ctx, None)
             .await
             .expect("hydrates from the stored parent");
         let id = ctx.response_id.clone();
@@ -697,27 +755,14 @@ async fn test_public_persist_steps_honor_the_storage_policy() {
                 "status": "completed", "content": [{"type": "output_text", "text": "public answer"}]}]
         }))
         .expect("completed payload");
-        Box::pin(persist_response(
-            payload,
-            ctx,
-            exec_ctx.conv_handler.clone(),
-            exec_ctx.resp_handler.clone(),
-        ))
-        .await
-        .expect("persist_response");
-        assert_eq!(
-            is_continuable(&exec_ctx, &id).await,
-            store,
-            "persist_response with store={store}"
-        );
+        Box::pin(commit(ctx, payload, &exec_ctx)).await.expect("commit");
+        assert_eq!(is_continuable(&exec_ctx, &id).await, store, "commit with store={store}");
 
-        let ctx = rehydrate_conversation(follow_up(), &exec_ctx)
+        let ctx = rehydrate(follow_up(), &exec_ctx, None)
             .await
             .expect("hydrates from the stored parent");
         let id = ctx.response_id.clone();
-        persist_turn(ctx, Vec::new(), &exec_ctx.conv_handler, &exec_ctx.resp_handler)
-            .await
-            .expect("persist_turn");
+        persist_turn(ctx, &exec_ctx).await.expect("persist_turn");
         assert_eq!(
             is_continuable(&exec_ctx, &id).await,
             store,
@@ -728,9 +773,15 @@ async fn test_public_persist_steps_honor_the_storage_policy() {
 
 /// Whether `id` resolves as `previous_response_id`; a missing row is the only accepted failure.
 async fn is_continuable(exec_ctx: &ExecutionContext, id: &str) -> bool {
-    match rehydrate_conversation(make_request("next", true, false, Some(id.to_owned()), None), exec_ctx).await {
+    match rehydrate(
+        make_request("next", true, false, Some(id.to_owned()), None),
+        exec_ctx,
+        None,
+    )
+    .await
+    {
         Ok(_) => true,
-        Err(ExecutorError::Storage(source)) if source.is_not_found() => false,
+        Err(ExecutorError::Storage(StorageError::PreviousResponseNotFound { .. })) => false,
         Err(error) => panic!("unexpected rehydration error for {id}: {error}"),
     }
 }
@@ -746,10 +797,11 @@ async fn tool_search_previous_response_continuation_omits_tools_after_first_turn
     let declarations = tool_search_function_declarations("get_weather", "Get weather");
 
     let first = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request("find weather", Some(declarations), true, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("stored search turn"),
     );
@@ -757,7 +809,7 @@ async fn tool_search_previous_response_continuation_omits_tools_after_first_turn
     assert_eq!(search_call["type"], "tool_search_call");
 
     let second = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(
                 json!([tool_search_output("call_search", "get_weather", "Get weather")]),
                 None,
@@ -767,6 +819,7 @@ async fn tool_search_previous_response_continuation_omits_tools_after_first_turn
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("search-output continuation"),
     );
@@ -774,7 +827,7 @@ async fn tool_search_previous_response_continuation_omits_tools_after_first_turn
     assert_eq!(weather_call["name"], "get_weather");
 
     let third = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(
                 json!([{
                     "type": "function_call_output",
@@ -788,6 +841,7 @@ async fn tool_search_previous_response_continuation_omits_tools_after_first_turn
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("loaded-function continuation"),
     );
@@ -854,16 +908,17 @@ async fn tool_search_branch_from_earlier_response_does_not_inherit_later_loaded_
         }
     ]);
     let first = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request("find weather", Some(declarations), true, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("search turn"),
     );
 
     let loaded_branch = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(
                 json!([{
                     "type": "tool_search_output",
@@ -883,13 +938,14 @@ async fn tool_search_branch_from_earlier_response_does_not_inherit_later_loaded_
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("loaded branch"),
     );
     assert_eq!(output_text(&loaded_branch), "loaded branch");
 
     let empty_branch = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(
                 json!([{
                     "type": "tool_search_output",
@@ -903,6 +959,7 @@ async fn tool_search_branch_from_earlier_response_does_not_inherit_later_loaded_
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("independent empty branch"),
     );
@@ -940,10 +997,11 @@ async fn tool_search_store_false_manual_replay_completes_without_reusable_respon
     ]);
     let user = json!({"type": "message", "role": "user", "content": "find weather"});
     let first = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(json!([user.clone()]), Some(declarations), false, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("stateless search call"),
     );
@@ -961,10 +1019,11 @@ async fn tool_search_store_false_manual_replay_completes_without_reusable_respon
     });
     let second_input = json!([user.clone(), search_call, search_output]);
     let second = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(second_input.clone(), None, false, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("stateless loaded call"),
     );
@@ -976,10 +1035,11 @@ async fn tool_search_store_false_manual_replay_completes_without_reusable_respon
         "output": "sunny"
     }));
     let final_response = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(Value::Array(final_input), None, false, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("stateless final response"),
     );
@@ -992,7 +1052,7 @@ async fn tool_search_store_false_manual_replay_completes_without_reusable_respon
         new_input_items: Vec::new(),
         response_id: "resp_lookup".to_owned(),
         conversation_id: None,
-        conversation_version: None,
+        checkpoint: None,
         continuation: None,
     };
     let error = fixture
@@ -1001,7 +1061,10 @@ async fn tool_search_store_false_manual_replay_completes_without_reusable_respon
         .get(&lookup_ctx)
         .await
         .expect_err("store:false response ID must not be reusable");
-    assert!(matches!(error, agentic_core::executor::ExecutorError::Storage(source) if source.is_not_found()));
+    assert!(matches!(
+        error,
+        ExecutorError::Storage(StorageError::PreviousResponseNotFound { .. })
+    ));
 }
 
 #[tokio::test]
@@ -1020,6 +1083,7 @@ async fn test_previous_response_id_persists_inherited_tools_and_choice() {
         })),
         strict: Some(true),
         defer_loading: None,
+        async_execution: None,
         extra: std::collections::HashMap::new(),
     });
 
@@ -1028,7 +1092,8 @@ async fn test_previous_response_id_persists_inherited_tools_and_choice() {
     first_request.tool_choice = Some(ToolChoice::Required);
 
     let p1 = unwrap_blocking(
-        execute(first_request, Arc::clone(&fixture.exec_ctx))
+        ExecuteRequest::new(first_request, Arc::clone(&fixture.exec_ctx))
+            .run()
             .await
             .expect("seed turn"),
     );
@@ -1038,7 +1103,8 @@ async fn test_previous_response_id_persists_inherited_tools_and_choice() {
     second_request.tool_choice = None;
 
     let p2 = unwrap_blocking(
-        execute(second_request.clone(), Arc::clone(&fixture.exec_ctx))
+        ExecuteRequest::new(second_request.clone(), Arc::clone(&fixture.exec_ctx))
+            .run()
             .await
             .expect("follow-up turn"),
     );
@@ -1058,7 +1124,7 @@ async fn test_previous_response_id_persists_inherited_tools_and_choice() {
         new_input_items: vec![],
         response_id: "resp_lookup".into(),
         conversation_id: None,
-        conversation_version: None,
+        checkpoint: None,
         continuation: None,
     };
 
@@ -1089,7 +1155,7 @@ async fn test_previous_response_id_persists_inherited_tools_and_choice() {
 async fn test_conversation_id_and_previous_response_id_are_rejected_together() {
     let fixture = TestFixture::new_with_responses(vec![]).await;
 
-    let result = execute(
+    let result = ExecuteRequest::new(
         make_request(
             "ambiguous",
             true,
@@ -1099,6 +1165,7 @@ async fn test_conversation_id_and_previous_response_id_are_rejected_together() {
         ),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await;
 
     assert!(result.is_err(), "expected ambiguous state IDs to be rejected");
@@ -1221,6 +1288,8 @@ fn upstream_mcp_fixture_call(id: &str, call_id: &str, name: &str, arguments: &st
 
 fn tool_output(call_id: &str, output: &str) -> InputItem {
     InputItem::FunctionCallOutput(FunctionToolResultMessage {
+        id: None,
+        status: None,
         call_id: call_id.to_string(),
         output: output.into(),
     })
@@ -1307,7 +1376,19 @@ async fn assert_plaintext_reasoning_replay(stream: bool, conversation: bool, opa
         follow_up,
     ])
     .await;
-    let conversation_id = conversation.then(|| "conv_reasoning_replay".to_owned());
+    let conversation_id = if conversation {
+        Some(
+            fixture
+                .exec_ctx
+                .conv_handler
+                .create("default_tenant", &ConversationMetadata::new(), &[])
+                .await
+                .expect("create conversation")
+                .conversation_id,
+        )
+    } else {
+        None
+    };
     let first = run_response(
         make_request("historical user", true, stream, None, conversation_id.clone()),
         Arc::clone(&fixture.exec_ctx),
@@ -1331,7 +1412,8 @@ async fn assert_plaintext_reasoning_replay(stream: bool, conversation: bool, opa
         {"role": "user", "content": "new user input"}
     ]))
     .expect("valid follow-up input");
-    let result = execute(second, Arc::clone(&fixture.exec_ctx))
+    let result = ExecuteRequest::new(second, Arc::clone(&fixture.exec_ctx))
+        .run()
         .await
         .expect("execute continuation");
     if stream {
@@ -1371,22 +1453,7 @@ async fn assert_plaintext_reasoning_replay(stream: bool, conversation: bool, opa
     );
     assert!(!contains_key(&requests[1], "_agentic_item_kind"));
 
-    let lookup = lookup_context(previous_response_id, conversation_id);
-    let history = if conversation {
-        fixture
-            .exec_ctx
-            .conv_handler
-            .rehydrate(&lookup)
-            .await
-            .expect("rehydrate conversation")
-    } else {
-        fixture
-            .exec_ctx
-            .resp_handler
-            .rehydrate(&lookup)
-            .await
-            .expect("rehydrate response")
-    };
+    let history = stored_history(&fixture, previous_response_id, conversation_id).await;
     let stored = persisted_reasoning(&history);
     assert_eq!(stored.content.len(), 2);
     assert_eq!(stored.content[0].text, "");
@@ -1408,7 +1475,19 @@ async fn assert_summary_only_reasoning_not_replayed(stream: bool, conversation: 
         text_response("follow-up answer")
     };
     let fixture = TestFixture::new_with_responses(vec![reasoning_response(stream, &[], false), follow_up]).await;
-    let conversation_id = conversation.then(|| format!("conv_summary_only_{stream}"));
+    let conversation_id = if conversation {
+        Some(
+            fixture
+                .exec_ctx
+                .conv_handler
+                .create("default_tenant", &ConversationMetadata::new(), &[])
+                .await
+                .expect("create conversation")
+                .conversation_id,
+        )
+    } else {
+        None
+    };
     let first = run_response(
         make_request("historical user", true, stream, None, conversation_id.clone()),
         Arc::clone(&fixture.exec_ctx),
@@ -1454,22 +1533,7 @@ async fn assert_summary_only_reasoning_not_replayed(stream: bool, conversation: 
         "a reasoning summary must never be promoted into the vLLM-bound copy"
     );
 
-    let lookup = lookup_context(previous_response_id, conversation_id);
-    let history = if conversation {
-        fixture
-            .exec_ctx
-            .conv_handler
-            .rehydrate(&lookup)
-            .await
-            .expect("rehydrate conversation")
-    } else {
-        fixture
-            .exec_ctx
-            .resp_handler
-            .rehydrate(&lookup)
-            .await
-            .expect("rehydrate response")
-    };
+    let history = stored_history(&fixture, previous_response_id, conversation_id).await;
     let stored = persisted_reasoning(&history);
     assert!(stored.content.is_empty());
     assert_eq!(stored.summary[0].text, "public summary");
@@ -1482,11 +1546,38 @@ async fn run_response(
     exec_ctx: Arc<agentic_core::executor::ExecutionContext>,
 ) -> agentic_core::ResponsePayload {
     let stream = request.stream;
-    let result = execute(request, exec_ctx).await.expect("execute response");
+    let result = ExecuteRequest::new(request, exec_ctx)
+        .run()
+        .await
+        .expect("execute response");
     if stream {
         collect_stream(result).await
     } else {
         unwrap_blocking(result)
+    }
+}
+
+/// Rehydrate the stored history of the conversation, or else of the previous response.
+async fn stored_history(
+    fixture: &TestFixture,
+    previous_response_id: Option<String>,
+    conversation_id: Option<String>,
+) -> Vec<InOutItem> {
+    let conversation = conversation_id.is_some();
+    let lookup = lookup_context(previous_response_id, conversation_id);
+    if conversation {
+        let snapshot = fixture.exec_ctx.conv_handler.rehydrate(&lookup).await;
+        snapshot.expect("rehydrate conversation").items
+    } else {
+        let response_id = lookup
+            .original_request
+            .previous_response_id
+            .as_deref()
+            .expect("previous response");
+        let response = ResponseStore::new(Arc::clone(&fixture.pool))
+            .rehydrate(response_id)
+            .await;
+        response.expect("rehydrate response").1
     }
 }
 
@@ -1499,7 +1590,7 @@ fn lookup_context(previous_response_id: Option<String>, conversation_id: Option<
         new_input_items: Vec::new(),
         response_id: "resp_lookup".to_owned(),
         conversation_id: None,
-        conversation_version: None,
+        checkpoint: None,
         continuation: None,
     }
 }

@@ -2,16 +2,13 @@ use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 
 use agentic_core::executor::ExecutorError;
-use agentic_core::storage::{ConversationData, StorageError};
+use agentic_core::storage::ConversationData;
 use agentic_core::types::{
-    ConversationResponse, CreateConversationRequest, DeletedResponse, UpdateConversationRequest,
+    ConversationResponse, CreateConversationRequest, DEFAULT_TENANT_ID, DeletedResponse, UpdateConversationRequest,
 };
 
-use super::super::common::{executor_error_response, extract_json, extract_store, read_bytes};
+use super::super::common::{executor_error_response, extract_json, extract_store, read_bytes, read_json};
 use crate::app::AppState;
-
-// Authentication is not wired into these management routes yet.
-pub(super) const DEFAULT_TENANT_ID: &str = "default_tenant";
 
 /// Create a new conversation with optional metadata and initial items.
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -51,7 +48,11 @@ pub async fn create_conversation(State(state): State<AppState>, req: Request) ->
     match state
         .exec_ctx
         .conv_handler
-        .create_with_metadata_and_items(DEFAULT_TENANT_ID, request.metadata, request.items.unwrap_or_default())
+        .create(
+            DEFAULT_TENANT_ID,
+            &request.metadata.unwrap_or_default(),
+            &request.items.unwrap_or_default(),
+        )
         .await
     {
         Ok(data) => conversation_response(data),
@@ -105,13 +106,7 @@ pub async fn update_conversation(
     Path(conversation_id): Path<String>,
     req: Request,
 ) -> Response {
-    let (_, body) = req.into_parts();
-    let bytes = match read_bytes(body, state.max_request_body_size).await {
-        Ok(b) => b,
-        Err(e) => return e,
-    };
-
-    let request: UpdateConversationRequest = match extract_json(&bytes) {
+    let request: UpdateConversationRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(r) => r,
         Err(e) => return e,
     };
@@ -156,19 +151,11 @@ pub async fn delete_conversation(State(state): State<AppState>, Path(conversatio
     }
 }
 
-pub(super) fn storage_error(error: StorageError) -> Response {
-    executor_error_response(ExecutorError::Storage(error))
-}
-
 pub(super) fn conversation_response(data: ConversationData) -> Response {
-    let metadata = match data.metadata.as_deref().map(serde_json::from_str).transpose() {
-        Ok(metadata) => metadata,
-        Err(error) => return storage_error(StorageError::Serialization(error)),
-    };
     axum::Json(ConversationResponse::new(
         data.conversation_id,
         data.created_at,
-        metadata,
+        data.metadata,
     ))
     .into_response()
 }

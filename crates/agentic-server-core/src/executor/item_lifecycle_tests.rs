@@ -6,7 +6,7 @@ fn item(value: Value) -> OutputItem {
     serde_json::from_value(value).expect("output item")
 }
 
-fn frames(item: &OutputItem, output_index: usize) -> Vec<Value> {
+fn frames(item: &OutputItem, output_index: u64) -> Vec<Value> {
     materialized_item_frames(item, output_index)
         .map(|frame| serialize_to_value(&frame.expect("frame").wire).expect("wire event"))
         .collect()
@@ -50,7 +50,7 @@ fn a_message_streams_each_part_and_only_output_text_has_text_events() {
     );
     assert_eq!(
         frames[1]["part"],
-        json!({"type": "output_text", "text": "", "annotations": [{"type": "note"}]})
+        json!({"type": "output_text", "text": "", "annotations": [{"type": "note"}], "logprobs": []})
     );
     assert_eq!(frames[2]["delta"], "hello");
     assert_eq!(frames[3]["text"], "hello");
@@ -92,6 +92,20 @@ fn a_function_call_streams_its_arguments_once() {
     assert_eq!(frames[2]["name"], "lookup");
     assert_eq!(frames[2]["arguments"], "{\"q\":1}");
     assert_eq!(frames[3]["item"], serialize_to_value(&call).unwrap());
+}
+
+/// An async call keeps its public marker from its first event, as it does when streamed live.
+#[test]
+fn an_async_function_call_is_marked_from_its_first_event() {
+    let call = item(json!({
+        "type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "lookup",
+        "arguments": "{}", "status": "completed", "async": true
+    }));
+    let frames = frames(&call, 0);
+
+    assert_eq!(frames[0]["type"], "response.output_item.added");
+    assert_eq!(frames[0]["item"]["async"], true);
+    assert_eq!(frames[3]["item"]["async"], true);
 }
 
 #[test]

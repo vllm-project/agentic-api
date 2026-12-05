@@ -17,10 +17,11 @@ use agentic_core::executor::{
     run_messages_stream,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{ToolRegistry, WebSearchHandler};
 use agentic_core::types::messages::tool_seam::NATIVE_WEB_SEARCH_VERSIONS;
-use agentic_core::types::messages::{GatewayToolMap, ToolParam};
+use agentic_core::types::messages::{GatewayToolMap, ToolParam, UpstreamServerTools};
 use axum::extract::State;
 use axum::http::Uri;
 use axum::response::{IntoResponse, Response};
@@ -31,7 +32,200 @@ use http::StatusCode;
 use serde_json::Value;
 use tokio::net::TcpListener;
 
+mod messages_round_cases;
 mod support;
+
+/// Withhold the upstream terminal: public text must still arrive, and dropping
+/// the client stream must not leave a detached producer that can execute tools.
+#[tokio::test]
+async fn streamed_text_is_live_and_cancellation_before_terminal_never_dispatches() {
+    for complete in [false, true] {
+        let case = messages_round_cases::cases()
+            .into_iter()
+            .find(|case| case.label == "search")
+            .unwrap();
+        let first = messages_round_cases::stream(&case.message());
+        let terminal = first.find("event: message_delta").unwrap();
+        let prefix = first[..terminal].to_owned();
+        let tail = first[terminal..].to_owned();
+        let final_stream = messages_round_cases::stream(&messages_round_cases::final_message());
+        let (release, gate) = tokio::sync::oneshot::channel::<()>();
+        let gate = Arc::new(tokio::sync::Mutex::new(Some(gate)));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let app = Router::new().route(
+            "/v1/messages",
+            post(move || {
+                let gate = Arc::clone(&gate);
+                let calls = Arc::clone(&calls);
+                let prefix = prefix.clone();
+                let tail = tail.clone();
+                let final_stream = final_stream.clone();
+                async move {
+                    let body = if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        let receiver = gate.lock().await.take().unwrap();
+                        axum::body::Body::from_stream(async_stream::stream! {
+                            yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(prefix));
+                            if receiver.await.is_ok() {
+                                yield Ok(axum::body::Bytes::from(tail));
+                            }
+                        })
+                    } else {
+                        axum::body::Body::from(final_stream)
+                    };
+                    Response::builder()
+                        .header("content-type", "text/event-stream")
+                        .body(body)
+                        .unwrap()
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let (search_url, captured, _search) = spawn_recording_search().await;
+        let exec_ctx = build_exec_ctx(&url, &search_url).await;
+        let request = case.request(true);
+        let tools = serde_json::from_value(request["tools"].clone()).unwrap();
+        let mut declarations = registry_tools(
+            Some(&tools),
+            &GatewayToolMap::default(),
+            &UpstreamServerTools::default(),
+            &[],
+        )
+        .expect("valid declarations");
+        let mut executors = exec_ctx.gateway_executors.clone();
+        let registry = Arc::new(
+            ToolRegistry::build_with_handlers(&mut declarations, &mut executors)
+                .await
+                .unwrap(),
+        );
+        let mut stream = run_test_messages_stream(request, registry, exec_ctx).await;
+        let prefix = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let mut received = String::new();
+            while !received.contains("preface") {
+                received.push_str(&stream.next().await.expect("live frame"));
+            }
+            received
+        })
+        .await
+        .expect("text arrives while terminal is withheld");
+        assert!(!prefix.contains("event: message_stop"));
+        assert!(captured.lock().unwrap().is_empty());
+        if complete {
+            release.send(()).unwrap();
+            let rest = stream.collect::<Vec<_>>().await.join("");
+            assert!(rest.contains("done"));
+            assert_eq!(captured.lock().unwrap().len(), 1);
+            assert_eq!(observed.load(Ordering::SeqCst), 2);
+        } else {
+            drop(stream);
+            let _ = release.send(());
+            assert!(captured.lock().unwrap().is_empty());
+            assert_eq!(observed.load(Ordering::SeqCst), 1);
+        }
+        server.abort();
+        let _ = server.await;
+    }
+}
+
+#[tokio::test]
+async fn streamed_round_decisions_preserve_execution_history_and_terminal_policy() {
+    for case in messages_round_cases::cases() {
+        let streams = vec![
+            messages_round_cases::stream(&case.message()),
+            messages_round_cases::stream(&messages_round_cases::final_message()),
+        ];
+        let (vllm_url, upstream, _v) = spawn_mock_vllm_stream(streams).await;
+        let (search_url, captured, _s) = spawn_recording_search().await;
+        let exec_ctx = build_exec_ctx(&vllm_url, &search_url).await;
+        let request = case.request(true);
+        let registry = registry_for(&request, &exec_ctx).await;
+        let sse = run_test_messages_stream(request, registry, Arc::clone(&exec_ctx))
+            .await
+            .collect::<Vec<_>>()
+            .await
+            .join("");
+        assert_eq!(
+            upstream.calls.load(Ordering::SeqCst),
+            1 + case.searches,
+            "{}",
+            case.label
+        );
+        let searches = captured.lock().unwrap().clone();
+        assert_eq!(searches.len(), case.searches, "{}", case.label);
+        let events: Vec<Value> = sse
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str(data).unwrap())
+            .collect();
+        assert_eq!(
+            events.iter().filter(|event| event["type"] == "message_start").count(),
+            1,
+            "{}",
+            case.label
+        );
+        assert_eq!(
+            events.iter().filter(|event| event["type"] == "message_stop").count(),
+            1,
+            "{}",
+            case.label
+        );
+        let terminals: Vec<_> = events.iter().filter(|event| event["type"] == "message_delta").collect();
+        assert_eq!(terminals.len(), 1, "{}", case.label);
+        assert_eq!(
+            terminals[0]["delta"]["stop_reason"].as_str(),
+            case.visible_stop,
+            "{}",
+            case.label
+        );
+        let starts: Vec<_> = events
+            .iter()
+            .filter(|event| event["type"] == "content_block_start")
+            .collect();
+        for (index, event) in starts.iter().enumerate() {
+            assert_eq!(event["index"], index, "{}", case.label);
+        }
+        assert!(
+            !starts
+                .iter()
+                .any(|event| event["content_block"]["name"] == "web_search"),
+            "{}",
+            case.label
+        );
+        assert_eq!(
+            starts.iter().any(|event| event["content_block"]["id"] == "c1"),
+            case.client,
+            "{}",
+            case.label
+        );
+        if case.searches == 1 {
+            assert!(
+                searches[0]
+                    .iter()
+                    .any(|(key, value)| key == "query" && value == "rust \"你好\"\nrelease"),
+                "{}",
+                case.label
+            );
+            let requests = upstream.requests.lock().await;
+            assert_eq!(
+                requests[1]["messages"][1]["content"],
+                serde_json::json!(case.content),
+                "{}",
+                case.label
+            );
+            assert_eq!(
+                requests[1]["messages"][2]["content"][0]["tool_use_id"], "g1",
+                "{}",
+                case.label
+            );
+            assert_eq!(terminals[0]["usage"]["input_tokens"], 12, "{}", case.label);
+            assert_eq!(terminals[0]["usage"]["output_tokens"], 5, "{}", case.label);
+        }
+    }
+}
 
 const CASSETTE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -173,9 +367,35 @@ async fn build_exec_ctx(vllm_url: &str, search_url: &str) -> Arc<ExecutionContex
     let resp = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
     Arc::new(
-        ExecutionContext::new(conv, resp, Arc::clone(&client), vllm_url.to_owned()).with_gateway_executor(Arc::new(
-            WebSearchHandler::with_api_key(client, "test-key".to_owned(), search_url),
-        )),
+        TestContext::new(vllm_url.to_owned())
+            .handlers(conv, resp)
+            .client(Arc::clone(&client))
+            .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+                client,
+                "test-key".to_owned(),
+                search_url,
+            )))
+            .build()
+            .await,
+    )
+}
+
+/// Build the tool registry for a request's declarations with the default
+/// upstream-server-tool policy; shared by the multi-case streaming tests.
+async fn registry_for(request: &Value, exec_ctx: &ExecutionContext) -> Arc<ToolRegistry> {
+    let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
+    let mut declarations = registry_tools(
+        Some(&tools),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
+    let mut executors = exec_ctx.gateway_executors.clone();
+    Arc::new(
+        ToolRegistry::build_with_handlers(&mut declarations, &mut executors)
+            .await
+            .unwrap(),
     )
 }
 
@@ -225,7 +445,13 @@ async fn assert_messages_stream_presents_one_message(streams: Vec<String>) -> St
             "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}]
     });
     let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
-    let mut registry_tool_params = registry_tools(Some(&tools), &GatewayToolMap::default());
+    let mut registry_tool_params = registry_tools(
+        Some(&tools),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -285,12 +511,11 @@ async fn assert_messages_stream_presents_one_message(streams: Vec<String>) -> St
     // content_block_start index and assert 0..N with no dup.
     let mut indices: Vec<u64> = Vec::new();
     for line in sse.lines() {
-        if let Some(d) = line.strip_prefix("data: ") {
-            if let Ok(ev) = serde_json::from_str::<Value>(d) {
-                if ev["type"] == "content_block_start" {
-                    indices.push(ev["index"].as_u64().expect("index"));
-                }
-            }
+        if let Some(d) = line.strip_prefix("data: ")
+            && let Ok(ev) = serde_json::from_str::<Value>(d)
+            && ev["type"] == "content_block_start"
+        {
+            indices.push(ev["index"].as_u64().expect("index"));
         }
     }
     assert!(!indices.is_empty(), "some blocks surfaced");
@@ -315,7 +540,13 @@ async fn messages_stream_preserves_error_event_after_gateway_tool_round() {
         "tools": [{"name": "web_search", "description": "s", "input_schema": {"type": "object"}}]
     });
     let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
-    let mut registry_tool_params = registry_tools(Some(&tools), &GatewayToolMap::default());
+    let mut registry_tool_params = registry_tools(
+        Some(&tools),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -351,7 +582,13 @@ async fn messages_stream_forwards_upstream_sse_error_and_stops() {
         "tools": [{"name": "web_search", "description": "s", "input_schema": {"type": "object"}}]
     });
     let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
-    let mut registry_tool_params = registry_tools(Some(&tools), &GatewayToolMap::default());
+    let mut registry_tool_params = registry_tools(
+        Some(&tools),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -404,7 +641,13 @@ async fn messages_stream_hides_a_gateway_call_on_a_terminal_round() {
         "tools": [{"type": "web_search_20250305", "name": "web_search"}]
     });
     let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
-    let mut params = registry_tools(Some(&tools), &GatewayToolMap::default());
+    let mut params = registry_tools(
+        Some(&tools),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut params, &mut executors)
@@ -475,73 +718,80 @@ async fn every_native_web_search_version_streams_as_the_basic_search() {
     let mut upstream_tools = Vec::new();
     for version in NATIVE_WEB_SEARCH_VERSIONS {
         let tool_type = version.type_name;
-        let streams = vec![
-            round_stream(&[("t1", serde_json::json!({"query": "rust release"}))]),
-            round_stream(&[]),
-        ];
-        let (vllm_url, upstream, _v) = spawn_mock_vllm_stream(streams).await;
-        let (search_url, searches, _s) = spawn_recording_search().await;
-        let exec_ctx = build_exec_ctx(&vllm_url, &search_url).await;
-        let mut tool = serde_json::json!({
-            "type": tool_type,
-            "name": "web_search",
-            "allowed_callers": ["direct"],
-            "allowed_domains": ["rust-lang.org"],
-            "user_location": {"type": "approximate", "country": "ca"}
-        });
-        if version.response_inclusion {
-            tool["response_inclusion"] = "full".into();
-        }
-        let request = serde_json::json!({
-            "model": "qwen3", "max_tokens": 1024, "stream": true,
-            "messages": [{"role": "user", "content": "Search Rust's official site."}],
-            "tools": [tool]
-        });
-        let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
-        let mut params = registry_tools(Some(&tools), &GatewayToolMap::default());
-        let mut executors = exec_ctx.gateway_executors.clone();
-        let registry = Arc::new(
-            ToolRegistry::build_with_handlers(&mut params, &mut executors)
-                .await
-                .unwrap(),
-        );
-
-        let sse = run_test_messages_stream(request, registry, Arc::clone(&exec_ctx))
-            .await
-            .collect::<Vec<_>>()
-            .await
-            .join("");
-
-        assert_eq!(upstream.calls.load(Ordering::SeqCst), 2, "{tool_type}");
-        let received = searches.lock().unwrap().clone();
-        let [search] = received.as_slice() else {
-            panic!("{tool_type}: expected one search, got {received:?}");
-        };
-        let param = |key: &str| {
-            search
-                .iter()
-                .find(|(name, _)| name == key)
-                .map(|(_, value)| value.as_str())
-        };
-        assert_eq!(
-            param("include_domains"),
-            Some("rust-lang.org"),
-            "{tool_type}: {search:?}"
-        );
-        assert_eq!(param("country"), Some("CA"), "{tool_type}: {search:?}");
-        assert!(sse.contains("Done."), "{tool_type}: final answer streams:\n{sse}");
-        assert!(
-            !sse.contains(r#""type":"tool_use""#),
-            "{tool_type}: gateway tool_use surfaced:\n{sse}"
-        );
-        for kind in ["message_start", "message_delta", "message_stop"] {
-            assert_eq!(
-                sse.matches(&format!("event: {kind}")).count(),
-                1,
-                "{tool_type}: one {kind}"
+        for (domain_field, backend_field) in [
+            ("allowed_domains", "include_domains"),
+            ("blocked_domains", "exclude_domains"),
+        ] {
+            let streams = vec![
+                round_stream(&[("t1", serde_json::json!({"query": "rust release"}))]),
+                round_stream(&[]),
+            ];
+            let (vllm_url, upstream, _v) = spawn_mock_vllm_stream(streams).await;
+            let (search_url, searches, _s) = spawn_recording_search().await;
+            let exec_ctx = build_exec_ctx(&vllm_url, &search_url).await;
+            let mut tool = serde_json::json!({
+                "type": tool_type,
+                "name": "web_search",
+                "allowed_callers": ["direct"],
+                "user_location": {"type": "approximate", "country": "ca"}
+            });
+            tool[domain_field] = serde_json::json!(["rust-lang.org"]);
+            if version.response_inclusion {
+                tool["response_inclusion"] = "full".into();
+            }
+            let request = serde_json::json!({
+                "model": "qwen3", "max_tokens": 1024, "stream": true,
+                "messages": [{"role": "user", "content": "Search Rust's official site."}],
+                "tools": [tool]
+            });
+            let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
+            let mut params = registry_tools(
+                Some(&tools),
+                &GatewayToolMap::default(),
+                &UpstreamServerTools::default(),
+                &[],
+            )
+            .expect("valid declarations");
+            let mut executors = exec_ctx.gateway_executors.clone();
+            let registry = Arc::new(
+                ToolRegistry::build_with_handlers(&mut params, &mut executors)
+                    .await
+                    .unwrap(),
             );
+
+            let sse = run_test_messages_stream(request, registry, Arc::clone(&exec_ctx))
+                .await
+                .collect::<Vec<_>>()
+                .await
+                .join("");
+
+            assert_eq!(upstream.calls.load(Ordering::SeqCst), 2, "{tool_type}");
+            let received = searches.lock().unwrap().clone();
+            let [search] = received.as_slice() else {
+                panic!("{tool_type}: expected one search, got {received:?}");
+            };
+            let param = |key: &str| {
+                search
+                    .iter()
+                    .find(|(name, _)| name == key)
+                    .map(|(_, value)| value.as_str())
+            };
+            assert_eq!(param(backend_field), Some("rust-lang.org"), "{tool_type}: {search:?}");
+            assert_eq!(param("country"), Some("CA"), "{tool_type}: {search:?}");
+            assert!(sse.contains("Done."), "{tool_type}: final answer streams:\n{sse}");
+            assert!(
+                !sse.contains(r#""type":"tool_use""#),
+                "{tool_type}: gateway tool_use surfaced:\n{sse}"
+            );
+            for kind in ["message_start", "message_delta", "message_stop"] {
+                assert_eq!(
+                    sse.matches(&format!("event: {kind}")).count(),
+                    1,
+                    "{tool_type}: one {kind}"
+                );
+            }
+            upstream_tools.push(upstream.requests.lock().await[0]["tools"].clone());
         }
-        upstream_tools.push(upstream.requests.lock().await[0]["tools"].clone());
     }
     assert!(
         upstream_tools.windows(2).all(|pair| pair[0] == pair[1]),
@@ -620,7 +870,13 @@ async fn streamed_search_outcomes(
         request["tools"][0]["max_uses"] = max_uses.into();
     }
     let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
-    let mut params = registry_tools(Some(&tools), &GatewayToolMap::default());
+    let mut params = registry_tools(
+        Some(&tools),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut params, &mut executors)
@@ -673,6 +929,8 @@ async fn streamed_search_outcomes(
 }
 
 const MAX_USES_EXCEEDED: &str = "web_search max_uses exceeded; search was not run";
+/// A native search whose arguments do not parse is answered without running.
+const INVALID_SEARCH_INPUT: &str = "web_search input was invalid; search was not run";
 
 /// `max_uses` limits the searches performed on the streaming path too: a
 /// batched call is charged for every query and refused whole when the budget
@@ -735,17 +993,8 @@ async fn messages_stream_malformed_calls_do_not_use_the_budget() {
     )
     .await;
     assert_eq!(searched, ["kept"]);
-    assert_eq!(
-        outcomes,
-        [vec![
-            Some(
-                "tool execution failed: invalid tool config: web_search requires a non-empty query or queries"
-                    .to_owned()
-            ),
-            Some("tool arguments must be a JSON object; tool was not run".to_owned()),
-            None
-        ]]
-    );
+    let invalid = Some(INVALID_SEARCH_INPUT.to_owned());
+    assert_eq!(outcomes, [vec![invalid.clone(), invalid, None]]);
 }
 
 /// Controls: a batch the budget covers runs in full, and a request without
@@ -785,7 +1034,13 @@ async fn messages_stream_multiround_single_lifecycle() {
             "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}]
     });
     let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
-    let mut registry_tool_params = registry_tools(Some(&tools), &GatewayToolMap::default());
+    let mut registry_tool_params = registry_tools(
+        Some(&tools),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -821,12 +1076,11 @@ async fn messages_stream_multiround_single_lifecycle() {
     // Contiguous surfaced indices across rounds.
     let mut idx = Vec::new();
     for line in sse.lines() {
-        if let Some(d) = line.strip_prefix("data: ") {
-            if let Ok(ev) = serde_json::from_str::<Value>(d) {
-                if ev["type"] == "content_block_start" {
-                    idx.push(ev["index"].as_u64().expect("index"));
-                }
-            }
+        if let Some(d) = line.strip_prefix("data: ")
+            && let Ok(ev) = serde_json::from_str::<Value>(d)
+            && ev["type"] == "content_block_start"
+        {
+            idx.push(ev["index"].as_u64().expect("index"));
         }
     }
     assert_eq!(
@@ -880,7 +1134,13 @@ async fn messages_stream_preserves_multi_block_system_across_rounds() {
             "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}]
     });
     let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
-    let mut registry_tool_params = registry_tools(Some(&tools), &GatewayToolMap::default());
+    let mut registry_tool_params = registry_tools(
+        Some(&tools),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -925,7 +1185,13 @@ async fn messages_stream_preserves_claude_code_cache_control_across_rounds() {
     let original_user_message = request["messages"][0].clone();
     let original_tools = request["tools"].clone();
     let tools: Vec<ToolParam> = serde_json::from_value(original_tools.clone()).unwrap();
-    let mut registry_tool_params = registry_tools(Some(&tools), &exec_ctx.messages_gateway_tools);
+    let mut registry_tool_params = registry_tools(
+        Some(&tools),
+        &exec_ctx.messages_gateway_tools,
+        &exec_ctx.messages_upstream_server_tools,
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
@@ -1031,7 +1297,13 @@ async fn assert_failed_stream(streams: Vec<String>, expected_searches: usize, ex
         "tools":[{"name":"web_search", "input_schema":{"type":"object"}}]
     });
     let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
-    let mut params = registry_tools(Some(&tools), &GatewayToolMap::default());
+    let mut params = registry_tools(
+        Some(&tools),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut handlers = exec_ctx.gateway_executors.clone();
     let registry = Arc::new(
         ToolRegistry::build_with_handlers(&mut params, &mut handlers)

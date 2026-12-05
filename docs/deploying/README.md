@@ -401,13 +401,21 @@ to the Deployment’s container environment. The default provider is You.com:
             # Opt Claude Code's WebSearch function into gateway execution.
             - name: MESSAGES_GATEWAY_TOOL_ALIASES
               value: WebSearch=web_search
+            # The same secret (at least 32 random bytes) on every replica keeps
+            # returned web search results readable across restarts and replicas.
+            - name: AGENTIC_MESSAGES_RESULT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentic-api-secrets
+                  key: messages-result-key
 ```
 
 Create the secret before applying the Deployment:
 
 ```console
 kubectl create secret generic agentic-api-secrets \
-  --from-literal=you-api-key="$YOU_API_KEY"
+  --from-literal=you-api-key="$YOU_API_KEY" \
+  --from-literal=messages-result-key="$(openssl rand -base64 48)"
 ```
 
 To use Brave Search instead, select the provider and supply its key; the endpoint
@@ -446,6 +454,16 @@ to `https://api.tavily.com` and batched queries inherit the gateway concurrency 
 kubectl create secret generic agentic-api-secrets \
   --from-literal=tavily-api-key="$TAVILY_API_KEY"
 ```
+
+Serply works the same way with `value: serply`, a `SERPLY_API_KEY` variable read from a `serply-api-key` secret key,
+and the default endpoint `https://api.serply.io`.
+
+Keenable works with `value: keenable` and needs no Secret: without `KEENABLE_API_KEY` it uses Keenable's key-free
+public endpoint (default host `https://api.keenable.ai`). Add a `KEENABLE_API_KEY` variable from a secret to use the
+keyed endpoint.
+
+Sofya works like Tavily and Serply with `value: sofya`, a `SOFYA_API_KEY` variable read from a `sofya-api-key` secret
+key, and the default endpoint `https://sofya.co`.
 
 To avoid a search vendor account altogether, point the gateway at a self-hosted
 [SearXNG](https://docs.searxng.org/) Service instead. The gateway only talks to that

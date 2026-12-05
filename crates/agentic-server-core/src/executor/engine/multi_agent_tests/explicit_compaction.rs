@@ -1,7 +1,8 @@
-//! Explicit compaction preserves the durable tree and outstanding client calls.
+//! Automatic and explicit compaction preserve agent state and client-call ownership.
 use super::*;
-use crate::executor::{pending_calls::resolved_prefix_len, rehydrate::rehydrate_conversation};
+use crate::executor::{pending_calls::CallLedger, rehydrate::rehydrate};
 use crate::types::agent_tree::StoredTreeSnapshot;
+use crate::utils::common::deserialize_from_value;
 
 fn trigger(previous: Option<&str>, stream: bool) -> RequestPayload {
     RequestPayload {
@@ -9,13 +10,13 @@ fn trigger(previous: Option<&str>, stream: bool) -> RequestPayload {
         store: true,
         stream,
         previous_response_id: previous.map(str::to_owned),
-        input: ResponsesInput::Items(vec![InputItem::CompactionTrigger]),
+        input: ResponsesInput::from(vec![InputItem::CompactionTrigger]),
         ..Default::default()
     }
 }
 
 async fn stored_tree(previous: &str, exec: &ExecutionContext) -> StoredTreeSnapshot {
-    rehydrate_conversation(trigger(Some(previous), false), exec)
+    rehydrate(trigger(Some(previous), false), exec, None)
         .await
         .unwrap()
         .multi_agent_tree
@@ -38,7 +39,7 @@ pub(super) async fn compact_checkpoint(previous: &str, stream: bool, exec: Arc<E
     assert_eq!(before.agents.len(), after.agents.len());
     for (mut original, compacted) in before.agents.into_iter().zip(after.agents) {
         if original.identity.is_root() {
-            let suffix = &original.history[resolved_prefix_len(&original.history).unwrap()..];
+            let suffix = &original.history[CallLedger::scan(&original.history).unwrap().resolved_prefix_len()..];
             assert_eq!(
                 serde_json::to_value(suffix).unwrap(),
                 serde_json::to_value(&compacted.history[compacted.history.len() - suffix.len()..]).unwrap()
@@ -98,5 +99,44 @@ async fn explicit_compaction_rejects_empty_root_context() {
         ExecuteRequest::new(request, exec).run().await,
         Err(ExecutorError::InvalidRequest(_))
     ));
+    server.abort();
+}
+
+#[tokio::test]
+async fn automatic_compaction_is_attributed_and_usage_is_counted_once() {
+    let (exec, server) = setup().await;
+    for (store, stream) in [(true, false), (true, true), (false, false), (false, true)] {
+        let request = RequestPayload {
+            model: "test".into(),
+            store,
+            stream,
+            input: ResponsesInput::Text("simple compaction test".into()),
+            multi_agent: Some(MultiAgentConfig {
+                enabled: true,
+                max_concurrent_subagents: Some(3),
+            }),
+            context_management: Some(vec![ContextManagement {
+                type_: "compaction".into(),
+                compact_threshold: Some(1),
+            }]),
+            ..Default::default()
+        };
+        let result = tokio::time::timeout(Duration::from_secs(10), response(request.clone(), exec.clone())).await;
+        let result = result.unwrap();
+        assert_eq!(result.usage.unwrap().total_tokens, 6);
+        assert!(matches!(result.output.first(), Some(OutputItem::Compaction(item))
+        if item.agent.as_ref().is_some_and(|agent| agent.agent_name == "/root")));
+        assert_eq!(result.output.len(), 2);
+        if !store {
+            let mut history = request.input.clone().into_canonical_items();
+            history.extend(result.output.into_iter().map(Into::into));
+            let mut continuation = request;
+            continuation.input = deserialize_from_value(serde_json::to_value(history).unwrap()).unwrap();
+            let ctx = rehydrate(continuation, &exec, None).await.unwrap();
+            assert!(ctx.multi_agent_tree.is_none());
+            assert!(ctx.enriched_request.input.contains_compaction());
+            assert!(exec.resp_handler.get_snapshot(&result.id).await.is_err());
+        }
+    }
     server.abort();
 }

@@ -3,22 +3,40 @@ use std::collections::HashMap;
 use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use super::io::{FunctionTool, InputItem, MultiAgentConfig, OutputItem, ResponseUsage, ResponsesInput, ToolChoice};
+use super::conversations::ConversationMetadata;
+use super::io::input::{HistoryNaming, InputValidationError, ResolvedFiles, file_references};
+use super::io::{FunctionTool, MultiAgentConfig, OutputItem, ResponseUsage, ResponsesInput, ToolChoice};
 use super::tools::ResponsesTool;
-use crate::tool::{CodexNamespaceHandler, CustomHandler, ToolDeclaration, ToolError, responses_declarations};
+use super::{ReasoningEffortLevel, RequestField, ServiceTier};
+use crate::tool::{
+    CodexNamespaceHandler, CustomHandler, ToolDeclaration, ToolError, declares_async, responses_declarations,
+};
 
+mod compaction;
+pub use compaction::{CompactRequest, CompactedResponse, ContextManagement};
+#[cfg(test)]
+mod capability_tests;
+mod prompt_cache;
+pub use prompt_cache::{PromptCacheMode, PromptCacheOptions, PromptCacheTtl};
 mod max_tool_calls;
 mod response_stream;
 mod serde_helpers;
 mod standard_response;
+mod text_config;
+mod unsupported;
+mod upstream_input;
 pub use max_tool_calls::{JsonKind, MAX_TOOL_CALLS_PARAM, MaxToolCalls, MaxToolCallsError, OutOfRangeInteger};
 use serde_helpers::{
     default_true, deserialize_conversation, is_absent_or_default_tool_choice, serialize_conversation_object,
     serialize_upstream_tool_choice,
 };
 pub use standard_response::{ResponseReasoning, StandardResponseFields};
+pub use text_config::{ResponseTextConfig, ResponseTextFormat};
+pub use unsupported::{
+    BACKGROUND_PARAM, Background, PROMPT_PARAM, RejectedValue, TOOL_CHOICE_PARAM, UnsupportedParameterError,
+};
 #[cfg(feature = "openapi")]
 mod schema;
 
@@ -29,58 +47,13 @@ pub struct ReasoningConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
+    pub effort: Option<ReasoningEffortLevel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generate_summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
-}
-
-/// Responses text-generation settings forwarded to the upstream service.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct ResponseTextConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub format: Option<ResponseTextFormat>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verbosity: Option<String>,
-    /// Unmodeled extension fields preserved for upstream compatibility.
-    #[serde(default)]
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Output format requested through [`ResponseTextConfig`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum ResponseTextFormat {
-    Text {
-        /// Unmodeled extension fields preserved for upstream compatibility.
-        #[serde(default)]
-        #[serde(flatten)]
-        extra: Map<String, Value>,
-    },
-    JsonObject {
-        /// Unmodeled extension fields preserved for upstream compatibility.
-        #[serde(default)]
-        #[serde(flatten)]
-        extra: Map<String, Value>,
-    },
-    JsonSchema {
-        name: String,
-        schema: serde_json::Map<String, Value>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        description: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        strict: Option<bool>,
-        /// Unmodeled extension fields preserved for upstream compatibility.
-        #[serde(default)]
-        #[serde(flatten)]
-        extra: Map<String, Value>,
-    },
 }
 
 /// Legacy upstream prompt-cache retention policy. Cache lifetime remains upstream-owned.
@@ -97,8 +70,11 @@ pub enum PromptCacheRetention {
 /// uses `store: true` when storage is not specified. Set `store` explicitly when constructing
 /// a stored request with struct update syntax.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(bound(serialize = "Box<T>: Serialize", deserialize = "Box<T>: Deserialize<'de>"))]
-pub struct RequestPayload<T: ?Sized = ResponseTextConfig> {
+#[serde(bound(
+    serialize = "Box<T>: Serialize, C: Serialize",
+    deserialize = "Box<T>: Deserialize<'de>, C: Deserialize<'de>"
+))]
+pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions> {
     pub model: String,
     pub input: ResponsesInput,
     pub instructions: Option<String>,
@@ -119,6 +95,8 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig> {
     pub text: Option<Box<T>>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
+    #[serde(default, skip_serializing_if = "RequestField::is_missing")]
+    pub top_logprobs: RequestField<i64>,
     pub max_output_tokens: Option<u32>,
     /// Maximum built-in tool calls one response may process, as sent by the client.
     /// Read it through [`RequestPayload::max_tool_calls_limit`]; unsupported with multi-agent execution.
@@ -128,26 +106,60 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_eos: Option<bool>,
     pub truncation: Option<String>,
-    pub metadata: Option<Value>,
+    pub metadata: Option<ConversationMetadata>,
     pub parallel_tool_calls: Option<bool>,
     /// Hosted collaboration configuration, interpreted by the gateway coordinator.
     /// Independent of the model's `parallel_tool_calls` generation preference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent: Option<MultiAgentConfig>,
+    /// A stable end-user identifier for abuse detection, echoed on the response per the `OpenAI` contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_identifier: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_cache_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_cache_retention: Option<PromptCacheRetention>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub service_tier: Option<String>,
+    pub prompt_cache_options: Option<C>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<ServiceTier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_salt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_management: Option<Vec<ContextManagement>>,
+    /// Detection only, never serialized: the HTTP background driver takes `true`
+    /// ([`Self::take_background`]); every other entry point rejects it, and a non-boolean value.
+    #[serde(default, skip_serializing)]
+    pub background: Option<Background>,
+    /// Detection only, never serialized: typed execution rejects any non-null value until the
+    /// gateway honours a completion window, so the options never reach the upstream.
+    #[serde(default, skip_serializing)]
+    pub background_options: Option<RejectedValue>,
+    /// Detection only, never serialized: typed execution rejects any non-null value.
+    #[serde(default, skip_serializing)]
+    pub prompt: Option<RejectedValue>,
+    /// Unmodeled provider parameters (for example, `chat_template_kwargs`), forwarded unchanged.
+    /// Modeled request fields retain their typed validation and upstream conversion.
+    #[serde(flatten)]
+    pub extra: HashMap<String, Value>,
+}
+
+/// Validation failures while constructing a typed upstream request.
+#[derive(Debug, thiserror::Error)]
+pub enum UpstreamRequestError {
+    #[error(transparent)]
+    Parameter(#[from] UnsupportedParameterError),
+    #[error(transparent)]
+    Input(#[from] InputValidationError),
+    #[error(transparent)]
+    Tool(#[from] ToolError),
 }
 
 #[derive(Debug, Serialize)]
 pub struct UpstreamRequest<'a> {
+    /// Disable upstream storage when the caller disables gateway storage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<bool>,
     pub model: &'a str,
     pub input: Cow<'a, ResponsesInput>,
     pub stream: bool,
@@ -173,6 +185,8 @@ pub struct UpstreamRequest<'a> {
     pub temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f64>,
+    #[serde(skip_serializing_if = "RequestField::is_missing")]
+    pub top_logprobs: &'a RequestField<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,17 +194,23 @@ pub struct UpstreamRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncation: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<&'a Value>,
+    pub metadata: Option<&'a ConversationMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parallel_tool_calls: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub safety_identifier: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_cache_key: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_cache_retention: Option<PromptCacheRetention>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub service_tier: Option<&'a str>,
+    pub prompt_cache_options: Option<&'a PromptCacheOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<ServiceTier>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_salt: Option<&'a str>,
+    #[serde(flatten)]
+    pub extra: &'a HashMap<String, Value>,
 }
 
 /// A normalized tool declaration supported by the upstream Responses endpoint.
@@ -203,7 +223,7 @@ pub enum UpstreamTool {
     Function(FunctionTool),
 }
 
-impl<T: ?Sized> RequestPayload<T> {
+impl<T: ?Sized, C> RequestPayload<T, C> {
     /// The validated `max_tool_calls` limit; `None` means no limit.
     ///
     /// # Errors
@@ -213,12 +233,26 @@ impl<T: ?Sized> RequestPayload<T> {
         self.max_tool_calls.as_ref().map(MaxToolCalls::limit).transpose()
     }
 
+    /// Whether any declared tool makes a model-visible tool async.
+    #[must_use]
+    pub fn declares_async_tools(&self) -> bool {
+        self.tools
+            .as_deref()
+            .is_some_and(|tools| tools.iter().any(declares_async))
+    }
+
+    /// Whether the request turns on multi-agent collaboration.
+    #[must_use]
+    pub fn multi_agent_enabled(&self) -> bool {
+        self.multi_agent.as_ref().is_some_and(|config| config.enabled)
+    }
+
     /// Names the feature in this request that only the in-process executor
     /// implements, if any — neither the passthrough proxy nor split execution
     /// can serve it.
     #[must_use]
     pub fn in_process_feature(&self) -> Option<&'static str> {
-        if self.multi_agent.as_ref().is_some_and(|config| config.enabled) {
+        if self.multi_agent_enabled() {
             return Some("multi_agent");
         }
         if self.conversation.is_some() {
@@ -230,6 +264,14 @@ impl<T: ?Sized> RequestPayload<T> {
             .is_some_and(|tools| tools.iter().any(|tool| !matches!(tool, ResponsesTool::Function(_))))
         {
             return Some("gateway-owned tools");
+        }
+        // The gateway emulates async tools: the model server neither marks nor continues them.
+        if self.declares_async_tools() || self.input.has_async_call() {
+            return Some("async tools");
+        }
+        // Resolved file content comes from the gateway's file store before inference.
+        if !file_references(&self.input).is_empty() {
+            return Some("file_id references");
         }
         if self.input.contains_compaction() || self.input.has_compaction_trigger() {
             return Some("compaction input");
@@ -254,7 +296,20 @@ impl<T: ?Sized> RequestPayload<T> {
     pub fn try_map_text<U: ?Sized, E>(
         self,
         map: impl FnOnce(Box<T>) -> Result<Box<U>, E>,
-    ) -> Result<RequestPayload<U>, E> {
+    ) -> Result<RequestPayload<U, C>, E> {
+        self.try_map_configs(map, Ok)
+    }
+
+    /// Transform transport configuration views into typed execution settings.
+    /// All other request fields are moved without reparsing or reallocating them.
+    ///
+    /// # Errors
+    /// Returns either mapping function's error when a configuration cannot be transformed.
+    pub fn try_map_configs<U: ?Sized, D, E>(
+        self,
+        map_text: impl FnOnce(Box<T>) -> Result<Box<U>, E>,
+        map_cache: impl FnOnce(C) -> Result<D, E>,
+    ) -> Result<RequestPayload<U, D>, E> {
         Ok(RequestPayload {
             model: self.model,
             input: self.input,
@@ -267,26 +322,45 @@ impl<T: ?Sized> RequestPayload<T> {
             store: self.store,
             include: self.include,
             reasoning: self.reasoning,
-            text: self.text.map(map).transpose()?,
+            text: self.text.map(map_text).transpose()?,
             temperature: self.temperature,
             top_p: self.top_p,
+            top_logprobs: self.top_logprobs,
             max_output_tokens: self.max_output_tokens,
             max_tool_calls: self.max_tool_calls,
             ignore_eos: self.ignore_eos,
             truncation: self.truncation,
             metadata: self.metadata,
             parallel_tool_calls: self.parallel_tool_calls,
+            safety_identifier: self.safety_identifier,
             prompt_cache_key: self.prompt_cache_key,
             prompt_cache_retention: self.prompt_cache_retention,
+            prompt_cache_options: self.prompt_cache_options.map(map_cache).transpose()?,
             service_tier: self.service_tier,
             multi_agent: self.multi_agent,
             cache_salt: self.cache_salt,
             context_management: self.context_management,
+            background: self.background,
+            background_options: self.background_options,
+            prompt: self.prompt,
+            extra: self.extra,
         })
     }
 }
 
 impl RequestPayload {
+    /// Snapshot effective settings for an automatic successor without copying
+    /// canonical item history or carrying the current response's routing.
+    /// The original request, including its input, remains unchanged.
+    pub(crate) fn continuation_settings(&mut self) -> Self {
+        let input = std::mem::take(&mut self.input);
+        let mut settings = self.clone();
+        self.input = input;
+        settings.previous_response_id = None;
+        settings.conversation = None;
+        settings
+    }
+
     /// The Responses adapter boundary: this request's declared tools as the
     /// tool layer's declarations, with the wire tools left in place.
     #[must_use]
@@ -302,13 +376,23 @@ impl RequestPayload {
     /// declarations. `tool_choice` is resolved the same way via
     /// [`CodexNamespaceHandler::resolve_tool_choice`].
     ///
+    /// `files` is the per-request lookup the file handler resolved from the final
+    /// input; it is used only for this model-facing projection and is never stored.
+    ///
     /// # Errors
     ///
-    /// Returns [`ToolError::Config`] when a Codex namespace member's generated
+    /// Rejects unsupported message content before normalization. Returns a tool
+    /// validation error when a Codex namespace member's generated
     /// flat name collides with a top-level function tool or another namespace
-    /// member, or when a custom tool declares an empty grammar or unsupported
-    /// deferred loading.
-    pub fn to_upstream_request(&self, stream: bool) -> Result<UpstreamRequest<'_>, ToolError> {
+    /// member, or when a custom tool declares a format whose constrained
+    /// decoding cannot be preserved upstream.
+    pub fn to_upstream_request(
+        &self,
+        stream: bool,
+        files: &ResolvedFiles,
+    ) -> Result<UpstreamRequest<'_>, UpstreamRequestError> {
+        self.validate_modeled_extensions()?;
+        self.input.validate()?;
         // This is only the upstream model-generation preference: it controls
         // whether the model may emit parallel calls, not how the gateway
         // schedules calls after inference. Forward an explicit client value;
@@ -318,28 +402,18 @@ impl RequestPayload {
         let parallel_tool_calls = Some(self.parallel_tool_calls.unwrap_or(false));
 
         let declarations = self.tool_declarations();
-        let renamed_tools = declarations
-            .as_deref()
-            .map(|tools| CodexNamespaceHandler.resolve_namespace_members(tools))
-            .transpose()?;
-        if let Some(tools) = &renamed_tools {
-            for tool in tools {
-                tool.validate()?;
-            }
-        }
-        let tools: Option<Vec<UpstreamTool>> = renamed_tools.map(|tools| {
-            tools
-                .iter()
-                .flat_map(ToolDeclaration::to_function_tools)
-                .map(UpstreamTool::Function)
-                .collect()
-        });
-        let tools = tools.filter(|tools| !tools.is_empty());
+        let tools = Self::upstream_tools(declarations.as_deref())?;
         let namespace_map = CodexNamespaceHandler.build_namespace_map(declarations.as_deref())?;
-        let input = CodexNamespaceHandler.resolve_input(namespace_map.as_ref(), self.input.normalized_model_input());
+        let history = HistoryNaming {
+            functions: self.top_level_function_names(),
+        };
+        let input = self.upstream_input(namespace_map.as_ref(), &history, files)?;
         let tool_choice = CodexNamespaceHandler.resolve_tool_choice(namespace_map.as_ref(), self.tool_choice.as_ref());
         CustomHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
+        crate::tool::file_search::FileSearchHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
+        crate::tool::validate_web_search_tool_choice(declarations.as_deref(), &tool_choice)?;
         Ok(UpstreamRequest {
+            store: (!self.store).then_some(false),
             model: &self.model,
             input,
             stream,
@@ -351,62 +425,21 @@ impl RequestPayload {
             text: self.text.as_deref(),
             temperature: self.temperature,
             top_p: self.top_p,
+            top_logprobs: &self.top_logprobs,
             max_output_tokens: self.max_output_tokens,
             ignore_eos: self.ignore_eos,
             truncation: self.truncation.as_deref(),
             metadata: self.metadata.as_ref(),
             parallel_tool_calls,
+            safety_identifier: self.safety_identifier.as_deref(),
             prompt_cache_key: self.prompt_cache_key.as_deref(),
             prompt_cache_retention: self.prompt_cache_retention,
-            service_tier: self.service_tier.as_deref(),
+            prompt_cache_options: self.prompt_cache_options.as_ref(),
+            service_tier: self.service_tier,
             cache_salt: self.cache_salt.as_deref(),
+            extra: &self.extra,
         })
     }
-}
-
-/// Server-side context management configuration for a Responses request.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct ContextManagement {
-    #[serde(rename = "type")]
-    pub type_: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compact_threshold: Option<u64>,
-}
-
-/// Request body accepted by `POST /v1/responses/compact`.
-#[derive(Debug, Clone, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct CompactRequest {
-    pub model: String,
-    #[serde(default)]
-    pub input: Option<ResponsesInput>,
-    #[serde(default)]
-    pub instructions: Option<String>,
-    #[serde(default)]
-    pub previous_response_id: Option<String>,
-    #[serde(default)]
-    pub service_tier: Option<String>,
-    #[serde(default)]
-    pub prompt_cache_retention: Option<PromptCacheRetention>,
-    #[serde(default)]
-    pub prompt_cache_key: Option<String>,
-    /// Compatibility fields sent by current SDK and Codex clients.
-    #[serde(flatten)]
-    pub compatibility: HashMap<String, Value>,
-}
-
-/// Result returned by `POST /v1/responses/compact`.
-#[derive(Debug, Clone, Serialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct CompactedResponse {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub service_tier: Option<String>,
-    pub id: String,
-    pub object: String,
-    pub created_at: i64,
-    pub output: Vec<InputItem>,
-    pub usage: ResponseUsage,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -452,7 +485,50 @@ pub struct ResponsePayload {
 
 #[cfg(test)]
 mod tests {
+    use crate::types::io::InputItem;
+
     use super::*;
+    use crate::types::io::InOutItem;
+
+    #[test]
+    fn provider_extensions_survive_mapping_and_request_round_trip() {
+        let wire = serde_json::json!({
+            "model": "test", "input": "hello", "store": false,
+            "conversation_id": "conv_test", "background": false, "prompt": null,
+            "context_management": [], "max_tool_calls": 2,
+            "chat_template_kwargs": {"enable_thinking": false}, "top_k": 20,
+            "x_provider_option": null
+        });
+        let routing: RequestPayload<serde_json::value::RawValue> = serde_json::from_value(wire.clone()).unwrap();
+        let request = routing
+            .try_map_text(|text| serde_json::from_str::<ResponseTextConfig>(text.get()).map(Box::new))
+            .unwrap();
+        let restored: RequestPayload = serde_json::from_value(serde_json::to_value(&request).unwrap()).unwrap();
+        assert_eq!(
+            restored.extra.len(),
+            3,
+            "known fields must not enter provider extensions"
+        );
+        for stream in [false, true] {
+            let upstream =
+                serde_json::to_value(restored.to_upstream_request(stream, &HashMap::default()).unwrap()).unwrap();
+            assert_eq!(upstream["stream"], stream);
+            assert_eq!(upstream["store"], false);
+            for key in ["chat_template_kwargs", "top_k", "x_provider_option"] {
+                assert_eq!(upstream.get(key), wire.get(key));
+            }
+            for key in [
+                "conversation_id",
+                "conversation",
+                "background",
+                "prompt",
+                "context_management",
+                "max_tool_calls",
+            ] {
+                assert!(upstream.get(key).is_none(), "gateway field {key} must not be forwarded");
+            }
+        }
+    }
 
     #[test]
     fn prompt_cache_retention_survives_text_mapping_and_request_round_trip() {
@@ -473,7 +549,8 @@ mod tests {
             let stored: RequestPayload = serde_json::from_value(serde_json::to_value(&request).unwrap()).unwrap();
             assert_eq!(stored.prompt_cache_retention, request.prompt_cache_retention);
             for stream in [false, true] {
-                let upstream = serde_json::to_value(stored.to_upstream_request(stream).unwrap()).unwrap();
+                let upstream =
+                    serde_json::to_value(stored.to_upstream_request(stream, &HashMap::default()).unwrap()).unwrap();
                 assert_eq!(
                     upstream.get("prompt_cache_retention"),
                     request
@@ -542,7 +619,9 @@ mod tests {
                 assert_eq!(payload.in_process_feature(), enabled.then_some("multi_agent"));
 
                 for stream in [false, true] {
-                    let upstream = serde_json::to_value(payload.to_upstream_request(stream).unwrap()).unwrap();
+                    let upstream =
+                        serde_json::to_value(payload.to_upstream_request(stream, &HashMap::default()).unwrap())
+                            .unwrap();
                     assert!(upstream.get("multi_agent").is_none());
                     assert_eq!(upstream["parallel_tool_calls"], parallel_tool_calls);
                 }
@@ -582,6 +661,61 @@ mod tests {
         assert!(payload.multi_agent.is_none());
         assert!(serde_json::to_value(&payload).unwrap().get("multi_agent").is_none());
         assert_eq!(payload.in_process_feature(), None);
+    }
+
+    /// A stateless request with only function tools normally goes straight to the model server,
+    /// which ignores `async`; async tools and replayed async calls need the executor.
+    #[test]
+    fn async_tools_and_replayed_async_calls_require_the_executor() {
+        let request = |tools: serde_json::Value, input: serde_json::Value| -> RequestPayload {
+            serde_json::from_value(serde_json::json!({
+                "model": "test-model", "store": false, "tools": tools, "input": input
+            }))
+            .unwrap()
+        };
+        let sync_tool = serde_json::json!([{"type": "function", "name": "get_weather"}]);
+        let async_tool = serde_json::json!([{"type": "function", "name": "get_weather", "async": true}]);
+        let call = |async_execution: bool| {
+            serde_json::json!([{"type": "function_call", "call_id": "call_1", "name": "get_weather",
+                "arguments": "{}", "async": async_execution}])
+        };
+
+        assert_eq!(request(sync_tool.clone(), call(false)).in_process_feature(), None);
+        assert_eq!(
+            request(async_tool, serde_json::json!("hi")).in_process_feature(),
+            Some("async tools")
+        );
+        assert_eq!(
+            request(sync_tool, call(true)).in_process_feature(),
+            Some("async tools"),
+            "a replayed async call keeps executor semantics after the tool is re-declared"
+        );
+    }
+
+    /// A `file_id` reference is resolved from the gateway file store before inference, so
+    /// neither the passthrough proxy nor split execution can serve it.
+    #[test]
+    fn file_references_require_the_in_process_executor() {
+        let request = |input: serde_json::Value| -> RequestPayload {
+            serde_json::from_value(serde_json::json!({"model": "test-model", "input": input})).unwrap()
+        };
+        for input in [
+            serde_json::json!([{"role": "user", "content": [
+                {"type": "input_file", "file_id": "file-1"}
+            ]}]),
+            serde_json::json!([{"role": "user", "content": [
+                {"type": "input_image", "file_id": "file-1"}
+            ]}]),
+            serde_json::json!([{"type": "function_call_output", "call_id": "call_1", "output": [
+                {"type": "input_file", "file_id": "file-1"}
+            ]}]),
+        ] {
+            assert_eq!(request(input).in_process_feature(), Some("file_id references"));
+        }
+        assert_eq!(
+            request(serde_json::json!([{"role": "user", "content": "hello"}])).in_process_feature(),
+            None
+        );
     }
 
     #[test]
@@ -691,9 +825,12 @@ mod tests {
             assert_eq!(payload.ignore_eos, ignore_eos);
 
             for stream in [false, true] {
-                let upstream =
-                    serde_json::to_value(payload.to_upstream_request(stream).expect("request should normalize"))
-                        .expect("upstream request should serialize");
+                let upstream = serde_json::to_value(
+                    payload
+                        .to_upstream_request(stream, &HashMap::default())
+                        .expect("request should normalize"),
+                )
+                .expect("upstream request should serialize");
                 assert_eq!(
                     upstream.get("ignore_eos"),
                     ignore_eos.map(serde_json::Value::Bool).as_ref()
@@ -739,8 +876,12 @@ mod tests {
         }))
         .expect("request should deserialize");
 
-        let upstream = serde_json::to_value(payload.to_upstream_request(false).expect("request should normalize"))
-            .expect("upstream request should serialize");
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
 
         assert!(upstream.get("cache_salt").is_none());
 
@@ -751,8 +892,12 @@ mod tests {
         }))
         .expect("request should deserialize");
 
-        let upstream = serde_json::to_value(payload.to_upstream_request(false).expect("request should normalize"))
-            .expect("upstream request should serialize");
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
 
         assert_eq!(upstream["cache_salt"], "tenant-a");
     }
@@ -764,8 +909,12 @@ mod tests {
             "input": "hello"
         }))
         .expect("request should deserialize");
-        let upstream = serde_json::to_value(payload.to_upstream_request(false).expect("request should normalize"))
-            .expect("upstream request should serialize");
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
         assert!(upstream.get("prompt_cache_key").is_none());
 
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
@@ -774,8 +923,12 @@ mod tests {
             "prompt_cache_key": "workspace-a"
         }))
         .expect("request should deserialize");
-        let upstream = serde_json::to_value(payload.to_upstream_request(false).expect("request should normalize"))
-            .expect("upstream request should serialize");
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
         assert_eq!(upstream["prompt_cache_key"], "workspace-a");
 
         let null_payload: RequestPayload = serde_json::from_value(serde_json::json!({
@@ -786,7 +939,7 @@ mod tests {
         .expect("null should deserialize as an absent key");
         let upstream = serde_json::to_value(
             null_payload
-                .to_upstream_request(false)
+                .to_upstream_request(false, &HashMap::default())
                 .expect("request should normalize"),
         )
         .expect("upstream request should serialize");
@@ -807,6 +960,66 @@ mod tests {
     }
 
     #[test]
+    fn request_payload_omits_absent_and_forwards_present_safety_identifier_upstream() {
+        let payload: RequestPayload = serde_json::from_value(serde_json::json!({
+            "model": "test-model",
+            "input": "hello"
+        }))
+        .expect("request should deserialize");
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
+        assert!(upstream.get("safety_identifier").is_none());
+        assert!(!payload.extra.contains_key("safety_identifier"));
+
+        let payload: RequestPayload = serde_json::from_value(serde_json::json!({
+            "model": "test-model",
+            "input": "hello",
+            "safety_identifier": "end-user-1234"
+        }))
+        .expect("request should deserialize");
+        assert_eq!(payload.safety_identifier.as_deref(), Some("end-user-1234"));
+        assert!(!payload.extra.contains_key("safety_identifier"));
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
+        assert_eq!(upstream["safety_identifier"], "end-user-1234");
+
+        let null_payload: RequestPayload = serde_json::from_value(serde_json::json!({
+            "model": "test-model",
+            "input": "hello",
+            "safety_identifier": null
+        }))
+        .expect("null should deserialize as an absent identifier");
+        let upstream = serde_json::to_value(
+            null_payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
+        assert!(upstream.get("safety_identifier").is_none());
+
+        for invalid in [
+            serde_json::json!(1),
+            serde_json::json!(true),
+            serde_json::json!({"tenant": "a"}),
+        ] {
+            let result = serde_json::from_value::<RequestPayload>(serde_json::json!({
+                "model": "test-model",
+                "input": "hello",
+                "safety_identifier": invalid
+            }));
+            assert!(result.is_err(), "non-string safety_identifier must be rejected");
+        }
+    }
+
+    #[test]
     fn request_payload_omits_absent_and_forwards_present_service_tier_upstream() {
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test-model",
@@ -814,8 +1027,12 @@ mod tests {
             "service_tier": "priority"
         }))
         .expect("request should deserialize");
-        let upstream = serde_json::to_value(payload.to_upstream_request(false).expect("request should normalize"))
-            .expect("upstream request should serialize");
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
         assert_eq!(upstream["service_tier"], "priority");
 
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
@@ -824,8 +1041,12 @@ mod tests {
             "service_tier": null
         }))
         .expect("null should deserialize as an absent tier");
-        let upstream = serde_json::to_value(payload.to_upstream_request(false).expect("request should normalize"))
-            .expect("upstream request should serialize");
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
         assert!(upstream.get("service_tier").is_none());
     }
 
@@ -846,8 +1067,12 @@ mod tests {
         .expect("request should deserialize");
 
         for stream in [false, true] {
-            let upstream = serde_json::to_value(payload.to_upstream_request(stream).expect("request should normalize"))
-                .expect("upstream request should serialize");
+            let upstream = serde_json::to_value(
+                payload
+                    .to_upstream_request(stream, &HashMap::default())
+                    .expect("request should normalize"),
+            )
+            .expect("upstream request should serialize");
 
             assert_eq!(upstream["reasoning"], reasoning);
             assert_eq!(upstream["stream"], stream);
@@ -882,8 +1107,12 @@ mod tests {
         .expect("request should deserialize");
 
         for stream in [false, true] {
-            let upstream = serde_json::to_value(payload.to_upstream_request(stream).expect("request should normalize"))
-                .expect("upstream request should serialize");
+            let upstream = serde_json::to_value(
+                payload
+                    .to_upstream_request(stream, &HashMap::default())
+                    .expect("request should normalize"),
+            )
+            .expect("upstream request should serialize");
 
             assert_eq!(upstream["text"], text);
             assert_eq!(upstream["stream"], stream);
@@ -908,8 +1137,12 @@ mod tests {
                 "text": text
             }))
             .expect("valid text configuration should deserialize");
-            let upstream = serde_json::to_value(payload.to_upstream_request(false).expect("request should normalize"))
-                .expect("upstream request should serialize");
+            let upstream = serde_json::to_value(
+                payload
+                    .to_upstream_request(false, &HashMap::default())
+                    .expect("request should normalize"),
+            )
+            .expect("upstream request should serialize");
 
             assert_eq!(upstream["text"], text);
         }
@@ -920,8 +1153,12 @@ mod tests {
             "text": null
         }))
         .expect("null text configuration should remain absent");
-        let upstream = serde_json::to_value(payload.to_upstream_request(false).expect("request should normalize"))
-            .expect("upstream request should serialize");
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("request should normalize"),
+        )
+        .expect("upstream request should serialize");
         assert!(upstream.get("text").is_none());
 
         for text in [
@@ -993,8 +1230,12 @@ mod tests {
                 "reasoning": reasoning
             }))
             .expect("valid reasoning object should deserialize");
-            let upstream = serde_json::to_value(payload.to_upstream_request(false).expect("request should normalize"))
-                .expect("upstream request should serialize");
+            let upstream = serde_json::to_value(
+                payload
+                    .to_upstream_request(false, &HashMap::default())
+                    .expect("request should normalize"),
+            )
+            .expect("upstream request should serialize");
 
             assert_eq!(upstream["reasoning"], reasoning);
         }
@@ -1014,7 +1255,7 @@ mod tests {
                 let upstream = serde_json::to_value(
                     parsed
                         .expect("null should be treated as absent")
-                        .to_upstream_request(false)
+                        .to_upstream_request(false, &HashMap::default())
                         .expect("request should normalize"),
                 )
                 .expect("upstream request should serialize");
@@ -1043,6 +1284,83 @@ mod tests {
         assert_eq!(explicit.tool_choice, Some(ToolChoice::None));
     }
 
+    /// The model's view of a history call to `weather` in namespace `weather`, after a hosted search that loaded
+    /// `loaded`, in a request that declares no tools (as a compaction summary does).
+    fn undeclared_self_named_call(loaded: Option<Value>) -> Value {
+        self_named_call(loaded, None)
+    }
+
+    /// The model's view of that call in a request declaring `tools`.
+    fn self_named_call(loaded: Option<Value>, tools: Option<&Value>) -> Value {
+        let mut input = vec![serde_json::json!({"type": "message", "role": "user", "content": "weather?"})];
+        if let Some(loaded) = loaded {
+            input.extend([
+                serde_json::json!({"type": "tool_search_call", "id": "tsc_1", "call_id": null, "execution": "server",
+                    "arguments": {"paths": ["weather"]}, "status": "completed"}),
+                serde_json::json!({"type": "tool_search_output", "id": "tso_1", "call_id": null,
+                    "execution": "server", "status": "completed", "tools": [loaded]}),
+            ]);
+        }
+        input.extend([
+            serde_json::json!({"type": "function_call", "call_id": "call_w", "name": "weather",
+                "namespace": "weather", "arguments": "{}", "status": "completed"}),
+            serde_json::json!({"type": "function_call_output", "call_id": "call_w", "output": "18C"}),
+        ]);
+        let payload: RequestPayload =
+            serde_json::from_value(serde_json::json!({"model": "test", "input": input, "tools": tools}))
+                .expect("request");
+        let upstream = serde_json::to_value(
+            payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect("upstream"),
+        )
+        .expect("JSON");
+        upstream["input"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["call_id"] == "call_w" && item["type"] == "function_call")
+            .expect("the weather call")
+            .clone()
+    }
+
+    #[test]
+    fn a_searched_top_level_function_call_is_unqualified_without_declarations() {
+        let function = serde_json::json!({"type": "function", "name": "weather", "parameters": {"type": "object"}});
+
+        let call = undeclared_self_named_call(Some(function));
+
+        assert_eq!(call["name"], "weather");
+        assert!(call.get("namespace").is_none(), "{call}");
+    }
+
+    #[test]
+    fn a_namespace_member_named_like_its_namespace_keeps_the_namespace_without_declarations() {
+        let namespace = serde_json::json!({"type": "namespace", "name": "weather", "description": "Weather tools",
+            "tools": [{"type": "function", "name": "weather", "parameters": {"type": "object"}}]});
+
+        // Neither a search output that loaded the namespace nor a history with no search says the call was to a
+        // searched function, so it stays the namespace member it was.
+        for loaded in [Some(namespace), None] {
+            let call = undeclared_self_named_call(loaded);
+
+            assert_eq!(call["name"], "weather");
+            assert_eq!(call["namespace"], "weather", "{call}");
+        }
+    }
+
+    #[test]
+    fn a_declared_top_level_function_call_is_unqualified_without_its_search_output() {
+        // A compaction can carry a searched function's call past the search output that loaded it; the request still
+        // declares the function.
+        let tools = serde_json::json!([{"type": "function", "name": "weather", "parameters": {"type": "object"}}]);
+
+        let call = self_named_call(None, Some(&tools));
+
+        assert_eq!(call["name"], "weather");
+        assert!(call.get("namespace").is_none(), "{call}");
+    }
+
     #[test]
     fn to_upstream_request_carries_instructions_forward() {
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
@@ -1055,7 +1373,9 @@ mod tests {
         assert_eq!(payload.instructions.as_deref(), Some("rules"));
         assert!(matches!(&payload.input, ResponsesInput::Text(text) if text == "hi"));
 
-        let upstream = payload.to_upstream_request(false).expect("valid upstream request");
+        let upstream = payload
+            .to_upstream_request(false, &HashMap::default())
+            .expect("valid upstream request");
         let value = serde_json::to_value(upstream).unwrap();
         assert_eq!(value["instructions"], "rules");
         assert_eq!(value["input"], "hi");
@@ -1070,7 +1390,9 @@ mod tests {
         }))
         .unwrap();
 
-        let upstream = payload.to_upstream_request(false).expect("valid upstream request");
+        let upstream = payload
+            .to_upstream_request(false, &HashMap::default())
+            .expect("valid upstream request");
         let value = serde_json::to_value(upstream).unwrap();
         assert_eq!(value["parallel_tool_calls"], false);
     }
@@ -1086,7 +1408,7 @@ mod tests {
         .unwrap();
 
         let upstream = payload
-            .to_upstream_request(false)
+            .to_upstream_request(false, &HashMap::default())
             .expect("function tools allow parallel calls");
         let value = serde_json::to_value(upstream).unwrap();
         assert_eq!(value["parallel_tool_calls"], true);
@@ -1109,7 +1431,7 @@ mod tests {
 
                 let value = serde_json::to_value(
                     payload
-                        .to_upstream_request(false)
+                        .to_upstream_request(false, &HashMap::default())
                         .expect("mixed tools preserve the client's parallel_tool_calls value"),
                 )
                 .unwrap();
@@ -1129,7 +1451,7 @@ mod tests {
             .unwrap();
 
             let upstream = payload
-                .to_upstream_request(false)
+                .to_upstream_request(false, &HashMap::default())
                 .expect("omitted parallel_tool_calls defaults to false");
             let value = serde_json::to_value(upstream).unwrap();
             assert_eq!(value["parallel_tool_calls"], false);
@@ -1148,7 +1470,7 @@ mod tests {
             .unwrap();
 
             let upstream = payload
-                .to_upstream_request(false)
+                .to_upstream_request(false, &HashMap::default())
                 .expect("built-in tools allow parallel calls");
             let value = serde_json::to_value(upstream).unwrap();
             assert_eq!(value["parallel_tool_calls"], true);
@@ -1167,7 +1489,7 @@ mod tests {
             .unwrap();
 
             let upstream = payload
-                .to_upstream_request(false)
+                .to_upstream_request(false, &HashMap::default())
                 .expect("serial built-in tool request is valid");
             let value = serde_json::to_value(upstream).unwrap();
             assert_eq!(value["parallel_tool_calls"], false);
@@ -1213,7 +1535,9 @@ mod tests {
         };
         assert_eq!(namespace.tools.len(), 2);
 
-        let upstream = payload.to_upstream_request(false).expect("valid upstream request");
+        let upstream = payload
+            .to_upstream_request(false, &HashMap::default())
+            .expect("valid upstream request");
         let value = serde_json::to_value(upstream).unwrap();
         assert_eq!(value["tools"].as_array().expect("upstream tools").len(), 1);
         assert_eq!(value["tools"][0]["name"], "agentic_ns__mcp__shell__run");
@@ -1235,7 +1559,7 @@ mod tests {
         }))
         .unwrap();
 
-        let Err(err) = payload.to_upstream_request(false) else {
+        let Err(err) = payload.to_upstream_request(false, &HashMap::default()) else {
             panic!("colliding namespace member should be rejected");
         };
 
@@ -1268,7 +1592,7 @@ mod tests {
         }))
         .unwrap();
 
-        let request = payload.to_upstream_request(false).unwrap();
+        let request = payload.to_upstream_request(false, &HashMap::default()).unwrap();
         let tools = request.tools.as_ref().expect("mixed upstream tools");
         let UpstreamTool::Function(first) = &tools[0];
         let UpstreamTool::Function(second) = &tools[1];
@@ -1300,7 +1624,7 @@ mod tests {
     }
 
     #[test]
-    fn to_upstream_request_carries_custom_tool_grammar_instructions() {
+    fn to_upstream_request_rejects_custom_tool_grammar_formats() {
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test",
             "input": "hi",
@@ -1316,21 +1640,10 @@ mod tests {
         }))
         .expect("request");
 
-        let upstream = payload
-            .to_upstream_request(false)
-            .expect("grammar format must be adapted");
-        let upstream = serde_json::to_value(upstream).expect("serialize upstream request");
-        assert_eq!(upstream["tools"][0]["type"], "function");
-        assert!(
-            upstream["tools"][0]["description"]
-                .as_str()
-                .unwrap()
-                .contains("start: value")
-        );
-        assert_eq!(
-            upstream["tools"][0]["parameters"]["properties"]["input"]["type"],
-            "string"
-        );
+        let error = payload
+            .to_upstream_request(false, &HashMap::default())
+            .expect_err("unsupported grammar must fail closed");
+        assert!(error.to_string().contains("cannot preserve constrained decoding"));
     }
 
     #[test]
@@ -1356,7 +1669,7 @@ mod tests {
         let public_choice = serde_json::to_value(payload.tool_choice.as_ref().unwrap()).unwrap();
         assert_eq!(public_choice["tools"][1]["type"], "custom");
 
-        let upstream = serde_json::to_value(payload.to_upstream_request(false).unwrap()).unwrap();
+        let upstream = serde_json::to_value(payload.to_upstream_request(false, &HashMap::default()).unwrap()).unwrap();
         assert_eq!(upstream["tool_choice"]["type"], "allowed_tools");
         assert_eq!(upstream["tool_choice"]["mode"], "required");
         assert_eq!(upstream["tool_choice"]["tools"][0]["type"], "function");
@@ -1375,7 +1688,7 @@ mod tests {
         .expect("request");
 
         let error = payload
-            .to_upstream_request(false)
+            .to_upstream_request(false, &HashMap::default())
             .expect_err("a custom selector must match a custom declaration");
         assert!(error.to_string().contains("no matching custom tool is declared"));
     }
@@ -1395,22 +1708,32 @@ mod tests {
         .expect("request");
 
         let error = payload
-            .to_upstream_request(false)
+            .to_upstream_request(false, &HashMap::default())
             .expect_err("an allowed custom selector must match a custom declaration");
         assert!(error.to_string().contains("no matching custom tool is declared"));
     }
 
     #[test]
-    fn responses_input_discards_unknown_items_when_converted_for_storage() {
-        let input: ResponsesInput = serde_json::from_value(serde_json::json!([
-            {"type": "message", "role": "user", "content": "hi"},
-            {"type": "future_item", "payload": {"a": 1}}
+    fn legacy_unknown_items_are_omitted_from_model_conversion() {
+        let mut items: Vec<InOutItem> = serde_json::from_value(serde_json::json!([
+            {"type": "message", "role": "user", "content": "hi"}
         ]))
         .unwrap();
+        items.push(InOutItem::Output(OutputItem::Unknown));
+        let input = ResponsesInput::from(items);
 
         let items = Vec::<InputItem>::from(&input);
         assert_eq!(items.len(), 1);
         assert!(matches!(items[0], InputItem::Message(_)));
+    }
+
+    #[test]
+    fn responses_input_rejects_unknown_items() {
+        let input = serde_json::from_value::<ResponsesInput>(serde_json::json!([
+            {"type": "message", "role": "user", "content": "hi"},
+            {"type": "future_item", "payload": {"a": 1}}
+        ]));
+        assert!(input.is_err(), "an unmodeled item type fails at the boundary");
     }
 
     #[test]

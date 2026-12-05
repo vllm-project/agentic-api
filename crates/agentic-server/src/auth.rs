@@ -7,20 +7,20 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use agentic_core::utils::{BoundedBodyError, read_bounded_body};
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderMap, Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use jsonwebtoken::jwk::{Jwk, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
-use serde_json::json;
 use tokio::sync::RwLock;
 use tracing::{debug, warn};
 use url::{Host, Url};
 
-use agentic_core::utils::common::uuid7_str;
+use crate::error_response::{ErrorFormat, GatewayError};
 
 const OIDC_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const JWKS_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
@@ -253,10 +253,10 @@ impl OidcAuthenticator {
     async fn verification_key(&self, kid: &str) -> Result<Arc<CachedKey>, OidcAuthError> {
         {
             let keys = self.keys.read().await;
-            if Instant::now() < keys.expires_at {
-                if let Some(key) = keys.keys.get(kid) {
-                    return Ok(Arc::clone(key));
-                }
+            if Instant::now() < keys.expires_at
+                && let Some(key) = keys.keys.get(kid)
+            {
+                return Ok(Arc::clone(key));
             }
         }
 
@@ -357,7 +357,7 @@ pub async fn require_oidc(
     mut request: Request<Body>,
     next: Next,
 ) -> Response {
-    let error_format = AuthErrorFormat::for_path(request.uri().path());
+    let error_format = ErrorFormat::for_path(request.uri().path());
     let Some(token) = bearer_token(request.headers()) else {
         return authentication_error(error_format, "missing_bearer_token", "missing bearer token");
     };
@@ -370,7 +370,7 @@ pub async fn require_oidc(
     match authenticator.authenticate(token).await {
         Ok(principal) => {
             request.headers_mut().remove(header::AUTHORIZATION);
-            if duplicate_identity_api_key || !error_format.allows_upstream_api_key() {
+            if duplicate_identity_api_key || !allows_upstream_api_key(error_format) {
                 request.headers_mut().remove("x-api-key");
             }
             request.extensions_mut().insert(principal);
@@ -388,98 +388,35 @@ pub async fn require_oidc(
     }
 }
 
-#[derive(Clone, Copy)]
-enum AuthErrorFormat {
-    OpenAi,
-    Anthropic,
+/// Anthropic clients send their upstream credential in `x-api-key`.
+fn allows_upstream_api_key(format: ErrorFormat) -> bool {
+    format == ErrorFormat::Anthropic
 }
 
-impl AuthErrorFormat {
-    fn for_path(path: &str) -> Self {
-        if matches!(path, ANTHROPIC_MESSAGES_PATH | ANTHROPIC_COUNT_TOKENS_PATH) {
-            Self::Anthropic
-        } else {
-            Self::OpenAi
-        }
-    }
-
-    fn allows_upstream_api_key(self) -> bool {
-        matches!(self, Self::Anthropic)
-    }
-}
-
-fn authentication_error(format: AuthErrorFormat, code: &'static str, message: &'static str) -> Response {
-    protocol_error(
-        format,
-        StatusCode::UNAUTHORIZED,
-        "authentication_error",
-        "authentication_error",
+fn authentication_error(format: ErrorFormat, code: &'static str, message: &'static str) -> Response {
+    let mut response = GatewayError {
+        status: StatusCode::UNAUTHORIZED,
+        openai_type: "authentication_error",
+        anthropic_type: "authentication_error",
         code,
         message,
-        true,
-    )
+    }
+    .into_response(format);
+    response
+        .headers_mut()
+        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    response
 }
 
-fn authentication_service_unavailable(format: AuthErrorFormat) -> Response {
-    protocol_error(
-        format,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "server_error",
-        "api_error",
-        "authentication_service_unavailable",
-        "authentication service temporarily unavailable",
-        false,
-    )
-}
-
-fn protocol_error(
-    format: AuthErrorFormat,
-    status: StatusCode,
-    openai_error_type: &'static str,
-    anthropic_error_type: &'static str,
-    code: &'static str,
-    message: &'static str,
-    challenge: bool,
-) -> Response {
-    let (body, request_id) = match format {
-        AuthErrorFormat::OpenAi => (
-            json!({
-                "error": {
-                    "message": message,
-                    "type": openai_error_type,
-                    "param": null,
-                    "code": code
-                }
-            }),
-            None,
-        ),
-        AuthErrorFormat::Anthropic => {
-            let request_id = uuid7_str("req_");
-            (
-                json!({
-                    "type": "error",
-                    "error": {
-                        "type": anthropic_error_type,
-                        "message": message
-                    },
-                    "request_id": &request_id
-                }),
-                Some(request_id),
-            )
-        }
-    };
-    let mut builder = Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json");
-    if let Some(request_id) = request_id.as_deref() {
-        builder = builder.header("request-id", request_id);
+fn authentication_service_unavailable(format: ErrorFormat) -> Response {
+    GatewayError {
+        status: StatusCode::SERVICE_UNAVAILABLE,
+        openai_type: "server_error",
+        anthropic_type: "api_error",
+        code: "authentication_service_unavailable",
+        message: "authentication service temporarily unavailable",
     }
-    if challenge {
-        builder = builder.header(header::WWW_AUTHENTICATE, "Bearer");
-    }
-    builder
-        .body(Body::from(body.to_string()))
-        .expect("valid authentication protocol error response")
+    .into_response(format)
 }
 
 #[derive(Clone, Copy)]
@@ -510,34 +447,20 @@ async fn fetch_json<T>(
 where
     T: serde::de::DeserializeOwned,
 {
-    let mut response = client
+    let response = client
         .get(uri)
         .send()
         .await
         .map_err(|error| request_kind.error(error))?
         .error_for_status()
         .map_err(|error| request_kind.error(error))?;
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_PROVIDER_RESPONSE_BYTES as u64)
-    {
-        return Err(OidcAuthError::ProviderResponseTooLarge);
-    }
-
     let headers = response.headers().clone();
-    let mut body = Vec::with_capacity(
-        response
-            .content_length()
-            .and_then(|length| usize::try_from(length).ok())
-            .unwrap_or_default()
-            .min(MAX_PROVIDER_RESPONSE_BYTES),
-    );
-    while let Some(chunk) = response.chunk().await.map_err(|error| request_kind.error(error))? {
-        if body.len().saturating_add(chunk.len()) > MAX_PROVIDER_RESPONSE_BYTES {
-            return Err(OidcAuthError::ProviderResponseTooLarge);
-        }
-        body.extend_from_slice(&chunk);
-    }
+    let body = read_bounded_body(response, MAX_PROVIDER_RESPONSE_BYTES)
+        .await
+        .map_err(|error| match error {
+            BoundedBodyError::TooLarge => OidcAuthError::ProviderResponseTooLarge,
+            BoundedBodyError::Transport(error) => request_kind.error(error),
+        })?;
 
     let value = serde_json::from_slice(&body).map_err(OidcAuthError::InvalidProviderJson)?;
     Ok((value, headers))
@@ -663,15 +586,15 @@ fn jwks_ttl(headers: &HeaderMap) -> Duration {
             if directive.eq_ignore_ascii_case("no-cache") || directive.eq_ignore_ascii_case("no-store") {
                 return Duration::ZERO;
             }
-            if let Some((name, seconds)) = directive.split_once('=') {
-                if name.trim().eq_ignore_ascii_case("max-age") {
-                    let parsed = seconds.trim().trim_matches('"').parse::<u64>().ok();
-                    max_age = match (max_age, parsed) {
-                        (Some(existing), Some(parsed)) => Some(existing.min(parsed)),
-                        (None, parsed) => parsed,
-                        (existing, None) => existing,
-                    };
-                }
+            if let Some((name, seconds)) = directive.split_once('=')
+                && name.trim().eq_ignore_ascii_case("max-age")
+            {
+                let parsed = seconds.trim().trim_matches('"').parse::<u64>().ok();
+                max_age = match (max_age, parsed) {
+                    (Some(existing), Some(parsed)) => Some(existing.min(parsed)),
+                    (None, parsed) => parsed,
+                    (existing, None) => existing,
+                };
             }
         }
     }

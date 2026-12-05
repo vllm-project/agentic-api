@@ -3,6 +3,8 @@
 //! Validates that real cassette request bodies — the exact JSON the gateway receives —
 //! parse correctly into `Vec<ResponsesTool>` and normalize through the full pipeline.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -104,12 +106,12 @@ fn upstream_request_value(payload: RequestPayload, stream: bool) -> Value {
         new_input_items: Vec::new(),
         response_id: "resp_test".to_string(),
         conversation_id: None,
-        conversation_version: None,
+        checkpoint: None,
         continuation: None,
     };
     let upstream_request = ctx
         .enriched_request
-        .to_upstream_request(stream)
+        .to_upstream_request(stream, &HashMap::default())
         .expect("valid upstream request");
     let body = serialize_to_string(&upstream_request).expect("serialize upstream request");
     serde_json::from_str(&body).expect("upstream request should be JSON")
@@ -145,7 +147,8 @@ fn assert_tools_normalize(cassette_file: &str) {
         let normalized: Vec<_> = resolved.iter().flat_map(ToolDeclaration::to_function_tools).collect();
         for ft in &normalized {
             assert_eq!(
-                ft.type_, "function",
+                serde_json::to_value(ft).unwrap()["type"],
+                "function",
                 "{cassette_file} turn {i}: normalized type must be 'function'"
             );
             assert!(
@@ -319,7 +322,7 @@ fn codex_request_payloads_parse_all_recorded_shapes() {
 }
 
 #[test]
-fn codex_custom_grammar_cassettes_preserve_grammar_as_model_guidance() {
+fn codex_custom_grammar_cassettes_fail_closed_before_upstream_normalization() {
     for filename in CODEX_CUSTOM_CASSETTES {
         let cassette = load_codex_cassette(filename);
         assert_eq!(cassette.turns.len(), 2, "{filename} should have two turns");
@@ -334,37 +337,25 @@ fn codex_custom_grammar_cassettes_preserve_grammar_as_model_guidance() {
                     tool,
                     ResponsesTool::Custom(custom)
                         if custom.name.as_str() == "agentic_raw_echo"
-                            && matches!(custom.format.as_ref(), Some(agentic_core::types::tools::CustomToolInputFormat::Grammar {
-                                syntax: agentic_core::types::tools::CustomToolGrammarSyntax::Lark, ..
-                            }))
+                            && custom.format.as_ref().and_then(|format| format.get("syntax")).and_then(Value::as_str)
+                                == Some("lark")
                 )),
                 "{filename} turn {i}: expected native custom grammar declaration"
             );
 
-            // This verifies compatibility and preservation of the instructions,
-            // not equivalence to OpenAI's grammar-constrained decoding.
-            let upstream = payload
-                .to_upstream_request(false)
-                .expect("custom grammar is model guidance in the function adapter");
-            let upstream = serde_json::to_value(upstream).expect("upstream request");
-            for tool in json["tools"].as_array().unwrap() {
-                if tool["type"] != "custom" {
-                    continue;
-                }
-                let normalized = upstream["tools"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|candidate| candidate["name"] == tool["name"])
-                    .expect("normalized tool");
-                assert_eq!(normalized["type"], "function");
-                assert!(
-                    normalized["description"]
-                        .as_str()
-                        .unwrap()
-                        .contains(tool["format"]["definition"].as_str().unwrap())
-                );
-            }
+            // The historical gateway and OpenAI cassettes both returned the
+            // only value allowed by this Lark grammar, but the prompt requested
+            // that exact value too. OpenAI constrained generation; the old
+            // gateway only exposed the grammar as model guidance, so matching
+            // output did not prove equivalent enforcement. Reject the format
+            // rather than silently normalizing it to an unconstrained function.
+            let error = payload
+                .to_upstream_request(false, &HashMap::default())
+                .expect_err("custom grammar must be rejected before normalization");
+            assert!(
+                error.to_string().contains("cannot preserve constrained decoding"),
+                "{filename} turn {i}: unexpected validation error: {error}"
+            );
         }
     }
 }

@@ -3,7 +3,7 @@ use crate::support::{
     unwrap_blocking,
 };
 use agentic_core::events::normalize_sse_line;
-use agentic_core::executor::execute;
+use agentic_core::executor::ExecuteRequest;
 use agentic_core::types::io::OutputItem;
 use agentic_core::types::request_response::ResponsePayload;
 use agentic_core::types::tools::ResponsesTool;
@@ -64,14 +64,14 @@ impl Provider {
         for (turn_index, turn) in cassette.turns.iter().enumerate() {
             if let Some(raw_frames) = &turn.response.sse {
                 for (frame_index, line) in raw_frames.iter().flat_map(|raw| raw.lines()).enumerate() {
-                    if let Some(data) = line.strip_prefix("data:") {
-                        if data.trim() != "[DONE]" {
-                            assert!(
-                                normalize_sse_line(line).is_some(),
-                                "{path}, turn {}, frame {frame_index}: discarded {line}",
-                                turn_index + 1
-                            );
-                        }
+                    if let Some(data) = line.strip_prefix("data:")
+                        && data.trim() != "[DONE]"
+                    {
+                        assert!(
+                            normalize_sse_line(line).is_some(),
+                            "{path}, turn {}, frame {frame_index}: discarded {line}",
+                            turn_index + 1
+                        );
                     }
                 }
             }
@@ -106,6 +106,13 @@ fn first_message_id(payload: &ResponsePayload) -> &str {
             _ => None,
         })
         .expect("turn 1 output contains an assistant message")
+}
+
+fn first_reasoning_id(payload: &ResponsePayload) -> Option<&str> {
+    payload.output.iter().find_map(|item| match item {
+        OutputItem::Reasoning(reasoning) => Some(reasoning.id.as_str()),
+        _ => None,
+    })
 }
 
 /// Older recordings replay missing reasoning fields as `null`; omission has
@@ -157,8 +164,9 @@ fn omit_empty_output_text_metadata(history: &mut Value) {
 
 /// The upstream request for the second turn must carry the rehydrated item
 /// history instead of forwarding gateway-managed response IDs upstream.
-/// The history is compared structurally with the recorded turn-2 request; only
-/// the assistant message id differs per run, so it is taken from turn 1's payload.
+/// The history is compared structurally with the recorded turn-2 request; the
+/// assistant message and reasoning ids are the gateway's public ids, so they are
+/// taken from turn 1's payload.
 fn assert_upstream_requests_are_stateless(requests: &[Value], t2: &Turn, p1: &ResponsePayload) {
     assert_eq!(requests.len(), 2, "one upstream call per turn");
     for request in requests {
@@ -177,6 +185,13 @@ fn assert_upstream_requests_are_stateless(requests: &[Value], t2: &Turn, p1: &Re
         .find(|item| item["type"] == "message" && item["role"] == "assistant")
         .expect("recorded turn 2 replays the assistant item");
     recorded_assistant["id"] = Value::String(first_message_id(p1).to_owned());
+    if let Some(reasoning_id) = first_reasoning_id(p1)
+        && let Some(recorded_reasoning) = expected_history
+            .as_array_mut()
+            .and_then(|items| items.iter_mut().find(|item| item["type"] == "reasoning"))
+    {
+        recorded_reasoning["id"] = Value::String(reasoning_id.to_owned());
+    }
     let mut actual_history = requests[1]["input"].clone();
     omit_empty_output_text_metadata(&mut actual_history);
     omit_empty_output_text_metadata(&mut expected_history);
@@ -193,10 +208,11 @@ pub async fn run_stateful_two_turn(provider: &Provider, streaming: bool) {
     assert_eq!(turn2_prompt_from(t2), TURN2_PROMPT);
     let fixture = TestFixture::new(&[t1, t2]).await;
 
-    let first = execute(
+    let first = ExecuteRequest::new(
         make_request(TURN1_PROMPT, true, streaming, None, None),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await
     .expect("t1");
     let p1 = if streaming {
@@ -204,10 +220,11 @@ pub async fn run_stateful_two_turn(provider: &Provider, streaming: bool) {
     } else {
         unwrap_blocking(first)
     };
-    let second = execute(
+    let second = ExecuteRequest::new(
         make_request(TURN2_PROMPT, true, streaming, Some(p1.id.clone()), None),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await
     .expect("t2");
     let p2 = if streaming {
@@ -240,7 +257,10 @@ pub async fn run_function_tool_call(provider: &Provider, streaming: bool) {
 
     let mut request = make_request(TOOL_PROMPT, true, streaming, None, None);
     request.tools = Some(tools);
-    let result = execute(request, Arc::clone(&fixture.exec_ctx)).await.expect("t1");
+    let result = ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx))
+        .run()
+        .await
+        .expect("t1");
     let payload = if streaming {
         collect_stream(result).await
     } else {

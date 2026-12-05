@@ -67,7 +67,7 @@ pub(crate) fn validate_domain_filters(tool: &str, filters: Option<&DomainFilters
     let blocked = filters
         .and_then(|filters| filters.blocked_domains.as_deref())
         .unwrap_or_default();
-    if !allowed.is_empty() && !blocked.is_empty() {
+    if filters.is_some_and(DomainFilters::has_both_lists) {
         return Err(ToolError::Config(format!("{tool} {EXCLUSIVE_LISTS_RULE}")));
     }
     for (field, entries) in [("allowed_domains", allowed), ("blocked_domains", blocked)] {

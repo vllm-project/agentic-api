@@ -1,4 +1,9 @@
+mod client_action;
+mod hosted_search;
+mod mcp_listing;
+
 use std::collections::HashMap;
+mod file_search;
 use std::collections::HashSet;
 use std::collections::hash_map::Entry;
 use std::future::{Future, ready};
@@ -6,33 +11,37 @@ use std::future::{Future, ready};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use super::catalog::ToolCatalog;
 use super::code_interpreter::CodeInterpreterHandler;
 use super::codex::insert_namespace_entries;
 use super::custom::{CustomHandler, CustomToolMap, insert_custom_entry};
 use super::declaration::ToolDeclaration;
 use super::executors::GatewayExecutors;
 use super::function::insert_function_entry;
-use super::mcp::registry::insert_discovered_mcp_entry;
+use super::mcp::registry::{apply_tool_filter, insert_discovered_mcp_entry};
 use super::normalize::code_interpreter_unavailable_error;
 use super::ownership::{GatewayBinding, ToolOwnership};
 use super::shell::insert_shell_entry;
-use super::tool_search::{TOOL_SEARCH_NAME, insert_tool_search_entry};
 use super::web_fetch::insert_web_fetch_entry;
 use super::web_search::insert_web_search_entry;
 use super::{CodexNamespaceHandler, McpHandler, NamespaceMap, ToolError, ToolOutput};
+use hosted_search::insert_tool_search_entry;
 
+use crate::types::io::ResponsesInput;
 use crate::types::io::output::{FunctionToolCall, McpListTools};
-use crate::types::io::{InputItem, ResponsesInput};
-use crate::types::tools::{CodeInterpreterToolParam, FileSearchToolParam, WebFetchToolParam};
+use crate::types::tools::names::{CODE_INTERPRETER_FUNCTION_NAME, TOOL_SEARCH_NAME};
+use crate::types::tools::{CodeInterpreterToolParam, WebFetchToolParam};
 
 const MAX_MCP_SERVERS_PER_REQUEST: usize = 64;
 const MAX_DISCOVERED_MCP_TOOLS_PER_REQUEST: usize = 128;
-const MAX_MCP_DISCOVERY_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_MCP_DISCOVERY_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolType {
     Function,
+    /// Tool search, run by the client or by the gateway as its declaration's `execution` says; the registry
+    /// entry's ownership records which.
     ToolSearch,
     Custom,
     Shell,
@@ -85,6 +94,9 @@ pub struct ToolEntry {
     /// For MCP tools: which server this tool belongs to.
     pub server_label: Option<String>,
     pub ownership: ToolOwnership,
+    /// The declaration is async: the model continues without waiting for this tool's output.
+    /// Only client-owned function, custom, and namespace member entries can be async.
+    pub async_execution: bool,
 }
 
 impl std::fmt::Debug for ToolEntry {
@@ -93,6 +105,7 @@ impl std::fmt::Debug for ToolEntry {
             .field("tool_type", &self.tool_type)
             .field("server_label", &self.server_label)
             .field("is_gateway", &self.ownership.is_gateway())
+            .field("async_execution", &self.async_execution)
             .finish()
     }
 }
@@ -105,6 +118,7 @@ impl ToolEntry {
             tool_type,
             server_label,
             ownership: ToolOwnership::Client,
+            async_execution: false,
         }
     }
 
@@ -116,8 +130,29 @@ impl ToolEntry {
             tool_type,
             server_label,
             ownership: ToolOwnership::Gateway(binding),
+            async_execution: false,
         }
     }
+
+    /// Marks a client-owned entry async, as its declaration requests.
+    #[must_use]
+    pub(crate) fn with_async_execution(mut self, async_execution: bool) -> Self {
+        debug_assert!(!async_execution || matches!(self.ownership, ToolOwnership::Client));
+        self.async_execution = async_execution;
+        self
+    }
+}
+
+/// The declarations as the registry keys them, checked before anything is registered or discovered: the catalog's
+/// name rule first, then namespace members renamed to the flat, model-visible names the model calls (as the upstream
+/// request renames them), MCP server labels and count, and code interpreter declarations.
+fn resolve_declarations(tools: &[ToolDeclaration]) -> Result<Vec<ToolDeclaration>, ToolError> {
+    ToolCatalog::validate_declared_names(tools)?;
+    let resolved_tools = CodexNamespaceHandler.resolve_namespace_members(tools)?;
+    McpHandler::validate_server_labels(&resolved_tools)?;
+    validate_mcp_server_count(&resolved_tools)?;
+    CodeInterpreterHandler::validate_declarations(&resolved_tools)?;
+    Ok(resolved_tools)
 }
 
 fn insert_unique_tool_entries(
@@ -149,15 +184,6 @@ pub struct GatewayDispatchResult {
     pub output: Result<ToolOutput, ToolError>,
 }
 
-// TODO: move to a dedicated file_search module alongside its `ToolHandler`
-// once file_search execution is implemented.
-fn insert_file_search_entry(entries: &mut HashMap<String, ToolEntry>, _params: &FileSearchToolParam) {
-    entries.insert(
-        "file_search".to_owned(),
-        ToolEntry::gateway(ToolType::FileSearch, None, None),
-    );
-}
-
 fn insert_code_interpreter_entry(
     entries: &mut HashMap<String, ToolEntry>,
     executors: &GatewayExecutors,
@@ -168,7 +194,7 @@ fn insert_code_interpreter_entry(
         .ok_or_else(code_interpreter_unavailable_error)?;
     insert_unique_tool_entries(entries, |resolved| {
         resolved.insert(
-            super::code_interpreter::CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
+            CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
             ToolEntry::gateway(
                 ToolType::CodeInterpreter,
                 None,
@@ -206,6 +232,9 @@ pub struct ToolRegistry {
     /// first while building and rehydrated historical records are appended.
     /// Insertion order preserves the MCP declaration order for public output.
     mcp_list_tools_items: IndexMap<String, Vec<McpListTools>>,
+
+    /// The request's tool catalog, which the registry owns for the response when tool search is active.
+    tool_search: Option<hosted_search::RegistryToolSearch>,
 }
 
 impl ToolRegistry {
@@ -220,7 +249,8 @@ impl ToolRegistry {
     /// override a gateway-configured server's connection). Transient MCP
     /// discovery failures (the server could not be reached) are not
     /// returned as errors; they are recorded as failed [`McpListTools`]
-    /// metadata so the rest of the request can proceed. Returns
+    /// metadata. The Responses executor fails the request on such a record,
+    /// as the Responses API does; other callers decide for themselves. Returns
     /// [`ToolError::Execution`] when discovered MCP metadata exceeds its byte
     /// or tool-count limit.
     pub async fn build_with_handlers(
@@ -231,6 +261,7 @@ impl ToolRegistry {
         Self::build_with_handlers_guarded(
             tools,
             executors,
+            None,
             |bytes| {
                 remaining = remaining.checked_sub(bytes).ok_or_else(|| {
                     ToolError::Execution(format!(
@@ -244,15 +275,13 @@ impl ToolRegistry {
         .await
     }
 
-    /// Builds a registry while charging each guarded MCP discovery to a caller-owned budget.
+    /// Builds a registry from current declarations and retained successful MCP listings.
     ///
-    /// The callback runs before discovered metadata is copied into the registry or request, so
-    /// a request-wide executor budget can reject aggregate results without retaining the item
-    /// that crossed the limit. Keeping the callback generic preserves the dependency direction:
-    /// tool registration does not depend on executor error or policy types.
+    /// Charges metadata before registry insertion; generic callbacks keep executor error/policy types out of tools.
     pub(crate) async fn build_with_handlers_guarded<E, Acquire, AcquireFuture, Guard>(
         tools: &mut [ToolDeclaration],
         executors: &mut GatewayExecutors,
+        history: Option<&ResponsesInput>,
         mut consume_materialized: impl FnMut(usize) -> Result<(), E>,
         mut acquire_materialization: Acquire,
     ) -> Result<Self, E>
@@ -264,14 +293,7 @@ impl ToolRegistry {
         let mut entries = HashMap::with_capacity(tools.len());
         let mut mcp_list_tools_items = IndexMap::<String, Vec<McpListTools>>::new();
         let mut discovered_mcp_tools = 0usize;
-        // Namespace members must be keyed by the same flat, model-visible name
-        // the model will call, so resolve them first — the same pure pass used
-        // to build the upstream request.
-        let resolved_tools = CodexNamespaceHandler.resolve_namespace_members(tools)?;
-        McpHandler::validate_server_labels(&resolved_tools)?;
-        validate_mcp_server_count(&resolved_tools)?;
-
-        CodeInterpreterHandler::validate_declarations(&resolved_tools)?;
+        let resolved_tools = resolve_declarations(tools)?;
 
         for (index, tool) in resolved_tools.iter().enumerate() {
             match tool {
@@ -285,7 +307,8 @@ impl ToolRegistry {
                 }
                 ToolDeclaration::Mcp(p) => {
                     let _materialization_guard = acquire_materialization().await;
-                    let tool_set = match executors.mcp_server_tools(p).await {
+                    let listing = history.and_then(|input| McpHandler::reusable_listing(input, p));
+                    let mut tool_set = match executors.mcp_server_tools(p, listing).await {
                         Ok(tool_set) => tool_set,
                         // Config errors mean the declaration is invalid; the client can fix it.
                         Err(error @ ToolError::Config(_)) => return Err(error.into()),
@@ -299,6 +322,7 @@ impl ToolRegistry {
                             continue;
                         }
                     };
+                    apply_tool_filter(&mut tool_set, p);
                     let handlers = tool_set.discovered_handlers;
                     discovered_mcp_tools = discovered_mcp_tools.checked_add(handlers.len()).ok_or_else(|| {
                         E::from(ToolError::Execution(
@@ -334,9 +358,7 @@ impl ToolRegistry {
                     })?;
                 }
                 ToolDeclaration::WebFetch(p) => insert_web_fetch_binding(&mut entries, executors, p)?,
-                ToolDeclaration::FileSearch(p) => {
-                    insert_unique_tool_entries(&mut entries, |resolved| insert_file_search_entry(resolved, p))?;
-                }
+                ToolDeclaration::FileSearch(p) => file_search::insert_file_search_binding(&mut entries, executors, p)?,
                 ToolDeclaration::CodeInterpreter(param) => {
                     insert_code_interpreter_entry(&mut entries, executors, param)?;
                 }
@@ -365,6 +387,7 @@ impl ToolRegistry {
             namespace_map,
             custom_tool_map,
             mcp_list_tools_items,
+            tool_search: None,
         })
     }
 
@@ -390,6 +413,14 @@ impl ToolRegistry {
     /// Effective classification facts, without execution bindings.
     pub(crate) fn tool_classifications(&self) -> impl Iterator<Item = (&str, ToolType)> {
         self.entries.keys().map(|name| (name.as_str(), self.tool_type(name)))
+    }
+
+    /// Model-visible names of the request's async client tools.
+    pub(crate) fn async_tool_names(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| entry.async_execution)
+            .map(|(name, _)| name.as_str())
     }
 
     #[cfg(test)]
@@ -421,47 +452,6 @@ impl ToolRegistry {
         self.entries.len()
     }
 
-    #[must_use]
-    pub fn contains_mcp_server_label(&self, server_label: &str) -> bool {
-        self.entries
-            .values()
-            .any(|entry| entry.tool_type == ToolType::Mcp && entry.server_label.as_deref() == Some(server_label))
-    }
-
-    pub(crate) fn cache_listed_mcp_tools(&mut self, input: &ResponsesInput) {
-        if let ResponsesInput::Items(items) = input {
-            for item in items {
-                let InputItem::McpListTools(list_tools) = item else {
-                    continue;
-                };
-                // Only a currently declared MCP server can emit discovery in
-                // this request. Ignore history for labels absent from the
-                // current registry instead of turning it into a new candidate.
-                if let Some(items) = self.mcp_list_tools_items.get_mut(&list_tools.server_label) {
-                    items.push(list_tools.clone());
-                }
-            }
-        }
-    }
-
-    /// Current discovery items without an equivalent successful historical
-    /// lifecycle. Failed or changed discovery remains visible to the client.
-    pub(crate) fn mcp_list_tool_items(&self) -> impl Iterator<Item = &McpListTools> {
-        self.mcp_list_tools_items.values().filter_map(|items| {
-            let (current, history) = items.split_first()?;
-            let already_emitted = current.error.is_none()
-                && history
-                    .iter()
-                    .any(|previous| previous.error.is_none() && previous.tools == current.tools);
-            (!already_emitted).then_some(current)
-        })
-    }
-
-    /// Marks the current request's discovery lifecycle as consumed.
-    pub(crate) fn clear_mcp_list_tool_items(&mut self) {
-        self.mcp_list_tools_items.clear();
-    }
-
     /// Check catalog entries against borrowed availability constraints without retaining request state.
     pub(crate) fn validate_tool_availability(
         &self,
@@ -479,7 +469,19 @@ impl ToolRegistry {
         let entry = self.entries.get(TOOL_SEARCH_NAME).ok_or_else(|| {
             ToolError::Config("prepared tool-search declaration is missing from the private registry".to_owned())
         })?;
-        if entry.tool_type != ToolType::ToolSearch || !matches!(entry.ownership, ToolOwnership::Client) {
+        let valid = match entry.tool_type {
+            ToolType::ToolSearch => matches!(entry.ownership, ToolOwnership::Client | ToolOwnership::Gateway(Some(_))),
+            ToolType::Function
+            | ToolType::Custom
+            | ToolType::Shell
+            | ToolType::CodexNamespace
+            | ToolType::Mcp
+            | ToolType::WebSearch
+            | ToolType::WebFetch
+            | ToolType::FileSearch
+            | ToolType::CodeInterpreter => false,
+        };
+        if !valid {
             return Err(ToolError::Config(
                 "prepared tool-search declaration has invalid private registry ownership".to_owned(),
             ));
@@ -531,6 +533,13 @@ impl ToolRegistry {
             return None;
         };
         let tool_type = entry.tool_type;
+        // A deferred tool no search has loaded is registered, but not callable.
+        if self.is_deferred(&call.name) {
+            return Some(GatewayDispatchResult {
+                tool_type,
+                output: Err(ToolError::UpstreamWithheldFunctionCall),
+            });
+        }
         Some(GatewayDispatchResult {
             tool_type,
             output: binding.execute(&call.call_id, &call.name, &call.arguments).await,
@@ -563,18 +572,54 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::sync::Arc;
 
     use super::*;
+    use crate::tool::codex::model_visible_namespace_member_name;
     use crate::tool::declaration::ToolDeclaration;
     use crate::tool::executors::GatewayExecutorRegistration;
     use crate::tool::mcp::{McpDiscoveredHandler, McpHandler};
+    use crate::tool::responses_declarations;
+    use crate::tool::web_search;
+    use crate::types::io::OutputItem;
+    use crate::types::io::output::GatewayCallStatus;
     use crate::types::io::output::McpListTool;
+    use crate::types::io::{InputItem, ResponsesInput};
     use crate::types::tools::{McpDiscoveredToolParam, ResponsesTool};
 
     #[test]
     fn code_interpreter_tool_type_is_inherently_gateway_owned() {
         assert!(ToolType::CodeInterpreter.is_gateway_owned());
+    }
+
+    /// Async declarations reach the registry under their model-visible names, including the
+    /// flattened name of an async namespace member.
+    #[tokio::test]
+    async fn async_declarations_register_their_model_visible_names() {
+        let wire: Vec<ResponsesTool> = serde_json::from_value(serde_json::json!([
+            {"type": "function", "name": "get_weather", "async": true},
+            {"type": "function", "name": "get_time"},
+            {"type": "custom", "name": "echo", "async": true},
+            {
+                "type": "namespace",
+                "name": "travel",
+                "tools": [
+                    {"type": "function", "name": "book", "async": true},
+                    {"type": "function", "name": "cancel"}
+                ]
+            }
+        ]))
+        .unwrap();
+        let mut tools = responses_declarations(&wire);
+
+        let registry = ToolRegistry::build_with_handlers(&mut tools, &mut GatewayExecutors::default())
+            .await
+            .expect("client tools register");
+
+        let names: BTreeSet<&str> = registry.async_tool_names().collect();
+        let member = model_visible_namespace_member_name("travel", "book");
+        assert_eq!(names, BTreeSet::from(["get_weather", "echo", member.as_str()]));
     }
 
     #[cfg(feature = "embedded-code-interpreter")]
@@ -602,7 +647,7 @@ mod tests {
             .await
             .expect("code interpreter registry");
         let entry = registry
-            .lookup(super::super::code_interpreter::CODE_INTERPRETER_FUNCTION_NAME)
+            .lookup(CODE_INTERPRETER_FUNCTION_NAME)
             .expect("code interpreter registry entry");
 
         assert_eq!(entry.tool_type, ToolType::CodeInterpreter);
@@ -782,7 +827,7 @@ mod tests {
     #[test]
     fn ignores_mcp_list_history_for_servers_absent_from_current_registry() {
         let mut registry = ToolRegistry::default();
-        let input = ResponsesInput::Items(vec![
+        let input = ResponsesInput::from(vec![
             InputItem::McpListTools(McpListTools::new("mcpl_1", "counter", Vec::new())),
             InputItem::McpListTools(McpListTools::new("mcpl_2", "search", Vec::new())),
         ]);
@@ -866,6 +911,38 @@ mod tests {
     }
 
     #[test]
+    fn failed_mcp_list_tools_ignores_a_server_with_a_successful_listing_in_history() {
+        let failed = |id: &str| {
+            let mut item = McpListTools::new(id, "server", Vec::new());
+            item.error = Some("discovery failed".to_owned());
+            item
+        };
+        let mut registry = ToolRegistry::default();
+        registry
+            .mcp_list_tools_items
+            .insert("server".to_owned(), vec![failed("mcpl_current")]);
+        assert_eq!(
+            registry.failed_mcp_list_tools().map(|item| item.id.as_str()),
+            Some("mcpl_current")
+        );
+
+        registry.mcp_list_tools_items.insert(
+            "server".to_owned(),
+            vec![failed("mcpl_current"), failed("mcpl_previous")],
+        );
+        assert_eq!(
+            registry.failed_mcp_list_tools().map(|item| item.id.as_str()),
+            Some("mcpl_current")
+        );
+
+        let previous = McpListTools::new("mcpl_previous", "server", vec![listed_tool("read")]);
+        registry
+            .mcp_list_tools_items
+            .insert("server".to_owned(), vec![failed("mcpl_current"), previous]);
+        assert!(registry.failed_mcp_list_tools().is_none());
+    }
+
+    #[test]
     fn mcp_list_tool_items_preserve_server_declaration_order() {
         let mut registry = ToolRegistry::default();
         registry.mcp_list_tools_items.insert(
@@ -886,9 +963,33 @@ mod tests {
         );
     }
 
+    fn assert_bound_mcp_identity(registry: &ToolRegistry) {
+        let internal_name = "mcp__counter__increment";
+        let mcp = registry.mcp_tool(internal_name).expect("bound MCP parameters");
+        assert_eq!(mcp.internal_name, internal_name);
+        assert_eq!(mcp.server_label, "counter");
+        assert_eq!(mcp.tool_name, "increment");
+        assert!(std::ptr::eq(
+            mcp,
+            registry.mcp_tool_by_identity("counter", "increment").unwrap()
+        ));
+        assert!(registry.mcp_tool_by_identity("Counter", "increment").is_none());
+        assert!(registry.mcp_tool_by_identity("counter", internal_name).is_none());
+        assert_eq!(registry.mcp_tools().count(), 2);
+        let cloned = registry.clone();
+        assert!(std::ptr::eq(mcp, cloned.mcp_tool(internal_name).unwrap()));
+        for name in ["echo", "web_search", "missing"] {
+            assert!(registry.mcp_tool(name).is_none());
+        }
+    }
+
     #[tokio::test]
     async fn build_with_handlers_registers_mixed_tools_and_runtime_metadata() {
-        let mut executors = GatewayExecutors::from_env(Arc::new(reqwest::Client::new()));
+        let mut executors = GatewayExecutors::from_config(
+            Arc::new(reqwest::Client::new()),
+            &crate::config::ToolRuntimeConfig::default(),
+        )
+        .expect("default tool configuration");
         executors.insert(GatewayExecutorRegistration::Mcp {
             server_label: "counter".to_owned(),
             handlers: vec![
@@ -913,6 +1014,7 @@ mod tests {
         assert!(registry.contains_mcp_server_label("counter"));
         assert!(!registry.contains_mcp_server_label("missing"));
         assert_mcp_list_tools_metadata(&registry);
+        assert_bound_mcp_identity(&registry);
 
         let expected_entries = [
             ("echo", ToolType::Function, None, false),
@@ -921,7 +1023,7 @@ mod tests {
             ("mcp__counter__increment", ToolType::Mcp, Some("counter"), true),
             ("mcp__counter__get_value", ToolType::Mcp, Some("counter"), true),
             ("web_search", ToolType::WebSearch, None, true),
-            ("file_search", ToolType::FileSearch, None, false),
+            ("file_search", ToolType::FileSearch, None, true),
             (
                 "agentic_ns__mcp__shell__run",
                 ToolType::CodexNamespace,
@@ -983,7 +1085,11 @@ mod tests {
     #[tokio::test]
     async fn web_fetch_registers_only_with_an_enabled_executor() {
         let declaration = ToolDeclaration::WebFetch(crate::types::tools::WebFetchToolParam::default());
-        let mut executors = GatewayExecutors::from_env(Arc::new(reqwest::Client::new()));
+        let mut executors = GatewayExecutors::from_config(
+            Arc::new(reqwest::Client::new()),
+            &crate::config::ToolRuntimeConfig::default(),
+        )
+        .expect("default tool configuration");
         let registry = ToolRegistry::build_with_handlers(&mut [declaration.clone()], &mut executors)
             .await
             .expect("web_fetch registry");
@@ -1029,6 +1135,20 @@ mod tests {
         impl GatewayExecutor for Refusing {
             type ExecutionParams = WebSearchToolParam;
 
+            fn started_output(&self, call: &FunctionToolCall, _params: &WebSearchToolParam) -> Option<OutputItem> {
+                web_search::started_output_item(call)
+            }
+
+            fn public_output(
+                &self,
+                call: &FunctionToolCall,
+                output: &ToolOutput,
+                status: GatewayCallStatus,
+                _params: &WebSearchToolParam,
+            ) -> Option<OutputItem> {
+                web_search::output_item(call, output, status.into())
+            }
+
             fn execute(
                 &self,
                 call_id: &str,
@@ -1055,6 +1175,7 @@ mod tests {
             ..ToolRegistry::default()
         };
         let call = FunctionToolCall {
+            async_execution: false,
             agent: None,
             id: "fc_1".to_owned(),
             call_id: "call_1".to_owned(),
@@ -1184,6 +1305,7 @@ mod tests {
         let error = ToolRegistry::build_with_handlers_guarded(
             &mut tools,
             &mut executors,
+            None,
             |bytes| {
                 consumed = consumed.saturating_add(bytes);
                 if consumed > 2_048 {
@@ -1307,6 +1429,31 @@ mod tests {
                 if message.contains("discovered MCP tools")
                     && message.contains(&MAX_DISCOVERED_MCP_TOOLS_PER_REQUEST.to_string())
         ));
+    }
+
+    /// A registry built directly, for a request without tool search, applies the catalog's name rule with its message
+    /// before any MCP declaration is checked or discovered.
+    #[tokio::test]
+    async fn the_registry_applies_the_catalog_name_rule_before_discovery() {
+        let mut tools: Vec<ToolDeclaration> = serde_json::from_value::<Vec<ResponsesTool>>(serde_json::json!([
+            {"type": "function", "name": "agentic_ns__mcp__shell__run"},
+            {"type": "namespace", "name": "mcp__shell", "tools": [{"type": "function", "name": "run"}]},
+            {"type": "mcp", "server_label": "docs", "connector_id": "connector_dropbox"}
+        ]))
+        .expect("tools")
+        .into_iter()
+        .map(ToolDeclaration::from)
+        .collect();
+
+        let error = ToolRegistry::build_with_handlers(&mut tools, &mut GatewayExecutors::default())
+            .await
+            .expect_err("a colliding member name must fail");
+
+        assert_eq!(
+            error.to_string(),
+            "invalid tool config: codex namespace member mcp__shell.run generates name agentic_ns__mcp__shell__run, \
+             which collides with a declared function tool"
+        );
     }
 
     #[tokio::test]

@@ -1,10 +1,13 @@
+use crate::types::event::MessageStatus;
 use crate::types::io::FunctionTool;
 use crate::types::io::input::FunctionToolResultMessage;
+use crate::utils::uuid7_str;
 
 use super::code_interpreter::CodeInterpreterHandler;
 use super::codex::CodexNamespaceHandler;
 use super::custom::CustomHandler;
 use super::declaration::ToolDeclaration;
+use super::file_search::handler::FileSearchHandler;
 use super::function::FunctionHandler;
 use super::handler::{ToolError, ToolHandler, ToolOutput};
 use super::mcp::McpHandler;
@@ -44,12 +47,33 @@ impl ToolDeclaration {
             Self::ToolSearch(param) => ToolSearchHandler.validate(param),
             Self::WebSearch(param) => WebSearchHandler::spec_only().validate(param),
             Self::WebFetch(param) => WebFetchHandler::spec_only().validate(param),
-            Self::FileSearch(_) | Self::Unsupported => Ok(()),
+            Self::FileSearch(param) => FileSearchHandler::spec_only().validate(param),
+            Self::Unsupported => Ok(()),
             // Runtime availability is checked before the request is normalized.
             Self::CodeInterpreter(param) => CodeInterpreterHandler.validate(param),
             Self::Shell(param) => ShellHandler.validate(param),
             Self::Namespace(param) => CodexNamespaceHandler.validate(param),
             Self::Custom(param) => CustomHandler.validate(param),
+        }
+    }
+
+    /// Whether this declaration carries `async` where it is not accepted.
+    ///
+    /// Async execution applies to function and custom tools that the client runs, including
+    /// function members of a namespace. Like `OpenAI`, the gateway rejects `async` on a namespace
+    /// itself, on client shell and tool search, and on every gateway-executed tool. `web_fetch` is
+    /// declared only through the Messages API, which has no `async` parameter.
+    #[must_use]
+    pub fn declares_unsupported_async(&self) -> bool {
+        match self {
+            Self::Function(_) | Self::Custom(_) | Self::WebFetch(_) | Self::Unsupported => false,
+            Self::ToolSearch(param) => param.unsupported_async.is_some(),
+            Self::Mcp(param) => param.unsupported_async.is_some(),
+            Self::WebSearch(param) => param.unsupported_async.is_some(),
+            Self::FileSearch(param) => param.unsupported_async.is_some(),
+            Self::CodeInterpreter(param) => param.unsupported_async.is_some(),
+            Self::Shell(param) => param.unsupported_async.is_some(),
+            Self::Namespace(param) => param.unsupported_async.is_some(),
         }
     }
 
@@ -73,7 +97,11 @@ impl ToolDeclaration {
 
     #[must_use]
     pub fn is_gateway_owned(&self) -> bool {
-        self.tool_type().is_some_and(ToolType::is_gateway_owned)
+        match self {
+            // The declaration, not the tool kind, says where a search runs.
+            Self::ToolSearch(param) => param.is_hosted(),
+            _ => self.tool_type().is_some_and(ToolType::is_gateway_owned),
+        }
     }
 
     /// Normalise function-like tool declarations to the `FunctionTool` wire format that vLLM understands.
@@ -84,14 +112,13 @@ impl ToolDeclaration {
     ///   synthetic client-executed function understood by vLLM.
     /// - `Mcp` variants convert gateway MCP built-ins to the function specs
     ///   vLLM can call.
-    /// - `Custom` variants become function tools with one string `input`
-    ///   parameter. Grammar formats are carried as model instructions, not
-    ///   upstream constrained-decoding configuration.
+    /// - Unformatted `Custom` variants become function tools with one string
+    ///   `input` parameter; formatted declarations are rejected by the request
+    ///   path because normalization cannot preserve constrained decoding.
     /// - `CodeInterpreter` lowers to its fixed function contract in every build;
     ///   supported request flows reject an unavailable runtime before calling
     ///   this conversion.
-    /// - Unimplemented `FileSearch` variants return an empty list and emit a
-    ///   `tracing::debug!`.
+    /// - `FileSearch` lowers to a gateway-executed built-in function tool.
     ///
     /// `RequestPayload::to_upstream_request()` uses this conversion for
     /// all model-visible tools.
@@ -107,10 +134,7 @@ impl ToolDeclaration {
             Self::ToolSearch(param) => ToolSearchHandler.normalize(param).into_iter().take(1).collect(),
             Self::WebSearch(_) => vec![web_search_function_tool()],
             Self::WebFetch(param) => WebFetchHandler::spec_only().normalize(param),
-            Self::FileSearch(_) => {
-                tracing::debug!("file_search tool skipped in normalize - handler not yet registered");
-                vec![]
-            }
+            Self::FileSearch(param) => FileSearchHandler::spec_only().normalize(param),
             Self::CodeInterpreter(param) => CodeInterpreterHandler.normalize(param),
             Self::Shell(param) => ShellHandler.normalize(param),
             Self::Namespace(param) => CodexNamespaceHandler.normalize(param),
@@ -126,6 +150,8 @@ impl ToolDeclaration {
 impl From<ToolOutput> for FunctionToolResultMessage {
     fn from(o: ToolOutput) -> Self {
         Self {
+            id: Some(uuid7_str("fc_")),
+            status: Some(MessageStatus::Completed),
             call_id: o.call_id,
             output: o.output.into(),
         }
@@ -136,6 +162,50 @@ impl From<ToolOutput> for FunctionToolResultMessage {
 mod tests {
     use super::*;
     use crate::types::tools::ResponsesTool;
+
+    /// One search kind; the declaration's `execution` says whether the gateway owns it.
+    #[test]
+    fn tool_search_is_one_kind_owned_where_its_declaration_runs() {
+        for (declaration, gateway) in [
+            (serde_json::json!({"type": "tool_search", "execution": "client"}), false),
+            (serde_json::json!({"type": "tool_search", "execution": "server"}), true),
+            (serde_json::json!({"type": "tool_search"}), true),
+        ] {
+            let tool: ResponsesTool = serde_json::from_value(declaration.clone()).expect("tool parses");
+            let declaration = ToolDeclaration::from(tool);
+            assert_eq!(declaration.tool_type(), Some(ToolType::ToolSearch));
+            assert_eq!(declaration.is_gateway_owned(), gateway);
+        }
+    }
+
+    #[test]
+    fn file_search_normalizes_to_executable_function() {
+        let tool: ResponsesTool = serde_json::from_value(serde_json::json!({
+            "type": "file_search", "vector_store_ids": ["vs_documents"]
+        }))
+        .unwrap();
+        let declaration = ToolDeclaration::from(tool);
+        declaration.validate().unwrap();
+        let functions = declaration.to_function_tools();
+        assert_eq!(functions.len(), 1);
+        assert_eq!(functions[0].name, "file_search");
+    }
+
+    #[test]
+    fn file_search_rejects_empty_stores_and_invalid_limits() {
+        for declaration in [
+            serde_json::json!({"type": "file_search"}),
+            serde_json::json!({"type": "file_search", "vector_store_ids": []}),
+            serde_json::json!({"type": "file_search", "vector_store_ids": [" "]}),
+            serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 0}),
+            serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 51}),
+            serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_1"], "ranking_options": {"ranker":"neural"}}),
+            serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_1"], "ranking_options": {"score_threshold":2.0}}),
+        ] {
+            let tool: ResponsesTool = serde_json::from_value(declaration).unwrap();
+            assert!(ToolDeclaration::from(tool).validate().is_err());
+        }
+    }
 
     #[test]
     fn code_interpreter_normalizes_to_its_fixed_function_contract() {

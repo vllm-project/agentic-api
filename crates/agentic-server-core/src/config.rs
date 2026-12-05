@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 use crate::tool::McpServerEntry;
+use crate::types::file_search::FileSearchConfig;
+use crate::types::model_capabilities::ModelCapabilities;
 
 mod web_fetch;
 pub use web_fetch::{
@@ -31,72 +33,17 @@ pub const DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS: NonZeroUsize = NonZeroUsize::new
 /// Brave Search's free plan allows roughly one request per second.
 pub const DEFAULT_BRAVE_MAX_CONCURRENT_QUERIES: NonZeroUsize = NonZeroUsize::new(1).expect("default is nonzero");
 
-pub const DEFAULT_MAX_RETAINED_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
-pub const DEFAULT_MAX_UPSTREAM_JSON_BYTES: usize = 16 * 1024 * 1024;
-pub const DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES: usize = 16 * 1024 * 1024;
-pub const DEFAULT_MAX_STREAM_EVENT_BYTES: usize = 16 * 1024 * 1024;
-
-pub const MIN_WIRE_HEADROOM_BYTES: usize = 64 * 1024;
-
-pub const MAX_RETAINED_RESPONSE_BYTES_ENV: &str = "AGENTIC_MAX_RETAINED_RESPONSE_BYTES";
-pub const MAX_UPSTREAM_JSON_BYTES_ENV: &str = "AGENTIC_MAX_UPSTREAM_JSON_BYTES";
-pub const MAX_UPSTREAM_SSE_LINE_BYTES_ENV: &str = "AGENTIC_MAX_UPSTREAM_SSE_LINE_BYTES";
-pub const MAX_STREAM_EVENT_BYTES_ENV: &str = "AGENTIC_MAX_STREAM_EVENT_BYTES";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ResponsesConfig {
-    pub max_retained_bytes: usize,
-    pub max_upstream_json_bytes: usize,
-    pub max_upstream_sse_line_bytes: usize,
-    pub max_stream_event_bytes: usize,
-}
-
-impl Default for ResponsesConfig {
-    fn default() -> Self {
-        Self {
-            max_retained_bytes: DEFAULT_MAX_RETAINED_RESPONSE_BYTES,
-            max_upstream_json_bytes: DEFAULT_MAX_UPSTREAM_JSON_BYTES,
-            max_upstream_sse_line_bytes: DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES,
-            max_stream_event_bytes: DEFAULT_MAX_STREAM_EVENT_BYTES,
-        }
-    }
-}
-
-impl ResponsesConfig {
-    /// Validates internal consistency between configured limits.
-    ///
-    /// The wire limits (`max_stream_event_bytes`, `max_upstream_sse_line_bytes`,
-    /// and `max_upstream_json_bytes`) must exceed `max_retained_bytes` by proportional
-    /// wire headroom (`max(MIN_WIRE_HEADROOM_BYTES, max_retained_bytes / 4)`) to account for
-    /// JSON serialization overhead, escaping, and message envelopes.
-    ///
-    /// # Errors
-    /// Returns [`Error::Config`] when streaming delivery, upstream line, or JSON limits
-    /// cannot admit the retained response plus wire headroom.
-    pub fn validate(&self) -> Result<(), Error> {
-        let headroom = MIN_WIRE_HEADROOM_BYTES.max(self.max_retained_bytes / 4);
-        let required = self.max_retained_bytes.saturating_add(headroom);
-        if self.max_stream_event_bytes < required {
-            return Err(Error::Config(format!(
-                "max_stream_event_bytes ({}) cannot be smaller than max_retained_bytes ({}) plus headroom ({})",
-                self.max_stream_event_bytes, self.max_retained_bytes, required
-            )));
-        }
-        if self.max_upstream_sse_line_bytes < required {
-            return Err(Error::Config(format!(
-                "max_upstream_sse_line_bytes ({}) cannot be smaller than max_retained_bytes ({}) plus headroom ({})",
-                self.max_upstream_sse_line_bytes, self.max_retained_bytes, required
-            )));
-        }
-        if self.max_upstream_json_bytes < required {
-            return Err(Error::Config(format!(
-                "max_upstream_json_bytes ({}) cannot be smaller than max_retained_bytes ({}) plus headroom ({})",
-                self.max_upstream_json_bytes, self.max_retained_bytes, required
-            )));
-        }
-        Ok(())
-    }
-}
+mod background;
+pub use background::{
+    BACKGROUND_MAX_CONCURRENT_ENV, BACKGROUND_MAX_QUEUED_ENV, BACKGROUND_TIMEOUT_SECONDS_ENV, BackgroundConfig,
+    DEFAULT_BACKGROUND_MAX_CONCURRENT, DEFAULT_BACKGROUND_MAX_QUEUED, DEFAULT_BACKGROUND_TIMEOUT_SECONDS,
+};
+mod responses;
+pub use responses::{
+    DEFAULT_MAX_RETAINED_RESPONSE_BYTES, DEFAULT_MAX_STREAM_EVENT_BYTES, DEFAULT_MAX_UPSTREAM_JSON_BYTES,
+    DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, MAX_RETAINED_RESPONSE_BYTES_ENV, MAX_STREAM_EVENT_BYTES_ENV,
+    MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, MIN_WIRE_HEADROOM_BYTES, ResponsesConfig,
+};
 
 /// Conservative operator-owned defaults for the opt-in code interpreter.
 ///
@@ -362,6 +309,9 @@ pub struct SqliteConfig {
     pub journal_size_limit_bytes: u64,
     pub temp_store: SqliteTempStore,
     pub mmap_size_bytes: u64,
+    /// Recreate a database holding data from before the minimum supported migration instead of rejecting it.
+    /// `ExecutionContext::from_config` sets it for the default database in the Agentic API home only.
+    pub recreate_outdated_schema: bool,
 }
 
 impl Default for SqliteConfig {
@@ -371,6 +321,7 @@ impl Default for SqliteConfig {
             journal_size_limit_bytes: DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES,
             temp_store: SqliteTempStore::default(),
             mmap_size_bytes: DEFAULT_SQLITE_MMAP_SIZE_BYTES,
+            recreate_outdated_schema: false,
         }
     }
 }
@@ -389,11 +340,22 @@ pub enum WebSearchProviderKind {
     Brave,
     Tavily,
     Searxng,
+    Serply,
+    Keenable,
+    Sofya,
 }
 
 impl WebSearchProviderKind {
     /// Every selectable provider, in the order operator-facing messages list them.
-    pub const ALL: &'static [Self] = &[Self::You, Self::Brave, Self::Tavily, Self::Searxng];
+    pub const ALL: &'static [Self] = &[
+        Self::You,
+        Self::Brave,
+        Self::Tavily,
+        Self::Searxng,
+        Self::Serply,
+        Self::Keenable,
+        Self::Sofya,
+    ];
 
     /// Environment variable that conventionally carries this provider's API key.
     #[must_use]
@@ -403,6 +365,9 @@ impl WebSearchProviderKind {
             Self::Brave => "BRAVE_API_KEY",
             Self::Tavily => "TAVILY_API_KEY",
             Self::Searxng => "SEARXNG_API_KEY",
+            Self::Serply => "SERPLY_API_KEY",
+            Self::Keenable => "KEENABLE_API_KEY",
+            Self::Sofya => "SOFYA_API_KEY",
         }
     }
 
@@ -416,18 +381,21 @@ impl WebSearchProviderKind {
             Self::You | Self::Searxng => None,
             Self::Brave => Some("https://api.search.brave.com"),
             Self::Tavily => Some("https://api.tavily.com"),
+            Self::Serply => Some("https://api.serply.io"),
+            Self::Keenable => Some("https://api.keenable.ai"),
+            Self::Sofya => Some("https://sofya.co"),
         }
     }
 
     /// Provider-imposed default ceiling on concurrent search requests. `None`
     /// inherits the gateway-wide limit. Brave's free plan allows roughly one
     /// request per second, so it defaults to serial queries; Tavily's plans
-    /// are metered per minute and SearXNG is operator-hosted, so both inherit
-    /// the gateway limit.
+    /// are metered per minute, Serply's, Keenable's and Sofya's per request, and
+    /// SearXNG is operator-hosted, so all five inherit the gateway limit.
     #[must_use]
     pub const fn default_max_concurrent_queries(self) -> Option<NonZeroUsize> {
         match self {
-            Self::You | Self::Tavily | Self::Searxng => None,
+            Self::You | Self::Tavily | Self::Searxng | Self::Serply | Self::Keenable | Self::Sofya => None,
             Self::Brave => Some(DEFAULT_BRAVE_MAX_CONCURRENT_QUERIES),
         }
     }
@@ -440,10 +408,14 @@ impl WebSearchProviderKind {
             Self::Brave => "Brave Search",
             Self::Tavily => "Tavily",
             Self::Searxng => "SearXNG",
+            Self::Serply => "Serply",
+            Self::Keenable => "Keenable",
+            Self::Sofya => "Sofya",
         }
     }
 
-    /// Configuration label (`you`, `brave`, `tavily`, `searxng`) matching the serialized form.
+    /// Configuration label (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`) matching the
+    /// serialized form.
     #[must_use]
     pub const fn config_name(self) -> &'static str {
         match self {
@@ -451,6 +423,9 @@ impl WebSearchProviderKind {
             Self::Brave => "brave",
             Self::Tavily => "tavily",
             Self::Searxng => "searxng",
+            Self::Serply => "serply",
+            Self::Keenable => "keenable",
+            Self::Sofya => "sofya",
         }
     }
 
@@ -548,12 +523,17 @@ impl std::fmt::Debug for WebSearchProviderConfig {
 
 #[derive(Debug, Clone)]
 pub struct ToolRuntimeConfig {
+    pub file_search: FileSearchConfig,
     pub web_search: WebSearchProviderConfig,
     /// Settings of the built-in `web_fetch` executor; enabled by default.
     pub web_fetch: WebFetchConfig,
     pub mcp_servers: HashMap<String, McpServerEntry>,
     pub mcp_allowed_hosts: Vec<String>,
     pub messages_gateway_tool_aliases: Option<String>,
+    /// Native server-tool `type`s the upstream endpoint runs itself, as a
+    /// comma-separated list (e.g. `web_search_20250305`); `None` runs every
+    /// supported native server tool in the gateway.
+    pub messages_upstream_server_tools: Option<String>,
     /// Operator-only limits for the opt-in code interpreter. A default config
     /// is disabled and does not make the tool available.
     pub code_interpreter: CodeInterpreterRuntimeConfig,
@@ -569,11 +549,13 @@ pub struct ToolRuntimeConfig {
 impl Default for ToolRuntimeConfig {
     fn default() -> Self {
         Self {
+            file_search: FileSearchConfig::default(),
             web_search: WebSearchProviderConfig::default(),
             web_fetch: WebFetchConfig::default(),
             mcp_servers: HashMap::default(),
             mcp_allowed_hosts: Vec::default(),
             messages_gateway_tool_aliases: None,
+            messages_upstream_server_tools: None,
             code_interpreter: CodeInterpreterRuntimeConfig::default(),
             max_concurrent_gateway_calls: DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
         }
@@ -592,8 +574,13 @@ pub struct Config {
     pub db_url: Option<String>,
     pub postgres: PostgresConfig,
     pub sqlite: SqliteConfig,
+    /// Ceiling on serialized inbound request bytes. Resolved `file_id` content counts
+    /// against it, so the executor and the transport use the same limit.
+    pub max_request_body_size: usize,
     pub tools: ToolRuntimeConfig,
     pub responses: ResponsesConfig,
+    /// Explicit model capabilities shared by request admission and model catalogs.
+    pub model_capabilities: ModelCapabilities,
 }
 
 /// Resolves the directory used for user configuration and local state.
@@ -682,6 +669,8 @@ fn default_database_url_in(home: &Path) -> Result<String, Error> {
         .ok_or_else(|| Error::Config(format!("default database path is not valid UTF-8: {}", path.display())))?;
     #[cfg(windows)]
     let path = path.replace('\\', "/");
+    #[cfg(windows)]
+    let path = path.as_str();
     let encoded = percent_encoding::utf8_percent_encode(path, SQLITE_PATH_ENCODE_SET);
     Ok(format!("sqlite://{encoded}"))
 }
@@ -772,6 +761,36 @@ mod tests {
         assert_eq!(WebSearchProviderKind::Searxng.default_base_url(), None);
         assert_eq!(WebSearchProviderKind::Searxng.default_max_concurrent_queries(), None);
         assert!(!WebSearchProviderKind::Searxng.is_you());
+
+        assert_eq!(WebSearchProviderKind::Serply.to_string(), "Serply");
+        assert_eq!(WebSearchProviderKind::Serply.default_api_key_env(), "SERPLY_API_KEY");
+        assert_eq!(
+            WebSearchProviderKind::Serply.default_base_url(),
+            Some("https://api.serply.io")
+        );
+        assert_eq!(WebSearchProviderKind::Serply.default_max_concurrent_queries(), None);
+        assert!(!WebSearchProviderKind::Serply.is_you());
+
+        assert_eq!(WebSearchProviderKind::Keenable.to_string(), "Keenable");
+        assert_eq!(
+            WebSearchProviderKind::Keenable.default_api_key_env(),
+            "KEENABLE_API_KEY"
+        );
+        assert_eq!(
+            WebSearchProviderKind::Keenable.default_base_url(),
+            Some("https://api.keenable.ai")
+        );
+        assert_eq!(WebSearchProviderKind::Keenable.default_max_concurrent_queries(), None);
+        assert!(!WebSearchProviderKind::Keenable.is_you());
+
+        assert_eq!(WebSearchProviderKind::Sofya.to_string(), "Sofya");
+        assert_eq!(WebSearchProviderKind::Sofya.default_api_key_env(), "SOFYA_API_KEY");
+        assert_eq!(
+            WebSearchProviderKind::Sofya.default_base_url(),
+            Some("https://sofya.co")
+        );
+        assert_eq!(WebSearchProviderKind::Sofya.default_max_concurrent_queries(), None);
+        assert!(!WebSearchProviderKind::Sofya.is_you());
     }
 
     #[test]
@@ -797,7 +816,7 @@ mod tests {
         let error = "bing".parse::<WebSearchProviderKind>().unwrap_err();
         assert_eq!(
             error.to_string(),
-            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng"
+            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable, sofya"
         );
 
         assert_eq!(
@@ -890,6 +909,7 @@ mod tests {
             max_upstream_json_bytes: 2 * 1024 * 1024,
             max_upstream_sse_line_bytes: 2 * 1024 * 1024,
             max_stream_event_bytes: 2 * 1024 * 1024,
+            ..ResponsesConfig::default()
         };
         assert!(valid.validate().is_ok());
 
@@ -911,6 +931,7 @@ mod tests {
             max_upstream_json_bytes: 4 * 1024 * 1024 + 64 * 1024,
             max_upstream_sse_line_bytes: 5 * 1024 * 1024,
             max_stream_event_bytes: 5 * 1024 * 1024,
+            ..ResponsesConfig::default()
         };
         assert!(borderline.validate().is_err());
     }

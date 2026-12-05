@@ -15,6 +15,18 @@ pub enum StorageError {
     #[error("not found: {resource_type} with id '{id}'")]
     NotFound { resource_type: String, id: String },
 
+    /// Retrieval cannot find a durably stored response.
+    #[error("Response with id '{id}' not found.")]
+    ResponseNotFound { id: String },
+
+    /// Continuation cannot resolve the requested response checkpoint.
+    #[error("Previous response with id '{id}' not found.")]
+    PreviousResponseNotFound { id: String },
+
+    /// Rehydration cannot find a referenced conversation.
+    #[error("Conversation with id '{id}' not found.")]
+    ConversationNotFound { id: String },
+
     /// A pagination cursor no longer identifies an item in the conversation.
     #[error("No item found with id '{id}'")]
     ItemCursorNotFound { id: String },
@@ -43,6 +55,11 @@ pub enum StorageError {
     #[error("conversation changed while the response was being generated")]
     ConversationConflict { conversation_id: String },
 
+    /// A background job no longer owns its active row: it was cancelled,
+    /// deleted, or failed by another gateway instance after its lease expired.
+    #[error("background response '{response_id}' is no longer owned by this job")]
+    BackgroundClaimLost { response_id: String },
+
     /// Database operation failed.
     ///
     /// Wraps `sqlx::Error` and automatically converts from it via `#[from]`.
@@ -62,13 +79,9 @@ pub enum StorageError {
     #[error("Item already in conversation")]
     ItemAlreadyInConversation,
 
-    /// A supplied conversation item ID does not match its item type.
-    #[error("Invalid '{param}': '{id}'. Expected an ID that begins with '{prefix}'.")]
-    InvalidItemId {
-        param: String,
-        id: String,
-        prefix: &'static str,
-    },
+    /// Two incoming items reuse the same stored item.
+    #[error("The item was modified or deleted while it was being added. Please retry your request.")]
+    ItemConflict,
 
     /// Serialization or deserialization of data failed.
     ///
@@ -90,19 +103,14 @@ impl StorageError {
     /// Returns `true` if this error is "not found".
     #[must_use]
     pub fn is_not_found(&self) -> bool {
-        matches!(self, Self::NotFound { .. } | Self::ItemCursorNotFound { .. })
-    }
-
-    /// Returns `true` if this error is "not configured".
-    #[must_use]
-    pub fn is_not_configured(&self) -> bool {
-        matches!(self, Self::NotConfigured)
-    }
-
-    /// Returns `true` if this error is a conversation version conflict.
-    #[must_use]
-    pub fn is_conversation_conflict(&self) -> bool {
-        matches!(self, Self::ConversationConflict { .. })
+        matches!(
+            self,
+            Self::NotFound { .. }
+                | Self::ResponseNotFound { .. }
+                | Self::PreviousResponseNotFound { .. }
+                | Self::ConversationNotFound { .. }
+                | Self::ItemCursorNotFound { .. }
+        )
     }
 
     /// Returns `true` when the database rejected a duplicate unique key.
@@ -119,6 +127,10 @@ impl StorageError {
     pub fn not_found_details(&self) -> Option<(String, String)> {
         match self {
             Self::NotFound { resource_type, id } => Some((resource_type.clone(), id.clone())),
+            Self::ResponseNotFound { id } | Self::PreviousResponseNotFound { id } => {
+                Some(("Response".to_owned(), id.clone()))
+            }
+            Self::ConversationNotFound { id } => Some(("Conversation".to_owned(), id.clone())),
             _ => None,
         }
     }
@@ -132,10 +144,7 @@ impl StorageError {
     /// Returns `true` if this error is a validation error.
     #[must_use]
     pub fn is_validation(&self) -> bool {
-        matches!(
-            self,
-            Self::Validation(_) | Self::InvalidItemId { .. } | Self::ItemAlreadyInConversation
-        )
+        matches!(self, Self::Validation(_) | Self::ItemAlreadyInConversation)
     }
 }
 
@@ -147,7 +156,7 @@ mod tests {
     fn test_not_found_error_creation() {
         let err = StorageError::not_found("Response", "resp_123");
         assert!(err.is_not_found());
-        assert!(!err.is_not_configured());
+        assert!(!matches!(err, StorageError::NotConfigured));
     }
 
     #[test]
@@ -164,7 +173,7 @@ mod tests {
     fn test_not_configured_error() {
         let err = StorageError::NotConfigured;
         assert!(!err.is_not_found());
-        assert!(err.is_not_configured());
+        assert!(matches!(err, StorageError::NotConfigured));
     }
 
     #[test]

@@ -4,17 +4,25 @@
 
 /// This module contains validated model-call argument types.
 pub mod code_interpreter;
-mod custom;
 /// Domain lists shared by the web tools' declarations.
 pub mod domain;
+/// The `require_approval` policy of an MCP declaration.
+pub mod mcp_approval;
+/// The model-visible name of each built-in tool.
+pub(crate) mod names;
 /// This module contains only serde shapes (serialization/deserialization types).
 pub mod params;
+/// Tool-search declaration parameters.
+pub mod tool_search;
 /// Declaration parameters of the Messages-only `web_fetch` tool.
 pub mod web_fetch;
 
 pub use code_interpreter::{CodeInterpreterCallArguments, CodeInterpreterCallArgumentsError};
-pub use custom::{CustomToolGrammarSyntax, CustomToolInputFormat};
 pub use domain::DomainFilters;
+pub use mcp_approval::{
+    McpApprovalFilter, McpApprovalMode, McpApprovalPolicy, McpApprovalPolicyError, McpApprovalToolFilter,
+};
+pub(crate) use params::McpToolFilter;
 pub use params::{
     CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam, CustomToolParam, EmptyToolNameError,
     FileSearchToolParam, FunctionToolParam, LocalShellEnvironment, McpDiscoveredToolParam, McpToolParam,
