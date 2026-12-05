@@ -6,14 +6,14 @@ use sqlx::FromRow;
 use crate::storage::{
     DbPool, DbTransaction,
     file_search::{
-        Collection, MAX_CORPUS_BYTES, MAX_CORPUS_CHUNKS, PreparedAttachment, SQLITE_VEC_MAX_CORPUS_BYTES, StoredChunk,
-        validate_capacity_with_limit,
+        ChunkOrigin, Collection, MAX_CORPUS_BYTES, MAX_CORPUS_CHUNKS, PreparedAttachment, RetrievedChunk,
+        SQLITE_VEC_MAX_CORPUS_BYTES, validate_capacity_with_limit,
     },
 };
 use crate::types::file_search::{
-    AttachmentStatus, FileObject, FileSearchError, ListOrder, ListParams, VectorStoreObject,
+    AttachmentStatus, FileAttributes, FileObject, FileSearchError, ListOrder, ListParams, SearchFilter,
+    VectorStoreFileObject, VectorStoreObject,
 };
-
 use crate::utils::common::utcnow_str;
 
 pub(crate) mod batches;
@@ -357,21 +357,25 @@ pub(crate) async fn chunks_with_limit(
     pool: &DbPool,
     store_ids: &[String],
     max_bytes: i64,
-) -> Result<Vec<StoredChunk>, FileSearchError> {
+) -> Result<Vec<RetrievedChunk>, FileSearchError> {
     let placeholders = in_placeholders(store_ids.len());
     let visibility = expiration_filter(Collection::Attachments, store_ids.len() + 1);
     let sql = format!(
-        "SELECT data FROM file_search_chunks WHERE store_id IN ({placeholders}){visibility} \
+        "SELECT store_id, file_id, chunk_index,
+           (SELECT a.generation FROM file_search_attachments a
+            WHERE a.store_id = file_search_chunks.store_id AND a.file_id = file_search_chunks.file_id
+            AND a.status = 'completed') AS generation, data
+         FROM file_search_chunks WHERE store_id IN ({placeholders}){visibility}
          ORDER BY store_id, file_id, chunk_index"
     );
-    let mut query = sqlx::query_scalar::<_, String>(&sql);
+    let mut query = sqlx::query_as::<_, (String, String, i64, Option<String>, String)>(&sql);
     for id in store_ids {
         query = query.bind(id);
     }
     let mut rows = query.bind(utcnow_str()).fetch(pool);
     let mut chunks = Vec::new();
     let mut total_bytes = 0usize;
-    while let Some(data) = rows.try_next().await? {
+    while let Some((store_id, file_id, chunk_index, generation, data)) = rows.try_next().await? {
         total_bytes = total_bytes.saturating_add(data.len());
         if i64::try_from(total_bytes).unwrap_or(i64::MAX) > max_bytes
             || i64::try_from(chunks.len()).unwrap_or(i64::MAX) >= MAX_CORPUS_CHUNKS
@@ -380,7 +384,78 @@ pub(crate) async fn chunks_with_limit(
                 "Selected corpus exceeds the exact retrieval capacity; search fewer vector stores or files".into(),
             ));
         }
-        chunks.push(serde_json::from_str(&data)?);
+        let Some(generation) = generation else {
+            continue;
+        };
+        chunks.push(RetrievedChunk {
+            origin: ChunkOrigin {
+                store_id,
+                file_id,
+                chunk_index,
+                generation,
+            },
+            chunk: serde_json::from_str(&data)?,
+        });
     }
     Ok(chunks)
+}
+
+/// Looks up the ranked attachment revisions and current filter values in one snapshot.
+pub(crate) async fn visible_chunk_origins(
+    pool: &DbPool,
+    origins: &[&ChunkOrigin],
+    filter: Option<&SearchFilter>,
+) -> Result<HashMap<ChunkOrigin, FileAttributes>, FileSearchError> {
+    let mut visible = HashMap::new();
+    if origins.is_empty() {
+        return Ok(visible);
+    }
+    let postgres = matches!(pool.connect_options().database_url.scheme(), "postgres" | "postgresql");
+    let requested = if postgres {
+        "jsonb_to_recordset($1::jsonb) AS requested(store_id text, file_id text, chunk_index bigint, generation text)"
+    } else {
+        "(SELECT json_extract(value, '$.store_id') AS store_id, json_extract(value, '$.file_id') AS file_id, \
+         json_extract(value, '$.chunk_index') AS chunk_index, json_extract(value, '$.generation') AS generation \
+         FROM json_each($1)) AS requested"
+    };
+    let timestamp = if postgres {
+        "EXTRACT(EPOCH FROM statement_timestamp())"
+    } else {
+        "CAST(strftime('%s', 'now') AS INTEGER)"
+    };
+    let sql = format!(
+        "SELECT c.store_id, c.file_id, c.chunk_index, a.generation, a.data FROM {requested} \
+         JOIN file_search_chunks c USING (store_id, file_id, chunk_index) \
+         JOIN file_search_attachments a ON a.store_id = c.store_id AND a.file_id = c.file_id \
+             AND a.generation = requested.generation \
+         JOIN file_search_stores s ON s.id = c.store_id \
+         JOIN file_search_files f ON f.id = c.file_id \
+         WHERE a.status = 'completed' AND s.lifecycle_status != 'expired' \
+             AND (s.expires_at IS NULL OR s.expires_at > {timestamp}) \
+             AND (f.expires_at IS NULL OR f.expires_at > {timestamp})"
+    );
+    let query = sqlx::query_as::<_, (String, String, i64, String, String)>(&sql).bind(serde_json::to_string(origins)?);
+    let mut rows = query.fetch(pool);
+    let mut bytes = 0_i64;
+    while let Some((store_id, file_id, chunk_index, generation, data)) = rows.try_next().await? {
+        bytes = bytes.saturating_add(i64::try_from(data.len()).unwrap_or(i64::MAX));
+        if bytes > MAX_CORPUS_BYTES {
+            return Err(FileSearchError::Unavailable(
+                "Final file search visibility exceeds 64 MiB".into(),
+            ));
+        }
+        let attachment: VectorStoreFileObject = serde_json::from_str(&data)?;
+        if filter.is_none_or(|filter| filter.matches(&attachment.attributes)) {
+            visible.insert(
+                ChunkOrigin {
+                    store_id,
+                    file_id,
+                    chunk_index,
+                    generation,
+                },
+                attachment.attributes,
+            );
+        }
+    }
+    Ok(visible)
 }

@@ -5,13 +5,21 @@ use std::collections::HashMap;
 use sqlx::{SqliteConnection, SqlitePool};
 
 use super::{in_placeholders, lifecycle};
-use crate::storage::file_search::{Collection, PreparedAttachment};
+use crate::storage::file_search::{ChunkOrigin, Collection, PreparedAttachment};
 use crate::types::file_search::FileSearchError;
 use crate::utils::common::utcnow_str;
 
 /// Extension-backed index persistence; metadata and vec0 rows share SQLite transactions.
 pub(crate) struct SqliteVecIndex {
     pool: SqlitePool,
+}
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct NearestRow {
+    #[sqlx(flatten)]
+    pub origin: ChunkOrigin,
+    pub data: Option<String>,
+    pub distance: Option<f64>,
 }
 
 impl SqliteVecIndex {
@@ -53,14 +61,16 @@ impl SqliteVecIndex {
         store_id: &str,
         encoded: &str,
         k: i64,
-    ) -> Result<Vec<(Option<String>, Option<f64>)>, FileSearchError> {
+    ) -> Result<Vec<NearestRow>, FileSearchError> {
         let sql = format!(
-            "SELECT CASE WHEN files.expires_at IS NULL OR files.expires_at > $4 THEN chunks.data END, nearest.distance FROM \
+            "SELECT chunks.store_id, chunks.file_id, chunks.chunk_index, a.generation, \
+             CASE WHEN files.expires_at IS NULL OR files.expires_at > $4 THEN chunks.data END AS data, nearest.distance FROM \
              (SELECT rowid, distance FROM {table} WHERE embedding MATCH $1 AND k = $2) AS nearest \
              JOIN file_search_vec_map AS indexed ON indexed.id = nearest.rowid \
              JOIN file_search_chunks AS chunks ON chunks.store_id = indexed.store_id \
                AND chunks.file_id = indexed.file_id AND chunks.chunk_index = indexed.chunk_index \
              JOIN file_search_files AS files ON files.id = chunks.file_id \
+             JOIN file_search_attachments a ON a.store_id = chunks.store_id AND a.file_id = chunks.file_id \
              WHERE indexed.store_id = $3 ORDER BY nearest.distance"
         );
         Ok(sqlx::query_as(&sql)
