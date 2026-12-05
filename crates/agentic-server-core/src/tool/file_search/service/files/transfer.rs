@@ -67,6 +67,20 @@ fn validate_upload(filename: &str, content_type: &str, purpose: &str, bytes: usi
     Ok(())
 }
 
+fn expiration_seconds(purpose: &str, expires_after: Option<FileExpiresAfter>) -> Result<Option<u32>, FileSearchError> {
+    match expires_after {
+        Some(FileExpiresAfter {
+            anchor: FileExpirationAnchor::CreatedAt,
+            seconds,
+        }) if (MIN_EXPIRATION_SECONDS..=MAX_EXPIRATION_SECONDS).contains(&seconds) => Ok(Some(seconds)),
+        Some(_) => Err(rejected(
+            "expires_after.seconds must be between 3600 and 2592000",
+            Some("expires_after"),
+        )),
+        None => Ok((purpose == "batch").then_some(MAX_EXPIRATION_SECONDS)),
+    }
+}
+
 struct UploadMetadata {
     filename: String,
     content_type: String,
@@ -80,7 +94,7 @@ pub struct FileUpload {
     metadata: oneshot::Sender<UploadMetadata>,
     task: JoinHandle<Result<FileObject, FileSearchError>>,
     bytes: usize,
-    _cancel_on_drop: DropGuard,
+    cancel_on_drop: DropGuard,
 }
 
 impl FileUpload {
@@ -113,27 +127,22 @@ impl FileUpload {
         purpose: &str,
         expires_after: Option<FileExpiresAfter>,
     ) -> Result<FileObject, FileSearchError> {
-        validate_upload(filename, content_type, purpose, self.bytes)?;
-        let expiration = match expires_after {
-            Some(FileExpiresAfter {
-                anchor: FileExpirationAnchor::CreatedAt,
-                seconds,
-            }) if (MIN_EXPIRATION_SECONDS..=MAX_EXPIRATION_SECONDS).contains(&seconds) => Some(seconds),
-            Some(_) => {
-                return Err(rejected(
-                    "expires_after.seconds must be between 3600 and 2592000",
-                    Some("expires_after"),
-                ));
+        let expiration = validate_upload(filename, content_type, purpose, self.bytes)
+            .and_then(|()| expiration_seconds(purpose, expires_after));
+        let expiration = match expiration {
+            Ok(expiration) => expiration,
+            Err(error) => {
+                self.abort().await;
+                return Err(error);
             }
-            None => (purpose == "batch").then_some(MAX_EXPIRATION_SECONDS),
         };
-        self.writer
-            .shutdown()
-            .await
-            .map_err(|source| FileSearchError::FileStorage {
+        if let Err(source) = self.writer.shutdown().await {
+            self.abort().await;
+            return Err(FileSearchError::FileStorage {
                 operation: "upload finish",
                 source,
-            })?;
+            });
+        }
         let _ = self.metadata.send(UploadMetadata {
             filename: filename.into(),
             content_type: content_type.into(),
@@ -141,6 +150,14 @@ impl FileUpload {
             expiration,
         });
         self.task.await?
+    }
+
+    /// Cancels a rejected upload and waits for its staging permit to be released.
+    pub async fn abort(self) {
+        drop(self.cancel_on_drop);
+        drop(self.writer);
+        drop(self.metadata);
+        let _ = self.task.await;
     }
 }
 
@@ -218,7 +235,10 @@ impl FileSearchService {
         bytes: Vec<u8>,
     ) -> Result<FileObject, FileSearchError> {
         let mut upload = self.begin_file_upload()?;
-        upload.write(&bytes).await?;
+        if let Err(error) = upload.write(&bytes).await {
+            upload.abort().await;
+            return Err(error);
+        }
         upload.finish(filename, content_type, purpose, None).await
     }
 
@@ -315,7 +335,7 @@ impl FileSearchService {
             metadata,
             task,
             bytes: 0,
-            _cancel_on_drop: cancel_on_drop,
+            cancel_on_drop,
         })
     }
 

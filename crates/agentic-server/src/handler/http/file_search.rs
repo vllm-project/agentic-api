@@ -2,7 +2,7 @@
 
 use agentic_core::executor::ExecutorError;
 use agentic_core::proxy::ProxyAuth;
-use agentic_core::tool::file_search::{FileSearchService, MAX_FILE_BYTES};
+use agentic_core::tool::file_search::{FileSearchService, FileUpload, MAX_FILE_BYTES};
 use agentic_core::types::file_search::{
     AttachFileRequest, CreateVectorStoreRequest, FileExpirationAnchor, FileExpiresAfter, FileSearchError, ListParams,
     SearchRequest,
@@ -107,61 +107,38 @@ pub(crate) async fn upload_file(
         let mut field = match multipart.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => break,
-            Err(failure) => return multipart_error(&failure),
+            Err(failure) => return discard_upload(uploaded, multipart_error(&failure)).await,
         };
         match field.name() {
-            Some("file") if uploaded.is_none() => {
-                let Some(filename) = field.file_name().map(str::to_owned) else {
-                    return rejected("File field requires a filename");
-                };
-                let content_type = field.content_type().unwrap_or("application/octet-stream").to_owned();
-                let search = match service(&state) {
-                    Ok(service) => service,
-                    Err(error) => return *error,
-                };
-                let mut upload = match search.begin_file_upload() {
-                    Ok(upload) => upload,
-                    Err(failure) => return error(failure),
-                };
-                let mut size = 0usize;
-                loop {
-                    match field.chunk().await {
-                        Ok(Some(chunk)) => {
-                            size = size.saturating_add(chunk.len());
-                            if size > MAX_FILE_BYTES {
-                                return executor_error_response(ExecutorError::PayloadTooLarge(
-                                    "File exceeds 512 MiB".into(),
-                                ));
-                            }
-                            if let Err(failure) = upload.write(&chunk).await {
-                                return error(failure);
-                            }
-                        }
-                        Ok(None) => break,
-                        Err(failure) => return multipart_error(&failure),
-                    }
-                }
-                uploaded = Some((upload, filename, content_type));
-            }
+            Some("file") if uploaded.is_none() => match read_file_part(&state, &mut field).await {
+                Ok(part) => uploaded = Some(part),
+                Err(rejection) => return *rejection,
+            },
             name => {
                 let slot = match name {
                     Some("purpose") => &mut purpose,
                     Some("expires_after[anchor]") => &mut anchor,
                     Some("expires_after[seconds]") => &mut seconds,
-                    _ => return rejected("Expected one file, one purpose, and optional expires_after fields"),
+                    _ => {
+                        return discard_upload(
+                            uploaded,
+                            rejected("Expected one file, one purpose, and optional expires_after fields"),
+                        )
+                        .await;
+                    }
                 };
                 if slot.is_some() {
-                    return rejected("Duplicate multipart field");
+                    return discard_upload(uploaded, rejected("Duplicate multipart field")).await;
                 }
                 *slot = match multipart_scalar(&mut field).await {
                     Ok(value) => Some(value),
-                    Err(rejection) => return *rejection,
+                    Err(rejection) => return discard_upload(uploaded, *rejection).await,
                 };
             }
         }
     }
     let Some(purpose) = purpose else {
-        return required("purpose");
+        return discard_upload(uploaded, required("purpose")).await;
     };
     let Some((upload, filename, content_type)) = uploaded else {
         return required("file");
@@ -170,6 +147,7 @@ pub(crate) async fn upload_file(
         (None, None) => None,
         (Some("created_at"), Some(seconds)) => {
             let Ok(seconds) = seconds.parse() else {
+                upload.abort().await;
                 return rejected("expires_after.seconds must be an integer");
             };
             Some(FileExpiresAfter {
@@ -177,9 +155,55 @@ pub(crate) async fn upload_file(
                 seconds,
             })
         }
-        _ => return rejected("expires_after requires anchor=created_at and seconds"),
+        _ => {
+            upload.abort().await;
+            return rejected("expires_after requires anchor=created_at and seconds");
+        }
     };
     result(upload.finish(&filename, &content_type, &purpose, expires_after).await)
+}
+
+async fn read_file_part(
+    state: &AppState,
+    field: &mut Field<'_>,
+) -> Result<(FileUpload, String, String), Box<Response>> {
+    let filename = field
+        .file_name()
+        .map(str::to_owned)
+        .ok_or_else(|| Box::new(rejected("File field requires a filename")))?;
+    let content_type = field.content_type().unwrap_or("application/octet-stream").to_owned();
+    let mut upload = service(state)?
+        .begin_file_upload()
+        .map_err(|failure| Box::new(error(failure)))?;
+    let mut size = 0usize;
+    loop {
+        let chunk = match field.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => return Ok((upload, filename, content_type)),
+            Err(failure) => {
+                upload.abort().await;
+                return Err(Box::new(multipart_error(&failure)));
+            }
+        };
+        size = size.saturating_add(chunk.len());
+        if size > MAX_FILE_BYTES {
+            upload.abort().await;
+            return Err(Box::new(executor_error_response(ExecutorError::PayloadTooLarge(
+                "File exceeds 512 MiB".into(),
+            ))));
+        }
+        if let Err(failure) = upload.write(&chunk).await {
+            upload.abort().await;
+            return Err(Box::new(error(failure)));
+        }
+    }
+}
+
+async fn discard_upload(uploaded: Option<(FileUpload, String, String)>, response: Response) -> Response {
+    if let Some((upload, _, _)) = uploaded {
+        upload.abort().await;
+    }
+    response
 }
 
 async fn multipart_scalar(field: &mut Field<'_>) -> Result<String, Box<Response>> {

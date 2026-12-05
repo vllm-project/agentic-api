@@ -552,12 +552,10 @@ async fn files_api_rows_follow_the_recorded_upload_lookup_and_delete_rules() {
     let body: Value = response.json().await.unwrap();
     assert_eq!(error(&body)["message"], "'file' is a required property");
 
-    let file: Value = upload("vision", "colors.png", "image/png", b"png")
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let response = upload("vision", "colors.png", "image/png", b"png").await.unwrap();
+    let status = response.status();
+    let file: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "valid upload after rejections failed: {file}");
     let file_id = file["id"].as_str().unwrap();
     let deleted = api_json(client.delete(format!("{}/v1/files/{file_id}", server.url))).await;
     assert_eq!(deleted["object"], "file");
