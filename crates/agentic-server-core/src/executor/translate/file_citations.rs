@@ -12,19 +12,25 @@ const ANNOTATION_ADDED: &str = "response.output_text.annotation.added";
 
 #[derive(Debug, Default)]
 pub(super) struct FileCitationEvents {
-    // For each open message, map observed stream content indexes to whether
-    // a content_part.done already projected that part.
-    message_parts: HashMap<u64, BTreeMap<usize, bool>>,
+    message_parts: HashMap<u64, BTreeMap<usize, PartProgress>>,
+}
+
+#[derive(Debug, Default)]
+struct PartProgress {
+    projected: bool,
+    last_suppressed_index: Option<u64>,
+    suppressed_annotations: u64,
 }
 
 impl FileCitationEvents {
     pub(super) fn project(&mut self, frames: &mut Vec<EventFrame>) -> ExecutorResult<()> {
-        frames.retain(|frame| {
-            frame.wire.event_type.as_deref() != Some(ANNOTATION_ADDED)
-                || !frame.wire.rest.get("annotation").is_some_and(is_file_citation)
-        });
         let mut index = 0;
         while index < frames.len() {
+            let frame = &mut frames[index];
+            if frame.wire.event_type.as_deref() == Some(ANNOTATION_ADDED) && !self.project_upstream_annotation(frame) {
+                frames.remove(index);
+                continue;
+            }
             let events = self.before_done(&frames[index])?;
             let event_count = events.len();
             if event_count > 0 {
@@ -33,6 +39,36 @@ impl FileCitationEvents {
             index += event_count + 1;
         }
         Ok(())
+    }
+
+    fn project_upstream_annotation(&mut self, frame: &mut EventFrame) -> bool {
+        let file_citation = frame.wire.rest.get("annotation").is_some_and(is_file_citation);
+        let progress = frame
+            .wire
+            .output_index
+            .and_then(|index| self.message_parts.get_mut(&index))
+            .and_then(|parts| {
+                let index = frame.wire.rest.get("content_index")?.as_u64()?;
+                parts.get_mut(&usize::try_from(index).ok()?)
+            });
+        if let (Some(part), Some(index)) = (
+            progress,
+            frame.wire.rest.get("annotation_index").and_then(Value::as_u64),
+        ) && part.last_suppressed_index.is_none_or(|previous| previous < index)
+        {
+            if file_citation {
+                part.last_suppressed_index = Some(index);
+                part.suppressed_annotations += 1;
+            } else if part.suppressed_annotations > 0 {
+                // Grounding appends file citations after the other annotations.
+                // Close known earlier file slots while preserving upstream delivery order.
+                frame.wire.rest.insert(
+                    "annotation_index".into(),
+                    index.saturating_sub(part.suppressed_annotations).into(),
+                );
+            }
+        }
+        !file_citation
     }
 
     fn before_done(&mut self, frame: &EventFrame) -> ExecutorResult<Vec<EventFrame>> {
@@ -53,7 +89,9 @@ impl FileCitationEvents {
                 self.message_parts
                     .entry(output_index)
                     .or_default()
-                    .insert(content_index, true);
+                    .entry(content_index)
+                    .or_default()
+                    .projected = true;
                 if let (Some(item_id), Some(part)) = (
                     frame.wire.rest.get("item_id").and_then(Value::as_str),
                     frame.wire.rest.get("part"),
@@ -79,12 +117,12 @@ impl FileCitationEvents {
                         .map_or(0, |(index, _)| index.saturating_add(1));
                     let mut observed = observed.into_iter();
                     for part in parts {
-                        let (content_index, projected) = observed.next().unwrap_or_else(|| {
+                        let (content_index, progress) = observed.next().unwrap_or_else(|| {
                             let index = next_index;
                             next_index = next_index.saturating_add(1);
-                            (index, false)
+                            (index, PartProgress::default())
                         });
-                        if !projected {
+                        if !progress.projected {
                             Self::append_part(frame, &mut events, item_id, output_index, content_index, part)?;
                         }
                     }
