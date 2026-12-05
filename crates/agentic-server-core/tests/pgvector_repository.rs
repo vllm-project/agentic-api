@@ -9,8 +9,9 @@ use agentic_core::{
     },
     types::file_search::{
         AttributeValue, ChunkingStrategy, ComparisonFilter, ComparisonOperator, CompoundFilter, CompoundOperator,
-        FileCounts, FileObject, FileSearchConfig, FilterValue, PgvectorConfig, PgvectorIndex, RankingOptions,
-        SearchFilter, SearchMode, SearchQuery, SearchRequest, SearchResult, VectorStoreFileObject, VectorStoreObject,
+        CreateVectorStoreRequest, FileCounts, FileObject, FileSearchConfig, FilterValue, PgvectorConfig, PgvectorIndex,
+        RankingOptions, SearchFilter, SearchMode, SearchQuery, SearchRequest, SearchResult, VectorStoreFileObject,
+        VectorStoreObject,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -175,6 +176,37 @@ async fn pgvector_rejects_sqlite_and_conflicting_providers() {
     };
     let result = FileSearchService::configured(pool, Arc::new(reqwest::Client::new()), config).await;
     assert!(result.err().unwrap().to_string().contains("only one"));
+}
+
+#[tokio::test]
+#[ignore = "requires isolated TEST_POSTGRES_URL with pgvector >= 0.8.0; run serially"]
+async fn postgres_pgvector_searches_empty_store_without_contacting_embeddings() {
+    let files = tempfile::tempdir().unwrap();
+    let service = FileSearchService::configured(
+        pool().await,
+        Arc::new(reqwest::Client::new()),
+        FileSearchConfig {
+            pgvector: Some(hnsw()),
+            files_storage_dir: Some(files.path().into()),
+            embedding_base_url: Some("http://127.0.0.1:1/v1".into()),
+            embedding_model: Some("unavailable".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let store = service
+        .create_vector_store(CreateVectorStoreRequest::default())
+        .await
+        .unwrap();
+    for mode in [SearchMode::Semantic, SearchMode::Hybrid] {
+        let results = service
+            .search(std::slice::from_ref(&store.id), &request(mode))
+            .await
+            .unwrap();
+        assert!(results.data.is_empty());
+    }
+    service.delete_vector_store(&store.id).await.unwrap();
 }
 
 #[test]

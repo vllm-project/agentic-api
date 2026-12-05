@@ -112,13 +112,19 @@ impl FileSearchRepository for PgvectorRepository {
             if store_ids.is_empty() {
                 return Ok(Vec::new());
             }
-            if mode != SearchMode::Keyword
-                && (expected_dimensions.is_some_and(|n| n != self.index.dimensions())
-                    || query_embeddings.len() != queries.len())
-            {
-                return Err(FileSearchError::InvalidRequest(
-                    "pgvector query dimensions or embedding count do not match".into(),
-                ));
+            if mode != SearchMode::Keyword {
+                if expected_dimensions.is_some_and(|n| n != self.index.dimensions()) {
+                    return invalid("pgvector query dimensions do not match");
+                }
+                if query_embeddings.len() != queries.len() {
+                    // The service skips embedding generation for empty stores.
+                    if !self.has_chunks(store_ids).await? {
+                        return Ok(Vec::new());
+                    }
+                    return Err(FileSearchError::Unavailable(
+                        "Indexed content changed during search; retry the request".into(),
+                    ));
+                }
             }
             let chunks = self
                 .index
