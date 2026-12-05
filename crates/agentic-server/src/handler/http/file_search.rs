@@ -1,34 +1,33 @@
 //! Files and vector store routes backed by the core retrieval service.
 
 use agentic_core::executor::ExecutorError;
-use agentic_core::tool::ToolError;
-use agentic_core::tool::file_search::{FileSearchService, MAX_FILE_BYTES};
+use agentic_core::proxy::ProxyAuth;
+use agentic_core::tool::file_search::{FileSearchService, FileUpload, MAX_FILE_BYTES};
 use agentic_core::types::file_search::{
-    AttachFileRequest, CreateFileBatchRequest, CreateVectorStoreRequest, FileExpirationAnchor, FileExpiresAfter,
-    FileSearchError, ListParams, SearchRequest, UpdateVectorStoreFileRequest, UpdateVectorStoreRequest,
+    AttachFileRequest, CreateVectorStoreRequest, FileExpirationAnchor, FileExpiresAfter, FileSearchError, ListParams,
+    SearchRequest,
 };
+pub(crate) mod batches;
+pub(crate) mod lifecycle;
+use lifecycle::{update_vector_store, update_vector_store_file, vector_store_file_content};
 #[path = "multipart_limits.rs"]
 mod multipart_limits;
-use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::multipart::{Field, MultipartError};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use http::{StatusCode, header};
-use multipart_limits::BoundedMultipart;
+use multipart_limits::{BoundedMultipart, MultipartLimit};
 use serde::Serialize;
 
 use crate::app::AppState;
-use crate::handler::common::executor_error_response;
+use crate::handler::common::{body_too_large, executor_error_response, read_json};
 
-pub(crate) fn router() -> Router<AppState> {
+pub(crate) fn router(max_request_body_size: usize) -> Router<AppState> {
     Router::new()
-        .route(
-            "/v1/files",
-            post(upload_file)
-                .get(list_files)
-                .layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 64 * 1024)),
-        )
+        .route("/v1/files", post(upload_file).get(list_files))
         .route("/v1/files/{file_id}", get(get_file).delete(delete_file))
         .route("/v1/files/{file_id}/content", get(file_content))
         .route("/v1/vector_stores", post(create_vector_store).get(list_vector_stores))
@@ -52,55 +51,59 @@ pub(crate) fn router() -> Router<AppState> {
             "/v1/vector_stores/{store_id}/files/{file_id}/content",
             get(vector_store_file_content),
         )
-        .route("/v1/vector_stores/{store_id}/file_batches", post(create_file_batch))
+        .route(
+            "/v1/vector_stores/{store_id}/file_batches",
+            post(batches::create_file_batch),
+        )
         .route(
             "/v1/vector_stores/{store_id}/file_batches/{batch_id}",
-            get(get_file_batch),
+            get(batches::get_file_batch),
         )
         .route(
             "/v1/vector_stores/{store_id}/file_batches/{batch_id}/cancel",
-            post(cancel_file_batch),
+            post(batches::cancel_file_batch),
         )
         .route(
             "/v1/vector_stores/{store_id}/file_batches/{batch_id}/files",
-            get(list_file_batch_files),
+            get(batches::list_file_batch_files),
         )
         .route("/v1/vector_stores/{store_id}/search", post(search))
+        .layer(DefaultBodyLimit::max(max_request_body_size))
 }
 
 fn service(state: &AppState) -> Result<&FileSearchService, Box<Response>> {
-    state.exec_ctx.file_search.as_ref().ok_or_else(|| {
-        Box::new(error(FileSearchError::Unavailable(
-            "File search requires configured persistence".into(),
-        )))
-    })
+    state
+        .exec_ctx
+        .file_handler
+        .service()
+        .map_err(|error| Box::new(executor_error_response(error)))
 }
 
 fn error(error: FileSearchError) -> Response {
-    executor_error_response(ExecutorError::Tool(ToolError::FileSearch(error)))
+    executor_error_response(error.into())
 }
 
 fn invalid(message: impl Into<String>) -> Response {
     error(FileSearchError::InvalidRequest(message.into()))
 }
 
-fn result<T: Serialize>(value: Result<T, FileSearchError>) -> Response {
-    match value {
-        Ok(value) => Json(value).into_response(),
-        Err(failure) => error(failure),
-    }
+/// A Files API upload rejection, in the recorded envelope: `invalid_request_error`, `code: null`.
+fn rejected(message: impl Into<String>) -> Response {
+    error(FileSearchError::FileRejected {
+        message: message.into(),
+        param: None,
+    })
 }
 
-fn body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Box<Response>> {
-    body.map(|Json(value)| value).map_err(|rejection| {
-        Box::new({
-            if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                executor_error_response(ExecutorError::PayloadTooLarge("Request body exceeds the limit".into()))
-            } else {
-                invalid(rejection.body_text())
-            }
-        })
-    })
+fn required(field: &str) -> Response {
+    rejected(format!("'{field}' is a required property"))
+}
+
+fn result<T: Serialize>(value: Result<T, impl Into<ExecutorError>>) -> Response {
+    match value {
+        Ok(value) => Json(value).into_response(),
+        Err(failure) => executor_error_response(failure.into()),
+    }
 }
 
 fn query(params: Result<Query<ListParams>, QueryRejection>) -> Result<ListParams, Box<Response>> {
@@ -119,10 +122,6 @@ pub(crate) async fn upload_file(
     State(state): State<AppState>,
     multipart: Result<BoundedMultipart, Response>,
 ) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
     let mut multipart = match multipart {
         Ok(BoundedMultipart(multipart)) => multipart,
         Err(rejection) => return rejection,
@@ -135,102 +134,134 @@ pub(crate) async fn upload_file(
         let mut field = match multipart.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => break,
-            Err(failure) => return multipart_error(&failure),
+            Err(failure) => return discard_upload(uploaded, multipart_error(&failure)).await,
         };
         match field.name() {
-            Some("purpose" | "expires_after[anchor]" | "expires_after[seconds]") => {
-                let name = field.name().unwrap_or_default().to_owned();
-                let slot = match name.as_str() {
-                    "purpose" => &mut purpose,
-                    "expires_after[anchor]" => &mut anchor,
-                    _ => &mut seconds,
+            Some("file") if uploaded.is_none() => match read_file_part(&state, &mut field).await {
+                Ok(part) => uploaded = Some(part),
+                Err(rejection) => return *rejection,
+            },
+            name => {
+                let slot = match name {
+                    Some("purpose") => &mut purpose,
+                    Some("expires_after[anchor]") => &mut anchor,
+                    Some("expires_after[seconds]") => &mut seconds,
+                    _ => {
+                        return discard_upload(
+                            uploaded,
+                            rejected("Expected one file, one purpose, and optional expires_after fields"),
+                        )
+                        .await;
+                    }
                 };
                 if slot.is_some() {
-                    return invalid("Duplicate multipart field");
+                    return discard_upload(uploaded, rejected("Duplicate multipart field")).await;
                 }
-                let mut value = Vec::new();
-                loop {
-                    match field.chunk().await {
-                        Ok(Some(chunk)) => {
-                            if value.len().saturating_add(chunk.len()) > 32 {
-                                return invalid("Multipart scalar exceeds 32 bytes");
-                            }
-                            value.extend_from_slice(&chunk);
-                        }
-                        Ok(None) => break,
-                        Err(failure) => return multipart_error(&failure),
-                    }
-                }
-                let Ok(value) = String::from_utf8(value) else {
-                    return invalid("Multipart scalar must be UTF-8");
+                *slot = match multipart_scalar(&mut field).await {
+                    Ok(value) => Some(value),
+                    Err(rejection) => return discard_upload(uploaded, *rejection).await,
                 };
-                *slot = Some(value);
             }
-            Some("file") if uploaded.is_none() => {
-                let Some(filename) = field.file_name() else {
-                    return invalid("File field requires a filename");
-                };
-                let mut upload = match search
-                    .begin_file_upload(filename, field.content_type().unwrap_or("application/octet-stream"))
-                {
-                    Ok(upload) => upload,
-                    Err(failure) => return error(failure),
-                };
-                let mut size = 0usize;
-                loop {
-                    match field.chunk().await {
-                        Ok(Some(chunk)) => {
-                            size = size.saturating_add(chunk.len());
-                            if size > MAX_FILE_BYTES {
-                                return executor_error_response(ExecutorError::PayloadTooLarge(
-                                    "File exceeds 512 MiB".into(),
-                                ));
-                            }
-                            if let Err(failure) = upload.write(&chunk).await {
-                                return error(failure);
-                            }
-                        }
-                        Ok(None) => break,
-                        Err(failure) => return multipart_error(&failure),
-                    }
-                }
-                uploaded = Some(upload);
-            }
-            _ => return invalid("Expected one file, one purpose, and optional expires_after fields"),
         }
     }
-    let (Some(purpose), Some(upload)) = (purpose, uploaded) else {
-        return invalid("Both file and purpose are required");
+    let Some(purpose) = purpose else {
+        return discard_upload(uploaded, required("purpose")).await;
     };
-    let expires = match (anchor, seconds) {
+    let Some((upload, filename, content_type)) = uploaded else {
+        return required("file");
+    };
+    let expires_after = match (anchor.as_deref(), seconds) {
         (None, None) => None,
-        (Some(anchor), Some(seconds)) if anchor == "created_at" => {
-            let Ok(seconds) = seconds.parse::<u32>() else {
-                return invalid("expires_after.seconds must be an integer");
+        (Some("created_at"), Some(seconds)) => {
+            let Ok(seconds) = seconds.parse() else {
+                upload.abort().await;
+                return rejected("expires_after.seconds must be an integer");
             };
             Some(FileExpiresAfter {
                 anchor: FileExpirationAnchor::CreatedAt,
                 seconds,
             })
         }
-        _ => return invalid("expires_after requires anchor=created_at and seconds"),
+        _ => {
+            upload.abort().await;
+            return rejected("expires_after requires anchor=created_at and seconds");
+        }
     };
-    result(upload.finish(&purpose, expires).await)
+    result(upload.finish(&filename, &content_type, &purpose, expires_after).await)
 }
 
-fn multipart_error(failure: &axum::extract::multipart::MultipartError) -> Response {
-    if multipart_limits::is_framing_limit(failure) {
-        executor_error_response(ExecutorError::PayloadTooLarge("Multipart framing exceeds 8 KiB".into()))
-    } else if failure.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        executor_error_response(ExecutorError::PayloadTooLarge("Upload exceeds 512 MiB".into()))
-    } else {
-        invalid("Malformed multipart upload")
+async fn read_file_part(
+    state: &AppState,
+    field: &mut Field<'_>,
+) -> Result<(FileUpload, String, String), Box<Response>> {
+    let filename = field
+        .file_name()
+        .map(str::to_owned)
+        .ok_or_else(|| Box::new(rejected("File field requires a filename")))?;
+    let content_type = field.content_type().unwrap_or("application/octet-stream").to_owned();
+    let mut upload = service(state)?
+        .begin_file_upload()
+        .map_err(|failure| Box::new(error(failure)))?;
+    let mut size = 0usize;
+    loop {
+        let chunk = match field.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => return Ok((upload, filename, content_type)),
+            Err(failure) => {
+                upload.abort().await;
+                return Err(Box::new(multipart_error(&failure)));
+            }
+        };
+        size = size.saturating_add(chunk.len());
+        if size > MAX_FILE_BYTES {
+            upload.abort().await;
+            return Err(Box::new(executor_error_response(ExecutorError::PayloadTooLarge(
+                "File exceeds 512 MiB".into(),
+            ))));
+        }
+        if let Err(failure) = upload.write(&chunk).await {
+            upload.abort().await;
+            return Err(Box::new(error(failure)));
+        }
+    }
+}
+
+async fn discard_upload(uploaded: Option<(FileUpload, String, String)>, response: Response) -> Response {
+    if let Some((upload, _, _)) = uploaded {
+        upload.abort().await;
+    }
+    response
+}
+
+async fn multipart_scalar(field: &mut Field<'_>) -> Result<String, Box<Response>> {
+    let mut value = Vec::new();
+    while let Some(chunk) = field
+        .chunk()
+        .await
+        .map_err(|failure| Box::new(multipart_error(&failure)))?
+    {
+        if value.len().saturating_add(chunk.len()) > 32 {
+            return Err(Box::new(rejected("Multipart scalar exceeds 32 bytes")));
+        }
+        value.extend_from_slice(&chunk);
+    }
+    String::from_utf8(value).map_err(|_| Box::new(rejected("Multipart scalar must be UTF-8")))
+}
+
+fn multipart_error(failure: &MultipartError) -> Response {
+    match multipart_limits::limit_failure(failure) {
+        Some(MultipartLimit::Framing) => {
+            executor_error_response(ExecutorError::PayloadTooLarge("Multipart framing exceeds 8 KiB".into()))
+        }
+        Some(MultipartLimit::Body) => body_too_large(ProxyAuth::OpenAiBearer),
+        None if failure.status() == StatusCode::PAYLOAD_TOO_LARGE => body_too_large(ProxyAuth::OpenAiBearer),
+        None => rejected("Malformed multipart upload"),
     }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
     get, path = "/v1/files",
-    params(("limit" = Option<usize>, Query, description = "Page size, 1 to 10000; defaults to 10000"), ("purpose" = Option<String>, Query), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("order" = Option<String>, Query)),
+    params(("limit" = Option<usize>, Query, description = "Page size, 1 to 10000, defaults to 10000"), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("order" = Option<String>, Query), ("purpose" = Option<String>, Query, description = "Filter files by purpose")),
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::ListResponse<agentic_core::types::file_search::FileObject>), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
@@ -238,15 +269,11 @@ pub(crate) async fn list_files(
     State(state): State<AppState>,
     params: Result<Query<ListParams>, QueryRejection>,
 ) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
     let params = match query(params) {
         Ok(params) => params,
         Err(error) => return *error,
     };
-    result(search.list_files(&params).await)
+    result(state.exec_ctx.file_handler.list(&params).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -256,11 +283,7 @@ pub(crate) async fn list_files(
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
 pub(crate) async fn get_file(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    result(search.get_file(&id).await)
+    result(state.exec_ctx.file_handler.retrieve(&id).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -295,11 +318,7 @@ pub(crate) async fn file_content(State(state): State<AppState>, Path(id): Path<S
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
 pub(crate) async fn delete_file(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    result(search.delete_file(&id).await)
+    result(state.exec_ctx.file_handler.delete(&id).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -308,17 +327,14 @@ pub(crate) async fn delete_file(State(state): State<AppState>, Path(id): Path<St
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::VectorStoreObject), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
-pub(crate) async fn create_vector_store(
-    State(state): State<AppState>,
-    request: Result<Json<CreateVectorStoreRequest>, JsonRejection>,
-) -> Response {
+pub(crate) async fn create_vector_store(State(state): State<AppState>, req: Request) -> Response {
     let search = match service(&state) {
         Ok(service) => service,
         Err(error) => return *error,
     };
-    let request = match body(request) {
+    let request: CreateVectorStoreRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(request) => request,
-        Err(error) => return *error,
+        Err(error) => return error,
     };
     result(search.create_vector_store(request).await)
 }
@@ -341,6 +357,9 @@ pub(crate) async fn list_vector_stores(
         Ok(params) => params,
         Err(error) => return *error,
     };
+    if params.purpose.is_some() {
+        return invalid("'purpose' is not supported when listing vector stores");
+    }
     result(search.list_vector_stores(&params).await)
 }
 
@@ -379,25 +398,21 @@ pub(crate) async fn delete_vector_store(State(state): State<AppState>, Path(id):
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::VectorStoreFileObject), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
-pub(crate) async fn attach_file(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    request: Result<Json<AttachFileRequest>, JsonRejection>,
-) -> Response {
+pub(crate) async fn attach_file(State(state): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
     let search = match service(&state) {
         Ok(service) => service,
         Err(error) => return *error,
     };
-    let request = match body(request) {
+    let request: AttachFileRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(request) => request,
-        Err(error) => return *error,
+        Err(error) => return error,
     };
     result(search.attach_file(&id, request).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
     get, path = "/v1/vector_stores/{store_id}/files",
-    params(("store_id" = String, Path, description = "Object identifier"), ("filter" = Option<agentic_core::types::file_search::AttachmentStatus>, Query), ("limit" = Option<usize>, Query, description = "Page size, 1 to 100"), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("order" = Option<String>, Query)),
+    params(("store_id" = String, Path, description = "Object identifier"), ("limit" = Option<usize>, Query, description = "Page size, 1 to 100"), ("filter" = Option<agentic_core::types::file_search::AttachmentStatus>, Query), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("order" = Option<String>, Query)),
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::ListResponse<agentic_core::types::file_search::VectorStoreFileObject>), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
@@ -414,6 +429,9 @@ pub(crate) async fn list_vector_store_files(
         Ok(params) => params,
         Err(error) => return *error,
     };
+    if params.purpose.is_some() {
+        return invalid("'purpose' is not supported when listing vector store files");
+    }
     result(search.list_vector_store_files(&id, &params).await)
 }
 
@@ -458,160 +476,14 @@ pub(crate) async fn detach_file(
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::SearchResponse), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
-pub(crate) async fn search(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    request: Result<Json<SearchRequest>, JsonRejection>,
-) -> Response {
+pub(crate) async fn search(State(state): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
     let search = match service(&state) {
         Ok(service) => service,
         Err(error) => return *error,
     };
-    let request = match body(request) {
+    let request: SearchRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(request) => request,
-        Err(error) => return *error,
+        Err(error) => return error,
     };
     result(search.search(&[id], &request).await)
-}
-
-#[cfg_attr(feature = "openapi", utoipa::path(
-    post, path = "/v1/vector_stores/{store_id}",
-    params(("store_id" = String, Path, description = "Object identifier")),
-    request_body = agentic_core::types::file_search::UpdateVectorStoreRequest,
-    responses((status = 200, description = "Success", body = agentic_core::types::file_search::VectorStoreObject), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
-    security(("bearer_auth" = [])), tag = "file_search",
-))]
-pub(crate) async fn update_vector_store(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    request: Result<Json<UpdateVectorStoreRequest>, JsonRejection>,
-) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    let request = match body(request) {
-        Ok(request) => request,
-        Err(error) => return *error,
-    };
-    result(search.update_vector_store(&id, request).await)
-}
-
-#[cfg_attr(feature = "openapi", utoipa::path(
-    post, path = "/v1/vector_stores/{store_id}/files/{file_id}",
-    params(("store_id" = String, Path, description = "Object identifier"), ("file_id" = String, Path, description = "Object identifier")),
-    request_body = agentic_core::types::file_search::UpdateVectorStoreFileRequest,
-    responses((status = 200, description = "Success", body = agentic_core::types::file_search::VectorStoreFileObject), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
-    security(("bearer_auth" = [])), tag = "file_search",
-))]
-pub(crate) async fn update_vector_store_file(
-    State(state): State<AppState>,
-    Path((store_id, file_id)): Path<(String, String)>,
-    request: Result<Json<UpdateVectorStoreFileRequest>, JsonRejection>,
-) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    let request = match body(request) {
-        Ok(request) => request,
-        Err(error) => return *error,
-    };
-    result(search.update_vector_store_file(&store_id, &file_id, request).await)
-}
-
-#[cfg_attr(feature = "openapi", utoipa::path(
-    get, path = "/v1/vector_stores/{store_id}/files/{file_id}/content",
-    params(("store_id" = String, Path, description = "Object identifier"), ("file_id" = String, Path, description = "Object identifier")),
-    responses((status = 200, description = "Success", body = agentic_core::types::file_search::VectorStoreFileContentPage), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
-    security(("bearer_auth" = [])), tag = "file_search",
-))]
-pub(crate) async fn vector_store_file_content(
-    State(state): State<AppState>,
-    Path((store_id, file_id)): Path<(String, String)>,
-) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    result(search.vector_store_file_content(&store_id, &file_id).await)
-}
-
-#[cfg_attr(feature = "openapi", utoipa::path(
-    post, path = "/v1/vector_stores/{store_id}/file_batches",
-    params(("store_id" = String, Path)),
-    request_body = agentic_core::types::file_search::CreateFileBatchRequest,
-    responses((status = 200, description = "Success", body = agentic_core::types::file_search::FileBatchObject), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
-    security(("bearer_auth" = [])), tag = "file_search",
-))]
-pub(crate) async fn create_file_batch(
-    State(state): State<AppState>,
-    Path(store_id): Path<String>,
-    request: Result<Json<CreateFileBatchRequest>, JsonRejection>,
-) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    let request = match body(request) {
-        Ok(request) => request,
-        Err(error) => return *error,
-    };
-    result(search.create_file_batch(&store_id, request).await)
-}
-
-#[cfg_attr(feature = "openapi", utoipa::path(
-    get, path = "/v1/vector_stores/{store_id}/file_batches/{batch_id}",
-    params(("store_id" = String, Path), ("batch_id" = String, Path)),
-    responses((status = 200, description = "Success", body = agentic_core::types::file_search::FileBatchObject), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
-    security(("bearer_auth" = [])), tag = "file_search",
-))]
-pub(crate) async fn get_file_batch(
-    State(state): State<AppState>,
-    Path((store_id, batch_id)): Path<(String, String)>,
-) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    result(search.get_file_batch(&store_id, &batch_id).await)
-}
-
-#[cfg_attr(feature = "openapi", utoipa::path(
-    post, path = "/v1/vector_stores/{store_id}/file_batches/{batch_id}/cancel",
-    params(("store_id" = String, Path), ("batch_id" = String, Path)),
-    responses((status = 200, description = "Success", body = agentic_core::types::file_search::FileBatchObject), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
-    security(("bearer_auth" = [])), tag = "file_search",
-))]
-pub(crate) async fn cancel_file_batch(
-    State(state): State<AppState>,
-    Path((store_id, batch_id)): Path<(String, String)>,
-) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    result(search.cancel_file_batch(&store_id, &batch_id).await)
-}
-
-#[cfg_attr(feature = "openapi", utoipa::path(
-    get, path = "/v1/vector_stores/{store_id}/file_batches/{batch_id}/files",
-    params(("store_id" = String, Path), ("batch_id" = String, Path), ("filter" = Option<agentic_core::types::file_search::AttachmentStatus>, Query), ("limit" = Option<usize>, Query, description="Page size, 1 to 100"), ("order" = Option<String>, Query), ("before" = Option<String>, Query), ("after" = Option<String>, Query)),
-    responses((status = 200, description = "Success", body = agentic_core::types::file_search::ListResponse<agentic_core::types::file_search::VectorStoreFileObject>), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
-    security(("bearer_auth" = [])), tag = "file_search",
-))]
-pub(crate) async fn list_file_batch_files(
-    State(state): State<AppState>,
-    Path((store_id, batch_id)): Path<(String, String)>,
-    params: Result<Query<ListParams>, QueryRejection>,
-) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    let params = match query(params) {
-        Ok(params) => params,
-        Err(error) => return *error,
-    };
-    result(search.list_file_batch_files(&store_id, &batch_id, &params).await)
 }

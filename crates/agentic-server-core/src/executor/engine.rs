@@ -2,438 +2,177 @@
 //!
 //! Exposes each step of the conversation pipeline as a public function so consumers
 //! can compose them directly (e.g. as Praxis filters). [`ExecuteRequest`] is the
-//! primary entry point; [`execute`] is a convenience shim for callers that don't
-//! need per-request configuration.
+//! entry point.
 
+mod agent_turn;
+mod background;
+mod execute;
+mod multi_agent;
+pub(crate) mod retained;
+mod streaming;
+mod usage;
+
+#[cfg(test)]
+pub(crate) use multi_agent::tests::upstream_events;
+
+use crate::executor::inference::UpstreamHeaders;
+pub use execute::{ExecuteRequest, prepare_non_generating_turn};
+pub use retained::PreparedRetainedResponse;
+use usage::accumulate_usage;
+
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use async_stream::stream;
+#[cfg(test)]
 use either::Either;
-use tokio::sync::mpsc;
-use tracing::debug;
 
-use super::compaction::{compact_items, maybe_compact_context};
-use super::gateway::{
-    GatewayCallResult, GatewayScheduler, append_gateway_calls_to_new_input, append_output_items_to_input,
-    append_tool_outputs, compaction_event_plans, emit_gateway_completed_events, emit_gateway_start_events,
-    emit_response_start_events, execute_and_emit_output_calls, has_client_owned_calls, public_output_items,
-};
-use super::gateway_accumulator::{GatewayStreamAccumulator, STREAM_EVENT_BUFFER, StreamEvent, error_sse_chunk};
-use crate::events::EventFrame;
-use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::inference::DONE_MARKER;
-use crate::executor::persist::persist_if_needed;
-use crate::executor::pipeline::{AgentPipeline, emit_deferred_stream_events};
-use crate::executor::prepare::prepare_request_tools;
-use crate::executor::rehydrate::{prepare_reasoning_for_vllm, rehydrate_conversation, validate_reasoning_for_vllm};
+use super::compaction::summarize_items;
+use super::gateway::emit_response_start_events;
+#[cfg(test)]
+use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
+use crate::executor::background::BackgroundRun;
+use crate::executor::error::ExecutorResult;
+use crate::executor::persist::{TurnOutput, persist};
+use crate::executor::pipeline::AgentPipeline;
+use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
 #[cfg(test)]
-use crate::executor::response_budget::MAX_EXECUTOR_RESPONSE_BYTES;
-use crate::executor::upstream::{agent_pipeline, fetch_blocking_payload, fetch_stream_payload};
-use crate::tool::{ToolRegistry, ToolSearchMetadata, ToolSearchState, mcp};
-use crate::types::io::{InputItem, OutputItem, ResponseUsage, ResponsesInput, ToolChoice};
-use crate::types::request_response::{IncompleteDetails, RequestPayload, ResponsePayload};
-use crate::utils::common::utcnow_str;
+use crate::executor::response_budget::test_support::test_budget;
+use crate::executor::telemetry::Api;
+use crate::executor::telemetry::metrics::RoundCounter;
+use crate::executor::telemetry::stages::CompactionTrigger;
+use crate::tool::{ToolSearchMetadata, ToolSearchState};
+#[cfg(test)]
+use crate::types::io::ResponsesInput;
+use crate::types::io::{OutputItem, ResponseUsage};
+#[cfg(test)]
+use crate::types::request_response::RequestPayload;
+use crate::types::request_response::{IncompleteDetails, ResponsePayload};
+#[cfg(test)]
+use agent_turn::build_tool_registry;
+use agent_turn::{AgentTurn, RoundDecision, RoundResult};
+use multi_agent::MultiAgentRun;
 
 pub use crate::executor::inference::BoxStream;
 
-const MAX_GATEWAY_TOOL_ROUNDS: usize = 10;
-
-/// Outcome of inspecting one inference round's output, deciding whether the
-/// gateway tool loop should run another round, stop, or surface a partial result.
-#[derive(Debug)]
-#[non_exhaustive]
-enum LoopDecision {
-    /// Gateway-owned calls were resolved this round; loop again with their
-    /// outputs appended to the conversation.
-    Continue,
-    /// No gateway work remains — the turn is final and the loop terminates.
-    Done,
-    /// One or more calls are client-owned (`function`, `custom`, or Codex
-    /// `namespace` tools); hand the turn back to the caller to execute.
-    RequiresClientAction,
-    /// The round cap was hit before the model stopped requesting tools. The
-    /// response is returned with `status: "incomplete"` rather than as an error.
-    Incomplete(String),
-}
-
-/// Classify one turn's output into a [`LoopDecision`].
-///
-/// Order matters: client-owned calls take precedence (they must be handed back
-/// even when gateway calls are also present in the same turn), then a
-/// no-gateway-work turn is `Done`. Otherwise gateway tools ran — the loop would
-/// continue, unless this was the last permitted round, in which case the budget
-/// is exhausted and the turn is `Incomplete`.
-///
-/// `round` is zero-based; `max_rounds` is the total budget.
-fn classify_round(
-    has_client_owned_calls: bool,
-    gateway_results: &[GatewayCallResult],
-    round: usize,
-    max_rounds: usize,
-) -> LoopDecision {
-    if has_client_owned_calls {
-        LoopDecision::RequiresClientAction
-    } else if gateway_results.is_empty() {
-        LoopDecision::Done
-    } else if round + 1 >= max_rounds {
-        LoopDecision::Incomplete(format!("gateway tool execution exceeded {max_rounds} rounds"))
-    } else {
-        LoopDecision::Continue
-    }
-}
-
-fn add_usage(total: ResponseUsage, usage: ResponseUsage) -> ResponseUsage {
-    ResponseUsage {
-        input_tokens: total.input_tokens.saturating_add(usage.input_tokens),
-        output_tokens: total.output_tokens.saturating_add(usage.output_tokens),
-        total_tokens: total.total_tokens.saturating_add(usage.total_tokens),
-        input_tokens_details: crate::types::io::InputTokenDetails {
-            cached_tokens: total
-                .input_tokens_details
-                .cached_tokens
-                .saturating_add(usage.input_tokens_details.cached_tokens),
-        },
-        output_tokens_details: crate::types::io::OutputTokenDetails {
-            reasoning_tokens: total
-                .output_tokens_details
-                .reasoning_tokens
-                .saturating_add(usage.output_tokens_details.reasoning_tokens),
-        },
-    }
-}
-
-fn accumulate_usage(total: &mut Option<ResponseUsage>, usage: Option<ResponseUsage>) {
-    if let Some(usage) = usage {
-        *total = Some(total.map_or(usage, |current| add_usage(current, usage)));
-    }
-}
-
-struct AbortOnDrop<T> {
-    handle: tokio::task::JoinHandle<T>,
-}
-
-impl<T> AbortOnDrop<T> {
-    fn new(handle: tokio::task::JoinHandle<T>) -> Self {
-        Self { handle }
-    }
-}
-
-impl<T> std::ops::Deref for AbortOnDrop<T> {
-    type Target = tokio::task::JoinHandle<T>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.handle
-    }
-}
-
-impl<T> std::ops::DerefMut for AbortOnDrop<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.handle
-    }
-}
-
-impl<T> Drop for AbortOnDrop<T> {
-    fn drop(&mut self) {
-        if !self.handle.is_finished() {
-            self.handle.abort();
-        }
-    }
-}
+const MAX_GATEWAY_TOOL_ROUNDS: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
 async fn run_until_gateway_tools_complete(
     agent: &mut AgentPipeline,
     exec_ctx: &ExecutionContext,
-    auth: Option<&str>,
-    stream_upstream: bool,
 ) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
     if agent.request.original_request.input.has_compaction_trigger() {
         let tool_search_metadata = agent.take_tool_search_metadata();
-        let payload = run_compaction_trigger(&mut agent.request, exec_ctx, auth).await?;
-        if let (_, Some((stream_accumulator, stream_sender))) = agent.parts_mut() {
-            emit_response_start_events(&payload, stream_accumulator, stream_sender).await?;
-            let event_plans = compaction_event_plans(&payload.output, 0);
-            emit_gateway_start_events(&event_plans, stream_accumulator, stream_sender).await?;
-            emit_gateway_completed_events(&payload.output, &event_plans, stream_accumulator, stream_sender).await?;
-        }
+        let payload = run_compaction_trigger(agent, exec_ctx).await?;
+        let relay = agent.relay_mut();
+        emit_response_start_events(&payload, relay).await?;
+        relay.present_compaction(&payload.output[0], 0).await?;
         return Ok((payload, tool_search_metadata));
     }
-    EngineOrchestration::new(agent, exec_ctx)
-        .await?
-        .run(auth, stream_upstream)
-        .await
+    Box::pin(EngineOrchestration::new(agent, exec_ctx).await?.run()).await
 }
 
-async fn build_tool_registry(
-    agent: &mut AgentPipeline,
-    exec_ctx: &ExecutionContext,
-    response_budget: &ExecutorResponseBudget,
-) -> ExecutorResult<ToolRegistry> {
-    let mut executors = exec_ctx.gateway_executors.request_scoped();
-    executors.include_file_search_results = agent
-        .request
-        .original_request
-        .include
-        .as_ref()
-        .is_some_and(|include| include.iter().any(|field| field == "file_search_call.results"));
-    let mut registry: ToolRegistry = match agent.request.enriched_request.tools.as_mut() {
-        Some(tools) => {
-            let policy = exec_ctx.gateway_scheduler_policy.clone();
-            ToolRegistry::build_with_handlers_guarded(
-                tools,
-                &mut executors,
-                |bytes| response_budget.consume(bytes),
-                move || policy.acquire_materialization_permit(),
-            )
-            .await?
-        }
-        None => ToolRegistry::default(),
-    };
-    if let Some(state) = agent.tool_search_state().filter(|state| state.is_active()) {
-        registry
-            .validate_tool_availability(state.withheld_function_names(), state.synthetic_tool_search().is_some())?;
-    }
-    registry.cache_listed_mcp_tools(&agent.request.enriched_request.input);
-    Ok(registry)
-}
-
-fn prepare_initial_reasoning_for_vllm(input: &mut ResponsesInput, round: usize, compacted: bool) -> ExecutorResult<()> {
-    if round == 0 && !compacted {
-        return prepare_reasoning_for_vllm(input);
-    }
-    Ok(())
-}
-
-/// Request-scoped owner of registry-backed tool orchestration and its shared byte budget.
-struct EngineOrchestration<'a> {
-    agent: &'a mut AgentPipeline,
-    registry: ToolRegistry,
-    response_budget: ExecutorResponseBudget,
-    exec_ctx: &'a ExecutionContext,
+/// Response-level orchestration. Owns the shared retained-byte budget and
+/// response assembly, and advances per-agent execution through typed outcomes.
+/// Owns either one agent turn or the tree coordinator. Both use the same
+/// pipeline ingestion, delivery, and outer persistence boundary.
+enum EngineOrchestration<'a> {
+    Single(Box<SingleAgentRun<'a>>),
+    Multi {
+        coordinator: Box<MultiAgentRun>,
+        pipeline: &'a mut AgentPipeline,
+        exec_ctx: &'a ExecutionContext,
+    },
 }
 
 impl<'a> EngineOrchestration<'a> {
     async fn new(agent: &'a mut AgentPipeline, exec_ctx: &'a ExecutionContext) -> ExecutorResult<Self> {
-        let response_budget = ExecutorResponseBudget::new();
-        let registry = build_tool_registry(agent, exec_ctx, &response_budget).await?;
-        Ok(Self {
-            agent,
-            registry,
-            response_budget,
-            exec_ctx,
-        })
+        if agent.request.enriched_request.multi_agent_enabled() {
+            let coordinator = Box::new(MultiAgentRun::new(agent, exec_ctx).await?);
+            Ok(Self::Multi {
+                coordinator,
+                pipeline: agent,
+                exec_ctx,
+            })
+        } else {
+            Ok(Self::Single(Box::new(SingleAgentRun::new(agent, exec_ctx).await?)))
+        }
     }
 
-    async fn run(
-        mut self,
-        auth: Option<&str>,
-        stream_upstream: bool,
-    ) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
-        let mut combined_output: Vec<OutputItem> = self
-            .registry
-            .mcp_list_tool_items()
-            .map(mcp::handler::list_tools_output_item)
-            .collect();
-        let mut combined_usage = None;
-
-        for round in 0..MAX_GATEWAY_TOOL_ROUNDS {
-            let compaction_usage = maybe_compact_context(&mut self.agent.request, self.exec_ctx, auth).await?;
-            prepare_initial_reasoning_for_vllm(
-                &mut self.agent.request.enriched_request.input,
-                round,
-                compaction_usage.is_some(),
-            )?;
-            accumulate_usage(&mut combined_usage, compaction_usage);
-            let output_offset = combined_output.len();
-            let (mut payload, deferred_stream_events): (ResponsePayload, Vec<_>) = if stream_upstream {
-                let stream_payload = fetch_stream_payload(
-                    self.agent,
-                    self.exec_ctx,
-                    auth,
-                    &self.registry,
-                    output_offset,
-                    &self.response_budget,
-                )
-                .await?;
-                if round == 0 {
-                    self.registry.clear_mcp_list_tool_items();
-                }
-                (stream_payload.payload, stream_payload.deferred_events)
-            } else {
-                (
-                    fetch_blocking_payload(
-                        self.agent,
-                        self.exec_ctx,
-                        auth,
-                        &self.registry,
-                        Some(&self.response_budget),
-                    )
-                    .await?,
-                    Vec::new(),
-                )
-            };
-            accumulate_usage(&mut combined_usage, payload.usage.take());
-            let current_output = std::mem::take(&mut payload.output);
-            if matches!(payload.status.as_str(), "error" | "failed") {
-                combined_output.extend(current_output);
-                finalize_loop(&mut payload, combined_output, combined_usage, &self.agent.request);
-                let tool_search_metadata = self.agent.take_tool_search_metadata();
-                return Ok((payload, tool_search_metadata));
-            }
-            log_custom_tool_calls(&current_output, &self.agent.request.response_id);
-            let has_client_owned = has_client_owned_calls(&current_output, &self.registry);
-            let gateway_results = self
-                .execute_round_output(&current_output, output_offset, deferred_stream_events)
-                .await?;
-            let public_output = public_output_items(&current_output, &self.registry, &gateway_results)?;
-            combined_output.extend(public_output);
-
-            // A terminal incomplete response may still contain completed gateway
-            // calls. Record those results, but never start another inference round.
-            if payload.status == "incomplete" {
-                self.record_round_input(&current_output, gateway_results);
-                finalize_loop(&mut payload, combined_output, combined_usage, &self.agent.request);
-                let tool_search_metadata = self.agent.take_tool_search_metadata();
-                return Ok((payload, tool_search_metadata));
-            }
-
-            match classify_round(has_client_owned, &gateway_results, round, MAX_GATEWAY_TOOL_ROUNDS) {
-                // Client-owned calls (function, custom, or Codex namespace tools)
-                // are handed back to the caller. Gateway calls in the same round are
-                // still recorded so the returned conversation is complete.
-                LoopDecision::RequiresClientAction => {
-                    self.record_round_input(&current_output, gateway_results);
-                    finalize_loop(&mut payload, combined_output, combined_usage, &self.agent.request);
-                    let tool_search_metadata = self.agent.take_tool_search_metadata();
-                    return Ok((payload, tool_search_metadata));
-                }
-                // No gateway work remains — this turn is the final response.
-                LoopDecision::Done => {
-                    finalize_loop(&mut payload, combined_output, combined_usage, &self.agent.request);
-                    let tool_search_metadata = self.agent.take_tool_search_metadata();
-                    return Ok((payload, tool_search_metadata));
-                }
-                // Budget exhausted while the model was still requesting gateway
-                // tools: surface the accumulated work as a partial
-                // `status: "incomplete"` response instead of failing the request.
-                // The final round's gateway calls and outputs are recorded so a
-                // continuation is not fed a dangling tool call.
-                LoopDecision::Incomplete(reason) => {
-                    self.record_round_input(&current_output, gateway_results);
-                    finalize_loop(&mut payload, combined_output, combined_usage, &self.agent.request);
-                    "incomplete".clone_into(&mut payload.status);
-                    payload.incomplete_details = Some(IncompleteDetails { reason: Some(reason) });
-                    let tool_search_metadata = self.agent.take_tool_search_metadata();
-                    return Ok((payload, tool_search_metadata));
-                }
-                // Gateway tools ran and rounds remain; feed outputs back and loop.
-                LoopDecision::Continue => {
-                    self.agent.request.enriched_request.tool_choice = Some(ToolChoice::Auto);
-                    append_output_items_to_input(&mut self.agent.request.enriched_request.input, &current_output);
-                    self.record_round_input(&current_output, gateway_results);
-                }
-            }
+    async fn run(self) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
+        match self {
+            Self::Single(run) => run.run().await,
+            Self::Multi {
+                coordinator,
+                pipeline,
+                exec_ctx,
+            } => Box::pin(coordinator.run(pipeline, exec_ctx))
+                .await
+                .map(|payload| (payload, None)),
         }
-
-        unreachable!("the final round returns Done, RequiresClientAction, or Incomplete");
-    }
-
-    fn record_round_input(&mut self, output: &[OutputItem], results: Vec<GatewayCallResult>) {
-        append_gateway_calls_to_new_input(&mut self.agent.request, output, &self.registry);
-        append_tool_outputs(
-            &mut self.agent.request,
-            results.into_iter().map(|result| result.input_item).collect(),
-        );
-    }
-
-    async fn execute_round_output(
-        &mut self,
-        output_items: &[OutputItem],
-        output_offset: usize,
-        deferred_events: Vec<EventFrame>,
-    ) -> ExecutorResult<Vec<GatewayCallResult>> {
-        let (ctx, stream) = self.agent.parts_mut();
-        let (stream_accumulator, stream_sender) = match (deferred_events.is_empty(), stream) {
-            (false, Some(stream)) => stream,
-            (_, stream) => {
-                return execute_and_emit_output_calls(
-                    output_items,
-                    &self.registry,
-                    output_offset,
-                    self.exec_ctx.gateway_scheduler_policy.clone(),
-                    &self.response_budget,
-                    stream,
-                )
-                .await;
-            }
-        };
-        let mut events_by_output = Vec::with_capacity(output_items.len());
-        events_by_output.resize_with(output_items.len(), Vec::new);
-        let mut remaining_events = Vec::new();
-        for frame in deferred_events {
-            let Some(output_index) = frame
-                .wire
-                .output_index
-                .and_then(|index| usize::try_from(index).ok())
-                .filter(|index| *index < events_by_output.len())
-            else {
-                remaining_events.push(frame);
-                continue;
-            };
-            events_by_output[output_index].push(frame);
-        }
-
-        let mut scheduler = GatewayScheduler::plan(
-            output_items,
-            &self.registry,
-            output_offset,
-            self.exec_ctx.gateway_scheduler_policy.clone(),
-        );
-        let initial_event_run_len = scheduler.initial_event_run_len(output_items, &self.registry);
-        emit_gateway_start_events(
-            scheduler.event_plans().take(initial_event_run_len),
-            stream_accumulator,
-            stream_sender,
-        )
-        .await?;
-
-        let gateway_results = scheduler.execute_with_budget(&self.response_budget).await?;
-        for (index, output_events) in events_by_output.iter_mut().enumerate() {
-            if let Some(call_index) = scheduler.call_index_for_item(index) {
-                let plan = scheduler
-                    .event_plan(call_index)
-                    .expect("scheduled call index always has an event plan");
-                let result = std::slice::from_ref(&gateway_results[call_index]);
-                if call_index >= initial_event_run_len {
-                    emit_gateway_start_events(std::iter::once(plan), stream_accumulator, stream_sender).await?;
-                }
-                emit_gateway_completed_events(result, std::iter::once(plan), stream_accumulator, stream_sender).await?;
-            }
-            emit_deferred_stream_events(
-                std::mem::take(output_events),
-                ctx,
-                stream_accumulator,
-                stream_sender,
-                output_offset,
-            )
-            .await?;
-        }
-        emit_deferred_stream_events(remaining_events, ctx, stream_accumulator, stream_sender, output_offset).await?;
-        Ok(gateway_results)
     }
 }
 
-fn log_custom_tool_calls(output: &[OutputItem], response_id: &str) {
-    for item in output {
-        if let OutputItem::CustomToolCall(call) = item {
-            debug!(
-                response_id,
-                call_id = %call.call_id,
-                name = %call.name,
-                input_bytes = call.input.len(),
-                "custom tool call requires client execution"
-            );
+struct SingleAgentRun<'a> {
+    root: AgentTurn<'a>,
+    response_budget: ExecutorResponseBudget,
+    output: Vec<OutputItem>,
+    usage: Option<ResponseUsage>,
+    rounds: RoundCounter,
+}
+
+impl<'a> SingleAgentRun<'a> {
+    async fn new(agent: &'a mut AgentPipeline, exec_ctx: &'a ExecutionContext) -> ExecutorResult<Self> {
+        let response_budget = ExecutorResponseBudget::with_limit(exec_ctx.responses_config.max_retained_bytes);
+        let root = AgentTurn::new(agent, exec_ctx, &response_budget, MAX_GATEWAY_TOOL_ROUNDS, None).await?;
+        let output = root
+            .registry
+            .mcp_list_tool_items()
+            .cloned()
+            .map(OutputItem::McpListTools)
+            .collect();
+        Ok(Self {
+            root,
+            response_budget,
+            output,
+            usage: None,
+            rounds: exec_ctx.metrics.rounds(Api::Responses),
+        })
+    }
+
+    async fn run(mut self) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
+        loop {
+            self.rounds.begin_round();
+            let RoundResult { mut payload, decision } =
+                self.root.run_round(self.output.len(), &self.response_budget).await?;
+            accumulate_usage(&mut self.usage, payload.usage.take());
+            match decision {
+                RoundDecision::Continue => {
+                    self.output.append(&mut payload.output);
+                    continue;
+                }
+                RoundDecision::Incomplete(reason) => {
+                    "incomplete".clone_into(&mut payload.status);
+                    payload.incomplete_details = Some(IncompleteDetails { reason: Some(reason) });
+                    self.output.append(&mut payload.output);
+                }
+                RoundDecision::Done if payload.status == "completed" => {
+                    let final_output = std::mem::take(&mut payload.output);
+                    let output_offset = self.output.len() + final_output.len();
+                    let compaction = self.root.compact_after_turn(&final_output, output_offset).await?;
+                    self.output.extend(final_output);
+                    if let Some((item, usage)) = compaction {
+                        self.output.push(item);
+                        accumulate_usage(&mut self.usage, Some(usage));
+                    }
+                }
+                RoundDecision::Done | RoundDecision::RequiresClientAction | RoundDecision::UpstreamTerminal => {
+                    self.output.append(&mut payload.output);
+                }
+            }
+            finalize_loop(&mut payload, self.output, self.usage, &self.root.pipeline.request);
+            return Ok((payload, self.root.pipeline.take_tool_search_metadata()));
         }
     }
 }
@@ -444,38 +183,34 @@ fn log_custom_tool_calls(output: &[OutputItem], response_id: &str) {
 /// The trigger never reaches the upstream model; the summary inference is a
 /// normal blocking call against the same backend as standalone compaction.
 async fn run_compaction_trigger(
-    ctx: &mut RequestContext,
+    agent: &mut AgentPipeline,
     exec_ctx: &ExecutionContext,
-    auth: Option<&str>,
 ) -> ExecutorResult<ResponsePayload> {
-    let model = ctx.enriched_request.model.clone();
-    let instructions = ctx.enriched_request.instructions.clone();
-    let input = std::mem::replace(&mut ctx.enriched_request.input, ResponsesInput::Items(Vec::new()));
-    let (mut compacted, usage) = compact_items(&model, input, instructions.as_deref(), exec_ctx, auth).await?;
-    let Some(InputItem::Compaction(compaction)) = compacted.pop() else {
-        unreachable!("compact_items always appends a compaction item");
+    let model = agent.request.enriched_request.model.clone();
+    let instructions = agent.request.enriched_request.instructions.clone();
+    let (compaction, usage, service_tier) = if agent.request.enriched_request.multi_agent_enabled() {
+        MultiAgentRun::compact_root(agent, exec_ctx).await?
+    } else {
+        let auth = agent.upstream_headers().cloned();
+        let ctx = &mut agent.request;
+        // As with automatic compaction, the compaction item carries its window, and the turn keeps the items it was sent.
+        let input = std::mem::take(&mut ctx.enriched_request.input);
+        let window = summarize_items(
+            &ctx.enriched_request,
+            input,
+            exec_ctx,
+            auth,
+            CompactionTrigger::InputItem,
+        )
+        .await?;
+        window.into_carrying_item()?
     };
-    ctx.new_input_items = compacted;
-    let mut payload = ResponsePayload {
-        id: ctx.response_id.clone(),
-        object: "response".to_owned(),
-        created_at: utcnow_str(),
-        model,
-        status: "completed".to_owned(),
-        output: vec![OutputItem::Compaction(compaction)],
-        usage: Some(usage),
-        incomplete_details: None,
-        error: None,
-        previous_response_id: ctx.original_request.previous_response_id.clone(),
-        conversation_id: ctx.conversation_id.clone(),
-        instructions,
-        tools: ctx.enriched_request.tools.clone().unwrap_or_default(),
-        tool_choice: ctx.enriched_request.tool_choice.clone().unwrap_or_default(),
-        parallel_tool_calls: ctx.enriched_request.parallel_tool_calls.unwrap_or(false),
-    };
-    for tool in &mut payload.tools {
-        tool.sanitize_for_persistence();
-    }
+    let ctx = &mut agent.request;
+    let mut payload = ctx.response_shell(model, "completed");
+    payload.output = vec![OutputItem::Compaction(compaction)];
+    payload.usage = Some(usage);
+    payload.instructions = instructions;
+    payload.service_tier = service_tier;
     ctx.inject_ids(&mut payload);
     Ok(payload)
 }
@@ -494,309 +229,79 @@ fn finalize_loop(
     ctx.inject_ids(payload);
 }
 
+/// Run a turn to its terminal payload and persist it. A background turn keeps
+/// its admission identity and completes the row its job owns instead of inserting one.
 async fn run_blocking(
     ctx: RequestContext,
     tool_search_state: Option<ToolSearchState>,
     exec_ctx: &ExecutionContext,
-    auth: Option<&str>,
+    auth: Option<Arc<UpstreamHeaders>>,
+    background: Option<&BackgroundRun>,
 ) -> ExecutorResult<ResponsePayload> {
-    let mut agent = agent_pipeline(ctx, tool_search_state, None);
-    let (payload, tool_search_metadata) = run_until_gateway_tools_complete(&mut agent, exec_ctx, auth, false).await?;
+    let mut agent = AgentPipeline::new(ctx, tool_search_state, StreamRelay::detached(), auth);
+    let (mut payload, tool_search_metadata) = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx)).await?;
     let (ctx, _) = agent.into_parts();
 
-    let ch = exec_ctx.conv_handler.clone();
-    let rh = exec_ctx.resp_handler.clone();
-    persist_if_needed(payload.clone(), ctx, tool_search_metadata, ch, rh).await?;
+    let output = match background {
+        Some(run) => {
+            run.apply(&mut payload);
+            TurnOutput::Background(&payload, run)
+        }
+        None => TurnOutput::Response(&payload),
+    };
+    Box::pin(persist(ctx, output, tool_search_metadata, exec_ctx)).await?;
 
     Ok(payload)
 }
 
-fn run_stream(
-    ctx: RequestContext,
-    tool_search_state: Option<ToolSearchState>,
-    exec_ctx: Arc<ExecutionContext>,
-    auth: Option<String>,
-) -> BoxStream {
-    Box::pin(stream! {
-        let failure_context = StreamFailureContext::from(&ctx);
-        let (event_tx, mut event_rx) = mpsc::channel(STREAM_EVENT_BUFFER);
-        let exec_ctx_for_run = Arc::clone(&exec_ctx);
-        let event_tx_for_run = event_tx.clone();
-        let mut agent = agent_pipeline(ctx, tool_search_state, Some(event_tx_for_run));
-        let mut run_handle = AbortOnDrop::new(tokio::spawn(async move {
-            let result = run_until_gateway_tools_complete(
-                &mut agent,
-                exec_ctx_for_run.as_ref(),
-                auth.as_deref(),
-                true,
-            )
-            .await;
-            let (ctx, stream_accumulator) = agent.into_parts();
-            (result.map(|(payload, metadata)| (payload, ctx, metadata)), stream_accumulator)
-        }));
-
-        let mut next_sequence_number = 0;
-        loop {
-            tokio::select! {
-                Some(event) = event_rx.recv() => {
-                    yield consume_stream_event(event, &mut next_sequence_number);
-                }
-                result = &mut run_handle.handle => {
-                    match result {
-                        Err(e) => {
-                            for chunk in panicked_stream_chunks(&e, &mut event_rx, &mut next_sequence_number) {
-                                yield chunk;
-                            }
-                        }
-                        Ok((Err(e), mut stream_accumulator)) => {
-                            while let Ok(event) = event_rx.try_recv() {
-                                yield consume_stream_event(event, &mut next_sequence_number);
-                            }
-                            if e.is_invalid_upstream_tool_search() {
-                                let payload = failure_context.failed_payload(&e);
-                                match stream_accumulator.terminal_response_chunk(&payload) {
-                                    Ok(chunk) => yield chunk,
-                                    Err(serialize_error) => {
-                                        yield GatewayStreamAccumulator::executor_error_chunk_at(
-                                            &serialize_error,
-                                            next_sequence_number,
-                                        );
-                                    }
-                                }
-                            } else {
-                                yield GatewayStreamAccumulator::executor_error_chunk_at(&e, next_sequence_number);
-                            }
-                            yield DONE_MARKER.to_string();
-                        }
-                        Ok((Ok((payload, ctx, tool_search_metadata)), stream_accumulator)) => {
-                            while let Ok(event) = event_rx.try_recv() {
-                                yield consume_stream_event(event, &mut next_sequence_number);
-                            }
-                            // Codex may close its WebSocket as soon as it receives
-                            // `response.completed`. Persist before exposing that
-                            // event so a custom call/output continuation cannot be
-                            // cancelled by the client disconnect.
-                            let ch = exec_ctx.conv_handler.clone();
-                            let rh = exec_ctx.resp_handler.clone();
-                            let mut terminal_accumulator = stream_accumulator.clone();
-                            let terminal_chunk = terminal_accumulator.terminal_response_chunk(&payload);
-                            match terminal_chunk {
-                                Err(e) => {
-                                    yield GatewayStreamAccumulator::executor_error_chunk_at(&e, next_sequence_number);
-                                }
-                                Ok(chunk) => match persist_if_needed(payload, ctx, tool_search_metadata, ch, rh).await {
-                                    Ok(()) => yield chunk,
-                                    Err(e) => {
-                                        yield GatewayStreamAccumulator::executor_error_chunk_at(
-                                            &e,
-                                            next_sequence_number,
-                                        );
-                                    }
-                                }
-                            }
-                            yield DONE_MARKER.to_string();
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-    })
-}
-
-struct StreamFailureContext {
-    response_id: String,
-    conversation_id: Option<String>,
-    model: String,
-    previous_response_id: Option<String>,
-    instructions: Option<String>,
-    tools: Vec<crate::types::tools::ResponsesTool>,
-    tool_choice: ToolChoice,
-    parallel_tool_calls: bool,
-}
-
-impl From<&RequestContext> for StreamFailureContext {
-    fn from(ctx: &RequestContext) -> Self {
-        Self {
-            response_id: ctx.response_id.clone(),
-            conversation_id: ctx.conversation_id.clone(),
-            model: ctx.enriched_request.model.clone(),
-            previous_response_id: ctx.original_request.previous_response_id.clone(),
-            instructions: ctx.original_request.instructions.clone(),
-            tools: ctx
-                .enriched_request
-                .tools
-                .clone()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|mut tool| {
-                    tool.sanitize_for_persistence();
-                    tool
-                })
-                .collect(),
-            tool_choice: ctx.enriched_request.tool_choice.clone().unwrap_or_default(),
-            parallel_tool_calls: ctx.enriched_request.parallel_tool_calls.unwrap_or(false),
-        }
-    }
-}
-
-impl StreamFailureContext {
-    fn failed_payload(&self, error: &ExecutorError) -> ResponsePayload {
-        ResponsePayload {
-            id: self.response_id.clone(),
-            object: "response".to_owned(),
-            created_at: utcnow_str(),
-            model: self.model.clone(),
-            status: "failed".to_owned(),
-            output: Vec::new(),
-            usage: None,
-            incomplete_details: None,
-            error: Some(serde_json::json!({
-                "message": error.error_message(),
-                "type": error.error_type(),
-                "code": error.error_code(),
-            })),
-            previous_response_id: self.previous_response_id.clone(),
-            conversation_id: self.conversation_id.clone(),
-            instructions: self.instructions.clone(),
-            tools: self.tools.clone(),
-            tool_choice: self.tool_choice.clone(),
-            parallel_tool_calls: self.parallel_tool_calls,
-        }
-    }
-}
-
-fn consume_stream_event(event: StreamEvent, next_sequence_number: &mut u64) -> String {
-    *next_sequence_number = event.sequence_number.saturating_add(1);
-    event.content
-}
-
-fn stream_task_failure_chunk(error: &tokio::task::JoinError, sequence_number: u64) -> String {
-    error_sse_chunk(&format!("stream task failed: {error}"), sequence_number)
-}
-
-fn panicked_stream_chunks(
-    error: &tokio::task::JoinError,
-    event_rx: &mut mpsc::Receiver<StreamEvent>,
-    next_sequence_number: &mut u64,
-) -> Vec<String> {
-    let mut chunks = Vec::new();
-    while let Ok(event) = event_rx.try_recv() {
-        chunks.push(consume_stream_event(event, next_sequence_number));
-    }
-    chunks.push(stream_task_failure_chunk(error, *next_sequence_number));
-    chunks.push(DONE_MARKER.to_owned());
-    chunks
-}
-
-/// Create a new conversation and return its data.
-///
-/// Exposes the conversation-creation step as a standalone function so callers
-/// (e.g. `agentic-server`, Praxis filters, or tests) can pre-create a
-/// conversation before submitting response turns.
-///
-/// # Errors
-/// Returns [`ExecutorError`] if the conversation store is unavailable.
-pub async fn create_conversation(exec_ctx: &ExecutionContext) -> ExecutorResult<crate::ConversationData> {
-    exec_ctx.conv_handler.create().await
-}
-
-/// Builder for a stateful conversation turn.
-///
-/// ```ignore
-/// ExecuteRequest::new(payload, exec_ctx).with_auth(token).run().await
-/// ```
-pub struct ExecuteRequest {
-    payload: RequestPayload,
-    exec_ctx: Arc<ExecutionContext>,
-    client_auth: Option<String>,
-}
-
-impl ExecuteRequest {
-    #[must_use]
-    pub fn new(payload: RequestPayload, exec_ctx: Arc<ExecutionContext>) -> Self {
-        Self {
-            payload,
-            exec_ctx,
-            client_auth: None,
-        }
-    }
-
-    /// Override the bearer token for this request only; does not touch the shared [`ExecutionContext`].
-    #[must_use]
-    pub fn with_auth(mut self, token: Option<String>) -> Self {
-        self.client_auth = token;
-        self
-    }
-
-    /// Execute one stateful conversation turn.
-    ///
-    /// Returns `Either::Left(ResponsePayload)` for non-streaming requests, or
-    /// `Either::Right(BoxStream)` for streaming, where each yielded `String` is
-    /// a complete SSE frame ready to forward to the client.
-    ///
-    /// # Errors
-    /// Returns [`ExecutorError`] if rehydration or (non-streaming) LLM inference fails.
-    pub async fn run(self) -> ExecutorResult<Either<ResponsePayload, BoxStream>> {
-        debug!(
-            model = %self.payload.model,
-            store = self.payload.store,
-            stream = self.payload.stream,
-            has_previous_response_id = self.payload.previous_response_id.is_some(),
-            has_conversation_id = self.payload.conversation_id.is_some(),
-            tools = self.payload.tools.as_ref().map_or(0, Vec::len),
-            "executor received responses request"
-        );
-        let ctx = rehydrate_conversation(self.payload, &self.exec_ctx).await?;
-        if !ctx.enriched_request.input.has_compaction_trigger() {
-            validate_reasoning_for_vllm(&ctx.enriched_request.input)?;
-        }
-        let (ctx, tool_search_state) =
-            prepare_request_tools(ctx, &self.exec_ctx.conv_handler, &self.exec_ctx.resp_handler).await?;
-        if ctx.original_request.stream {
-            Ok(Either::Right(run_stream(
-                ctx,
-                tool_search_state,
-                self.exec_ctx,
-                self.client_auth,
-            )))
-        } else {
-            Ok(Either::Left(
-                Box::pin(run_blocking(
-                    ctx,
-                    tool_search_state,
-                    &self.exec_ctx,
-                    self.client_auth.as_deref(),
-                ))
-                .await?,
-            ))
-        }
-    }
-}
-
-/// Execute one stateful conversation turn.
-///
-/// Thin shim over [`ExecuteRequest`] for callers that don't need per-request auth override.
-///
-/// # Errors
-/// Returns [`ExecutorError`] if rehydration or (non-streaming) LLM inference fails.
-pub async fn execute(
-    request: RequestPayload,
-    exec_ctx: Arc<ExecutionContext>,
-) -> ExecutorResult<Either<ResponsePayload, BoxStream>> {
-    ExecuteRequest::new(request, exec_ctx).run().await
-}
-
 #[cfg(test)]
 mod tests {
+
     use super::*;
-    use crate::executor::modes::{ConversationHandler, ResponseHandler};
-    use crate::storage::{ConversationStore, InOutItem, ResponseStore, create_pool_with_schema};
+    use crate::executor::modes::ResponseHandler;
+    use crate::storage::{ResponseStore, create_pool_with_schema};
+    use crate::test_support::TestContext;
     use crate::tool::{GatewayExecutorRegistration, McpDiscoveredHandler, McpHandler};
-    use crate::types::tools::McpDiscoveredToolParam;
+    use crate::types::io::{InOutItem, InputItem};
+    use crate::types::tools::{McpDiscoveredToolParam, ResponsesTool};
     use futures::StreamExt;
     use std::sync::Arc;
     use tokio::sync::Mutex;
+
+    #[test]
+    fn usage_accumulation_preserves_missing_and_explicit_zero_usage() {
+        let mut total = None;
+        accumulate_usage(&mut total, None);
+        assert!(total.is_none());
+
+        accumulate_usage(&mut total, Some(ResponseUsage::default()));
+        assert_eq!(total.as_ref().map(|usage| usage.total_tokens), Some(0));
+
+        let first = ResponseUsage {
+            input_tokens: 10,
+            output_tokens: 4,
+            total_tokens: 14,
+            ..Default::default()
+        };
+        accumulate_usage(&mut total, Some(first));
+        accumulate_usage(&mut total, None);
+        assert_eq!(
+            serde_json::to_value(total).unwrap(),
+            serde_json::to_value(first).unwrap()
+        );
+
+        let second = ResponseUsage {
+            input_tokens: 6,
+            output_tokens: 3,
+            total_tokens: 9,
+            ..Default::default()
+        };
+        accumulate_usage(&mut total, Some(second));
+        let total = total.unwrap();
+        assert_eq!(total.input_tokens, 16);
+        assert_eq!(total.output_tokens, 7);
+        assert_eq!(total.total_tokens, 23);
+    }
 
     fn summary_upstream_response() -> serde_json::Value {
         serde_json::json!({
@@ -804,6 +309,7 @@ mod tests {
             "object": "response",
             "created_at": 0,
             "model": "test-model",
+            "service_tier": "default",
             "status": "completed",
             "output": [{
                 "id": "msg_upstream",
@@ -849,12 +355,7 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            format!("http://{address}"),
-        );
+        let exec_ctx = TestContext::new(format!("http://{address}")).build().await;
         (exec_ctx, server)
     }
 
@@ -865,10 +366,18 @@ mod tests {
             "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_upstream\",\"status\":\"completed\",\"usage\":null}}\n\n",
             "data: [DONE]\n\n",
         );
-        let app = axum::Router::new().route(
-            "/v1/responses",
-            axum::routing::post(|| async { ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], UPSTREAM_SSE) }),
-        );
+        let app = axum::Router::new()
+            .route(
+                "/v1/responses",
+                axum::routing::post(|_body: axum::body::Bytes| async {
+                    ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], UPSTREAM_SSE)
+                }),
+            )
+            // Read the oversized test request before replying, allowing JSON framing
+            // above the response budget without relying on an early HTTP response.
+            .layer(axum::extract::DefaultBodyLimit::max(
+                DEFAULT_MAX_RETAINED_RESPONSE_BYTES + 64 * 1024,
+            ));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind streaming mock inference server");
@@ -876,12 +385,7 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            format!("http://{address}"),
-        );
+        let exec_ctx = TestContext::new(format!("http://{address}")).build().await;
         (exec_ctx, server)
     }
 
@@ -895,19 +399,16 @@ mod tests {
         }))
         .expect("valid request");
         let request = RequestContext {
+            multi_agent_tree: None,
             original_request: payload.clone(),
             enriched_request: payload,
             new_input_items: Vec::new(),
             response_id: "resp_test".to_owned(),
             conversation_id: None,
-            conversation_version: None,
+            checkpoint: None,
+            continuation: None,
         };
-        let mut exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://127.0.0.1:1".to_owned(),
-        );
+        let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
             server_label: "large-server".to_owned(),
             handlers: vec![McpDiscoveredHandler {
@@ -925,20 +426,22 @@ mod tests {
                 handler: Arc::new(McpHandler::discovered_tool_spec_only()),
             }],
         });
-        let response_budget = ExecutorResponseBudget::new();
+        let response_budget = test_budget();
         response_budget
-            .consume(MAX_EXECUTOR_RESPONSE_BYTES - 512)
+            .consume(DEFAULT_MAX_RETAINED_RESPONSE_BYTES - 512)
             .expect("reserve most of the response budget");
 
-        let mut request = agent_pipeline(request, None, None);
-        let error = build_tool_registry(&mut request, &exec_ctx, &response_budget)
+        let mut request = AgentPipeline::new(request, None, StreamRelay::detached(), None);
+        let error = build_tool_registry(&mut request, &exec_ctx, &response_budget, None)
             .await
             .expect_err("MCP discovery must share the request-wide response budget");
 
         assert!(matches!(
             error,
-            crate::executor::error::ExecutorError::StreamError(message)
-                if message.contains("response budget exceeded")
+            crate::executor::error::ExecutorError::ResourceLimitExceeded {
+                limit: crate::executor::error::ResourceLimit::ResponseBudget,
+                ..
+            } | crate::executor::error::ExecutorError::StreamError(_)
         ));
     }
 
@@ -955,12 +458,14 @@ mod tests {
         }))
         .expect("valid MCP request");
         let mcp_request = RequestContext {
+            multi_agent_tree: None,
             original_request: mcp_payload.clone(),
             enriched_request: mcp_payload,
             new_input_items: Vec::new(),
             response_id: "resp_mcp".to_owned(),
             conversation_id: None,
-            conversation_version: None,
+            checkpoint: None,
+            continuation: None,
         };
         let plain_payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test-model",
@@ -969,19 +474,16 @@ mod tests {
         }))
         .expect("valid request without tools");
         let plain_request = RequestContext {
+            multi_agent_tree: None,
             original_request: plain_payload.clone(),
             enriched_request: plain_payload,
             new_input_items: Vec::new(),
             response_id: "resp_plain".to_owned(),
             conversation_id: None,
-            conversation_version: None,
+            checkpoint: None,
+            continuation: None,
         };
-        let mut exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://127.0.0.1:1".to_owned(),
-        );
+        let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
             server_label: "counter".to_owned(),
             handlers: vec![McpDiscoveredHandler {
@@ -1019,24 +521,85 @@ mod tests {
             held_permits.push(exec_ctx.gateway_scheduler_policy.acquire_materialization_permit().await);
         }
 
-        let plain_budget = ExecutorResponseBudget::new();
-        let mut plain_request = agent_pipeline(plain_request, None, None);
-        let mut plain_build = Box::pin(build_tool_registry(&mut plain_request, &exec_ctx, &plain_budget));
+        let plain_budget = test_budget();
+        let mut plain_request = AgentPipeline::new(plain_request, None, StreamRelay::detached(), None);
+        let mut plain_build = Box::pin(build_tool_registry(&mut plain_request, &exec_ctx, &plain_budget, None));
         assert!(matches!(
             futures::poll!(plain_build.as_mut()),
             std::task::Poll::Ready(Ok(_))
         ));
         drop(plain_build);
 
-        let mcp_budget = ExecutorResponseBudget::new();
-        let mut mcp_request = agent_pipeline(mcp_request, None, None);
-        let mut mcp_build = Box::pin(build_tool_registry(&mut mcp_request, &exec_ctx, &mcp_budget));
+        let mcp_budget = test_budget();
+        let mut mcp_request = AgentPipeline::new(mcp_request, None, StreamRelay::detached(), None);
+        let mut mcp_build = Box::pin(build_tool_registry(&mut mcp_request, &exec_ctx, &mcp_budget, None));
         assert!(futures::poll!(mcp_build.as_mut()).is_pending());
 
         drop(held_permits.pop());
         mcp_build
             .await
             .expect("sequential MCP discoveries should reuse the released shared permit");
+    }
+
+    /// The registry is built from the converted declarations; what discovery
+    /// found must still reach the request's own `mcp` declaration, where the
+    /// upstream request and storage read it.
+    #[tokio::test]
+    async fn the_registry_build_records_discovered_mcp_tools_into_the_request() {
+        let payload: RequestPayload = serde_json::from_value(serde_json::json!({
+            "model": "test-model",
+            "store": false,
+            "input": "test input",
+            "tools": [
+                {"type": "function", "name": "echo"},
+                {"type": "mcp", "server_label": "counter"}
+            ]
+        }))
+        .expect("valid MCP request");
+        let request = RequestContext {
+            multi_agent_tree: None,
+            original_request: payload.clone(),
+            enriched_request: payload,
+            new_input_items: Vec::new(),
+            response_id: "resp_discovery".to_owned(),
+            conversation_id: None,
+            checkpoint: None,
+            continuation: None,
+        };
+        let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
+        exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
+            server_label: "counter".to_owned(),
+            handlers: vec![McpDiscoveredHandler {
+                param: McpDiscoveredToolParam {
+                    server_label: "counter".to_owned(),
+                    tool_name: "read".to_owned(),
+                    internal_name: "mcp__counter__read".to_owned(),
+                    tool: serde_json::from_value(serde_json::json!({
+                        "name": "read",
+                        "inputSchema": {"type": "object"}
+                    }))
+                    .expect("valid MCP tool"),
+                },
+                handler: Arc::new(McpHandler::discovered_tool_spec_only()),
+            }],
+        });
+
+        let mut agent = AgentPipeline::new(request, None, StreamRelay::detached(), None);
+        let registry = build_tool_registry(&mut agent, &exec_ctx, &test_budget(), None)
+            .await
+            .expect("registry with a discovered MCP tool");
+        assert!(registry.lookup("mcp__counter__read").is_some());
+
+        let tools = agent.request.enriched_request.tools.as_deref().expect("declared tools");
+        let ResponsesTool::Mcp(declared) = &tools[1] else {
+            panic!("expected the mcp wire declaration, got {tools:?}");
+        };
+        assert_eq!(declared.discovered_tools.len(), 1);
+        assert_eq!(declared.discovered_tools[0].internal_name, "mcp__counter__read");
+        assert!(matches!(
+            &tools[0],
+            ResponsesTool::Function(function) if function.name.as_str() == "echo"
+        ));
     }
 
     #[tokio::test]
@@ -1046,6 +609,8 @@ mod tests {
 
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test-model",
+            "service_tier": "priority",
+            "prompt_cache_retention": "24h",
             "stream": false,
             "store": false,
             "input": [
@@ -1062,22 +627,57 @@ mod tests {
             panic!("non-streaming trigger request must return a payload");
         };
 
+        assert_eq!(response.service_tier.as_deref(), Some("default"));
         assert_eq!(response.status, "completed");
         assert_eq!(response.output.len(), 1);
         let OutputItem::Compaction(item) = &response.output[0] else {
             panic!("expected exactly one compaction output item");
         };
-        assert_eq!(item.encrypted_content, "durable summary");
+        // As with automatic compaction, the item carries its window: the kept user message and the summary.
+        let window = item.carried_window().expect("the compaction carries its window");
+        assert!(matches!(window.first(), Some(InputItem::Message(message)) if message.role == "user"));
+        assert!(
+            matches!(window.last(), Some(InputItem::Compaction(summary)) if summary.encrypted_content == "durable summary")
+        );
         assert!(item.id.as_deref().is_some_and(|id| id.starts_with("cmp_")));
         assert_eq!(response.usage.as_ref().map(|usage| usage.total_tokens), Some(15));
 
         let upstream = captured.lock().await.take().expect("summary inference ran");
+        assert_eq!(upstream["service_tier"], "priority");
+        assert_eq!(upstream["prompt_cache_retention"], "24h");
         assert!(
             !upstream.to_string().contains("compaction_trigger"),
             "trigger must never reach the upstream model"
         );
         assert!(upstream.to_string().contains("CONTEXT CHECKPOINT COMPACTION"));
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn prompt_cache_options_survive_compaction_trigger_json_and_sse() {
+        for stream in [false, true] {
+            let captured = Arc::new(Mutex::new(None));
+            let (mut exec, server) = trigger_execution_context(Arc::clone(&captured)).await;
+            exec.responses_config.prompt_cache_options_supported = true;
+            let options = serde_json::json!({"mode":"explicit","ttl":"30m"});
+            let request = serde_json::from_value(serde_json::json!({
+                "model":"test-model", "store":false, "stream":stream, "prompt_cache_options":options, "cache_salt":"tenant-a",
+                "input":[{"role":"user","content":"remember context"},{"type":"compaction_trigger"}]
+            }))
+            .unwrap();
+            match ExecuteRequest::new(request, Arc::new(exec)).run().await.unwrap() {
+                Either::Left(response) => assert_eq!(response.status, "completed"),
+                Either::Right(events) => {
+                    let events: Vec<_> = events.collect().await;
+                    assert!(events.iter().any(|event| event.contains("response.completed")));
+                }
+            }
+            let captured = captured.lock().await;
+            let upstream = captured.as_ref().unwrap();
+            assert_eq!(upstream["prompt_cache_options"], options);
+            assert_eq!(upstream["cache_salt"], "tenant-a");
+            server.abort();
+        }
     }
 
     #[tokio::test]
@@ -1107,7 +707,7 @@ mod tests {
             panic!("non-streaming trigger request must return a payload");
         };
 
-        let history = response_store
+        let (_, history) = response_store
             .rehydrate(&response.id)
             .await
             .expect("compaction trigger response rehydrates");
@@ -1115,10 +715,10 @@ mod tests {
         assert!(matches!(history[0], InOutItem::Input(InputItem::Message(_))));
         assert!(matches!(history[1], InOutItem::Output(OutputItem::Compaction(_))));
 
-        let model_input = ResponsesInput::Items(InOutItem::into_input_items(history));
+        let model_input = ResponsesInput::from(InOutItem::into_input_items(history));
         let serialized = serde_json::to_value(model_input.model_input()).expect("model input serializes");
         assert_eq!(serialized.as_array().map(Vec::len), Some(2));
-        assert_eq!(serialized[0]["content"], "remember banana");
+        assert_eq!(serialized[0]["content"][0]["text"], "remember banana");
         assert_eq!(serialized[1]["role"], "assistant");
         assert_eq!(serialized[1]["content"][0]["text"], "durable summary");
         server.abort();
@@ -1163,6 +763,8 @@ mod tests {
     #[tokio::test]
     async fn oversized_terminal_response_is_not_persisted() {
         let (mut exec_ctx, server) = streaming_execution_context().await;
+        exec_ctx.responses_config.max_retained_bytes = 512 * 1024;
+        exec_ctx.responses_config.max_stream_event_bytes = 512 * 1024;
         let pool = create_pool_with_schema(Some("sqlite::memory:"))
             .await
             .expect("create response store");
@@ -1174,7 +776,7 @@ mod tests {
             "stream": true,
             "store": true,
             "input": "short input",
-            "instructions": "x".repeat(MAX_EXECUTOR_RESPONSE_BYTES),
+            "instructions": "x".repeat(DEFAULT_MAX_RETAINED_RESPONSE_BYTES),
         }))
         .expect("valid oversized request");
         let Either::Right(stream) = ExecuteRequest::new(payload, Arc::new(exec_ctx))
@@ -1315,6 +917,8 @@ mod tests {
 
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test-model",
+            "service_tier": "priority",
+            "prompt_cache_retention": "24h",
             "stream": true,
             "store": false,
             "input": [
@@ -1349,9 +953,14 @@ mod tests {
                 assert_eq!(event["response"]["output"], serde_json::json!([]));
                 assert!(event["response"]["usage"].is_null());
             }
+            if event_type == "response.completed" {
+                assert_eq!(event["response"]["service_tier"], "default");
+            }
             if event_type == "response.output_item.done" && event["item"]["type"] == "compaction" {
                 compaction_done_count += 1;
-                assert_eq!(event["item"]["encrypted_content"], "durable summary");
+                let carried: serde_json::Value =
+                    serde_json::from_str(event["item"]["encrypted_content"].as_str().unwrap()).unwrap();
+                assert_eq!(carried["summary"], "durable summary");
             }
         }
 
@@ -1366,6 +975,11 @@ mod tests {
             ]
         );
         assert_eq!(compaction_done_count, 1);
+        assert_eq!(captured.lock().await.as_ref().unwrap()["prompt_cache_retention"], "24h");
+        assert_eq!(
+            captured.lock().await.as_ref().expect("summary inference ran")["service_tier"],
+            "priority"
+        );
         assert!(
             !captured
                 .lock()
@@ -1376,42 +990,5 @@ mod tests {
                 .contains("compaction_trigger")
         );
         server.abort();
-    }
-
-    #[tokio::test]
-    async fn stream_task_panic_after_event_uses_next_sequence_number_for_error() {
-        let accumulator = GatewayStreamAccumulator::new();
-        let (event_tx, mut event_rx) = mpsc::channel(STREAM_EVENT_BUFFER);
-        let task = tokio::spawn(async move {
-            let mut accumulator = accumulator;
-            let event = accumulator
-                .process_sse_line(r#"data: {"type":"response.created"}"#, 0)
-                .expect("event should be emitted");
-            event_tx
-                .try_send(StreamEvent {
-                    content: "event".to_owned(),
-                    sequence_number: event.sequence_number().expect("event should be numbered"),
-                })
-                .expect("test receiver should remain open");
-            panic!("test task panic");
-        });
-
-        let error = task.await.expect_err("task should panic");
-        let mut next_sequence_number = 0;
-        let chunks = panicked_stream_chunks(&error, &mut event_rx, &mut next_sequence_number);
-        let mut error_lines = chunks[1].lines();
-        assert_eq!(error_lines.next(), Some("event: error"));
-        let error_data = error_lines
-            .next()
-            .and_then(|line| line.strip_prefix("data: "))
-            .expect("SSE data");
-        assert!(error_lines.all(str::is_empty), "unexpected SSE frame content");
-        let error_event: serde_json::Value =
-            serde_json::from_str(error_data).expect("error chunk should be valid JSON");
-
-        assert_eq!(chunks[0], "event");
-        assert_eq!(error_event["type"], "error");
-        assert_eq!(error_event["sequence_number"], 1);
-        assert_eq!(chunks[2], DONE_MARKER);
     }
 }

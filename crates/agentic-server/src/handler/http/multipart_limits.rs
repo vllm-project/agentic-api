@@ -13,6 +13,7 @@ use axum::{
 };
 use bytes::Bytes;
 use futures::Stream;
+use http_body_util::LengthLimitError;
 
 const FRAMING_LIMIT: usize = 8 * 1024;
 const DELIVERY_LIMIT: usize = 64 * 1024;
@@ -32,13 +33,13 @@ impl<S: Send + Sync> FromRequest<S> for BoundedMultipart {
             .filter(|boundary| {
                 !boundary.is_empty() && boundary.len() <= 70 && !boundary.bytes().any(|byte| byte.is_ascii_control())
             })
-            .ok_or_else(|| super::invalid("Expected multipart/form-data with a boundary of 1 to 70 bytes"))?;
+            .ok_or_else(|| super::required("file"))?;
         let (parts, body) = request.with_limited_body().into_parts();
         let body = Body::from_stream(FramedBody::new(body.into_data_stream(), &boundary));
         Multipart::from_request(Request::from_parts(parts, body), state)
             .await
             .map(Self)
-            .map_err(|_| super::invalid("Expected multipart/form-data with file and purpose fields"))
+            .map_err(|_| super::required("file"))
     }
 }
 
@@ -50,15 +51,25 @@ enum FramingError {
     Boundary,
 }
 
-pub(super) fn is_framing_limit(error: &(dyn std::error::Error + 'static)) -> bool {
+pub(super) enum MultipartLimit {
+    Framing,
+    Body,
+}
+
+pub(super) fn limit_failure(error: &(dyn std::error::Error + 'static)) -> Option<MultipartLimit> {
     let mut source = Some(error);
     while let Some(error) = source {
         if matches!(error.downcast_ref::<FramingError>(), Some(FramingError::Limit)) {
-            return true;
+            return Some(MultipartLimit::Framing);
+        }
+        // The framing adapter wraps Axum's configured body limiter, so its
+        // typed error can be nested farther down than MultipartError::status checks.
+        if error.is::<LengthLimitError>() {
+            return Some(MultipartLimit::Body);
         }
         source = error.source();
     }
-    false
+    None
 }
 
 struct FramedBody<S> {

@@ -1,16 +1,18 @@
 //! Cancellation-safe bounded text generation and vLLM reranking.
 use crate::types::{
-    file_search::{
-        ContextualChunking, FileSearchError, ModelProvider, ScoreInterpretation, VectorStoresConfig, invalid,
-    },
+    file_search::{ContextualChunking, FileSearchError, invalid},
     retrieval_models::{
         RetrievalChatRequest, RetrievalChatResponse, RetrievalMessage, RetrievalRole, RetrievalText, RetrievalTextPart,
         TextRerankRequest, TextRerankResponse,
     },
+    vector_stores::{ModelProvider, ScoreInterpretation, VectorStoresConfig},
 };
+use crate::utils::{BoundedBodyError, read_bounded_body};
 use futures::{StreamExt, TryStreamExt};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{sync::Arc, time::Duration};
+
+use super::ranking::RankedSearchResult;
 
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
@@ -30,32 +32,39 @@ impl Models {
             contextual_workers: Arc::new(tokio::sync::Semaphore::new(concurrency)),
         }
     }
-    pub(super) async fn rewrite(&self, queries: &[String]) -> Result<String, FileSearchError> {
+    pub(super) async fn rewrite(&self, queries: &[String]) -> Result<Vec<String>, FileSearchError> {
         let params = self.config.rewrite_query_params.as_ref().ok_or_else(|| {
             FileSearchError::InvalidRequest("rewrite_query requires configured rewrite_query_params".into())
         })?;
         let (provider, model) = self.config.resolve(None, params.model.as_ref())?;
-        let prompt = expand_prompt(&params.prompt, "{query}", &queries.join(" "))?;
-        self.chat(
-            provider,
-            &RetrievalChatRequest {
-                model,
-                messages: vec![RetrievalMessage {
-                    role: RetrievalRole::User,
-                    content: &prompt,
-                }],
-                stream: false,
-                temperature: params.temperature,
-                max_tokens: params.max_tokens,
-            },
-            45,
-            4096,
-        )
-        .await
+        let rewrites = futures::stream::iter(0..queries.len()).map(|index| async move {
+            let prompt = expand_prompt(&params.prompt, "{query}", &queries[index])?;
+            self.chat(
+                provider,
+                &RetrievalChatRequest {
+                    model,
+                    messages: vec![RetrievalMessage {
+                        role: RetrievalRole::User,
+                        content: &prompt,
+                    }],
+                    stream: false,
+                    temperature: params.temperature,
+                    max_tokens: params.max_tokens,
+                },
+                45,
+                4096,
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(45), rewrites.buffered(4).try_collect())
+            .await
+            .map_err(|_| FileSearchError::Unavailable("File search query rewriting timed out".into()))?
     }
+
     pub(super) async fn contextualize(
         &self,
         document: &str,
+        token_count: usize,
         chunks: &[String],
         params: &ContextualChunking,
     ) -> Result<Vec<String>, FileSearchError> {
@@ -64,7 +73,7 @@ impl Models {
         let (provider, model) = self
             .config
             .resolve(params.model_id.as_deref(), defaults.model.as_ref())?;
-        if document.chars().count() / 4 > defaults.max_document_tokens {
+        if token_count > defaults.max_document_tokens {
             return invalid("contextual document exceeds max_document_tokens");
         }
         let (prefix, suffix) = params
@@ -148,59 +157,62 @@ impl Models {
     }
     pub(super) async fn rerank(
         &self,
-        query: &str,
-        mut candidates: Vec<super::ranking::RankedCandidate>,
+        queries: &[String],
+        mut candidates: Vec<RankedSearchResult>,
         selection: Option<&str>,
-    ) -> Result<Vec<super::ranking::RankedCandidate>, FileSearchError> {
-        let (provider, model) = self
-            .config
-            .resolve(selection, self.config.default_reranker_model.as_ref())?;
+    ) -> Result<Vec<RankedSearchResult>, FileSearchError> {
         if candidates.is_empty() {
             return Ok(candidates);
         }
+        let (provider, model) = self
+            .config
+            .resolve(selection, self.config.default_reranker_model.as_ref())?;
         let documents = candidates
             .iter()
-            .map(|result| result.result.content[0].text.as_str())
-            .collect();
-        // Score every bounded candidate, then validate the complete permutation before publishing any result.
-        let request = TextRerankRequest {
-            model,
-            query,
-            documents,
-            top_n: candidates.len(),
+            .map(|result| {
+                result
+                    .result
+                    .content
+                    .first()
+                    .map(|part| part.text.as_str())
+                    .ok_or(FileSearchError::ProviderProtocol)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut highest = vec![0.0_f64; candidates.len()];
+        let rank_queries = async {
+            for query in queries {
+                let request = TextRerankRequest {
+                    model,
+                    query,
+                    documents: &documents,
+                    top_n: documents.len(),
+                };
+                let response: TextRerankResponse = self.post(provider, "rerank", &request, 45).await?;
+                if response.results.len() != documents.len() {
+                    return Err(FileSearchError::ProviderProtocol);
+                }
+                let mut seen = vec![false; documents.len()];
+                for result in response.results {
+                    if result.index >= documents.len() || seen[result.index] {
+                        return Err(FileSearchError::ProviderProtocol);
+                    }
+                    seen[result.index] = true;
+                    let score = relevance_score(result.relevance_score, provider.score_interpretation)?;
+                    highest[result.index] = highest[result.index].max(score);
+                }
+            }
+            Ok(())
         };
-        let response: TextRerankResponse = self.post(provider, "rerank", &request, 45).await?;
-        if response.results.len() != candidates.len() {
-            return Err(FileSearchError::ProviderProtocol);
-        }
-        let mut seen = vec![false; candidates.len()];
-        for result in response.results {
-            if result.index >= candidates.len() || seen[result.index] || !result.relevance_score.is_finite() {
-                return Err(FileSearchError::ProviderProtocol);
-            }
-            seen[result.index] = true;
-            let score = match provider.score_interpretation {
-                ScoreInterpretation::Probability if (0.0..=1.0).contains(&result.relevance_score) => {
-                    result.relevance_score
-                }
-                ScoreInterpretation::Probability => return Err(FileSearchError::ProviderProtocol),
-                ScoreInterpretation::Logit if result.relevance_score >= 0.0 => {
-                    1.0 / (1.0 + (-result.relevance_score).exp())
-                }
-                ScoreInterpretation::Logit => {
-                    let exp = result.relevance_score.exp();
-                    exp / (1.0 + exp)
-                }
-            };
-            let candidate = &mut candidates[result.index];
+        tokio::time::timeout(Duration::from_secs(45), rank_queries)
+            .await
+            .map_err(|_| FileSearchError::Unavailable("File search reranking timed out".into()))??;
+        for (candidate, score) in candidates.iter_mut().zip(highest) {
             candidate.result.score = score;
-            for origin in &mut candidate.origins {
-                origin.score = score;
-            }
         }
         candidates.sort_by(|left, right| right.result.score.total_cmp(&left.result.score));
         Ok(candidates)
     }
+
     async fn post<T: Serialize, R: DeserializeOwned>(
         &self,
         provider: &ModelProvider,
@@ -230,19 +242,28 @@ impl Models {
             .map_err(|error| FileSearchError::Provider(error.without_url()))?
             .error_for_status()
             .map_err(|error| FileSearchError::Provider(error.without_url()))?;
-        if response.content_length().is_some_and(|n| n > MAX_RESPONSE_BYTES as u64) {
-            return Err(FileSearchError::ProviderProtocol);
-        }
-        let mut bytes = Vec::new();
-        let mut stream = response.bytes_stream();
-        while let Some(part) = stream.next().await {
-            let part = part.map_err(|error| FileSearchError::Provider(error.without_url()))?;
-            if bytes.len().saturating_add(part.len()) > MAX_RESPONSE_BYTES {
-                return Err(FileSearchError::ProviderProtocol);
-            }
-            bytes.extend_from_slice(&part);
-        }
+        let bytes = read_bounded_body(response, MAX_RESPONSE_BYTES)
+            .await
+            .map_err(|error| match error {
+                BoundedBodyError::TooLarge => FileSearchError::ProviderProtocol,
+                BoundedBodyError::Transport(error) => FileSearchError::Provider(error.without_url()),
+            })?;
         serde_json::from_slice(&bytes).map_err(FileSearchError::ProviderDecode)
+    }
+}
+
+fn relevance_score(score: f64, interpretation: ScoreInterpretation) -> Result<f64, FileSearchError> {
+    if !score.is_finite() {
+        return Err(FileSearchError::ProviderProtocol);
+    }
+    match interpretation {
+        ScoreInterpretation::Probability if (0.0..=1.0).contains(&score) => Ok(score),
+        ScoreInterpretation::Probability => Err(FileSearchError::ProviderProtocol),
+        ScoreInterpretation::Logit if score >= 0.0 => Ok(1.0 / (1.0 + (-score).exp())),
+        ScoreInterpretation::Logit => {
+            let exp = score.exp();
+            Ok(exp / (1.0 + exp))
+        }
     }
 }
 

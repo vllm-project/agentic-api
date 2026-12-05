@@ -1,13 +1,11 @@
 //! Bounded OpenAI-compatible embedding calls with strict response validation.
 
-use std::{sync::Arc, time::Duration};
+use std::{fmt::Write as _, sync::Arc, time::Duration};
 
-#[cfg(test)]
-use crate::types::retrieval_models::EmbeddingData;
-use crate::types::retrieval_models::{EmbeddingRequest, EmbeddingResponse};
-use futures::StreamExt;
+use serde::{Deserialize, Serialize};
 
 use crate::types::file_search::{FileSearchConfig, FileSearchError};
+use crate::utils::{BoundedBodyError, read_bounded_body};
 
 const MAX_DIMENSIONS: usize = 4096;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -22,25 +20,45 @@ pub(super) struct Embeddings {
     dimensions: Option<usize>,
 }
 
+#[derive(Serialize)]
+struct EmbeddingRequest<'a> {
+    model: &'a str,
+    input: &'a [String],
+    encoding_format: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dimensions: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct EmbeddingResponse {
+    model: String,
+    data: Vec<EmbeddingData>,
+}
+#[derive(Deserialize)]
+struct EmbeddingData {
+    index: usize,
+    embedding: Vec<f64>,
+}
+
 impl Embeddings {
     pub(super) fn from_config(
         client: Arc<reqwest::Client>,
         config: &FileSearchConfig,
     ) -> Result<Option<Self>, FileSearchError> {
         if let Some(model) = &config.vector_stores.default_embedding_model {
-            let (provider, name) = config.vector_stores.resolve(None, Some(model))?;
             if config.embedding_base_url.is_some()
                 || config.embedding_model.is_some()
                 || config.embedding_api_key.is_some()
             {
                 return Err(FileSearchError::InvalidRequest(
-                    "configure either grouped or legacy embeddings, not both".into(),
+                    "Configure embeddings through either file_search or vector_stores".into(),
                 ));
             }
+            let (provider, model_id) = config.vector_stores.resolve(None, Some(model))?;
             return Ok(Some(Self {
                 client,
                 endpoint: provider.endpoint("embeddings")?,
-                model: name.into(),
+                model: model_id.to_owned(),
                 api_key: provider.api_key.clone(),
                 dimensions: model.embedding_dimensions,
             }));
@@ -85,7 +103,11 @@ impl Embeddings {
     }
 
     pub(super) fn identity(&self) -> String {
-        format!("{}\n{}", self.endpoint, self.model)
+        let mut identity = format!("{}\n{}", self.endpoint, self.model);
+        if let Some(dimensions) = self.dimensions {
+            let _ = write!(identity, "\ndimensions={dimensions}");
+        }
+        identity
     }
 
     pub(super) async fn embed(
@@ -94,12 +116,12 @@ impl Embeddings {
         expected_dimensions: Option<usize>,
     ) -> Result<Vec<Vec<f64>>, FileSearchError> {
         let mut embeddings = Vec::with_capacity(texts.len());
-        let mut dimensions = expected_dimensions.or(self.dimensions);
-        if self.dimensions.is_some_and(|configured| dimensions != Some(configured)) {
-            return Err(FileSearchError::InvalidRequest(
-                "stored and configured embedding dimensions differ".into(),
-            ));
+        if let (Some(expected), Some(configured)) = (expected_dimensions, self.dimensions)
+            && expected != configured
+        {
+            return Err(FileSearchError::ProviderProtocol);
         }
+        let mut dimensions = expected_dimensions.or(self.dimensions);
         for input in texts.chunks(BATCH_SIZE) {
             let mut request = self
                 .client
@@ -121,21 +143,12 @@ impl Embeddings {
                 .map_err(|error| FileSearchError::Provider(error.without_url()))?
                 .error_for_status()
                 .map_err(|error| FileSearchError::Provider(error.without_url()))?;
-            if response
-                .content_length()
-                .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
-            {
-                return Err(FileSearchError::ProviderProtocol);
-            }
-            let mut bytes = Vec::new();
-            let mut body = response.bytes_stream();
-            while let Some(part) = body.next().await {
-                let part = part.map_err(|error| FileSearchError::Provider(error.without_url()))?;
-                if bytes.len().saturating_add(part.len()) > MAX_RESPONSE_BYTES {
-                    return Err(FileSearchError::ProviderProtocol);
-                }
-                bytes.extend_from_slice(&part);
-            }
+            let bytes = read_bounded_body(response, MAX_RESPONSE_BYTES)
+                .await
+                .map_err(|error| match error {
+                    BoundedBodyError::TooLarge => FileSearchError::ProviderProtocol,
+                    BoundedBodyError::Transport(error) => FileSearchError::Provider(error.without_url()),
+                })?;
             let output: EmbeddingResponse = serde_json::from_slice(&bytes).map_err(FileSearchError::ProviderDecode)?;
             let batch = validate_response(output, &self.model, input.len(), dimensions)?;
             dimensions = batch.first().map(Vec::len);

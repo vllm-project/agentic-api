@@ -1,10 +1,13 @@
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use axum::Router;
 use axum::middleware;
 use axum::routing::{get, post};
+use axum::serve::{ListenerExt as _, TapIo};
 use http::HeaderValue;
+use tokio::net::{TcpListener, TcpStream};
 #[cfg(debug_assertions)]
 use tokio::sync::oneshot;
 use tokio::sync::{Notify, Semaphore, SemaphorePermit};
@@ -14,20 +17,35 @@ use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use agentic_core::executor::ExecutionContext;
 use agentic_core::proxy::ProxyState;
 
+use crate::auth::api_key::require_api_key;
 use crate::auth::{ANTHROPIC_COUNT_TOKENS_PATH, ANTHROPIC_MESSAGES_PATH, OidcAuthenticator, require_oidc};
+use crate::handler::http::file_search;
 use crate::handler::{
-    compact_response, conversations, count_tokens, health, messages, models, ready, responses, responses_ws_with_auth,
+    cancel_response, chat_completions, compact_response, completions, count_tokens, create_conversation, create_item,
+    delete_conversation, delete_item, delete_response, embeddings, health, list_input_items, list_items, messages,
+    models, ready, responses, responses_ws_with_auth, retrieve_conversation, retrieve_item, retrieve_model,
+    retrieve_response, transcriptions, translations, update_conversation,
 };
+use crate::rate_limit::{RateLimitConfig, RateLimiter, enforce_rate_limit};
+use crate::server::DirectInferenceStatus;
+use crate::server::direct::unsupported_endpoint;
+use crate::telemetry::http::{HttpMetrics, track_request};
+use crate::telemetry::websocket::WebSocketMetrics;
+
+/// Default ceiling on serialized inbound request bytes for HTTP bodies and
+/// WebSocket messages.
+pub const DEFAULT_MAX_REQUEST_BODY_SIZE: NonZeroUsize =
+    NonZeroUsize::new(agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES).expect("default is nonzero");
 
 #[derive(Clone, Default)]
 pub struct WebSocketTracker {
     inner: Arc<WebSocketTrackerInner>,
 }
 
-#[derive(Default)]
 struct WebSocketTrackerInner {
     active: AtomicUsize,
     idle: Notify,
+    metrics: WebSocketMetrics,
     #[cfg(debug_assertions)]
     local_completion_barrier: std::sync::Mutex<Option<LocalCompletionBarrier>>,
 }
@@ -101,13 +119,45 @@ struct LocalCompletionBarrier {
     release: oneshot::Receiver<()>,
 }
 
+impl Default for WebSocketTrackerInner {
+    fn default() -> Self {
+        Self::with_metrics(WebSocketMetrics::from_global())
+    }
+}
+
+impl WebSocketTrackerInner {
+    fn with_metrics(metrics: WebSocketMetrics) -> Self {
+        Self {
+            active: AtomicUsize::new(0),
+            idle: Notify::new(),
+            metrics,
+            #[cfg(debug_assertions)]
+            local_completion_barrier: std::sync::Mutex::new(None),
+        }
+    }
+}
+
 pub(crate) struct WebSocketGuard {
     inner: Arc<WebSocketTrackerInner>,
 }
 
 impl WebSocketTracker {
+    /// A tracker recording its connection and queue metrics with `metrics`
+    /// instead of the global meter provider's.
+    #[must_use]
+    pub fn with_metrics(metrics: WebSocketMetrics) -> Self {
+        Self {
+            inner: Arc::new(WebSocketTrackerInner::with_metrics(metrics)),
+        }
+    }
+
+    pub(crate) fn metrics(&self) -> &WebSocketMetrics {
+        &self.inner.metrics
+    }
+
     pub(crate) fn track(&self) -> WebSocketGuard {
         self.inner.active.fetch_add(1, Ordering::AcqRel);
+        self.inner.metrics.connection_opened();
         WebSocketGuard {
             inner: Arc::clone(&self.inner),
         }
@@ -153,16 +203,17 @@ impl WebSocketTracker {
             .lock()
             .expect("local completion test barrier mutex poisoned")
             .take();
-        if let Some(barrier) = barrier {
-            if barrier.rehydrated.send(()).is_ok() {
-                let _ = barrier.release.await;
-            }
+        if let Some(barrier) = barrier
+            && barrier.rehydrated.send(()).is_ok()
+        {
+            let _ = barrier.release.await;
         }
     }
 }
 
 impl Drop for WebSocketGuard {
     fn drop(&mut self) {
+        self.inner.metrics.connection_closed();
         if self.inner.active.fetch_sub(1, Ordering::AcqRel) == 1 {
             self.inner.idle.notify_waiters();
         }
@@ -176,6 +227,8 @@ pub struct ServerConfig {
     /// Controlled by `ENABLE_OPENAPI_DOCS=true`; disabled by default.
     #[cfg(feature = "openapi")]
     pub enable_openapi_docs: bool,
+    /// Per-caller request rate on protected routes; `None` disables it.
+    pub rate_limit: Option<RateLimitConfig>,
 }
 
 impl ServerConfig {
@@ -183,13 +236,8 @@ impl ServerConfig {
     pub fn from_env() -> Self {
         let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS")
             .ok()
-            .map(|s| {
-                s.split(',')
-                    .map(str::trim)
-                    .filter(|o| !o.is_empty())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
+            .as_deref()
+            .map(agentic_core::utils::parse_comma_list)
             .unwrap_or_default();
         #[cfg(feature = "openapi")]
         let enable_openapi_docs =
@@ -198,11 +246,16 @@ impl ServerConfig {
             cors_allowed_origins,
             #[cfg(feature = "openapi")]
             enable_openapi_docs,
+            rate_limit: None,
         }
     }
 
     fn cors_layer(&self) -> CorsLayer {
-        let allow_origin = if self.cors_allowed_origins.is_empty() {
+        // A lone `*` is the conventional spelling for "allow any origin". It
+        // cannot be passed to `AllowOrigin::list` (tower-http panics on it), so
+        // keep it as the single sentinel and route it to `AllowOrigin::any`.
+        let allow_origin = if self.cors_allowed_origins.is_empty() || self.cors_allowed_origins.iter().any(|o| o == "*")
+        {
             AllowOrigin::any()
         } else {
             let origins: Vec<HeaderValue> = self
@@ -223,8 +276,8 @@ impl ServerConfig {
 /// Shared application state injected into every handler.
 ///
 /// Both states are always present:
-/// - `proxy_state` handles `store=false` requests (direct passthrough to vLLM)
-/// - `exec_ctx` handles `store=true` requests (stateful executor with DB)
+/// - `proxy_state` handles endpoints that pass requests through to the upstream.
+/// - `exec_ctx` handles Responses and gateway tool execution, with optional persistence.
 #[derive(Clone)]
 pub struct AppState {
     pub proxy_state: ProxyState,
@@ -233,21 +286,44 @@ pub struct AppState {
     pub llm_readiness_client: reqwest::Client,
     /// Prevents public probes from multiplying dependency work and tracks transitions.
     pub readiness_tracker: ReadinessTracker,
+    /// Catalog metadata and readiness for the supervised native runtime; absent in HTTP mode.
+    pub direct_status: Option<Arc<DirectInferenceStatus>>,
     /// Shared cancellation signal used to drain long-lived handlers.
     pub shutdown_token: CancellationToken,
     /// Tracks upgraded WebSocket tasks, which Axum does not await during HTTP drain.
     pub websocket_tracker: WebSocketTracker,
-    /// vLLM base URL — used by the `/ready` health probe.
-    pub llm_api_base: String,
-    /// Whether `/ready` should omit the upstream health check.
-    pub skip_llm_ready_check: bool,
-    /// Server-configured API key; used as fallback when the request carries no
-    /// `Authorization` header on the executor path.
-    pub openai_api_key: Option<String>,
+    /// Ceiling on serialized inbound request bytes, applied uniformly to every
+    /// request-bearing endpoint and to WebSocket messages and frames.
+    ///
+    /// This bounds the encoded request — JSON overhead, replayed conversation
+    /// history, and base64 image attachments included — and is unrelated to the
+    /// upstream token context limit. One gateway-wide value keeps `/v1/messages`,
+    /// which carries the same inline attachments as `/v1/responses`, aligned with
+    /// it; `/v1/conversations` bodies are small enough that a raised ceiling has
+    /// no effect on them.
+    pub max_request_body_size: NonZeroUsize,
 }
 
-pub fn build_router(state: AppState, server_config: &ServerConfig) -> Router {
-    build_router_with_auth(state, server_config, None)
+/// The gateway's listener: `listener` with Nagle's algorithm disabled on
+/// every accepted connection.
+///
+/// Streamed responses and WebSocket turns are written as several small
+/// frames. With Nagle's algorithm on, each frame after the first waits until
+/// the client acknowledges the previous one, and clients delay that
+/// acknowledgement (about 40 ms on Linux), which stalled every streamed
+/// response and WebSocket turn. A connection whose option cannot be set is
+/// still served.
+///
+/// The concrete type lets the server record each connection's peer address,
+/// which rate limiting uses to tell callers apart.
+pub fn gateway_listener(listener: TcpListener) -> TapIo<TcpListener, fn(&mut TcpStream)> {
+    listener.tap_io(disable_nagle as fn(&mut TcpStream))
+}
+
+fn disable_nagle(stream: &mut TcpStream) {
+    if let Err(error) = stream.set_nodelay(true) {
+        tracing::warn!(%error, "failed to disable Nagle's algorithm on an accepted connection");
+    }
 }
 
 pub fn build_router_with_auth(
@@ -255,6 +331,12 @@ pub fn build_router_with_auth(
     server_config: &ServerConfig,
     authenticator: Option<OidcAuthenticator>,
 ) -> Router {
+    let api_key = state
+        .proxy_state
+        .config
+        .openai_api_key
+        .as_deref()
+        .filter(|key| authenticator.is_none() && !key.is_empty());
     let public_routes = Router::new().route("/health", get(health)).route("/ready", get(ready));
     #[cfg(feature = "openapi")]
     let public_routes = if server_config.enable_openapi_docs {
@@ -262,23 +344,127 @@ pub fn build_router_with_auth(
     } else {
         public_routes
     };
-    let protected_routes = Router::new()
-        .merge(crate::handler::http::file_search::router())
-        .route("/v1/conversations", post(conversations))
-        .route("/v1/models", get(models))
+    let upstream_routes = Router::new()
+        .route("/v1/chat/completions", post(chat_completions))
+        .route("/v1/completions", post(completions))
+        .route("/v1/embeddings", post(embeddings))
+        .route("/v1/audio/transcriptions", post(transcriptions))
+        .route("/v1/audio/translations", post(translations))
         .route(ANTHROPIC_MESSAGES_PATH, post(messages))
-        .route(ANTHROPIC_COUNT_TOKENS_PATH, post(count_tokens))
+        .route(ANTHROPIC_COUNT_TOKENS_PATH, post(count_tokens));
+    let upstream_routes = if state.direct_status.is_some() {
+        upstream_routes.route_layer(middleware::from_fn(unsupported_endpoint))
+    } else {
+        upstream_routes
+    };
+    // Local storage routes cannot rely on upstream credential validation, so require the
+    // configured API key directly when neither OIDC nor direct-mode outer auth is active.
+    let mut local_routes = Router::new()
+        .merge(file_search::router(state.max_request_body_size.get()))
+        .route("/v1/conversations", post(create_conversation))
+        .route(
+            "/v1/conversations/{conversation_id}",
+            get(retrieve_conversation)
+                .post(update_conversation)
+                .delete(delete_conversation),
+        )
+        .route(
+            "/v1/conversations/{conversation_id}/items",
+            post(create_item).get(list_items),
+        )
+        .route(
+            "/v1/conversations/{conversation_id}/items/{item_id}",
+            get(retrieve_item).delete(delete_item),
+        )
+        .route(
+            "/v1/responses/{response_id}",
+            get(retrieve_response).delete(delete_response),
+        )
+        .route("/v1/responses/{response_id}/cancel", post(cancel_response))
+        .route("/v1/responses/{response_id}/input_items", get(list_input_items));
+    if state.direct_status.is_none()
+        && let Some(key) = api_key
+    {
+        local_routes = local_routes.route_layer(middleware::from_fn_with_state(key.to_owned(), require_api_key));
+    }
+    let protected_routes = Router::new()
+        .merge(upstream_routes)
+        .merge(local_routes)
+        .route("/v1/models", get(models))
+        // A wildcard, because model IDs such as `org/name` contain slashes.
+        .route("/v1/models/{*model}", get(retrieve_model))
         .route("/v1/responses", post(responses).get(responses_ws_with_auth))
         .route("/v1/responses/compact", post(compact_response));
-    let protected_routes = match authenticator {
-        Some(authenticator) => {
-            protected_routes.route_layer(middleware::from_fn_with_state(authenticator, require_oidc))
-        }
+    // Layered before authentication, so it runs after it and sees the principal.
+    let protected_routes = match server_config.rate_limit {
+        Some(config) => protected_routes.route_layer(middleware::from_fn_with_state(
+            Arc::new(RateLimiter::new(config)),
+            enforce_rate_limit,
+        )),
         None => protected_routes,
+    };
+    let protected_routes = if let Some(authenticator) = authenticator {
+        protected_routes.route_layer(middleware::from_fn_with_state(authenticator, require_oidc))
+    } else if let (Some(_), Some(key)) = (&state.direct_status, api_key) {
+        protected_routes.route_layer(middleware::from_fn_with_state(key.to_owned(), require_api_key))
+    } else {
+        protected_routes
     };
 
     public_routes
         .merge(protected_routes)
         .layer(server_config.cors_layer())
+        // Outermost: sees every request after routing, including rejected ones,
+        // and holds the server span open across the whole response body.
+        .layer(middleware::from_fn_with_state(
+            HttpMetrics::from_global(),
+            track_request,
+        ))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use agentic_core::utils::parse_comma_list;
+
+    use super::*;
+
+    #[test]
+    fn cors_allowed_origins_parser_splits_trims_and_drops_empty_entries() {
+        assert_eq!(
+            parse_comma_list(" https://a.example , http://b.example ,, "),
+            ["https://a.example", "http://b.example"]
+        );
+        assert!(parse_comma_list("").is_empty());
+    }
+
+    #[test]
+    fn cors_allowed_origins_parser_preserves_wildcard_sentinel() {
+        assert_eq!(parse_comma_list("*"), ["*"]);
+        assert_eq!(parse_comma_list(" *, https://a.example "), ["*", "https://a.example"]);
+    }
+
+    /// A wildcard origin must not reach `AllowOrigin::list`, which panics on it.
+    /// Building the layer is enough to catch the regression without a server.
+    #[test]
+    fn cors_layer_accepts_wildcard_without_panicking() {
+        let config = ServerConfig {
+            cors_allowed_origins: parse_comma_list("*"),
+            rate_limit: None,
+            #[cfg(feature = "openapi")]
+            enable_openapi_docs: false,
+        };
+        let _layer = config.cors_layer();
+    }
+
+    #[test]
+    fn cors_layer_accepts_explicit_origins() {
+        let config = ServerConfig {
+            cors_allowed_origins: parse_comma_list("https://a.example,https://b.example"),
+            rate_limit: None,
+            #[cfg(feature = "openapi")]
+            enable_openapi_docs: false,
+        };
+        let _layer = config.cors_layer();
+    }
 }

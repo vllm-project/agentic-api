@@ -7,6 +7,7 @@ edit_uri: edit/main/docs/
 
 exclude_docs: |
   superpowers/
+  mkdocs/generate_cli_reference.py
 
 theme:
   name: material
@@ -53,6 +54,9 @@ theme:
 extra_css:
   - mkdocs/stylesheets/extra.css
 
+hooks:
+  - docs/mkdocs/generate_cli_reference.py
+
 plugins:
   - search
   - autorefs
@@ -61,6 +65,10 @@ plugins:
       timezone: UTC
       fallback_to_build_date: true
       enable_creation_date: true
+      # Generated from the CLI; this Markdown file has no independent git history.
+      exclude:
+        - reference/python-cli.md
+        - reference/rust-cli.md
   - minify:
       minify_html: true
       minify_js: true
@@ -95,13 +103,23 @@ markdown_extensions:
 nav:
   - Home: index.md
   - API Reference: api/index.md
+  - Command-Line Reference:
+    - Rust CLI (agentic): reference/rust-cli.md
+    - Python Launcher (agentic-api): reference/python-cli.md
   - Guides:
+    - Quickstart: guides/quickstart.md
+    - Python Installation: guides/python-installation.md
+    - Configuration: guides/configuration.md
+    - Web Search Providers: guides/web-search.md
+    - Messages Server Tools: guides/messages-server-tools.md
+    - Claude Code with self-hosted models: guides/harness-cli-testing.md
     - Responses Compaction: guides/responses-compaction.md
-    - Harness CLI Testing: guides/harness-cli-testing.md
+    - Codex Desktop: guides/codex-desktop.md
     - NVIDIA Dynamo Upstream: guides/dynamo-upstream.md
     - SGLang Upstream: guides/sglang-upstream.md
   - Developing:
     - Getting Started: developing/getting-started.md
+    - Releases: developing/releases.md
   - Architecture:
     - ADR-01: adr/ADR-01_core.md
     - ADR-02: adr/ADR-02_response_store.md
@@ -110,15 +128,19 @@ nav:
     - Codex Integration: design/codex-integration.md
     - llm-d Backend Mode: design/agentic-llm-d.md
     - Core Public API: design/core-public-api.md
+    - Inference and Session Contracts: design/shared-responses-library.md
+    - Embedded Code Interpreter: design/embedded-code-interpreter.md
     - MCP Gateway Integration: design/mcp-gateway-integration.md
     - Messages Gateway Tool Classification: design/messages-gateway-tool-classification.md
     - OIDC Bearer Authentication: design/oidc-bearer-authentication.md
+    - Shell Tool: design/shell-tool.md
     - Tool Framework: design/tool-framework.md
   - Deploying:
     - Container: deploying/container.md
     - GitHub authentication with Dex: deploying/github-oidc.md
     - Kubernetes: deploying/kubernetes.md
     - Kubernetes with kind: deploying/README.md
+    - Observability: deploying/observability.md
   - Community: community/index.md
 
 extra:
