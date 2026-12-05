@@ -1,6 +1,6 @@
 //! Optional PostgreSQL file-search schema, index maintenance, and supervisor verification.
-//! The generated projection preserves atomic publication and cascading deletion
-//! without requiring the extension on unconfigured PostgreSQL or SQLite databases.
+//! The provider-owned projection follows portable chunk publication and deletion
+//! in the same transaction, without projecting exact-search stores.
 
 use super::is_marked_ready;
 use crate::{
@@ -55,12 +55,12 @@ impl PgvectorSchema {
             .execute(&mut **tx)
             .await?;
         Self::verify_extension(tx).await?;
-        sqlx::query("ALTER TABLE file_search_chunks ADD COLUMN IF NOT EXISTS embedding vector GENERATED ALWAYS AS (l2_normalize((data::jsonb ->> 'embedding')::vector)) STORED")
-            .execute(&mut **tx).await?;
-        self.configure_index(tx).await?;
-        sqlx::query("CREATE INDEX IF NOT EXISTS file_search_chunks_text ON file_search_chunks USING gin (to_tsvector('simple', data::jsonb ->> 'text'))")
-            .execute(&mut **tx).await?;
-        Ok(())
+        if !Self::projection_is_ready(tx).await? {
+            sqlx::raw_sql(include_str!("pgvector_projection.sql"))
+                .execute(&mut **tx)
+                .await?;
+        }
+        self.configure_index(tx).await
     }
 
     fn index_configuration(&self) -> (&'static str, String) {
@@ -75,8 +75,9 @@ impl PgvectorSchema {
     async fn index_is_current(&self, tx: &mut DbTransaction<'_>) -> Result<bool, FileSearchError> {
         let (method, options) = self.index_configuration();
         let existing: Option<String> =
-            sqlx::query_scalar("SELECT obj_description(c.oid, 'pg_class') FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid WHERE c.oid = to_regclass(format('%I.%I', current_schema(), $1)) AND i.indisvalid AND i.indisready")
+            sqlx::query_scalar("SELECT obj_description(c.oid, 'pg_class') FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid JOIN pg_am am ON am.oid = c.relam WHERE c.oid = to_regclass(format('%I.%I', current_schema(), $1)) AND i.indrelid = to_regclass('file_search_pgvector_chunks') AND i.indisvalid AND i.indisready AND am.amname = $2")
                 .bind(format!("file_search_vector_{}", self.dimensions))
+                .bind(method)
                 .fetch_optional(&mut **tx)
                 .await?
                 .flatten();
@@ -129,7 +130,7 @@ impl PgvectorSchema {
             // atomically so PostgreSQL cannot silently pick an obsolete index.
             // Identifiers and DDL values are exclusively validated integer configuration.
             let sql = format!(
-                "CREATE INDEX {local_name} ON file_search_chunks USING {method} ((embedding::vector({dims})) vector_cosine_ops) WITH ({options}) WHERE vector_dims(embedding) = {dims}"
+                "CREATE INDEX {local_name} ON file_search_pgvector_chunks USING {method} ((embedding::vector({dims})) vector_cosine_ops) WITH ({options}) WHERE vector_dims(embedding) = {dims}"
             );
             sqlx::query(&sql).execute(&mut **tx).await?;
             sqlx::query(&format!("COMMENT ON INDEX {name} IS '{signature}'"))
@@ -156,17 +157,18 @@ impl PgvectorSchema {
         Ok(())
     }
 
+    async fn projection_is_ready(tx: &mut DbTransaction<'_>) -> Result<bool, FileSearchError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('file_search_chunks') AND tgname = 'file_search_pgvector_project' AND tgenabled IN ('O', 'A'))
+             AND EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am am ON am.oid = c.relam WHERE c.oid = to_regclass(format('%I.file_search_pgvector_text', current_schema())) AND i.indrelid = to_regclass('file_search_pgvector_chunks') AND i.indisvalid AND i.indisready AND am.amname = 'gin')",
+        ).fetch_one(&mut **tx).await?)
+    }
+
     async fn verify_schema(&self, tx: &mut DbTransaction<'_>) -> Result<(), FileSearchError> {
         Self::verify_extension(tx).await?;
-        let projection_ready: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = 'file_search_chunks'::regclass AND a.attname = 'embedding' AND a.attgenerated = 's' AND a.atttypid = 'vector'::regtype AND NOT a.attisdropped)",
-        ).fetch_one(&mut **tx).await?;
-        let text_index_ready: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am am ON am.oid = c.relam WHERE c.oid = to_regclass(format('%I.file_search_chunks_text', current_schema())) AND i.indrelid = 'file_search_chunks'::regclass AND i.indisvalid AND i.indisready AND am.amname = 'gin')",
-        ).fetch_one(&mut **tx).await?;
-        if !projection_ready || !text_index_ready {
+        if !Self::projection_is_ready(tx).await? {
             return invalid(
-                "pgvector schema is not ready: apply the vector projection and text index before supervisor-managed startup",
+                "pgvector schema is not ready: apply the vector projection, trigger, and text index before supervisor-managed startup",
             );
         }
         self.verify_index(tx).await
@@ -196,7 +198,7 @@ impl PgvectorSchema {
 
     async fn embedding_count(&self, tx: &mut DbTransaction<'_>) -> Result<i64, FileSearchError> {
         Ok(
-            sqlx::query_scalar("SELECT COUNT(*) FROM file_search_chunks WHERE vector_dims(embedding) = $1")
+            sqlx::query_scalar("SELECT COUNT(*) FROM file_search_pgvector_chunks WHERE vector_dims(embedding) = $1")
                 .bind(i32::from(self.dimensions))
                 .fetch_one(&mut **tx)
                 .await?,

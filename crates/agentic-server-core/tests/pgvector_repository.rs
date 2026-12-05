@@ -15,6 +15,8 @@ use agentic_core::{
 };
 use tokio_util::sync::CancellationToken;
 
+const INDEXED_IDENTITY: &str = "index:24:pgvector:cosine-f32:v1:2:fixture";
+
 fn config(index: PgvectorIndex) -> PgvectorConfig {
     PgvectorConfig {
         dimensions: 2,
@@ -135,20 +137,23 @@ async fn fixture(pool: Arc<DbPool>, options: &PgvectorConfig) -> (PgvectorReposi
     let file = file(&repository).await;
     let store = store();
     repository
-        .create_store(&store, "fixture", &[attachment(&file, &store)])
+        .create_store(&store, INDEXED_IDENTITY, &[attachment(&file, &store)])
         .await
         .unwrap();
     (repository, store, file)
 }
 
 async fn assert_index_plan(pool: &DbPool, method: &str, store: &VectorStoreObject) {
-    sqlx::query("ANALYZE file_search_chunks").execute(pool).await.unwrap();
+    sqlx::query("ANALYZE file_search_pgvector_chunks")
+        .execute(pool)
+        .await
+        .unwrap();
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SET LOCAL enable_seqscan = off")
         .execute(&mut *tx)
         .await
         .unwrap();
-    let plan: Vec<String> = sqlx::query_scalar("EXPLAIN SELECT store_id, data FROM file_search_chunks WHERE store_id = $1 AND vector_dims(embedding) = 2 ORDER BY embedding::vector(2) <=> '[1,0.1]'::vector LIMIT 100")
+    let plan: Vec<String> = sqlx::query_scalar("EXPLAIN SELECT store_id, data FROM file_search_pgvector_chunks JOIN file_search_chunks USING (store_id, file_id, chunk_index) WHERE file_search_pgvector_chunks.store_id = $1 AND vector_dims(embedding) = 2 ORDER BY embedding::vector(2) <=> '[1,0.1]'::vector LIMIT 100")
         .bind(&store.id).fetch_all(&mut *tx).await.unwrap();
     assert!(plan.join("\n").contains("file_search_vector_2"), "{plan:?}");
     let actual: String = sqlx::query_scalar("SELECT am.amname::text FROM pg_class c JOIN pg_am am ON am.oid = c.relam WHERE c.oid = 'file_search_vector_2'::regclass")
@@ -232,19 +237,50 @@ fn pgvector_validates_all_index_boundaries_and_typed_configuration() {
 #[ignore = "requires isolated TEST_POSTGRES_URL with pgvector >= 0.8.0; run serially"]
 async fn postgres_pgvector_backfill_restart_native_index_and_deletion() {
     let pool = pool().await;
-    // Seed through the portable repository before optional projection setup.
-    sqlx::query("ALTER TABLE file_search_chunks DROP COLUMN IF EXISTS embedding CASCADE")
+    // Seed already published pgvector rows before installing the projection.
+    sqlx::query("DROP TRIGGER IF EXISTS file_search_pgvector_project ON file_search_chunks")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("DROP TABLE IF EXISTS file_search_pgvector_chunks")
         .execute(pool.as_ref())
         .await
         .unwrap();
     let exact = SqlFileSearchRepository::new(pool.clone());
+    let legacy_store = store();
+    let legacy_file = file(&exact).await;
+    let mut legacy_attachment = attachment(&legacy_file, &legacy_store);
+    legacy_attachment.chunks[0].embedding = Some(vec![1e100, 0.0]);
+    legacy_attachment.chunks[0].text.push('\0');
+    exact
+        .create_store(&legacy_store, "legacy-exact", &[legacy_attachment])
+        .await
+        .unwrap();
     let file = file(&exact).await;
     let store = store();
     exact
-        .create_store(&store, "fixture", &[attachment(&file, &store)])
+        .create_store(&store, INDEXED_IDENTITY, &[attachment(&file, &store)])
         .await
         .unwrap();
     let repository = PgvectorRepository::open(pool.clone(), &hnsw()).await.unwrap();
+    let updated_legacy_file = self::file(&exact).await;
+    let mut updated_legacy_attachment = attachment(&updated_legacy_file, &legacy_store);
+    updated_legacy_attachment.chunks[0].embedding = Some(vec![0.0, 1e100]);
+    exact
+        .attach(&legacy_store.id, "legacy-exact", &updated_legacy_attachment)
+        .await
+        .unwrap();
+    let projected_legacy_rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM file_search_pgvector_chunks WHERE store_id = $1")
+            .bind(&legacy_store.id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(projected_legacy_rows, 0);
+    exact.delete(Collection::Stores, &legacy_store.id, None).await.unwrap();
+    for file in [legacy_file, updated_legacy_file] {
+        exact.delete(Collection::Files, &file.id, None).await.unwrap();
+    }
     for mode in [SearchMode::Semantic, SearchMode::Keyword, SearchMode::Hybrid] {
         let options = request(mode);
         let actual = search(&repository, std::slice::from_ref(&store.id), &options).await;
@@ -396,14 +432,14 @@ async fn postgres_pgvector_rejects_invalid_vectors_and_rolls_back_publication() 
         vec![1.0],
     ] {
         invalid.chunks[0].embedding = Some(vector);
-        assert!(repository.attach(&store.id, "fixture", &invalid).await.is_err());
+        assert!(repository.attach(&store.id, INDEXED_IDENTITY, &invalid).await.is_err());
     }
     let new_store = self::store();
     let mut duplicate = attachment(&file, &new_store);
     duplicate.chunks[1].chunk_index = 0;
     assert!(
         repository
-            .create_store(&new_store, "fixture", &[duplicate])
+            .create_store(&new_store, INDEXED_IDENTITY, &[duplicate])
             .await
             .is_err()
     );
@@ -417,7 +453,12 @@ async fn postgres_pgvector_rejects_invalid_vectors_and_rolls_back_publication() 
     let new_file = self::file(&repository).await;
     let mut duplicate = attachment(&new_file, &store);
     duplicate.chunks[1].chunk_index = 0;
-    assert!(repository.attach(&store.id, "fixture", &duplicate).await.is_err());
+    assert!(
+        repository
+            .attach(&store.id, INDEXED_IDENTITY, &duplicate)
+            .await
+            .is_err()
+    );
     assert!(repository.attachment(&store.id, &new_file.id).await.unwrap().is_none());
     assert_eq!(
         search(
@@ -472,7 +513,7 @@ async fn postgres_pgvector_ivfflat_training_reconfiguration_and_unlocked_reads()
             ..template.clone()
         })
         .collect();
-    repository.attach(&store.id, "fixture", &large).await.unwrap();
+    repository.attach(&store.id, INDEXED_IDENTITY, &large).await.unwrap();
     assert!(
         !search(
             &repository,
@@ -540,7 +581,7 @@ async fn postgres_pgvector_filters_before_candidate_limit_and_bounds_query_union
             ..template.clone()
         })
         .collect();
-    repository.attach(&store.id, "fixture", &large).await.unwrap();
+    repository.attach(&store.id, INDEXED_IDENTITY, &large).await.unwrap();
     let filtered = SearchRequest {
         max_num_results: Some(1),
         filters: Some(comparison(
@@ -604,7 +645,10 @@ async fn postgres_pgvector_normalizes_extreme_vectors_and_serializes_replica_set
     let mut attachment = attachment(&file, &store);
     attachment.chunks[0].embedding = Some(vec![1e30, 0.0]);
     attachment.chunks[1].embedding = Some(vec![0.0, 1e-30]);
-    first.create_store(&store, "fixture", &[attachment]).await.unwrap();
+    first
+        .create_store(&store, INDEXED_IDENTITY, &[attachment])
+        .await
+        .unwrap();
     for vector in [vec![1e30, 0.0], vec![0.0, 1e-30]] {
         let result = second
             .search(
@@ -621,7 +665,7 @@ async fn postgres_pgvector_normalizes_extreme_vectors_and_serializes_replica_set
         assert!((result[0].score - 1.0).abs() < f64::EPSILON);
     }
     let norms: Vec<f64> =
-        sqlx::query_scalar("SELECT vector_norm(embedding) FROM file_search_chunks WHERE store_id = $1")
+        sqlx::query_scalar("SELECT vector_norm(embedding) FROM file_search_pgvector_chunks WHERE store_id = $1")
             .bind(&store.id)
             .fetch_all(pool.as_ref())
             .await

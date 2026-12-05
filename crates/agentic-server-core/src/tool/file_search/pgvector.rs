@@ -1,7 +1,7 @@
 //! pgvector adapter over the portable metadata and blob-cleanup repository.
 //!
-//! A generated column projects vectors in the metadata transaction, so failed
-//! publication and cascading deletion cannot leave searchable index orphans.
+//! The PostgreSQL projection follows chunk publication and deletion in the
+//! metadata transaction, so failed writes cannot leave searchable index orphans.
 
 use super::{provider::FileSearchRepository, ranking};
 use crate::{

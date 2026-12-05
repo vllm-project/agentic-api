@@ -345,13 +345,14 @@ Per-store ingestion retains the SQL provider's 64 MiB and 10,000-chunk limits.
 ### Startup and existing data
 
 The PostgreSQL backend schema step in `storage/schema/pgvector.rs` creates the
-optional `vector` extension, a stored generated vector projection of chunk data
-(unit-normalized after float32 conversion), a full-text GIN index, and one ANN
-index per configured dimension. This is an optional backend schema step after
+optional `vector` extension, the `file_search_pgvector_chunks` projection, a
+full-text GIN index, and one ANN index per configured dimension. The projection
+stores unit-normalized float32 vectors and full-text search documents for
+pgvector stores. This is an optional backend schema step after
 portable migrations; SQLite and unconfigured PostgreSQL databases do not require
 the extension.
-Projection updates and cascading deletion occur in the same transaction as
-metadata, so failed publication cannot expose partial attachments.
+A PostgreSQL trigger writes the projection in the chunk transaction. Deleting a
+chunk cascades to its projection row. Failed publication rolls both writes back.
 
 The database role needs extension, table-alteration, and index-creation privileges;
 managed services may require an administrator to install `vector` first.
@@ -362,9 +363,9 @@ database must use identical index construction settings. Established searches do
 not hold the setup advisory lock. Increasing only search-time settings does not
 rebuild the index.
 
-The generated column backfills existing chunk rows without changing their JSON.
-Vector stores retain their provider identity: recreate and reingest stores when
-switching from SQL exact search or sqlite-vec, or changing pgvector dimensions.
+Initialization backfills existing chunks from pgvector stores. Exact-search
+embeddings remain in their original format. Recreate and reingest stores when
+switching providers or changing pgvector dimensions.
 Changing HNSW/IVFFlat construction or recall settings preserves store identity.
 
 ### Supervisor-managed schema
@@ -374,14 +375,13 @@ on startup. Operators create the projection and indexes after applying the
 portable migrations. Use the gateway's database search path, with the schema
 containing `file_search_chunks` first and the `vector` extension visible.
 
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
+Install the extension as a database role with the required privileges, then run
+the projection SQL from the gateway source checkout for the installed version.
 
-ALTER TABLE file_search_chunks ADD COLUMN embedding vector
-    GENERATED ALWAYS AS (l2_normalize((data::jsonb ->> 'embedding')::vector)) STORED;
-
-CREATE INDEX file_search_chunks_text ON file_search_chunks
-    USING gin (to_tsvector('simple', data::jsonb ->> 'text'));
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction \
+    -f crates/agentic-server-core/src/storage/schema/pgvector_projection.sql
 ```
 
 Create the ANN index for your configured method. The examples use 768 dimensions
@@ -392,7 +392,7 @@ comment against the configured method and construction options.
 For HNSW, create the index before startup.
 
 ```sql
-CREATE INDEX file_search_vector_768 ON file_search_chunks
+CREATE INDEX file_search_vector_768 ON file_search_pgvector_chunks
     USING hnsw ((embedding::vector(768)) vector_cosine_ops)
     WITH (m = 16, ef_construction = 64) WHERE vector_dims(embedding) = 768;
 COMMENT ON INDEX file_search_vector_768 IS 'hnsw m = 16, ef_construction = 64';
@@ -404,7 +404,7 @@ vectors of the configured dimension. At that point semantic and hybrid searches
 require the index. The operator owns index creation and rebuilds in this mode.
 
 ```sql
-CREATE INDEX file_search_vector_768 ON file_search_chunks
+CREATE INDEX file_search_vector_768 ON file_search_pgvector_chunks
     USING ivfflat ((embedding::vector(768)) vector_cosine_ops)
     WITH (lists = 100) WHERE vector_dims(embedding) = 768;
 COMMENT ON INDEX file_search_vector_768 IS 'ivfflat lists = 100';

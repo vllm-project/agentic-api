@@ -2099,20 +2099,20 @@ Retrieval reads by response ID with no principal check, like every stored-respon
   See [Schema, migrations, and where data goes](#schema-migrations-and-where-data-goes).
 - **`file_search.rs`** — portable file, vector-store, attachment, and chunk
   persistence. Migration `0011_file_search_vec_map.sql` owns the portable
-  sqlite-vec row map; `storage/file_search/sqlite_vec_index.rs` owns per-store
+  sqlite-vec row map; `storage/models/file_search/sqlite_vec.rs` owns per-store
   `vec0` virtual tables and index operations after the provider loads its trusted
   SQLite extension. Index staging and metadata publication share one
   `BEGIN IMMEDIATE` transaction. The default
   exact-search provider retains a 64 MiB serialized-corpus limit; sqlite-vec
   admits 256 MiB. Its keyword, hybrid, and filtered semantic paths use that
   same provider limit when they read chunks for exact ranking.
-  The optional pgvector adapter uses `storage/file_search/pgvector.rs` for
+  The optional pgvector adapter uses `storage/models/file_search/pgvector.rs` for
   bounded native candidate selection and typed SQL filters. Optional projection
   and index DDL live in `storage/schema/pgvector.rs`, which verifies without DDL
   in supervisor mode (including deferred IVFFlat maintenance). Shared metadata
   forwarding lives in `FileSearchRepository` defaults over `metadata()`.
-  Generated vector columns share metadata transactions;
-  no extension is required by portable migrations. Its repository in
+  A PostgreSQL trigger projects pgvector-owned chunks in their metadata transaction.
+  Portable migrations require no vector extension. Its repository in
   `tool/file_search/pgvector.rs` implements the same injectable provider contract
   and uses the shared final ranker. See the file-search guide for startup DDL
   privileges, index rebuilds, recall settings, and provider identity changes.
@@ -2251,8 +2251,9 @@ change to what is persisted needs the same: record OpenAI with the recorder, the
 **One connection layer, portable queries.** The backend is chosen once, from the database URL: the default is a
 SQLite file under `AGENTIC_API_HOME`; `DATABASE_URL` or the configured URL may select PostgreSQL. `pool.rs` owns
 backend-specific connection tuning, and `schema.rs` owns backend-specific migration and verification steps.
-Everything in `models/` is portable SQL over `sqlx::Any`: no backend checks, and no dialect functions such as
-`json_each` or `json_array_elements_text`. `lock_in_tx` is the only exception. When a query seems to need
+Shared queries in `models/` use portable SQL over `sqlx::Any` with no backend checks or dialect functions such as
+`json_each` or `json_array_elements_text`. `lock_in_tx` and the optional file-search index modules use backend-specific SQL
+for their database operations. When a query seems to need
 backend-specific SQL, restructure it (for example, two portable queries, or ordering in Rust) instead of branching.
 
 **Migrations.** Schema changes are SQL files in `crates/agentic-server-core/migrations/`, embedded with
