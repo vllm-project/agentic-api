@@ -10,7 +10,9 @@ use http::StatusCode;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::{GatewayOptions, ServerError, build_state, drain_gateway, serve_gateway};
+use super::{
+    GatewayOptions, ServerError, build_state, drain_gateway, serve_gateway, start_file_search, stop_file_search,
+};
 use crate::auth::OidcAuthenticator;
 use crate::handler::convert_response;
 use crate::model_capabilities::ServedModel;
@@ -58,12 +60,14 @@ pub async fn run_direct(
         () = shutdown.cancelled() => return Ok(()),
         result = startup => result?,
     };
+    let file_search = start_file_search(&state);
     let serving = serve_gateway(state, gateway.host, gateway.port, authenticator, gateway.rate_limit);
     tokio::pin!(serving);
-    tokio::select! {
+    let served = tokio::select! {
         result = &mut serving => result,
         () = shutdown.cancelled() => drain_gateway(serving.as_mut()).await,
-    }
+    };
+    stop_file_search(file_search, served).await
 }
 
 pub(crate) async fn unsupported_endpoint(_request: Request, _next: Next) -> Response {

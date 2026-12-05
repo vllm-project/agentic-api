@@ -2,7 +2,7 @@
 
 use sqlx::Acquire;
 
-use super::lifecycle;
+use super::{batches, lifecycle};
 use crate::utils::common::utcnow_str;
 
 use crate::storage::{DatabaseBackend, DbPool, DbTransaction, file_search::Collection};
@@ -98,7 +98,11 @@ pub(crate) async fn delete_item(
 ) -> Result<(), FileSearchError> {
     with_sqlite_full_sync(pool, matches!(collection, Collection::Files), async |connection| {
         let mut tx = connection.begin().await?;
+        if !matches!(collection, Collection::Stores) {
+            super::lock_source(&mut tx, id).await?;
+        }
         if matches!(collection, Collection::Files) {
+            batches::invalidate(&mut tx, None, Some(id)).await?;
             sqlx::query(
                 "INSERT INTO file_search_blob_cleanup (file_id, owner_token, intent, lease_expires_at) \
                  SELECT id, 'delete', 'delete', 0 FROM file_search_files \
@@ -114,6 +118,12 @@ pub(crate) async fn delete_item(
                 return Err(lifecycle::expired_store());
             }
             lifecycle::require_live_store(&mut tx, store_id, utcnow_str()).await?;
+            batches::invalidate(&mut tx, Some(store_id), Some(id)).await?;
+        } else if matches!(collection, Collection::Stores) {
+            if !lifecycle::lock_store(&mut tx, id).await? {
+                return Err(lifecycle::expired_store());
+            }
+            batches::invalidate(&mut tx, Some(id), None).await?;
         }
         let filter = if store_id.is_some() {
             " AND store_id = $2 AND file_id IN \

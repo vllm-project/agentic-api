@@ -10,8 +10,8 @@ use crate::storage::{
     file_search::{StoredChunk, validate_capacity_with_limit},
 };
 use crate::types::file_search::{
-    FileAttributes, FileCounts, FileSearchError, UpdateVectorStoreRequest, VectorStoreExpirationAnchor,
-    VectorStoreExpiresAfter, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
+    AttachmentStatus, FileAttributes, FileCounts, FileSearchError, UpdateVectorStoreRequest,
+    VectorStoreExpirationAnchor, VectorStoreExpiresAfter, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
 };
 use crate::utils::common::utcnow_str;
 
@@ -247,6 +247,7 @@ pub(crate) async fn expire_store(pool: &DbPool, id: &str) -> Result<bool, FileSe
         .rows_affected()
         == 1;
     if expired {
+        super::batches::invalidate(&mut tx, Some(id), None).await?;
         sqlx::query(DELETE_STORE_ATTACHMENTS).bind(id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
@@ -261,6 +262,7 @@ pub(crate) async fn update_attachment(
     max_bytes: i64,
 ) -> Result<VectorStoreFileObject, FileSearchError> {
     let mut tx = pool.begin().await?;
+    super::lock_source(&mut tx, file_id).await?;
     if !lock_store(&mut tx, store_id).await? {
         return Err(expired_store());
     }
@@ -275,19 +277,23 @@ pub(crate) async fn update_attachment(
             .ok_or_else(|| FileSearchError::NotFound("Vector store file not found".into()))?;
     let mut object: VectorStoreFileObject = serde_json::from_str(&data)?;
     object.attributes = attributes;
+    let serialized = serde_json::to_string(&object)?;
     let changed = sqlx::query(
         "UPDATE file_search_attachments SET data = $3 WHERE store_id = $1 AND file_id = $2 \
          AND file_id IN (SELECT id FROM file_search_files WHERE expires_at IS NULL OR expires_at > $4)",
     )
     .bind(store_id)
     .bind(file_id)
-    .bind(serde_json::to_string(&object)?)
+    .bind(&serialized)
     .bind(utcnow_str())
     .execute(&mut *tx)
     .await?
     .rows_affected();
     if changed != 1 {
         return Err(FileSearchError::NotFound("Vector store file not found".into()));
+    }
+    if object.status == AttachmentStatus::InProgress {
+        super::batches::update_pending_snapshot(&mut tx, store_id, file_id, &serialized).await?;
     }
     let other_bytes: i64 = sqlx::query_scalar(
         "SELECT CAST(COALESCE(SUM(storage_bytes), 0) AS BIGINT) \

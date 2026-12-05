@@ -2,8 +2,8 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 70;
-pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 21;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 89;
+pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 26;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
 pub(super) async fn postgres_required_schema_column_count<'e, E>(executor: E) -> DbResult<i64>
@@ -67,6 +67,25 @@ where
                  ('file_search_attachments', 'data', 'text', 'NO'), \
                  ('file_search_attachments', 'status', 'text', 'NO'), \
                  ('file_search_attachments', 'parsed_content', 'text', 'YES'), \
+                 ('file_search_attachments', 'generation', 'text', 'NO'), \
+                 ('file_search_batches', 'id', 'text', 'NO'), \
+                 ('file_search_batches', 'store_id', 'text', 'NO'), \
+                 ('file_search_batches', 'created_at', 'bigint', 'NO'), \
+                 ('file_search_batches', 'cancelled', 'bigint', 'NO'), \
+                 ('file_search_jobs', 'id', 'text', 'NO'), \
+                 ('file_search_jobs', 'batch_id', 'text', 'NO'), \
+                 ('file_search_jobs', 'store_id', 'text', 'NO'), \
+                 ('file_search_jobs', 'file_id', 'text', 'NO'), \
+                 ('file_search_jobs', 'generation', 'text', 'NO'), \
+                 ('file_search_jobs', 'created_at', 'bigint', 'NO'), \
+                 ('file_search_jobs', 'updated_at', 'bigint', 'NO'), \
+                 ('file_search_jobs', 'state', 'text', 'NO'), \
+                 ('file_search_jobs', 'options', 'text', 'NO'), \
+                 ('file_search_jobs', 'identity', 'text', 'NO'), \
+                 ('file_search_jobs', 'snapshot', 'text', 'NO'), \
+                 ('file_search_jobs', 'claim_token', 'text', 'YES'), \
+                 ('file_search_jobs', 'lease_until', 'bigint', 'YES'), \
+                 ('file_search_jobs', 'attempts', 'bigint', 'NO'), \
                  ('file_search_chunks', 'store_id', 'text', 'NO'), \
                  ('file_search_chunks', 'file_id', 'text', 'NO'), \
                  ('file_search_chunks', 'chunk_index', 'bigint', 'NO'), \
@@ -128,6 +147,11 @@ where
                   'FOREIGN KEY (previous_response_id) REFERENCES responses(id) ON DELETE SET NULL'), \
                  ('conversations', 'f', \
                   'FOREIGN KEY (latest_response_id) REFERENCES responses(id) ON DELETE SET NULL'), \
+                 ('file_search_batches', 'p', 'PRIMARY KEY (id)'), \
+                 ('file_search_batches', 'f', 'FOREIGN KEY (store_id) REFERENCES file_search_stores(id) ON DELETE CASCADE'), \
+                 ('file_search_jobs', 'p', 'PRIMARY KEY (id)'), \
+                 ('file_search_jobs', 'f', 'FOREIGN KEY (batch_id) REFERENCES file_search_batches(id) ON DELETE CASCADE'), \
+                 ('file_search_jobs', 'u', 'UNIQUE (batch_id, file_id)'), \
                  ('file_search_files', 'p', 'PRIMARY KEY (id)'), \
                  ('file_search_blob_cleanup', 'p', 'PRIMARY KEY (file_id)'), \
                  ('file_search_stores', 'p', 'PRIMARY KEY (id)'), \

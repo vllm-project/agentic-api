@@ -7,6 +7,7 @@ use agentic_core::types::file_search::{
     AttachFileRequest, CreateVectorStoreRequest, FileExpirationAnchor, FileExpiresAfter, FileSearchError, ListParams,
     SearchRequest,
 };
+pub(crate) mod batches;
 pub(crate) mod lifecycle;
 use lifecycle::{update_vector_store, update_vector_store_file, vector_store_file_content};
 #[path = "multipart_limits.rs"]
@@ -49,6 +50,22 @@ pub(crate) fn router(max_request_body_size: usize) -> Router<AppState> {
         .route(
             "/v1/vector_stores/{store_id}/files/{file_id}/content",
             get(vector_store_file_content),
+        )
+        .route(
+            "/v1/vector_stores/{store_id}/file_batches",
+            post(batches::create_file_batch),
+        )
+        .route(
+            "/v1/vector_stores/{store_id}/file_batches/{batch_id}",
+            get(batches::get_file_batch),
+        )
+        .route(
+            "/v1/vector_stores/{store_id}/file_batches/{batch_id}/cancel",
+            post(batches::cancel_file_batch),
+        )
+        .route(
+            "/v1/vector_stores/{store_id}/file_batches/{batch_id}/files",
+            get(batches::list_file_batch_files),
         )
         .route("/v1/vector_stores/{store_id}/search", post(search))
         .layer(DefaultBodyLimit::max(max_request_body_size))

@@ -495,3 +495,41 @@ CREATE INDEX file_search_vector_768 ON file_search_pgvector_chunks
     WITH (lists = 100) WHERE vector_dims(embedding) = 768;
 COMMENT ON INDEX file_search_vector_768 IS 'ivfflat lists = 100';
 ```
+
+## Asynchronous vector store file batches
+
+Create work with `POST /v1/vector_stores/{store_id}/file_batches` and exactly one
+of `file_ids` or `files`, with one to 2,000 members. Shared attributes and
+chunking settings apply to `file_ids`. When using `files`, supply each member's
+options alongside its ID. Auto chunk boundaries and the contextual model
+identity resolve at creation.
+
+Retrieve a batch from `GET /v1/vector_stores/{store_id}/file_batches/{batch_id}`.
+Post to its `/cancel` route to cancel outstanding members. Get its `/files`
+route to list membership snapshots using `filter`, `limit`, `order`, `before`,
+and `after`.
+
+Creation records every member and pending attachment atomically. A request with
+duplicate IDs, missing or expired uploads, or any existing non-completed
+attachment fails without creating a batch. An existing completed attachment is
+reused with its current options. New members may fail individually. The batch's
+status becomes `completed` when every member finishes, and `file_counts`
+reports the individual outcomes. Cancelling preserves completed and failed
+members, marks unfinished members cancelled, and invalidates their work.
+Membership snapshots survive detach and upload deletion. Deleting the vector
+store removes its history.
+
+The gateway runs up to four workers per instance, sharing the ingestion
+capacity used by synchronous attachments. Replicas sharing the database also
+need shared Files storage and matching model configuration. A worker claims a
+30-second lease and renews it once per second. Restarted workers reclaim expired
+leases, and a worker that loses its lease cannot publish chunks. Native SQL and
+pgvector support batch ingestion. With SQLite vec, use the synchronous attachment
+API.
+
+In `[vector_stores.file_batch_params]`,
+`max_concurrent_files_per_batch` limits active jobs in each batch across
+instances (default 3, range 1–32). `file_batch_chunk_size` bounds each claim
+scan and store expiration sweep (default 10, range 1–1000).
+`cleanup_interval_seconds` controls the store expiration sweep (default 30,
+range 1–604800). File and blob cleanup run every 30 seconds.

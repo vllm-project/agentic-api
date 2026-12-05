@@ -19,5 +19,5 @@ pub use crate::types::file_search::FileSearchError;
 pub use handler::{FileSearchExecutionParams, FileSearchExecutor, FileSearchHandler};
 pub use pgvector::PgvectorRepository;
 pub use provider::{FileBlobStore, FileSearchRepository};
-pub use service::{FileDownload, FileSearchService, FileUpload, MAX_FILE_BYTES};
+pub use service::{FileDownload, FileSearchRuntime, FileSearchService, FileUpload, MAX_FILE_BYTES};
 pub use sqlite_vec::SqliteVecRepository;
