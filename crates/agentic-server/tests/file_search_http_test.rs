@@ -702,6 +702,19 @@ async fn vector_store_lifecycle_routes_update_and_list_attachments() {
 
 #[tokio::test]
 async fn file_batch_routes_preserve_membership_and_cancel_unclaimed_work() {
+    let cassette: Value = serde_yml::from_str(include_str!(
+        "../../agentic-server-core/tests/cassettes/text_files/responses/files-api-batches-gateway-keyword.yaml"
+    ))
+    .unwrap();
+    let recorded = |filename: &str| {
+        cassette["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|turn| turn["filename"] == filename)
+            .map(|turn| &turn["response"])
+            .unwrap()
+    };
     let server = gateway().await;
     let client = reqwest::Client::new();
     let file = api_json(
@@ -720,20 +733,24 @@ async fn file_batch_routes_preserve_membership_and_cancel_unclaimed_work() {
         .send()
         .await
         .unwrap();
-    assert_eq!(duplicate.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(u64::from(duplicate.status().as_u16()), recorded("t12")["status_code"]);
 
     let created = api_json(client.post(&batches).json(&json!({"file_ids": [file["id"]]}))).await;
-    assert_eq!(created["object"], "vector_store.files_batch");
-    assert_eq!(created["status"], "in_progress");
-    assert_eq!(created["file_counts"]["total"], 1);
+    for key in ["object", "status", "file_counts"] {
+        assert_eq!(created[key], recorded("t15")["body"][key]);
+    }
     let batch_url = format!("{batches}/{}", created["id"].as_str().unwrap());
     assert_eq!(api_json(client.get(&batch_url)).await, created);
 
     let cancelled = api_json(client.post(format!("{batch_url}/cancel"))).await;
-    assert_eq!(cancelled["status"], "cancelled");
-    assert_eq!(cancelled["file_counts"]["cancelled"], 1);
+    for key in ["status", "file_counts"] {
+        assert_eq!(cancelled[key], recorded("t16")["body"][key]);
+    }
     let listed = api_json(client.get(format!("{batch_url}/files?filter=cancelled"))).await;
     assert_eq!(listed["object"], "list");
     assert_eq!(listed["data"][0]["id"], file["id"]);
-    assert_eq!(listed["data"][0]["status"], "cancelled");
+    assert_eq!(
+        listed["data"][0]["status"],
+        recorded("t18")["body"]["data"][0]["status"]
+    );
 }

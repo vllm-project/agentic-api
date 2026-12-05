@@ -1587,6 +1587,10 @@ python crates/agentic-server-core/tests/cassettes/record_cassette.py \
   --gateway http://127.0.0.1:9000 --output /tmp/batches-gateway.yaml
 ```
 
-The OpenAI run uses `OPENAI_API_KEY`. Inspect statuses and counts in both files
-before adding replay assertions. Worker ownership, restart, and cancellation
-races are covered by the deterministic storage tests.
+The OpenAI run uses `OPENAI_API_KEY`. The checked-in
+`text_files/responses/files-api-batches-gateway-keyword.yaml` was recorded
+against the local gateway on SQLite with keyword retrieval and no model
+credentials. Its duplicate, queue, cancellation, and filtered membership
+responses are checked in the file-search HTTP tests. The OpenAI reference
+capture is pending. Deterministic storage tests cover worker ownership, restart,
+and cancellation races.

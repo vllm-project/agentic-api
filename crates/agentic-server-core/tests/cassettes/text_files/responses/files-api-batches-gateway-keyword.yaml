@@ -1,0 +1,574 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS1iMGE5NGUwYTRjNzk5OTc1NjEyZTc3NzhmZjczNjJkOA0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLWIwYTk0ZTBhNGM3OTk5NzU2MTJlNzc3OGZmNzM2MmQ4DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0iYmF0Y2gtbm90ZXMudHh0Ig0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluDQoNCkRlcGxveW1lbnQgY2hlY2tsaXN0Ci0gUmVnaW9uOiBldS13ZXN0Ci0gUmVsZWFzZSBjb2Rld29yZDogUEFQQVlBLTcKLSBPd25lcjogcGxhdGZvcm0gdGVhbQoNCi0tYjBhOTRlMGE0Yzc5OTk3NTYxMmU3Nzc4ZmY3MzYyZDgtLQ0K
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=b0a94e0a4c799975612e7778ff7362d8
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+      object: file
+      bytes: 91
+      created_at: 1796493616
+      filename: batch-notes.txt
+      purpose: assistants
+      status: processed
+- filename: t2
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS00MWFkY2Q5MDhlYjdjZjI3MWNkOGY0MzhlODY3NzZlYQ0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLTQxYWRjZDkwOGViN2NmMjcxY2Q4ZjQzOGU4Njc3NmVhDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0iYmF0Y2gtbWFsZm9ybWVkLnR4dCINCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbg0KDQr//g0KLS00MWFkY2Q5MDhlYjdjZjI3MWNkOGY0MzhlODY3NzZlYS0tDQo=
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=41adcd908eb7cf271cd8f438e86776ea
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a2475d-2585-7272-a8ee-9f277b689908
+      object: file
+      bytes: 2
+      created_at: 1796493616
+      filename: batch-malformed.txt
+      purpose: assistants
+      status: processed
+- filename: t3
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS1iZmNiMjhjZWUwMWJkYTkyNWE0ODI1Y2NlYWMwZGQ1Nw0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLWJmY2IyOGNlZTAxYmRhOTI1YTQ4MjVjY2VhYzBkZDU3DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0iYmF0Y2gtY2FuY2VsLnR4dCINCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbg0KDQpEZXBsb3ltZW50IGNoZWNrbGlzdAotIFJlZ2lvbjogZXUtd2VzdAotIFJlbGVhc2UgY29kZXdvcmQ6IFBBUEFZQS03Ci0gT3duZXI6IHBsYXRmb3JtIHRlYW0KDQotLWJmY2IyOGNlZTAxYmRhOTI1YTQ4MjVjY2VhYzBkZDU3LS0NCg==
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=bfcb28cee01bda925a4825cceac0dd57
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a2475d-2612-70e1-b6cf-d36f1f10683c
+      object: file
+      bytes: 91
+      created_at: 1796493616
+      filename: batch-cancel.txt
+      purpose: assistants
+      status: processed
+- filename: t4
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      name: batch probe
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+      object: vector_store
+      created_at: 1796493616
+      name: batch probe
+      description: null
+      usage_bytes: 0
+      file_counts:
+        in_progress: 0
+        completed: 0
+        failed: 0
+        cancelled: 0
+        total: 0
+      status: completed
+      metadata: {}
+      last_active_at: 1796493616
+      expires_after: null
+      expires_at: null
+- filename: t5
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches
+    query_params: {}
+    body:
+      files:
+      - file_id: file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+        attributes:
+          probe: first
+      - file_id: file-01a2475d-2585-7272-a8ee-9f277b689908
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vsfb_01a2475d28ae77c3abe530a23d87019e
+      object: vector_store.files_batch
+      created_at: 1796493617
+      vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+      status: in_progress
+      file_counts:
+        in_progress: 2
+        completed: 0
+        failed: 0
+        cancelled: 0
+        total: 2
+- filename: t6
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches/vsfb_01a2475d28ae77c3abe530a23d87019e
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vsfb_01a2475d28ae77c3abe530a23d87019e
+      object: vector_store.files_batch
+      created_at: 1796493617
+      vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+      status: in_progress
+      file_counts:
+        in_progress: 2
+        completed: 0
+        failed: 0
+        cancelled: 0
+        total: 2
+- filename: t7
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches/vsfb_01a2475d28ae77c3abe530a23d87019e
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vsfb_01a2475d28ae77c3abe530a23d87019e
+      object: vector_store.files_batch
+      created_at: 1796493617
+      vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+      status: completed
+      file_counts:
+        in_progress: 0
+        completed: 1
+        failed: 1
+        cancelled: 0
+        total: 2
+- filename: t8
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches/vsfb_01a2475d28ae77c3abe530a23d87019e/files
+    query_params:
+      limit: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a2475d-2585-7272-a8ee-9f277b689908
+        object: vector_store.file
+        created_at: 1796493617
+        vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+        status: failed
+        usage_bytes: 0
+        attributes: {}
+        chunking_strategy:
+          type: static
+          static:
+            max_chunk_size_tokens: 800
+            chunk_overlap_tokens: 400
+        last_error:
+          code: invalid_file
+          message: Text files must use UTF-8 encoding
+      first_id: file-01a2475d-2585-7272-a8ee-9f277b689908
+      last_id: file-01a2475d-2585-7272-a8ee-9f277b689908
+      has_more: true
+- filename: t9
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches/vsfb_01a2475d28ae77c3abe530a23d87019e/files
+    query_params:
+      limit: '1'
+      after: file-01a2475d-2585-7272-a8ee-9f277b689908
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+        object: vector_store.file
+        created_at: 1796493617
+        vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+        status: completed
+        usage_bytes: 91
+        attributes:
+          probe: first
+        chunking_strategy:
+          type: static
+          static:
+            max_chunk_size_tokens: 800
+            chunk_overlap_tokens: 400
+        last_error: null
+      first_id: file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+      last_id: file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+      has_more: false
+- filename: t10
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches/vsfb_01a2475d28ae77c3abe530a23d87019e/files
+    query_params:
+      filter: completed
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+        object: vector_store.file
+        created_at: 1796493617
+        vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+        status: completed
+        usage_bytes: 91
+        attributes:
+          probe: first
+        chunking_strategy:
+          type: static
+          static:
+            max_chunk_size_tokens: 800
+            chunk_overlap_tokens: 400
+        last_error: null
+      first_id: file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+      last_id: file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+      has_more: false
+- filename: t11
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches/vsfb_01a2475d28ae77c3abe530a23d87019e/files
+    query_params:
+      filter: failed
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a2475d-2585-7272-a8ee-9f277b689908
+        object: vector_store.file
+        created_at: 1796493617
+        vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+        status: failed
+        usage_bytes: 0
+        attributes: {}
+        chunking_strategy:
+          type: static
+          static:
+            max_chunk_size_tokens: 800
+            chunk_overlap_tokens: 400
+        last_error:
+          code: invalid_file
+          message: Text files must use UTF-8 encoding
+      first_id: file-01a2475d-2585-7272-a8ee-9f277b689908
+      last_id: file-01a2475d-2585-7272-a8ee-9f277b689908
+      has_more: false
+- filename: t12
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches
+    query_params: {}
+    body:
+      file_ids:
+      - file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+      - file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Duplicate file IDs are not allowed in a batch
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t13
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches
+    query_params: {}
+    body:
+      file_ids:
+      - file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vsfb_01a2475d2dd479c29e7f0d77e4242c17
+      object: vector_store.files_batch
+      created_at: 1796493618
+      vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+      status: completed
+      file_counts:
+        in_progress: 0
+        completed: 1
+        failed: 0
+        cancelled: 0
+        total: 1
+- filename: t14
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches
+    query_params: {}
+    body:
+      file_ids:
+      - file-01a2475d-2585-7272-a8ee-9f277b689908
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Batch file already has an unfinished or unsuccessful attachment;
+          detach it before retrying
+        type: conflict_error
+        code: conflict_error
+- filename: t15
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches
+    query_params: {}
+    body:
+      file_ids:
+      - file-01a2475d-2612-70e1-b6cf-d36f1f10683c
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vsfb_01a2475d2e51717181a61d97850a8ed5
+      object: vector_store.files_batch
+      created_at: 1796493618
+      vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+      status: in_progress
+      file_counts:
+        in_progress: 1
+        completed: 0
+        failed: 0
+        cancelled: 0
+        total: 1
+- filename: t16
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches/vsfb_01a2475d2e51717181a61d97850a8ed5/cancel
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vsfb_01a2475d2e51717181a61d97850a8ed5
+      object: vector_store.files_batch
+      created_at: 1796493618
+      vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+      status: cancelled
+      file_counts:
+        in_progress: 0
+        completed: 0
+        failed: 0
+        cancelled: 1
+        total: 1
+- filename: t17
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches/vsfb_01a2475d2e51717181a61d97850a8ed5
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vsfb_01a2475d2e51717181a61d97850a8ed5
+      object: vector_store.files_batch
+      created_at: 1796493618
+      vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+      status: cancelled
+      file_counts:
+        in_progress: 0
+        completed: 0
+        failed: 0
+        cancelled: 1
+        total: 1
+- filename: t18
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35/file_batches/vsfb_01a2475d2e51717181a61d97850a8ed5/files
+    query_params:
+      filter: cancelled
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a2475d-2612-70e1-b6cf-d36f1f10683c
+        object: vector_store.file
+        created_at: 1796493618
+        vector_store_id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+        status: cancelled
+        usage_bytes: 0
+        attributes: {}
+        chunking_strategy:
+          type: static
+          static:
+            max_chunk_size_tokens: 800
+            chunk_overlap_tokens: 400
+        last_error: null
+      first_id: file-01a2475d-2612-70e1-b6cf-d36f1f10683c
+      last_id: file-01a2475d-2612-70e1-b6cf-d36f1f10683c
+      has_more: false
+- filename: t19
+  request:
+    method: DELETE
+    path: /v1/vector_stores/vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a2475d-2696-77e1-ba91-fd981b68fc35
+      object: vector_store.deleted
+      deleted: true
+- filename: t20
+  request:
+    method: DELETE
+    path: /v1/files/file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a2475d-2554-78e2-a9e8-6118d4be8b47
+      object: file
+      deleted: true
+- filename: t21
+  request:
+    method: DELETE
+    path: /v1/files/file-01a2475d-2585-7272-a8ee-9f277b689908
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a2475d-2585-7272-a8ee-9f277b689908
+      object: file
+      deleted: true
+- filename: t22
+  request:
+    method: DELETE
+    path: /v1/files/file-01a2475d-2612-70e1-b6cf-d36f1f10683c
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a2475d-2612-70e1-b6cf-d36f1f10683c
+      object: file
+      deleted: true
