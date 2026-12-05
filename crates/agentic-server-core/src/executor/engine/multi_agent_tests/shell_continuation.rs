@@ -1,7 +1,7 @@
 //! Client shell continuation and public multi-agent lifecycle contracts.
 use super::*;
 use crate::StorageError;
-use crate::executor::{prepare_non_generating_turn, rehydrate::rehydrate};
+use crate::executor::{NonGeneratingTurn, rehydrate::rehydrate};
 use crate::types::io::{AgentMessageContent, InOutItem};
 use crate::utils::common::deserialize_from_value;
 
@@ -138,9 +138,8 @@ async fn child_shell_call_survives_checkpoint_and_client_continuation() {
             ] {
                 let mut invalid = continuation.clone();
                 invalid.input.push(serde_json::from_value::<InOutItem>(item).unwrap());
-                let ctx = rehydrate(invalid, &exec, None).await.unwrap();
                 assert!(matches!(
-                    prepare_non_generating_turn(ctx, &exec),
+                    NonGeneratingTurn::prepare(invalid, &exec, None).await,
                     Err(ExecutorError::InvalidRequest(message))
                         if message.contains("multi-agent continuation accepts")
                 ));
