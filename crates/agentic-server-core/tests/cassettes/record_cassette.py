@@ -2867,6 +2867,41 @@ def _record_files_search(
     _files_request(client, proxy_url, "DELETE", f"/v1/files/{tagged_id}")
 
 
+def _record_files_search_ranking(client: httpx.Client, proxy_url: str, target: str) -> None:
+    """Capture query rewrites and ranker choices using the public vector-store endpoint."""
+    file_id = None
+    store_id = None
+    try:
+        file_id = _files_upload(
+            client, proxy_url, "notes.txt", FILES_TEXT_FIXTURE.read_bytes(), "text/plain", "assistants"
+        )["id"]
+        store_id = _files_json(
+            client, proxy_url, "POST", "/v1/vector_stores",
+            json={"name": "agentic-file-search-ranking-probe", "file_ids": [file_id]},
+        )["id"]
+        _wait_for_store_file(client, target, store_id, file_id)
+        path = f"/v1/vector_stores/{store_id}/search"
+        for query, rewrite, ranker, threshold in (
+            ("What is the release codeword?", False, "auto", 0.0),
+            ("What is the release codeword?", True, "auto", 0.0),
+            (["release codeword", "deployment owner"], True, "auto", 0.0),
+            ("What is the release codeword?", True, "none", 0.0),
+            ("What is the release codeword?", True, "auto", 1.0),
+            ("What is the release codeword?", False, "default-2024-11-15", 0.0),
+            ("What is the release codeword?", False, "invalid-ranker", 0.0),
+        ):
+            _files_request(
+                client, proxy_url, "POST", path,
+                json={"query": query, "rewrite_query": rewrite, "max_num_results": 1,
+                      "ranking_options": {"ranker": ranker, "score_threshold": threshold}},
+            )
+    finally:
+        if store_id:
+            _files_request(client, proxy_url, "DELETE", f"/v1/vector_stores/{store_id}")
+        if file_id:
+            _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
+
+
 def _record_files_search_history(
     client: httpx.Client,
     proxy_url: str,
@@ -2998,6 +3033,8 @@ def run_files(
         _record_files_input(client, proxy_url, model, max_output_tokens)
     if scenario in {"search", "all"}:
         _record_files_search(client, proxy_url, target, model, max_output_tokens)
+    if scenario == "search-ranking":
+        _record_files_search_ranking(client, proxy_url, target)
     if scenario in {"search-history", "all"}:
         _record_files_search_history(client, proxy_url, target, model, max_output_tokens)
     if scenario in {"search-deletion", "all"}:
@@ -3808,7 +3845,7 @@ def run_responses(
 )
 @click.option(
     "--files-scenario",
-    type=click.Choice(["text", "image", "errors", "api", "input", "search", "search-history", "search-deletion", "compact", "all"]),
+    type=click.Choice(["text", "image", "errors", "api", "input", "search", "search-ranking", "search-history", "search-deletion", "compact", "all"]),
     default="all",
     show_default=True,
     help="Fixed Files API scenario (for --mode files).",

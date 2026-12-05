@@ -31,6 +31,7 @@ pub(super) fn rank(
         .as_ref()
         .and_then(|options| options.score_threshold)
         .unwrap_or(0.0);
+    let model_candidates = request.uses_model_ranker();
     for (query_index, query) in queries.iter().enumerate() {
         let keyword = if mode == SearchMode::Semantic {
             vec![0.0; chunks.len()]
@@ -67,7 +68,7 @@ pub(super) fn rank(
             }
         };
         for (index, score) in scores.into_iter().enumerate() {
-            if !request.uses_model_ranker() && (score <= 0.0 || score < threshold) {
+            if !model_candidates && (score <= 0.0 || score < threshold) {
                 continue;
             }
             let key = (chunks[index].file_id.as_str(), chunks[index].text.as_str());
@@ -127,8 +128,9 @@ impl SemanticCandidateAccumulator {
             .as_ref()
             .and_then(|options| options.score_threshold)
             .unwrap_or(0.0);
+        let model_candidates = request.uses_model_ranker();
         for (chunk, score) in candidates {
-            if (!request.uses_model_ranker() && (score <= 0.0 || score < threshold))
+            if (!model_candidates && (score <= 0.0 || score < threshold))
                 || !request
                     .filters
                     .as_ref()

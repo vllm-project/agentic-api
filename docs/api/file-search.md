@@ -51,6 +51,62 @@ and vector dimensions. Changing the provider or embedding configuration requires
 a new store and reingestion. The default SQL repository preserves the identities
 of stores created before provider injection was added.
 
+### Configure retrieval models
+
+Use `[vector_stores]` in `config.toml` to choose models for query rewriting, the
+reranker, and contextual ingestion. The model catalog belongs to the deployment.
+Queries and tool requests can select allowlisted models by name when a model
+selector is supported.
+
+```toml
+[vector_stores]
+default_provider_id = "local"
+
+[vector_stores.providers.local]
+base_url = "http://localhost:8001/v1"
+models = ["local-chat", "local-reranker"]
+api_key_env = "RETRIEVAL_API_KEY"
+
+[vector_stores.rewrite_query_params.model]
+provider_id = "local"
+model_id = "local-chat"
+
+[vector_stores.default_reranker_model]
+provider_id = "local"
+model_id = "local-reranker"
+
+[vector_stores.contextual_retrieval_params.model]
+provider_id = "local"
+model_id = "local-chat"
+```
+
+The example uses the existing `[file_search]` embedding settings. To select
+embeddings from the catalog, configure `[vector_stores.default_embedding_model]`
+with a provider and model instead of the legacy embedding settings. Its optional
+`embedding_dimensions` is validated against provider output and included in the
+stored embedding identity.
+
+On vector store search, `rewrite_query: true` rewrites each query before
+retrieval and returns the rewritten values in `search_query`. The Responses
+file search tool accepts the same setting as a gateway extension. The rewriting
+model receives the supplied queries.
+
+The default `ranker: "auto"` applies the deployment strategy. Set
+`default_reranker_strategy = "neural"` under `[vector_stores.chunk_retrieval_params]`
+to use the configured model by default. `ranker: "none"` bypasses the model.
+The gateway extensions `"neural"` and `"classifier"` use the configured vLLM
+`/rerank` endpoint on bounded candidates before applying the score threshold
+and final result limit. These gateway ranker names select a deployment model.
+OpenAI's named model rankers are unsupported. Retrieval quality and scores depend
+on the configured provider and model.
+
+To generate context during ingestion, use
+`"chunking_strategy":{"type":"contextual","contextual":{}}` when attaching files.
+This gateway extension sends the document and its chunks to the configured
+context model and uses its output as extra embedding input. Retrieved passages
+retain the original chunk text. `max_document_tokens` uses the gateway's bounded
+`cl100k_base` tokenization and limits the document before the model calls.
+
 ### Use sqlite-vec for semantic search
 
 For a file-backed SQLite deployment, install a trusted [sqlite-vec loadable
@@ -82,8 +138,7 @@ service with `FileHandler::new` and assign it to `ExecutionContext.file_handler`
 The HTTP routes and Responses built-in tool use that handler. A repository adapter
 can compose SQL metadata with Milvus or another vector index; a blob-store
 adapter can use S3, GCS, or Azure Blob Storage. This layer provides SQL and
-sqlite-vec and pgvector repositories and the local blob store. Other adapters and a
-configuration-file provider catalog are follow-up work.
+sqlite-vec and pgvector repositories and the local blob store. Storage provider configuration uses the existing typed file-search settings.
 Repository adapters expose their shared `FileSearchStorage` through `metadata()`;
 trait defaults forward metadata and blob-cleanup operations there. Adapters
 implement index identity, publication, and search, and override deletion when

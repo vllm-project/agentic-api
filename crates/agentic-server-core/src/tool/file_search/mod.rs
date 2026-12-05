@@ -3,8 +3,8 @@
 mod embeddings;
 pub(crate) mod handler;
 mod ingest;
-mod pgvector;
 mod models;
+mod pgvector;
 mod provider;
 mod ranking;
 mod service;
