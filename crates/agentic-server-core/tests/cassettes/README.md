@@ -1568,3 +1568,25 @@ record_compaction basic basic
 record_compaction tool-prior-compaction tool-prior
 record_compaction followup followup
 ```
+
+### Vector store file batch recordings
+
+Run the Files recorder's `batches` scenario for each target. Use a gateway
+configured with its SQL or pgvector file search repository. The scenario does
+not invoke an inference model. It records create, retrieve, filtered
+pagination, duplicate and already-attached inputs, and cancellation. It
+preserves the observed completion or cancellation outcome because a provider
+can finish before the cancellation request arrives.
+
+```sh
+python crates/agentic-server-core/tests/cassettes/record_cassette.py \
+  --mode files --files-scenario batches --turns 1 --no-stream \
+  --openai https://api.openai.com --output /tmp/batches-openai.yaml
+python crates/agentic-server-core/tests/cassettes/record_cassette.py \
+  --mode files --files-scenario batches --turns 1 --no-stream \
+  --gateway http://127.0.0.1:9000 --output /tmp/batches-gateway.yaml
+```
+
+The OpenAI run uses `OPENAI_API_KEY`. Inspect statuses and counts in both files
+before adding replay assertions. Worker ownership, restart, and cancellation
+races are covered by the deterministic storage tests.

@@ -66,6 +66,10 @@ impl FileSearchRepository for PgvectorRepository {
         &self.metadata
     }
 
+    fn supports_file_batch_ingestion(&self) -> bool {
+        true
+    }
+
     fn index_identity(&self) -> Option<&str> {
         Some(&self.identity)
     }

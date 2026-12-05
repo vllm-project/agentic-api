@@ -699,3 +699,41 @@ async fn vector_store_lifecycle_routes_update_and_list_attachments() {
     let no_failures = api_json(client.get(format!("{route}/files?filter=failed"))).await;
     assert_eq!(no_failures["data"], json!([]));
 }
+
+#[tokio::test]
+async fn file_batch_routes_preserve_membership_and_cancel_unclaimed_work() {
+    let server = gateway().await;
+    let client = reqwest::Client::new();
+    let file = api_json(
+        client
+            .post(format!("{}/v1/files", server.url))
+            .header("content-type", "multipart/form-data; boundary=upload")
+            .body(multipart("batch.txt", "batch content")),
+    )
+    .await;
+    let store = api_json(client.post(format!("{}/v1/vector_stores", server.url)).json(&json!({}))).await;
+    let store_id = store["id"].as_str().unwrap();
+    let batches = format!("{}/v1/vector_stores/{store_id}/file_batches", server.url);
+    let duplicate = client
+        .post(&batches)
+        .json(&json!({"file_ids": [file["id"], file["id"]]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status(), StatusCode::BAD_REQUEST);
+
+    let created = api_json(client.post(&batches).json(&json!({"file_ids": [file["id"]]}))).await;
+    assert_eq!(created["object"], "vector_store.files_batch");
+    assert_eq!(created["status"], "in_progress");
+    assert_eq!(created["file_counts"]["total"], 1);
+    let batch_url = format!("{batches}/{}", created["id"].as_str().unwrap());
+    assert_eq!(api_json(client.get(&batch_url)).await, created);
+
+    let cancelled = api_json(client.post(format!("{batch_url}/cancel"))).await;
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(cancelled["file_counts"]["cancelled"], 1);
+    let listed = api_json(client.get(format!("{batch_url}/files?filter=cancelled"))).await;
+    assert_eq!(listed["object"], "list");
+    assert_eq!(listed["data"][0]["id"], file["id"]);
+    assert_eq!(listed["data"][0]["status"], "cancelled");
+}

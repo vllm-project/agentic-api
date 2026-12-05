@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use tokio::sync::Semaphore;
 
-use super::FileSearchService;
+use super::{FileSearchService, INGESTION_WORKERS};
 use crate::{
     config::agentic_api_home,
     storage::{DbPool, file_search::FileSearchStorage, local_files::LocalFiles},
@@ -92,7 +92,7 @@ impl FileSearchService {
             embeddings: Embeddings::from_config(client.clone(), config)?,
             models: Models::new(client, vector_stores.clone()),
             vector_stores,
-            workers: Arc::new(Semaphore::new(4)),
+            workers: Arc::new(Semaphore::new(INGESTION_WORKERS)),
         })
     }
 }

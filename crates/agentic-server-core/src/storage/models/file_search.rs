@@ -16,6 +16,7 @@ use crate::types::file_search::{
 
 use crate::utils::common::utcnow_str;
 
+pub(crate) mod batches;
 pub(crate) mod blob_cleanup;
 pub(crate) mod lifecycle;
 pub(crate) mod pgvector;
@@ -105,8 +106,8 @@ macro_rules! define_store_publication {
             )?;
             let object = &attachment.object;
             let inserted = sqlx::query(
-                "INSERT INTO file_search_attachments (store_id, file_id, created_at, usage_bytes, data, storage_bytes, status, parsed_content) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                "INSERT INTO file_search_attachments (store_id, file_id, created_at, usage_bytes, data, storage_bytes, status, parsed_content, generation) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             )
             .bind(store_id)
             .bind(&object.id)
@@ -116,6 +117,7 @@ macro_rules! define_store_publication {
             .bind(storage_bytes)
             .bind(object.status.as_str())
             .bind(&attachment.parsed_content)
+            .bind(uuid::Uuid::now_v7().to_string())
             .execute(&mut $($deref)* connection)
             .await;
             if let Err(sqlx::Error::Database(error)) = &inserted {
@@ -177,6 +179,15 @@ define_store_publication!(
     SQLITE_VEC_MAX_CORPUS_BYTES,
     [*]
 );
+
+/// Serializes source deletion with batch creation and publication.
+async fn lock_source(tx: &mut DbTransaction<'_>, file_id: &str) -> Result<(), FileSearchError> {
+    sqlx::query("UPDATE file_search_files SET id = id WHERE id = $1")
+        .bind(file_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
 
 pub(crate) async fn insert_file_if_owned_in_tx(
     tx: &mut DbTransaction<'_>,

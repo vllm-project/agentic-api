@@ -109,6 +109,11 @@ pub trait FileSearchRepository: Send + Sync {
     /// index is replaced with incompatible data.
     fn index_identity(&self) -> Option<&str>;
 
+    /// Whether the portable attachment transaction also publishes this provider's index.
+    fn supports_file_batch_ingestion(&self) -> bool {
+        self.index_identity().is_none()
+    }
+
     fn upload_file_metadata<'a>(
         &'a self,
         file: &'a FileObject,
