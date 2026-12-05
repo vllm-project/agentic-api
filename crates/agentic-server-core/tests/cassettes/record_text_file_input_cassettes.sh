@@ -427,6 +427,17 @@ if scenario == "search-ranking":
             raise SystemExit("ERROR: search-ranking returned more than the requested result limit")
     if searches[-1].get("status_code") != 400:
         raise SystemExit("ERROR: search-ranking must reject the invalid ranker")
+if scenario == "search-lifecycle":
+    paths = [turn["request"]["path"] for turn in turns]
+    contents = [path for path in paths if path.startswith("/v1/vector_stores/") and path.endswith("/content")]
+    if uploads != 2 or len(contents) != 1:
+        raise SystemExit("ERROR: search-lifecycle needs two successful uploads and one parsed-content request")
+    if provider == "gateway" and any(
+        turn["response"]["status_code"] != 200
+        for turn in turns
+        if turn["request"]["path"] == contents[0]
+    ):
+        raise SystemExit("ERROR: gateway search-lifecycle parsed content must succeed")
 if scenario == "search-history":
     if len(turns) != 24 or any(turn["response"]["status_code"] != 200 for turn in turns):
         raise SystemExit("ERROR: search-history must complete all 24 HTTP exchanges")

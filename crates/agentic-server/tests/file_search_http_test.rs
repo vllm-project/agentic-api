@@ -684,6 +684,11 @@ async fn vector_store_lifecycle_routes_update_and_list_attachments() {
     let attrs = json!({"project":"moon"});
     let updated = api_json(client.post(&attachment).json(&json!({"attributes":attrs}))).await;
     assert_eq!(updated["attributes"], attrs);
+    let results = api_json(client.post(format!("{route}/search")).json(&json!({
+        "query": "lunar", "filters": {"type": "eq", "key": "project", "value": "moon"}
+    })))
+    .await;
+    assert_eq!(results["data"][0]["file_id"], file["id"]);
     let content = api_json(client.get(format!("{attachment}/content"))).await;
     assert_eq!(
         content["data"],
