@@ -3,10 +3,12 @@
 use std::collections::HashSet;
 
 use super::SqliteVecRepository;
-use crate::tool::file_search::ranking::{self, RankedSearchResult, SemanticCandidate, SemanticCandidateAccumulator};
+use crate::tool::file_search::ranking::{
+    self, RankedOrigin, RankedSearchResult, ScoredSemanticCandidate, SemanticCandidate, SemanticCandidateAccumulator,
+};
 use crate::{
     storage::{
-        file_search::{ChunkOrigin, MAX_CORPUS_CHUNKS, SQLITE_VEC_MAX_CORPUS_BYTES},
+        file_search::{MAX_CORPUS_CHUNKS, SQLITE_VEC_MAX_CORPUS_BYTES},
         models::file_search::sqlite_vec::{SqliteVecIndex, normalized_vector, table_name},
     },
     types::file_search::{FileSearchError, SearchMode, SearchRequest},
@@ -118,7 +120,7 @@ async fn fetch_candidates(
     index_rows: i64,
     published_rows: i64,
     request: &SearchRequest,
-) -> Result<Option<Vec<(ChunkOrigin, SemanticCandidate, f64)>>, FileSearchError> {
+) -> Result<Option<Vec<ScoredSemanticCandidate>>, FileSearchError> {
     let target = request.max_num_results.unwrap_or(10).max(1);
     let mut k = i64::try_from(target.saturating_add(1))
         .unwrap_or(i64::MAX)
@@ -148,7 +150,13 @@ async fn fetch_candidates(
                 if seen.insert((chunk.file_id.clone(), chunk.text.clone())) {
                     unique_scores.push(score);
                 }
-                candidates.push((row.origin, chunk, score));
+                candidates.push(ScoredSemanticCandidate {
+                    source: RankedOrigin {
+                        origin: row.origin,
+                        score,
+                    },
+                    chunk,
+                });
             }
         }
         if k == index_rows {
