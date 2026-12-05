@@ -114,6 +114,9 @@ def record_stopping(client: httpx.Client, proxy_url: str, model: str) -> None:
                             body={"model": model, "input": "hi", "stop_token_ids": [99999999]})
     if invalid["error"].get("param") != "stop_token_ids":
         raise RuntimeError(f"expected the invalid token ID to name its parameter: {invalid}")
+    # The default vLLM limit is four. A streaming request must receive the HTTP error before any SSE frame.
+    _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=400,
+                  body={"model": model, "input": "hi", "stream": True, "stop": ["a", "b", "c", "d", "e"]})
 
 
 def main() -> None:
@@ -139,8 +142,9 @@ def main() -> None:
     finally:
         _stop_proxy(proxy)
     document = yaml.safe_load(temporary.read_text())
-    if len(document["turns"]) != 10:
-        raise RuntimeError("expected ten captured requests")
+    expected_turns = 11 if args.scenario == "stopping" else 10
+    if len(document["turns"]) != expected_turns:
+        raise RuntimeError(f"expected {expected_turns} captured requests")
     temporary.replace(args.output)
 
 

@@ -88,11 +88,11 @@ exercise the real gateway with the shared token-level frontend fixture.
 
 ## Stop conditions
 
-`stopping/http.yaml` and `stopping/native.yaml` record the same ten JSON, SSE, and SQLite exchanges against
+`stopping/http.yaml` and `stopping/native.yaml` record the same eleven JSON, SSE, and SQLite exchanges against
 the Python vLLM HTTP frontend and the direct Rust frontend. Both used Qwen/Qwen2.5-0.5B-Instruct revision
 `7ae557604adf67be50417f59c2c2f167def9a775`, Python vLLM 0.34.0+cpu with the Metal 0.34.0 plugin,
-`generation_config = "vllm"`, and greedy decoding. Run the recorder against each gateway with its corresponding
-output path.
+`generation_config = "vllm"`, the default stop limits, and greedy decoding. Run the recorder against each gateway
+with its corresponding output path.
 
 ```bash
 python crates/agentic-server-native/tests/cassettes/record_native.py \
@@ -102,5 +102,8 @@ python crates/agentic-server-native/tests/cassettes/record_native.py \
 
 The control returns `alpha beta gamma`. The stops exercise matches crossing token boundaries and inside
 tokens, the tokenizer's ID for ` beta`, delimiter inclusion, an immediate stop, and an out-of-vocabulary ID.
+A streaming request with five stop strings records the HTTP 400 response before the first SSE event.
+The native adapter enforces the pinned vLLM limit of 128 distinct stop IDs. The Python 0.34.0+cpu wheel
+used for this comparison accepted 129 distinct IDs.
 Retrieval and continuation check the stopped message. The offline gateway replay feeds the entire control
 text in two token batches so the real decoder has to recognize the split delimiter.

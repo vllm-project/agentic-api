@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use agentic_core::types::io::OutputItem;
 use agentic_core::types::request_response::ResponsePayload;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::gateway::{self, Generation};
 use super::{array, client, events, output, streamed, text, value_str};
@@ -144,7 +144,7 @@ fn native_and_http_recordings_agree_on_stop_conditions() {
     for (capture, native) in [(STOP_HTTP, false), (STOP_NATIVE, true)] {
         let cassette: Value = serde_yaml::from_str(capture).unwrap();
         let turns = array(&cassette["turns"]);
-        assert_eq!(turns.len(), 10);
+        assert_eq!(turns.len(), 11);
         for (index, expected, sampled_tokens) in [
             (0, "alpha beta gamma", 4),
             (1, "alpha b", 3),
@@ -188,6 +188,15 @@ fn native_and_http_recordings_agree_on_stop_conditions() {
         }
         assert_eq!(turns[9]["response"]["status_code"], 400);
         assert_eq!(turns[9]["response"]["body"]["error"]["param"], "stop_token_ids");
+        let invalid = &turns[10];
+        assert_eq!(invalid["request"]["body"]["stream"], true);
+        assert_eq!(array(&invalid["request"]["body"]["stop"]).len(), 5);
+        assert_eq!(invalid["response"]["status_code"], 400);
+        assert_eq!(invalid["response"]["headers"]["content-type"], "application/json");
+        assert_eq!(
+            invalid["response"]["body"]["error"]["param"],
+            if native { "stop" } else { "body.stop" }
+        );
     }
 }
 
@@ -205,7 +214,7 @@ async fn stopped_text_survives_streaming_retrieval_and_continuation() {
         gateway::start(VecDeque::from([sample(), continued, sample(), sample()]), model, |_| {}).await;
     let client = client();
     let mut parent = Value::Null;
-    for index in [1, 3, 5, 8, 9] {
+    for index in [1, 3, 5, 8] {
         let mut body = turns[index]["request"]["body"].clone();
         if index == 3 {
             body["previous_response_id"] = parent["id"].clone();
@@ -216,11 +225,6 @@ async fn stopped_text_survives_streaming_retrieval_and_continuation() {
             .send()
             .await
             .unwrap();
-        if index == 9 {
-            assert_eq!(reply.status(), 400);
-            assert_eq!(reply.json::<Value>().await.unwrap()["error"]["param"], "stop_token_ids");
-            continue;
-        }
         let reply = reply.error_for_status().unwrap();
         let actual = if body["stream"] == true {
             streamed(reply.text().await.unwrap().lines())
@@ -259,6 +263,30 @@ async fn stopped_text_survives_streaming_retrieval_and_continuation() {
                 .await
                 .unwrap();
             assert!(array(&history["data"]).contains(output(&parent)));
+        }
+    }
+    for (param, mut invalid) in [
+        ("stop_token_ids", turns[9]["request"]["body"].clone()),
+        ("stop", json!({"model": model, "input": "hi", "stop": ""})),
+    ] {
+        for stream in [false, true] {
+            invalid["stream"] = stream.into();
+            let reply = client
+                .post(format!("{url}/v1/responses"))
+                .json(&invalid)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(reply.status(), 400);
+            assert!(
+                reply.headers()["content-type"]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("application/json")
+            );
+            let error = reply.json::<Value>().await.unwrap();
+            assert_eq!(error["error"]["type"], "invalid_request_error");
+            assert_eq!(error["error"]["param"], param);
         }
     }
     assert!(queue.lock().unwrap().is_empty());

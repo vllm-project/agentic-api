@@ -803,3 +803,32 @@ turns:
         type: invalid_request_error
         code: invalid_request_error
         param: stop_token_ids
+- filename: t11
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      input: hi
+      stream: true
+      stop:
+      - a
+      - b
+      - c
+      - d
+      - e
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: stop accepts at most 4 strings
+        type: invalid_request_error
+        code: invalid_request_error
+        param: stop

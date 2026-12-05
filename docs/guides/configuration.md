@@ -90,6 +90,8 @@ and `stop_token_ids` (IDs in the served model's vocabulary). The default limits 
 A match ends generation with status `completed`. Set `include_stop_str_in_output: true` to include the matched
 text or the decoded stop token in the answer. Special tokens follow the model's decoding rules.
 Each continuation selects its own stop conditions.
+If native inference rejects a stop field before the first streaming event, the gateway returns HTTP 400
+with the field name in `error.param`.
 
 ## Gateway settings
 

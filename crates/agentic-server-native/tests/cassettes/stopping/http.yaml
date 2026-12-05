@@ -799,3 +799,36 @@ turns:
         type: BadRequestError
         param: stop_token_ids
         code: 400
+- filename: t11
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-0.5B-Instruct
+      input: hi
+      stream: true
+      stop:
+      - a
+      - b
+      - c
+      - d
+      - e
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: "2 validation errors:\n  {'type': 'string_type', 'loc': 'body.stop',\
+          \ 'msg': 'Input should be a valid string', 'input': '<list of 5 items>'}\n\
+          \  {'type': 'too_long', 'loc': 'body.stop', 'msg': 'List should have at\
+          \ most 4 items after validation, not 5', 'input': '<list of 5 items>', 'ctx':\
+          \ {'field_type': 'List', 'max_length': 4, 'actual_length': 5}}"
+        type: Bad Request
+        param: body.stop
+        code: 400
