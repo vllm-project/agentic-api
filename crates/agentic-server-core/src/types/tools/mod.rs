@@ -8,7 +8,7 @@ pub mod code_interpreter;
 pub mod domain;
 /// The `require_approval` policy of an MCP declaration.
 pub mod mcp_approval;
-/// The model-visible name of each built-in tool.
+/// The built-in tools the gateway knows by name: their wire types and model-visible names.
 pub(crate) mod names;
 /// This module contains only serde shapes (serialization/deserialization types).
 pub mod params;
@@ -22,6 +22,7 @@ pub use domain::DomainFilters;
 pub use mcp_approval::{
     McpApprovalFilter, McpApprovalMode, McpApprovalPolicy, McpApprovalPolicyError, McpApprovalToolFilter,
 };
+pub use names::BuiltInTool;
 pub(crate) use params::McpToolFilter;
 pub use params::{
     CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam, CustomToolParam, EmptyToolNameError,
