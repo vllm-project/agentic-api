@@ -17,6 +17,7 @@ use super::wire::serialize_sse;
 use super::{MessagesRoundDecision, MessagesStreamAccumulator, sse};
 use crate::executor::error::ExecutorResult;
 use crate::executor::messages_context::MessagesRequestContext;
+use crate::executor::messages_round::RoundBlockKind;
 use crate::executor::messages_server_tools::{ClientToolUse, ServerToolView, project_pending_mcp};
 use crate::executor::messages_tools::ExecutedCall;
 use crate::executor::messages_tools::resume_pending_mcp;
@@ -51,13 +52,7 @@ impl MessagesStreamAccumulator {
     pub(super) fn mcp_inputs(&self) -> impl Iterator<Item = Result<(), &MessagesToolInputError>> {
         self.blocks
             .values()
-            .filter(move |block| {
-                block.is_gateway_tool
-                    && self
-                        .registry
-                        .mcp_tool(block.block["name"].as_str().unwrap_or_default())
-                        .is_some()
-            })
+            .filter(|block| block.kind == RoundBlockKind::McpTool)
             .map(|block| match &block.parsed_input {
                 Some(Ok(_)) => Ok(()),
                 Some(Err(error)) => Err(error),

@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use super::{BufferedBlock, MessagesStreamAccumulator, RoundState, error_sse, sse};
 use crate::events::{ClassifiedSseLine, SseLine};
+use crate::executor::messages_round::RoundBlockKind;
 use crate::executor::messages_threads::MAX_CHECKPOINT_BYTES;
-use crate::executor::messages_tools::is_gateway_call;
 use crate::executor::messages_usage::has_fallback;
 use crate::utils::common::deserialize_from_str;
 
@@ -125,54 +125,42 @@ impl MessagesStreamAccumulator {
         if self.blocks.contains_key(&up_index) {
             return self.fail("invalid content block transition in upstream Messages stream");
         }
-        let block_type = event["content_block"]["type"].as_str().unwrap_or_default();
-        let name = event["content_block"]["name"].as_str().unwrap_or_default();
-
-        if block_type == "tool_use"
-            && (name.is_empty() || event["content_block"]["id"].as_str().is_none_or(str::is_empty))
-        {
-            return self.fail("invalid identifier in upstream Messages stream");
-        }
-
-        if block_type == "tool_use" {
-            let id = event["content_block"]["id"].as_str().unwrap_or_default();
+        let block = &event["content_block"];
+        let kind = RoundBlockKind::classify(block, &self.registry, &self.gateway_map);
+        let name = block["name"].as_str().unwrap_or_default();
+        if kind != RoundBlockKind::Other {
+            let id = block["id"].as_str().unwrap_or_default();
+            if id.is_empty() || name.is_empty() {
+                return self.fail("invalid identifier in upstream Messages stream");
+            }
             if !self.tool_ids.insert(id.to_owned()) {
                 return self.fail("duplicate tool identifier in upstream Messages stream");
             }
         }
 
         // Buffer every block for history reconstruction (F3), preserving order.
-        let is_gateway_tool = block_type == "tool_use" && is_gateway_call(name, &self.registry, &self.gateway_map);
         self.blocks.insert(
             up_index,
             BufferedBlock {
                 closed: false,
-                block: event["content_block"].clone(),
-                input_json: (block_type == "tool_use")
-                    .then(|| event["content_block"]["input"].as_object())
+                block: block.clone(),
+                input_json: (kind != RoundBlockKind::Other)
+                    .then(|| block["input"].as_object())
                     .flatten()
                     .filter(|input| !input.is_empty())
                     .map_or_else(String::new, |input| Value::Object(input.clone()).to_string()),
-                is_gateway_tool,
+                kind,
                 parsed_input: None,
             },
         );
 
-        if block_type == "tool_use" {
-            if is_gateway_tool {
-                // Suppress gateway-owned tool_use from the client; it stays in the
-                // buffered history only and drives the loop. A native call is
-                // shown if its round runs it, so it and the rest of the round
-                // wait for the round's end in its place.
-                self.suppressed_indices.insert(up_index);
-                if self.native.tool(name).is_some() || self.registry.mcp_tool(name).is_some() {
-                    self.held.push(std::mem::take(event));
-                }
-                return Vec::new();
+        if kind.is_gateway() {
+            // Hold a public native or MCP call in place until the round decision.
+            self.suppressed_indices.insert(up_index);
+            if self.native.tool(name).is_some() || kind == RoundBlockKind::McpTool {
+                self.held.push(std::mem::take(event));
             }
-            // A client-owned tool_use: the client must execute it, so this round
-            // is terminal (E7). Forward it (below) and stop the loop.
-            self.has_client_tool_use = true;
+            return Vec::new();
         }
         if !self.held.is_empty() {
             self.held.push(std::mem::take(event));

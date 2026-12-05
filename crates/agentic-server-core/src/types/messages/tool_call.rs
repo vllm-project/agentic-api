@@ -11,6 +11,16 @@ pub(crate) struct MessagesToolCall {
     pub(crate) input: Result<Map<String, Value>, MessagesToolInputError>,
 }
 
+impl MessagesToolCall {
+    pub(crate) fn from_block(block: &Value, input: Result<Map<String, Value>, MessagesToolInputError>) -> Self {
+        Self {
+            id: block["id"].as_str().unwrap_or_default().to_owned(),
+            name: block["name"].as_str().unwrap_or_default().to_owned(),
+            input,
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub(crate) enum MessagesToolInputError {
     #[error("invalid tool arguments (not a JSON object)")]

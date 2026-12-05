@@ -25,13 +25,14 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::messages_tools::is_gateway_call;
+use crate::executor::messages_round::RoundBlockKind;
 use crate::executor::messages_usage::ServerToolUses;
 use crate::tool::ToolRegistry;
 use crate::types::messages::content::KnownContentBlock;
 use crate::types::messages::{
     GatewayToolMap, GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock, ToolParam, UpstreamServerTools,
 };
+use crate::types::tools::McpDiscoveredToolParam;
 use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 use crate::utils::common::serialize_to_string;
 pub(super) use model_text::fetch_error_message;
@@ -135,11 +136,7 @@ impl NativeServerTools {
         if block["type"] == "tool_use"
             && let Some(params) = block["name"].as_str().and_then(|name| registry.mcp_tool(name))
         {
-            Some(ClientToolUse::Mcp(KnownContentBlock::mcp_tool_use(
-                block["id"].as_str()?.to_owned(),
-                params,
-                block["input"].as_object()?.clone(),
-            )))
+            mcp_tool_use(block, params).map(ClientToolUse::Mcp)
         } else if show_native {
             self.server_tool_use(block).map(ClientToolUse::Native)
         } else {
@@ -162,13 +159,7 @@ impl NativeServerTools {
     ) -> ExecutorResult<Vec<Value>> {
         let mut shown = Vec::with_capacity(content.len());
         for block in content {
-            let gateway_call = block.get("type").and_then(Value::as_str) == Some("tool_use")
-                && is_gateway_call(
-                    block.get("name").and_then(Value::as_str).unwrap_or_default(),
-                    registry,
-                    map,
-                );
-            if !gateway_call {
+            if !RoundBlockKind::classify(block, registry, map).is_gateway() {
                 shown.push(block.clone());
             } else if let Some(call) = self.client_tool_use(block, registry, true) {
                 shown.push(serde_json::to_value(call).map_err(ExecutorError::JsonError)?);
@@ -275,20 +266,22 @@ pub(super) fn project_pending_mcp(
 ) -> ExecutorResult<Vec<Value>> {
     let mut shown = Vec::with_capacity(content.len());
     for block in content {
-        let name = block["name"].as_str().unwrap_or_default();
-        if block["type"] != "tool_use" || !is_gateway_call(name, registry, map) {
+        if !RoundBlockKind::classify(block, registry, map).is_gateway() {
             shown.push(block.clone());
         } else if show_mcp
-            && let Some(params) = registry.mcp_tool(name)
-            && let Some(input) = block["input"].as_object()
-            && let Some(id) = block["id"].as_str()
+            && let Some(params) = block["name"].as_str().and_then(|name| registry.mcp_tool(name))
+            && let Some(call) = mcp_tool_use(block, params)
         {
-            shown.push(serde_json::to_value(KnownContentBlock::mcp_tool_use(
-                id.to_owned(),
-                params,
-                input.clone(),
-            ))?);
+            shown.push(serde_json::to_value(call)?);
         }
     }
     Ok(shown)
+}
+
+fn mcp_tool_use(block: &Value, params: &McpDiscoveredToolParam) -> Option<KnownContentBlock> {
+    Some(KnownContentBlock::mcp_tool_use(
+        block["id"].as_str()?.to_owned(),
+        params,
+        block["input"].as_object()?.clone(),
+    ))
 }

@@ -1,6 +1,6 @@
 //! Typed connector history lowering and mixed-call continuation validation.
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::messages_tools::is_gateway_call;
+use crate::executor::messages_round::RoundBlockKind;
 use crate::tool::ToolRegistry;
 use crate::types::io::input::internal_mcp_tool_name;
 use crate::types::messages::GatewayToolMap;
@@ -250,7 +250,9 @@ fn validate_mixed_client_results(
         if name.is_empty() {
             return Err(invalid_pending_continuation());
         }
-        if !is_gateway_call(&name, registry, map) && (id.is_empty() || mcp_ids.contains(&id) || !clients.insert(id)) {
+        if RoundBlockKind::classify(block, registry, map) == RoundBlockKind::ClientTool
+            && (id.is_empty() || mcp_ids.contains(&id) || !clients.insert(id))
+        {
             return Err(invalid_pending_continuation());
         }
     }

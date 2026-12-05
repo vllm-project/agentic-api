@@ -115,15 +115,6 @@ pub(super) fn request_gateway_map(
     operator.clone().with_web_fetch_owned(web_fetch_owned)
 }
 
-/// Classify the model-visible call against its current binding and configured aliases.
-pub(in crate::executor) fn is_gateway_call(
-    name: &str,
-    registry: &ToolRegistry,
-    map: &tool_seam::GatewayToolMap,
-) -> bool {
-    registry.mcp_tool(name).is_some() || registry.is_gateway_owned_name(map.canonical_executor(name).unwrap_or(name))
-}
-
 /// Execute one round's gateway calls under the shared scheduling policy. The
 /// per-call timeout starts after permit acquisition. A failure or timeout
 /// becomes an error `tool_result` (E5). Each call that runs is traced and

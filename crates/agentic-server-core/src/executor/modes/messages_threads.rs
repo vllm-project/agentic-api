@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::executor::messages_round::ThreadRetention;
 use crate::executor::{ExecutorError, ExecutorResult, MessagesRequestContext, ParsedMessagesRequest};
 pub(in crate::executor) use crate::storage::messages::MAX_CHECKPOINT_BYTES;
 use crate::storage::messages::{MessageThreadLease, MessageThreadStore, MessageThreadStoreError};
@@ -270,26 +271,6 @@ impl PreparedMessagesThread {
         let mut context = MessagesRequestContext::new(self.parsed, upstream)?;
         context.thread = Some(self.turn);
         Ok(context)
-    }
-}
-
-/// Whether a completed upstream round may seed another thread turn. Decide
-/// from the original round before removing calls that the client cannot see.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::executor) enum ThreadRetention {
-    Discard,
-    Ready,
-    Paused,
-}
-
-impl ThreadRetention {
-    pub(in crate::executor) fn for_response(stop_reason: Option<&str>, has_tool_call: bool) -> Self {
-        match stop_reason {
-            Some("pause_turn") => Self::Paused,
-            Some("end_turn" | "stop_sequence" | "tool_use") => Self::Ready,
-            Some("max_tokens") if !has_tool_call => Self::Ready,
-            _ => Self::Discard,
-        }
     }
 }
 

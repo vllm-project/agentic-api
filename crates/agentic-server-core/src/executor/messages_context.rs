@@ -17,10 +17,11 @@ use serde_json::{Map, Value, json};
 use super::messages_connector::{ConnectorMode, normalize_replayed_mcp};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::messages_request::{ServerToolBudgets, rewrite_native_server_tools};
+use crate::executor::messages_round::ThreadRetention;
 use crate::executor::messages_server_tools::NativeServerTools;
 use crate::executor::messages_server_tools::replay::replay_server_tool_blocks;
 use crate::executor::messages_server_tools::sealing::MessagesResultKey;
-use crate::executor::messages_threads::{MessagesThreadTurn, ThreadRetention};
+use crate::executor::messages_threads::MessagesThreadTurn;
 use crate::tool::ToolRegistry;
 #[cfg(test)]
 use crate::types::messages::GatewayToolMap;

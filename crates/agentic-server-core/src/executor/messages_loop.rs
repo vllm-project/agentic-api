@@ -22,14 +22,11 @@ use tracing::Instrument as _;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::{UpstreamHeaders, fetch_response_json};
 use crate::executor::messages_context::MessagesRequestContext;
-use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
+use crate::executor::messages_round::{MessagesRoundDecision, RoundBlockKind, ThreadRetention, decide_round};
 use crate::executor::messages_server_tools::{
     ClientToolResult, NativeServerTools, ServerToolView, project_pending_mcp,
 };
-use crate::executor::messages_threads::ThreadRetention;
-use crate::executor::messages_tools::{
-    ExecutedCall, execute_gateway_calls, is_gateway_call, request_gateway_map, resume_pending_mcp,
-};
+use crate::executor::messages_tools::{ExecutedCall, execute_gateway_calls, request_gateway_map, resume_pending_mcp};
 use crate::executor::messages_usage::{MessagesUsageTotals, has_fallback};
 use crate::executor::request::ExecutionContext;
 use crate::executor::telemetry::metrics::{ExecutorMetrics, Stage};
@@ -212,7 +209,7 @@ async fn run_messages_loop_traced(
         // with its native calls and their results.
         turn.usage.record(message.get("usage"));
         let executed = execute_gateway_calls(
-            tool_uses(&gateway_calls),
+            gateway_calls,
             &mut ctx,
             registry,
             &gateway_map,
@@ -234,45 +231,51 @@ async fn run_messages_loop_traced(
 }
 
 /// Classify one completed JSON round and retain its gateway calls for dispatch.
-fn completed_round<'a>(
+fn completed_round(
     ctx: &MessagesRequestContext,
-    content: &'a [Value],
+    content: &[Value],
     stop_reason: Option<&str>,
     registry: &ToolRegistry,
     gateway_map: &tool_seam::GatewayToolMap,
-) -> ExecutorResult<(MessagesRoundDecision, Vec<&'a Value>)> {
-    // Split the assistant turn into gateway-owned tool_use vs everything the
-    // client should see. A client-owned tool_use means we cannot continue
-    // the loop server-side — return the turn to the client (edge E7).
-    let mut gateway_calls: Vec<&Value> = Vec::new();
-    let mut has_client_tool_use = false;
-    for block in content {
-        if block.get("type").and_then(Value::as_str) == Some("tool_use") {
-            let name = block.get("name").and_then(Value::as_str).unwrap_or_default();
-            if is_gateway_call(name, registry, gateway_map) {
-                gateway_calls.push(block);
-            } else {
-                has_client_tool_use = true;
-            }
-        }
-    }
-
+) -> ExecutorResult<(MessagesRoundDecision, Vec<MessagesToolCall>)> {
+    let tools: Vec<_> = content
+        .iter()
+        .filter_map(|block| {
+            let kind = RoundBlockKind::classify(block, registry, gateway_map);
+            (kind != RoundBlockKind::Other).then_some((kind, block))
+        })
+        .collect();
     let decision = decide_round(
         ctx,
         stop_reason,
-        has_client_tool_use,
-        gateway_calls.iter().filter_map(|call| call["name"].as_str()),
-        gateway_calls
+        tools.iter().map(|&(kind, block)| (kind, block["name"].as_str())),
+        tools
             .iter()
-            .filter(|call| registry.mcp_tool(call["name"].as_str().unwrap_or_default()).is_some())
-            .map(|call| {
-                call["input"]
+            .filter(|(kind, _)| *kind == RoundBlockKind::McpTool)
+            .map(|(_, block)| {
+                block["input"]
                     .as_object()
                     .map(|_| ())
                     .ok_or(&MessagesToolInputError::NonObject)
             }),
     )?;
-    Ok((decision, gateway_calls))
+    let calls = if decision == MessagesRoundDecision::ContinueGateway {
+        tools
+            .into_iter()
+            .map(|(_, block)| {
+                MessagesToolCall::from_block(
+                    block,
+                    block["input"]
+                        .as_object()
+                        .cloned()
+                        .ok_or(MessagesToolInputError::MissingObject),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok((decision, calls))
 }
 
 /// The terminal error retains the real usage of every committed tool round.
@@ -378,20 +381,11 @@ async fn deliver(
             return Err(ExecutorError::StreamError("invalid upstream thread message".to_owned()));
         };
         let has_tool_call = content.iter().any(|block| block["type"] == "tool_use");
-        let retention = ThreadRetention::for_response((!fallback).then_some(stop), has_tool_call);
+        let retention = ThreadRetention::for_response(Some(stop), has_tool_call, fallback);
         let retained = if decision.has_pending_mcp() {
             Value::Array(visible.clone().unwrap_or_default())
         } else {
-            Value::Array(
-                content
-                    .iter()
-                    .filter(|block| {
-                        block["type"] != "tool_use"
-                            || !is_gateway_call(block["name"].as_str().unwrap_or_default(), registry, map)
-                    })
-                    .cloned()
-                    .collect(),
-            )
+            Value::Array(project_pending_mcp(content, registry, map, false)?)
         };
         message["id"] = json!(id);
         ctx.complete_thread(&retained, retention).await?;
@@ -402,26 +396,6 @@ async fn deliver(
     }
     usage.finish(&mut message);
     Ok(MessagesResponse { body: message, headers })
-}
-
-/// The round's gateway-owned `tool_use` blocks as dispatchable calls.
-///
-/// F4: a malformed/absent input is reported rather than dispatched with args the
-/// model never supplied. The block's `input` is already-parsed JSON here
-/// (non-streaming), so it only has to be an object.
-fn tool_uses(gateway_calls: &[&Value]) -> Vec<MessagesToolCall> {
-    gateway_calls
-        .iter()
-        .map(|block| MessagesToolCall {
-            id: block.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(),
-            name: block.get("name").and_then(Value::as_str).unwrap_or_default().to_owned(),
-            input: block
-                .get("input")
-                .and_then(Value::as_object)
-                .cloned()
-                .ok_or(MessagesToolInputError::MissingObject),
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -29,9 +29,8 @@ use tracing::Instrument as _;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::{BoxStream, UpstreamHeaders, response_lines, send_request};
 use crate::executor::messages_context::MessagesRequestContext;
-use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
+use crate::executor::messages_round::{MessagesRoundDecision, ThreadRetention, decide_round};
 use crate::executor::messages_server_tools::{ClientToolResult, NativeServerTools, ServerToolView};
-use crate::executor::messages_threads::ThreadRetention;
 use crate::executor::messages_tools::{execute_gateway_calls, request_gateway_map};
 use crate::executor::messages_usage::MessagesUsageTotals;
 use crate::executor::request::ExecutionContext;
@@ -281,11 +280,8 @@ async fn complete_round(
                 "upstream Messages stream ended before message_stop".to_owned(),
             ));
         }
-        let stop_reason = decision
-            .visible_stop_reason(acc.stop_reason())
-            .filter(|_| !acc.fallback);
-        let has_tool_call = acc.blocks.values().any(|block| block.block["type"] == "tool_use");
-        let retention = ThreadRetention::for_response(stop_reason, has_tool_call);
+        let stop_reason = decision.visible_stop_reason(acc.stop_reason());
+        let retention = ThreadRetention::for_response(stop_reason, !acc.tool_ids.is_empty(), acc.fallback);
         let content = acc.terminal_content(decision)?;
         ctx.complete_thread(&content, retention).await?;
     }
@@ -354,8 +350,6 @@ struct MessagesStreamAccumulator {
     /// Ordered upstream blocks, shared by model history and typed dispatch.
     /// Cleared each round.
     blocks: BTreeMap<u64, BufferedBlock>,
-    /// Whether the shared round policy must hand a client tool back for execution.
-    has_client_tool_use: bool,
     /// Buffered terminal `message_delta` from the final round (emitted by `finish`).
     final_message_delta: Option<Value>,
     /// Whether this round is active, complete, or terminated with an upstream error.
@@ -392,7 +386,6 @@ impl MessagesStreamAccumulator {
         self.suppressed_indices.clear();
         self.tool_ids.clear();
         self.blocks.clear();
-        self.has_client_tool_use = false;
         self.held.clear();
         self.round_state = RoundState::Active;
         self.round_started = false;
@@ -410,7 +403,7 @@ impl MessagesStreamAccumulator {
         Ok(Value::Array(
             self.blocks
                 .values_mut()
-                .filter(|block| !block.is_gateway_tool)
+                .filter(|block| !block.kind.is_gateway())
                 .map(BufferedBlock::completed_block)
                 .collect(),
         ))
@@ -444,11 +437,9 @@ impl MessagesStreamAccumulator {
         decide_round(
             ctx,
             self.stop_reason(),
-            self.has_client_tool_use,
             self.blocks
                 .values()
-                .filter(|block| block.is_gateway_tool)
-                .filter_map(|block| block.block["name"].as_str()),
+                .map(|block| (block.kind, block.block["name"].as_str())),
             self.mcp_inputs(),
         )
     }
