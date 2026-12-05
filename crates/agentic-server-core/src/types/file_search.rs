@@ -275,10 +275,12 @@ pub struct SearchContent {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CreateVectorStoreRequest {
     pub name: Option<String>,
+    pub description: Option<String>,
     pub expires_after: Option<VectorStoreExpiresAfter>,
     #[serde(default)]
     pub file_ids: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lifecycle::null_default")]
+    #[cfg_attr(feature = "openapi", schema(nullable = true))]
     pub metadata: BTreeMap<String, String>,
     pub chunking_strategy: Option<ChunkingStrategy>,
 }
@@ -288,7 +290,8 @@ pub struct CreateVectorStoreRequest {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AttachFileRequest {
     pub file_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lifecycle::null_default")]
+    #[cfg_attr(feature = "openapi", schema(nullable = true))]
     pub attributes: FileAttributes,
     pub chunking_strategy: Option<ChunkingStrategy>,
 }
@@ -310,6 +313,7 @@ pub struct VectorStoreObject {
     pub object: String,
     pub created_at: i64,
     pub name: String,
+    pub description: Option<String>,
     pub usage_bytes: i64,
     pub file_counts: FileCounts,
     pub status: VectorStoreStatus,

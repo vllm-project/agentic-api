@@ -45,7 +45,7 @@ async fn exercise_nullable_fields(database: &str) {
     let (service, _, _files) = fixture(database).await;
     let store = create(
         &service,
-        json!({"name": "before", "metadata": {"scope": "original"},
+        json!({"name": "before", "description": "lunar qualification", "metadata": {"scope": "original"},
             "expires_after": {"anchor": "last_active_at", "days": 2}}),
     )
     .await;
@@ -56,6 +56,7 @@ async fn exercise_nullable_fields(database: &str) {
         .await
         .unwrap();
     assert_eq!(unchanged.name, "after");
+    assert_eq!(unchanged.description.as_deref(), Some("lunar qualification"));
     assert_eq!(unchanged.metadata, store.metadata);
     assert_eq!(unchanged.expires_after, store.expires_after);
 

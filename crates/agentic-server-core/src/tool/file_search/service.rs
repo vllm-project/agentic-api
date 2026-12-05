@@ -133,6 +133,13 @@ impl FileSearchService {
             Some(&request.metadata),
             request.expires_after.as_ref(),
         )?;
+        if request
+            .description
+            .as_ref()
+            .is_some_and(|description| description.len() > 512)
+        {
+            return invalid("description must not exceed 512 bytes");
+        }
         if request.file_ids.len() > 16
             || request.file_ids.iter().collect::<HashSet<_>>().len() != request.file_ids.len()
         {
@@ -145,6 +152,7 @@ impl FileSearchService {
             object: "vector_store".into(),
             created_at: chrono::Utc::now().timestamp(),
             name: request.name.unwrap_or_default(),
+            description: request.description,
             usage_bytes: 0,
             file_counts: FileCounts::default(),
             status: VectorStoreStatus::Completed,

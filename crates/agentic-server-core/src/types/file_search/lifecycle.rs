@@ -33,7 +33,7 @@ where
     Option::<T>::deserialize(deserializer).map(|value| NullablePatch(Some(value)))
 }
 
-fn null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(super) fn null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de> + Default,

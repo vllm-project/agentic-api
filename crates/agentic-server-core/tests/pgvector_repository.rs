@@ -48,6 +48,7 @@ fn store() -> VectorStoreObject {
         usage_bytes: 0,
         file_counts: FileCounts::default(),
         status: VectorStoreStatus::Completed,
+        description: None,
         metadata: Some(BTreeMap::new()),
         last_active_at: None,
         expires_at: None,
