@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Error;
+use crate::{error::Error, types::vector_stores::Ranker};
 
 /// Upload purposes the Files API accepts, in the order `OpenAI` reports them.
 pub const FILE_PURPOSES: [&str; 6] = ["fine-tune", "assistants", "batch", "user_data", "vision", "evals"];
@@ -52,11 +52,11 @@ pub enum FileSearchError {
     Storage(#[from] sqlx::Error),
     #[error("stored file search data could not be decoded")]
     Serialization(#[from] serde_json::Error),
-    #[error("embedding provider request failed")]
+    #[error("retrieval model provider request failed")]
     Provider(#[source] reqwest::Error),
-    #[error("embedding provider returned an invalid response")]
+    #[error("retrieval model provider returned an invalid response")]
     ProviderProtocol,
-    #[error("embedding provider returned malformed JSON")]
+    #[error("retrieval model provider returned malformed JSON")]
     ProviderDecode(#[source] serde_json::Error),
     #[error("file search worker failed")]
     Worker(#[from] tokio::task::JoinError),
@@ -94,7 +94,7 @@ impl FileSearchError {
             Self::FileNotFound { id, .. } => format!("No such File object: {id}"),
             Self::FileRejected { message, .. } => message.clone(),
             Self::Provider(_) | Self::ProviderProtocol | Self::ProviderDecode(_) => {
-                "Embedding service request failed".into()
+                "Retrieval model service request failed".into()
             }
             Self::Storage(_) | Self::Serialization(_) | Self::Worker(_) => "File search operation failed".into(),
             Self::FileStorage { .. } => {
@@ -183,7 +183,9 @@ pub struct CompoundFilter {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct RankingOptions {
-    pub ranker: Option<String>,
+    pub ranker: Option<Ranker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub score_threshold: Option<f64>,
     pub hybrid_search: Option<HybridSearchOptions>,
 }
@@ -279,10 +281,64 @@ pub struct FileObject {
 pub enum ChunkingStrategy {
     #[default]
     Auto,
+    Contextual {
+        contextual: ContextualChunking,
+    },
     Static {
         #[serde(rename = "static")]
         config: StaticChunking,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ContextualChunking {
+    pub model_id: Option<String>,
+    pub max_chunk_size_tokens: usize,
+    pub chunk_overlap_tokens: usize,
+    pub timeout_seconds: Option<u64>,
+    pub max_concurrency: Option<usize>,
+    pub context_prompt: String,
+}
+impl Default for ContextualChunking {
+    fn default() -> Self {
+        Self {
+        model_id: None, max_chunk_size_tokens: 700, chunk_overlap_tokens: 400,
+        timeout_seconds: None, max_concurrency: None,
+        context_prompt: "<document>\n{{WHOLE_DOCUMENT}}\n</document>\nHere is the chunk we want to situate within the whole document\n<chunk>\n{{CHUNK_CONTENT}}\n</chunk>\nPlease give a short succinct description to situate this chunk of text within the overall document for the purposes of improving search retrieval of the chunk. Answer only with the succinct description and nothing else.".into(),
+    }
+    }
+}
+impl ContextualChunking {
+    /// # Errors
+    /// Rejects unsupported bounds and malformed context templates.
+    pub fn validate(&self) -> Result<(), FileSearchError> {
+        if !(100..=4096).contains(&self.max_chunk_size_tokens)
+            || self.chunk_overlap_tokens >= self.max_chunk_size_tokens
+            || self.timeout_seconds.is_some_and(|n| !(1..=600).contains(&n))
+            || self.max_concurrency.is_some_and(|n| !(1..=32).contains(&n))
+            || self
+                .model_id
+                .as_ref()
+                .is_some_and(|model| model.trim().is_empty() || model.len() > 385)
+            || self.context_prompt.len() > 16384
+        {
+            return invalid("invalid contextual chunk size, overlap, model, timeout, or concurrency");
+        }
+        if self.context_prompt.matches("{{WHOLE_DOCUMENT}}").count() != 1
+            || self.context_prompt.matches("{{CHUNK_CONTENT}}").count() != 1
+        {
+            return invalid("context_prompt requires each document and chunk placeholder exactly once");
+        }
+        match (
+            self.context_prompt.find("{{WHOLE_DOCUMENT}}"),
+            self.context_prompt.find("{{CHUNK_CONTENT}}"),
+        ) {
+            (Some(document), Some(chunk)) if document < chunk => Ok(()),
+            _ => invalid("context_prompt requires {{WHOLE_DOCUMENT}} before {{CHUNK_CONTENT}}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -412,6 +468,21 @@ impl SearchRequest {
     /// # Errors
     /// Returns an invalid-request error for unsupported options or exceeded limits.
     pub fn validate(&self) -> Result<(), FileSearchError> {
+        self.validate_with_limit(50)
+    }
+
+    pub(crate) fn validate_candidates(&self) -> Result<(), FileSearchError> {
+        self.validate_with_limit(if self.uses_model_ranker() { 1_000 } else { 50 })
+    }
+
+    pub(crate) fn uses_model_ranker(&self) -> bool {
+        self.ranking_options
+            .as_ref()
+            .and_then(|options| options.ranker)
+            .is_some_and(Ranker::uses_model)
+    }
+
+    fn validate_with_limit(&self, max_results: usize) -> Result<(), FileSearchError> {
         let queries = match &self.query {
             SearchQuery::Text(query) => std::slice::from_ref(query),
             SearchQuery::Texts(queries) => queries,
@@ -424,11 +495,8 @@ impl SearchRequest {
         {
             return invalid("query must contain 1 to 16 nonempty strings of at most 4096 bytes each");
         }
-        if !(1..=50).contains(&self.max_num_results.unwrap_or(10)) {
-            return invalid("max_num_results must be between 1 and 50");
-        }
-        if self.rewrite_query {
-            return invalid("rewrite_query is not supported by in-tree file search");
+        if !(1..=max_results).contains(&self.max_num_results.unwrap_or(10)) {
+            return invalid(&format!("max_num_results must be between 1 and {max_results}"));
         }
         if let Some(options) = &self.ranking_options {
             options.validate()?;
@@ -444,12 +512,13 @@ impl RankingOptions {
     /// # Errors
     /// Returns an invalid-request error for unsupported ranking or invalid weights.
     pub fn validate(&self) -> Result<(), FileSearchError> {
-        if self
-            .ranker
-            .as_deref()
-            .is_some_and(|ranker| !matches!(ranker, "auto" | "none"))
-        {
-            return invalid("ranker must be auto or none; neural and classifier reranking are not supported");
+        if let Some(model) = &self.model {
+            if model.trim().is_empty() || model.len() > 385 {
+                return invalid("ranker model selector must contain 1 to 385 bytes");
+            }
+            if self.ranker == Some(Ranker::None) {
+                return invalid("model selector requires a model ranker");
+            }
         }
         if self
             .score_threshold

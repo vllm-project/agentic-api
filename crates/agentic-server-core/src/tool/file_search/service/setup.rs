@@ -11,6 +11,7 @@ use crate::{
     tool::file_search::{
         PgvectorRepository, SqliteVecRepository,
         embeddings::Embeddings,
+        models::Models,
         provider::{FileBlobStore, FileSearchRepository},
     },
     types::file_search::{FileSearchConfig, FileSearchError},
@@ -83,10 +84,14 @@ impl FileSearchService {
                 "search provider identity must contain 1 to 256 bytes".into(),
             ));
         }
+        config.vector_stores.validate()?;
+        let vector_stores = Arc::new(config.vector_stores.clone());
         Ok(Self {
             storage,
             files,
-            embeddings: Embeddings::from_config(client, config)?,
+            embeddings: Embeddings::from_config(client.clone(), config)?,
+            models: Models::new(client, vector_stores.clone()),
+            vector_stores,
             workers: Arc::new(Semaphore::new(4)),
         })
     }

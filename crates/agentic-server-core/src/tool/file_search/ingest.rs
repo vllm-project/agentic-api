@@ -14,6 +14,13 @@ pub(super) fn chunking_config(strategy: &ChunkingStrategy) -> Result<StaticChunk
     let config = match strategy {
         ChunkingStrategy::Auto => StaticChunking::default(),
         ChunkingStrategy::Static { config } => config.clone(),
+        ChunkingStrategy::Contextual { contextual } => {
+            contextual.validate()?;
+            return Ok(StaticChunking {
+                max_chunk_size_tokens: contextual.max_chunk_size_tokens,
+                chunk_overlap_tokens: contextual.chunk_overlap_tokens,
+            });
+        }
     };
     if !(100..=4096).contains(&config.max_chunk_size_tokens)
         || config.chunk_overlap_tokens > config.max_chunk_size_tokens / 2
@@ -77,13 +84,19 @@ pub(super) fn validate_content_type(filename: &str, content_type: &str) -> Resul
     invalid("Unsupported file type; upload UTF-8 text or a PDF containing extractable text")
 }
 
+pub(super) struct ParsedDocument {
+    pub(super) text: String,
+    pub(super) chunks: Vec<String>,
+    pub(super) token_count: usize,
+}
+
 pub(super) fn extract_and_chunk(
     bytes: Vec<u8>,
     filename: &str,
     content_type: &str,
     chunking: &StaticChunking,
     cancelled: &AtomicBool,
-) -> Result<Vec<String>, FileSearchError> {
+) -> Result<ParsedDocument, FileSearchError> {
     validate_content_type(filename, content_type)?;
     let content_type = content_type.split(';').next().unwrap_or_default().trim();
     let text = if is_pdf(filename, content_type) {
@@ -101,7 +114,12 @@ pub(super) fn extract_and_chunk(
     if text.contains('\0') {
         return invalid("The file contains binary content instead of text");
     }
-    chunks(&text, chunking, cancelled)
+    let (chunks, token_count) = chunks(&text, chunking, cancelled)?;
+    Ok(ParsedDocument {
+        text,
+        chunks,
+        token_count,
+    })
 }
 
 #[cfg(not(feature = "file-search-pdf"))]
@@ -164,7 +182,11 @@ fn extract_pdf(bytes: &[u8]) -> Result<String, FileSearchError> {
     Ok(text)
 }
 
-fn chunks(text: &str, config: &StaticChunking, cancelled: &AtomicBool) -> Result<Vec<String>, FileSearchError> {
+fn chunks(
+    text: &str,
+    config: &StaticChunking,
+    cancelled: &AtomicBool,
+) -> Result<(Vec<String>, usize), FileSearchError> {
     let tokenizer = tiktoken_rs::cl100k_base_singleton();
     let max_tokens =
         (MAX_CHUNKS - 1) * (config.max_chunk_size_tokens - config.chunk_overlap_tokens) + config.max_chunk_size_tokens;
@@ -216,7 +238,7 @@ fn chunks(text: &str, config: &StaticChunking, cancelled: &AtomicBool) -> Result
         }
         start = next;
     }
-    Ok(chunks)
+    Ok((chunks, token_count))
 }
 
 #[cfg(test)]
@@ -237,7 +259,8 @@ mod tests {
             &config,
             &AtomicBool::new(false),
         )
-        .unwrap();
+        .unwrap()
+        .chunks;
         assert!(chunks.len() > 1);
         assert_eq!(chunks.concat(), text);
         assert!(chunks.iter().all(|chunk| !chunk.contains('\u{fffd}')));
@@ -250,7 +273,7 @@ mod tests {
             max_chunk_size_tokens: 100,
             chunk_overlap_tokens: 25,
         };
-        let windows = chunks(&text, &config, &AtomicBool::new(false)).unwrap();
+        let (windows, _) = chunks(&text, &config, &AtomicBool::new(false)).unwrap();
         assert!(windows.len() > 2);
         let tokenizer = tiktoken_rs::cl100k_base_singleton();
         assert!(
@@ -296,7 +319,7 @@ mod tests {
             max_chunk_size_tokens: 100,
             chunk_overlap_tokens: 0,
         };
-        let windows = chunks(&text, &config, &AtomicBool::new(false)).unwrap();
+        let (windows, _) = chunks(&text, &config, &AtomicBool::new(false)).unwrap();
         assert_eq!(windows.concat(), text);
         assert!(windows.iter().all(|window| window.len() <= 800));
 

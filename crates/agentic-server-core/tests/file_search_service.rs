@@ -1101,7 +1101,7 @@ async fn invalid_search_and_unsupported_options_are_explicit() {
         },
         SearchRequest {
             ranking_options: Some(RankingOptions {
-                ranker: Some("neural".into()),
+                ranker: Some(agentic_core::types::vector_stores::Ranker::Neural),
                 ..RankingOptions::default()
             }),
             ..query("valid")

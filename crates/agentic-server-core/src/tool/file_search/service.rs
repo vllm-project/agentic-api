@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     embeddings::Embeddings,
     ingest,
+    models::Models,
     provider::{FileBlobStore, FileSearchRepository},
 };
 
@@ -25,8 +26,9 @@ use crate::{
     types::file_search::{
         AttachFileRequest, ChunkingStrategy, CreateVectorStoreRequest, DeleteObject, FileAttributes, FileCounts,
         FileObject, FileSearchError, ListParams, ListResponse, SearchMode, SearchQuery, SearchRequest, SearchResponse,
-        VectorStoreFileObject, VectorStoreObject, invalid, validate_attributes, validate_file_id,
+        StaticChunking, VectorStoreFileObject, VectorStoreObject, invalid, validate_attributes, validate_file_id,
     },
+    types::vector_stores::{Ranker, VectorStoresConfig},
 };
 
 /// Maximum accepted size for one uploaded file.
@@ -47,6 +49,8 @@ pub struct FileSearchService {
     files: Arc<dyn FileBlobStore>,
     embeddings: Option<Embeddings>,
     workers: Arc<Semaphore>,
+    models: Models,
+    vector_stores: Arc<VectorStoresConfig>,
 }
 
 impl std::fmt::Debug for FileSearchService {
@@ -65,6 +69,26 @@ impl FileSearchService {
             .try_acquire_owned()
             .map(Arc::new)
             .map_err(|_| FileSearchError::Unavailable("File search is busy; retry the request".into()))
+    }
+
+    fn chunking_config(&self, strategy: &ChunkingStrategy) -> Result<StaticChunking, FileSearchError> {
+        match strategy {
+            ChunkingStrategy::Auto => Ok(StaticChunking {
+                max_chunk_size_tokens: self.vector_stores.file_ingestion_params.default_chunk_size_tokens,
+                chunk_overlap_tokens: self.vector_stores.file_ingestion_params.default_chunk_overlap_tokens,
+            }),
+            ChunkingStrategy::Contextual { contextual } => {
+                if self.embeddings.is_none() {
+                    return invalid("contextual ingestion requires configured embeddings");
+                }
+                self.vector_stores.resolve(
+                    contextual.model_id.as_deref(),
+                    self.vector_stores.contextual_retrieval_params.model.as_ref(),
+                )?;
+                ingest::chunking_config(strategy)
+            }
+            ChunkingStrategy::Static { .. } => ingest::chunking_config(strategy),
+        }
     }
 
     fn identity(&self) -> String {
@@ -117,7 +141,7 @@ impl FileSearchService {
             return invalid("file_ids accepts at most 16 unique file IDs per request");
         }
         let strategy = request.chunking_strategy.unwrap_or_default();
-        ingest::chunking_config(&strategy)?;
+        self.chunking_config(&strategy)?;
         let object = VectorStoreObject {
             id: format!("vs_{}", uuid::Uuid::now_v7()),
             object: "vector_store".into(),
@@ -198,7 +222,7 @@ impl FileSearchService {
     ) -> Result<VectorStoreFileObject, FileSearchError> {
         let permit = self.permit()?;
         validate_attributes(&request.attributes)?;
-        ingest::chunking_config(request.chunking_strategy.as_ref().unwrap_or(&ChunkingStrategy::Auto))?;
+        self.chunking_config(request.chunking_strategy.as_ref().unwrap_or(&ChunkingStrategy::Auto))?;
         let store = self.storage.store(store_id).await?;
         self.compatible(&store)?;
         if self.storage.attachment(store_id, &request.file_id).await?.is_some() {
@@ -229,18 +253,30 @@ impl FileSearchService {
             .read_content(&request.file_id, file.bytes, uploaded.content, permit.clone())
             .await?;
         let strategy = request.chunking_strategy.unwrap_or_default();
-        let chunking = ingest::chunking_config(&strategy)?;
+        let chunking = self.chunking_config(&strategy)?;
         let filename = file.filename.clone();
         let worker_permit = permit.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let _cancel_on_drop = CancelIngestionOnDrop(cancelled.clone());
-        let texts = tokio::task::spawn_blocking(move || {
+        let document = tokio::task::spawn_blocking(move || {
             let _permit = worker_permit;
             ingest::extract_and_chunk(bytes, &filename, &uploaded.content_type, &chunking, &cancelled)
         })
         .await??;
+        let contextualized = if let ChunkingStrategy::Contextual { contextual } = &strategy {
+            Some(
+                self.models
+                    .contextualize(&document.text, document.token_count, &document.chunks, contextual)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let texts = document.chunks;
         let vectors = if let Some(embeddings) = &self.embeddings {
-            embeddings.embed(&texts, dimensions).await?
+            embeddings
+                .embed(contextualized.as_deref().unwrap_or(&texts), dimensions)
+                .await?
         } else {
             Vec::new()
         };
@@ -337,11 +373,15 @@ impl FileSearchService {
             return invalid("search requires 1 to 16 vector store IDs of at most 128 bytes each");
         }
         let permit = self.permit()?;
-        let mode = request.search_mode.unwrap_or(if self.embeddings.is_some() {
-            SearchMode::Hybrid
-        } else {
-            SearchMode::Keyword
-        });
+        let retrieval = &self.vector_stores.chunk_retrieval_params;
+        let mode = request
+            .search_mode
+            .or(retrieval.default_search_mode)
+            .unwrap_or(if self.embeddings.is_some() {
+                SearchMode::Hybrid
+            } else {
+                SearchMode::Keyword
+            });
         if mode != SearchMode::Keyword && self.embeddings.is_none() {
             return Err(FileSearchError::Unavailable(
                 "Semantic and hybrid search require configured embeddings; use keyword search".into(),
@@ -378,9 +418,26 @@ impl FileSearchService {
         } else {
             self.storage.has_chunks(store_ids).await?
         };
+        let options = request.ranking_options.as_ref();
+        let ranker = match options.and_then(|options| options.ranker) {
+            Some(Ranker::Auto) | None => retrieval.default_reranker_strategy,
+            Some(ranker) => ranker,
+        };
+        let model = options.and_then(|options| options.model.as_deref());
+        if ranker.uses_model() {
+            self.vector_stores
+                .resolve(model, self.vector_stores.default_reranker_model.as_ref())?;
+        } else if model.is_some() {
+            return invalid("model selector requires a model ranker");
+        }
         let queries = match &request.query {
-            SearchQuery::Text(query) => vec![query.clone()],
-            SearchQuery::Texts(queries) => queries.clone(),
+            SearchQuery::Text(query) => std::slice::from_ref(query),
+            SearchQuery::Texts(queries) => queries,
+        };
+        let queries = if request.rewrite_query {
+            self.models.rewrite(queries).await?
+        } else {
+            queries.to_vec()
         };
         let vectors = if has_chunks {
             let embeddings = self
@@ -394,9 +451,17 @@ impl FileSearchService {
         let storage = Arc::clone(&self.storage);
         let worker_store_ids = store_ids.to_vec();
         let worker_queries = queries.clone();
-        let worker_request = request.clone();
-        let data = tokio::spawn(async move {
-            let _permit = permit;
+        let mut worker_request = request.clone();
+        let limit = request.max_num_results.unwrap_or(10);
+        if ranker.uses_model() {
+            worker_request.max_num_results = Some(limit * retrieval.chunk_multiplier);
+            let options = worker_request.ranking_options.get_or_insert_with(Default::default);
+            options.score_threshold = None;
+            options.ranker = Some(ranker);
+        }
+        let worker_permit = permit.clone();
+        let mut data = tokio::spawn(async move {
+            let _permit = worker_permit;
             storage
                 .search(
                     &worker_store_ids,
@@ -409,6 +474,12 @@ impl FileSearchService {
                 .await
         })
         .await??;
+        if ranker.uses_model() {
+            data = self.models.rerank(&queries, data, model).await?;
+            let threshold = options.and_then(|options| options.score_threshold).unwrap_or(0.0);
+            data.retain(|result| result.score >= threshold);
+            data.truncate(limit);
+        }
         Ok(SearchResponse {
             object: "vector_store.search_results.page".into(),
             search_query: queries,

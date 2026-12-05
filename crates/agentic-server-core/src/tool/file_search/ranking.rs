@@ -67,7 +67,7 @@ pub(super) fn rank(
             }
         };
         for (index, score) in scores.into_iter().enumerate() {
-            if score <= 0.0 || score < threshold {
+            if !request.uses_model_ranker() && (score <= 0.0 || score < threshold) {
                 continue;
             }
             let key = (chunks[index].file_id.as_str(), chunks[index].text.as_str());
@@ -128,8 +128,7 @@ impl SemanticCandidateAccumulator {
             .and_then(|options| options.score_threshold)
             .unwrap_or(0.0);
         for (chunk, score) in candidates {
-            if score <= 0.0
-                || score < threshold
+            if (!request.uses_model_ranker() && (score <= 0.0 || score < threshold))
                 || !request
                     .filters
                     .as_ref()

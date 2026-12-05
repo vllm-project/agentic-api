@@ -1,5 +1,6 @@
 mod file_search;
 mod models;
+use agentic_core::types::vector_stores::VectorStoresConfig;
 use file_search::{FileSearchFileConfig, FilesFileConfig};
 use models::ModelFileConfig;
 
@@ -244,6 +245,8 @@ pub(crate) struct FileConfig {
     pub files: FilesFileConfig,
     #[serde(skip_serializing_if = "FileSearchFileConfig::is_empty")]
     pub file_search: FileSearchFileConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vector_stores: Option<VectorStoresConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub llm_api_base: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
