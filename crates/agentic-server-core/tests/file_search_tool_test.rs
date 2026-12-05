@@ -305,7 +305,7 @@ async fn file_search_continuations_keep_each_rounds_reasoning_before_its_call() 
                         .create("default_tenant", &BTreeMap::new(), &[])
                         .await
                         .unwrap()
-                        .conversation_id,
+                        .id,
                 )
             } else {
                 None
