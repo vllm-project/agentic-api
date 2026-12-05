@@ -31,7 +31,8 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE TRIGGER file_search_pgvector_project
+DROP TRIGGER IF EXISTS file_search_pgvector_project ON file_search_chunks;
+CREATE TRIGGER file_search_pgvector_project
 AFTER INSERT OR UPDATE OF data ON file_search_chunks
 FOR EACH ROW EXECUTE FUNCTION file_search_project_pgvector_chunk();
 

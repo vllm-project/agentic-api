@@ -73,7 +73,9 @@ impl PgvectorStorage {
                     continue;
                 }
                 let mut sql = CandidateSql::new(
-                    "SELECT store_id, data FROM file_search_pgvector_chunks                      JOIN file_search_chunks USING (store_id, file_id, chunk_index)                      WHERE file_search_pgvector_chunks.store_id IN (",
+                    "SELECT store_id, data FROM file_search_pgvector_chunks \
+                     JOIN file_search_chunks USING (store_id, file_id, chunk_index) \
+                     WHERE file_search_pgvector_chunks.store_id IN (",
                 );
                 for (i, store) in stores.iter().enumerate() {
                     if i > 0 {
