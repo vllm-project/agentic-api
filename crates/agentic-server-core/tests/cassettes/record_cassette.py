@@ -3186,6 +3186,43 @@ def _record_files_batches(client: httpx.Client, proxy_url: str) -> None:
             _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
 
 
+def _record_files_search_attributes(client: httpx.Client, proxy_url: str, target: str) -> None:
+    """Exercise Unicode key and value boundaries on attachment updates and search filters."""
+    file_id = _payload_id(_files_upload(client, proxy_url, "notes.txt", FILES_TEXT_FIXTURE.read_bytes(),
+                                       "text/plain", "assistants"))
+    if not file_id:
+        raise click.ClickException("attribute probe upload failed")
+    store_id = None
+    try:
+        store_id = _payload_id(_files_json(client, proxy_url, "POST", "/v1/vector_stores",
+                                           json={"file_ids": [file_id]}))
+        if not store_id:
+            raise click.ClickException("attribute probe vector store creation failed")
+        store = f"/v1/vector_stores/{store_id}"
+        attachment = f"{store}/files/{file_id}"
+        _wait_for_store_file(client, target, store_id, file_id)
+
+        key, value = "😀" * 64, "界" * 512
+        too_long_key, too_long_value = key + "😀", value + "界"
+        _files_request(client, proxy_url, "POST", attachment, json={"attributes": {key: value}})
+        for operator, search_key, search_value in (
+            ("eq", key, value),
+            ("in", key, [value]),
+            ("eq", too_long_key, value),
+            ("in", key, [too_long_value]),
+        ):
+            _files_request(client, proxy_url, "POST", f"{store}/search", json={
+                "query": "release codeword",
+                "filters": {"type": operator, "key": search_key, "value": search_value},
+            })
+        for attributes in ({too_long_key: value}, {key: too_long_value}):
+            _files_request(client, proxy_url, "POST", attachment, json={"attributes": attributes})
+    finally:
+        if store_id:
+            _files_request(client, proxy_url, "DELETE", f"/v1/vector_stores/{store_id}")
+        _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
+
+
 def run_files(
     client: httpx.Client,
     proxy_url: str,
@@ -3218,6 +3255,8 @@ def run_files(
         _record_files_search_lifecycle(client, proxy_url, target)
     if scenario in {"batches", "all"}:
         _record_files_batches(client, proxy_url)
+    if scenario in {"search-attributes", "all"}:
+        _record_files_search_attributes(client, proxy_url, target)
     if scenario in {"compact", "all"}:
         _record_files_compact(client, proxy_url, model, max_output_tokens)
 
@@ -4024,7 +4063,7 @@ def run_responses(
 )
 @click.option(
     "--files-scenario",
-    type=click.Choice(["text", "image", "errors", "api", "expiration", "input", "search", "search-ranking", "search-history", "search-deletion", "search-lifecycle", "batches", "compact", "all"]),
+    type=click.Choice(["text", "image", "errors", "api", "expiration", "input", "search", "search-ranking", "search-history", "search-deletion", "search-lifecycle", "search-attributes", "batches", "compact", "all"]),
     default="all",
     show_default=True,
     help="Fixed Files API scenario (for --mode files).",

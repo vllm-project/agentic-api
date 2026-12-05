@@ -44,6 +44,8 @@
 #                  poll vector-store membership after deleting the upload
 #   files-search-lifecycle
 #                  record vector-store updates, parsed content, and filtered lists
+#   files-search-attributes
+#                  Unicode attribute and filter boundaries on an ingested file
 #   files-compact  client-facing /v1/responses/compact over a file referenced
 #                  by file_id, inline file_data, previous_response_id, and a
 #                  conversation item, continuing from each window, then again
@@ -366,6 +368,7 @@ expected_words = {
     "search-history": [],
     "search-deletion": [],
     "search-lifecycle": [],
+    "search-attributes": [],
     "compact": [],
 }[scenario]
 
@@ -445,6 +448,8 @@ if scenario == "search-history":
         raise SystemExit("ERROR: search-history must withhold the facts in both initial answers")
     if any(marker not in text or "platform team" not in text.lower() for text in answers[1::2]):
         raise SystemExit("ERROR: search-history must recall both unquoted facts in both continuations")
+if scenario == "search-attributes" and len(turns) != 11:
+    raise SystemExit("ERROR: search-attributes must record all 11 HTTP exchanges")
 if expected_words and provider == "gateway" and len(answers) < 2:
     raise SystemExit(
         f"ERROR: the gateway recording must answer both the file reference and its continuation; "
@@ -529,7 +534,7 @@ record_provider_suite() {
         record_files_scenario errors "$provider" "$conversation_flag" "$conversation_endpoint" "$model" \
           "$BASE_DIR/files-api-errors-${provider}-${model_slug}.yaml"
         ;;
-      files-api|files-expiration|files-input|files-search|files-search-ranking|files-search-history|files-search-deletion|files-search-lifecycle|files-compact)
+      files-api|files-expiration|files-input|files-search|files-search-ranking|files-search-history|files-search-deletion|files-search-lifecycle|files-search-attributes|files-compact)
         local kind="${scenario#files-}"
         local name="$kind"
         [[ "$kind" == "api" ]] && name=endpoints
