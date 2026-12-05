@@ -48,7 +48,7 @@ The relationship is many-to-many: one continuation spans many blocks, and one sh
 
 The implementation will proceed in four independently useful stages:
 
-1. **Exact Responses routing:** make llm-d render the same model-visible Responses tokens as vLLM and route full logical requests using its existing precise-prefix index. This is the first cache-hit milestone.
+1. **Exact Responses routing:** use vLLM's Responses renderer to produce llm-d's routing tokens for full logical requests. This is the first cache-hit milestone.
 2. **Session lifecycle and retention:** attach trusted session coordinates to exact routing and KV events, add epoch-safe residency tracking, and apply TTL-bounded eviction preference for live paused sessions. This targets cache hits under tool pauses and memory pressure.
 3. **Portable token artifacts:** avoid repeated full-history rendering and large JSON bodies by resolving a content-addressed token artifact after routing. This improves latency without changing the physical KV-cache algorithm.
 4. **Certified incremental continuation:** produce only renderer-certified suffix tokens, advance token artifacts after accepted turns and tool rounds, and keep full rendering as a correctness fallback.
@@ -104,13 +104,13 @@ This separation prevents a render/transport improvement from being reported as a
 `agentic-api` exposes HTTP and WebSocket Responses entry points in:
 
 - `agentic-api: crates/agentic-server/src/handler/http/responses.rs::responses`
-- `agentic-api: crates/agentic-server/src/handler/websocket/responses.rs::responses_ws`
+- `agentic-api: crates/agentic-server/src/handler/websocket/responses.rs::responses_ws_with_auth`
 
-The HTTP handler proxies stateless requests but uses `ExecuteRequest` when the request stores state, refers to a previous response/conversation, or uses a gateway-managed tool.
+The HTTP and WebSocket handlers use `ExecuteRequest`. Stored-response and conversation continuations resolve their prior items before sending model input upstream.
 
-`agentic-api: crates/agentic-server-core/src/executor/engine.rs::ExecuteRequest::run` calls `rehydrate_conversation`. The rehydration path loads previous response or conversation items, prepends them to the new input, and clears `previous_response_id` before sending a full logical request upstream:
+The rehydration path loads previous response or conversation items, prepends them to the new input, and clears `previous_response_id` before sending a full logical request upstream.
 
-- `agentic-api: crates/agentic-server-core/src/executor/rehydrate.rs::rehydrate_conversation`
+- `agentic-api: crates/agentic-server-core/src/executor/rehydrate.rs::rehydrate`
 - `agentic-api: crates/agentic-server-core/src/executor/rehydrate.rs::from_response`
 - `agentic-api: crates/agentic-server-core/src/executor/rehydrate.rs::from_conversation`
 
@@ -118,11 +118,7 @@ This is why vLLM-placement routing must occur after agentic-api rather than befo
 
 ### 2. Agentic-api to llm-d
 
-`agentic-api: crates/agentic-server-core/src/executor/request.rs::ExecutionContext::responses_url` builds the configured upstream `/v1/responses` URL. The blocking and streaming paths serialize the enriched request and post it through:
-
-- `agentic-api: crates/agentic-server-core/src/executor/upstream.rs::fetch_blocking_payload`
-- `agentic-api: crates/agentic-server-core/src/executor/upstream.rs::fetch_stream_payload`
-- `agentic-api: crates/agentic-server-core/src/executor/inference.rs::send_request`
+`agentic-api: crates/agentic-server-core/src/executor/request.rs::ExecutionContext::responses_url` builds the configured upstream `/v1/responses` URL. The HTTP inference path posts the normalized request through `executor/inference/http/mod.rs::send_request`.
 
 For a KV-aware deployment, this upstream URL points to llm-d rather than directly to one vLLM pod.
 
@@ -133,17 +129,10 @@ The llm-d router recognizes `/v1/responses` in:
 - `llm-d-router: pkg/epp/framework/plugins/requesthandling/parsers/openai/openai.go::OpenAIParser.Claims`
 - `llm-d-router: pkg/epp/framework/plugins/requesthandling/parsers/openai/openai.go::extractRequestBody`
 
-The exact-routing slice adds Responses to the render-backed token producer:
+In upstream llm-d-router, `renderBackend.produce` passes Responses requests to `vllmHTTPRenderer.RenderResponses` in native mode. The producer receives `token_ids` and multimodal features from vLLM's `/v1/responses/render`. The precise-prefix producer converts that prompt and its cache identity to llm-d canonical request keys and looks them up in its per-endpoint KV index. [llm-d-router #2963](https://github.com/llm-d/llm-d-router/pull/2963)
 
-- `llm-d-router: pkg/epp/framework/plugins/requestcontrol/dataproducer/tokenizer/backend.go::renderBackend.produce`
-- `llm-d-router: pkg/epp/framework/plugins/requestcontrol/dataproducer/tokenizer/vllm_http.go::Render`
-- `llm-d-router: pkg/epp/framework/plugins/requestcontrol/dataproducer/tokenizer/vllm_http.go::RenderChat`
-- `llm-d-router: pkg/epp/framework/plugins/requestcontrol/dataproducer/tokenizer/vllm_http.go::RenderResponses`
-
-`RenderResponses` posts the unchanged logical payload copy, with the configured model stamped, to vLLM `/tokenize`; it rejects unresolved state handles, multimodal input without cache-feature identity, and empty token results. `precise-prefix-cache-producer` then hashes the prompt into llm-d canonical request keys, looks those keys up in the per-pod KV index, and publishes match information:
-
-- `llm-d-router: pkg/epp/framework/plugins/requestcontrol/dataproducer/preciseprefixcache/producer.go::Producer.Produce`
-- `llm-d-router: pkg/epp/framework/plugins/requestcontrol/dataproducer/preciseprefixcache/blockkeys.go::computeBlockKeys`
+- `llm-d-router: pkg/epp/framework/plugins/requesthandling/dataproducer/preciseprefixcache/producer.go::Producer.Produce`
+- `llm-d-router: pkg/epp/framework/plugins/requesthandling/dataproducer/preciseprefixcache/blockkeys.go::computeBlockKeys`
 - `llm-d-router: pkg/epp/framework/plugins/scheduling/scorer/prefix/plugin.go::Plugin.Score`
 - `llm-d-router: pkg/epp/framework/plugins/scheduling/picker/maxscore/picker.go::MaxScorePicker.Pick`
 
@@ -157,16 +146,9 @@ The selected pod receives `/v1/responses` through:
 - `vllm: vllm/entrypoints/openai/responses/serving.py::OpenAIServingResponses.create_responses`
 - `vllm: vllm/entrypoints/openai/responses/serving.py::OpenAIServingResponses._create_responses`
 
-Harmony requests are rendered by `_make_request_with_harmony`; other supported models are normalized through `_make_request` and `online_renderer.preprocess_chat`. Built-in tool calls loop through `_generate_with_builtin_tools`, which renders another prompt and calls the engine again after each tool result.
+`OnlineRenderer.render_responses` dispatches Harmony inputs to `_render_responses_with_harmony`. Other supported models use `construct_input_messages` and `preprocess_chat`. Built-in tool calls loop through `_generate_with_builtin_tools`, which renders another prompt and calls the engine again after each tool output.
 
-The exact-routing slice extends vLLM's existing `/tokenize` endpoint rather than adding a parallel Responses render route:
-
-- `vllm: vllm/entrypoints/serve/tokenize/protocol.py::TokenizeResponsesRequest`
-- `vllm: vllm/entrypoints/serve/tokenize/serving.py::ServingTokenization.create_tokenize`
-- `vllm: vllm/entrypoints/openai/responses/serving.py::OpenAIServingResponses.render_response_inputs`
-- `vllm: vllm/entrypoints/generate/api_router.py::init_generate_state`
-
-`render_response_inputs` calls the same `_make_request_with_harmony` and `render_for_completion` path used before generation. `/tokenize` returns `TokenizeResponse.tokens`; it does not invoke `EngineClient.generate`, execute tools, or persist a response. This shared method path is the token-parity contract for the GPT-OSS proof.
+Upstream vLLM exposes a stateless `POST /v1/responses/render` that shares `OnlineRenderer.render_responses` with inference. It returns a `GenerateRequest` with token IDs and rejects unresolved `previous_response_id`. Use a scale-out render service or enable `VLLM_ENABLE_SCALE_OUT_ENDPOINTS=1` where the chosen vLLM build requires it. [vLLM #50195](https://github.com/vllm-project/vllm/pull/50195)
 
 ### 5. vLLM engine and APC
 
@@ -232,7 +214,7 @@ Each upstream round is a new opportunity for a KV hit and a new risk of moving t
 
 After the final accepted round, agentic-api persists through:
 
-- `agentic-api: crates/agentic-server-core/src/executor/persist.rs::persist_if_needed`
+- `agentic-api: crates/agentic-server-core/src/executor/persist.rs::persist`
 - `agentic-api: crates/agentic-server-core/src/storage/response.rs::ResponseStore.persist`
 - `agentic-api: crates/agentic-server-core/src/storage/conversation.rs::ConversationStore.persist`
 
@@ -258,11 +240,13 @@ router_prefix_receipt, when available
 
 Branches from the same prior response receive independent child checkpoints. Conversation "latest" updates require compare-and-swap or another serialization mechanism so concurrent turns cannot claim the same sequence or overwrite each other's continuation metadata.
 
-Rehydration for a certified checkpoint must fail closed if any referenced item is missing or cannot be decoded. The current response and conversation stores use `filter_map` while decoding items; the continuation path must not silently shorten history:
+Rehydration for a certified checkpoint must fail closed when the checkpoint or its referenced history is incomplete or invalid. The existing stores already propagate item decoding errors. Response rehydration also rejects missing referenced rows, and conversation rehydration rejects missing sequence values or invalid turn metadata. Certification must still bind the exact ordered history and the artifact metadata.
 
 - `agentic-api: crates/agentic-server-core/src/storage/response.rs::ResponseStore.rehydrate`
 - `agentic-api: crates/agentic-server-core/src/storage/conversation.rs::ConversationStore.rehydrate`
-- `agentic-api: crates/agentic-server-core/src/storage/models/item.rs::Item.as_inout`
+- `agentic-api: crates/agentic-server-core/src/storage/types/item.rs::InOutItem::try_from`
+
+Stage 1 keeps durable logical history in agentic-api without writing prompt or marginal token arrays to its response or conversation store. Later stages can add compact checkpoint metadata, including the artifact reference, hash, token count and execution fingerprint. The renderer or authenticated artifact service owns any retained token bytes. Marginal tokens used in a certified request are transient execution data in agentic-api.
 
 ### Session policy coordinates
 
@@ -287,6 +271,7 @@ A token-prefix artifact is immutable, content addressed, and sufficient to recon
 ```text
 artifact_id
 token_ids or an authenticated reference to the token bytes
+renderer-owned input metadata and feature references, when required
 token_count
 token_hash
 safe_append_boundary
@@ -363,14 +348,14 @@ Resident KV blocks remain owned and evicted by vLLM. They are addressed by vLLM'
 This stage maximizes KV hits before introducing a token handle.
 
 1. Agentic-api rehydrates the complete logical Responses input.
-2. llm-d's token producer calls vLLM `/tokenize` with the fully rehydrated Responses request.
+2. llm-d's native token producer calls vLLM `/v1/responses/render` with the fully rehydrated Responses request.
 3. llm-d computes canonical block keys and scores each pod against its KV-event index.
 4. llm-d forwards the unchanged logical request to the selected vLLM pod.
 5. vLLM renders the same token sequence, APC reuses the matching full blocks, and generation emits new KV events.
 
-The tokenizer and inference path must share model, tokenizer, template, parser, and renderer configuration. The GPT-OSS parity test compares `/tokenize` prompt IDs with the IDs produced by `_make_request_with_harmony`; the DGX rollout uses the same patched vLLM build for both operations.
+The render and inference paths must share model, tokenizer, template, parser, renderer and token-affecting request options. Configure `vllm.responsesRenderMode: native` in the llm-d token producer for exact placement. The legacy chat projection accepts only a subset of Responses inputs and its token output is outside this certification. If the renderer or required KV identity is unavailable, run ordinary inference without an exact placement claim.
 
-This stage may render twice, but it proves the cache-routing path and raises hit rate independently of the more complex continuation protocol.
+This stage may render twice and can improve cache locality independently of the later token-artifact optimization. The historical [GPT-OSS experiment](#2026-07-13-exact-responses-routing-experiment) used a separate prototype based on `/tokenize`. Production acceptance requires token parity and KV-hit measurements on the current native path.
 
 ### Stage 2: session lifecycle and retention
 
@@ -388,15 +373,15 @@ Session affinity remains a soft placement signal. It must not override a longer 
 
 ### Stage 3: portable token artifact
 
-After exact routing is proven:
+After exact routing is proven, Stage 3 can reuse a render of the complete current-turn prompt during routing and execution.
 
-1. The authoritative render/certification service stores the full prompt token artifact.
-2. Agentic-api sends a private continuation envelope containing the artifact reference, current logical input, and cache salt.
-3. llm-d validates or resolves the router receipt and chooses the best pod.
+1. The authoritative renderer processes the complete current-turn logical request and issues an artifact bound to that request, the execution fingerprint and the tenant.
+2. Agentic-api sends a private continuation envelope with the artifact reference and effective cache salt. It keeps the full logical request available for fallback.
+3. llm-d validates or resolves the receipt for that artifact and chooses the best pod.
 4. The selected vLLM frontend resolves the token artifact and sends the complete token sequence to `InputProcessor` without full logical re-render.
 5. vLLM APC performs the same block lookup as it would for a normal rendered request.
 
-The artifact reference is portable, so llm-d may choose any pod. A pod-local token-artifact cache is an optimization; it is not the source of truth.
+The artifact reference is portable across compatible pods. A prior turn's artifact can only contribute tokens to a new turn through the renderer certification in Stage 4. This stage can avoid another render for the same turn and reduce request transfer after artifact creation.
 
 ### Stage 4: certified marginal suffix
 
@@ -422,7 +407,7 @@ The optimized private request shape is conceptually:
 
 These fields are private server-to-server inputs. Public OpenAI-compatible clients continue to send ordinary Responses semantics.
 
-`append_token_ids` must be produced by the same renderer implementation that owns full rendering. Agentic-api must not assume that tokenizing strings `A` and `B` separately proves `tokenize(A + B) == tokenize(A) + tokenize(B)`.
+`append_token_ids` must be produced by the same renderer implementation that owns full rendering. A prefix hash verifies the referenced tokens. Only a renderer certificate can show that they remain a prefix of the current turn after template, reasoning and tool handling. The artifact and resulting token counts come from the certified sequences, since a later turn can drop or replace prior tokens.
 
 The renderer certificate binds:
 
@@ -465,7 +450,7 @@ safe_boundary_rejected
 logical_checkpoint_conflict
 ```
 
-On any continuation miss, agentic-api retries using the portable full token artifact. If that artifact cannot be resolved, it retries using full logical history and reseeds the artifact after successful rendering. Retries use the same idempotency identity so a failed optimized attempt cannot create a duplicate logical response or duplicate tool side effect.
+On a continuation miss before execution, agentic-api can retry with a portable full artifact validated for the same request. If that artifact cannot be resolved, it uses full logical history and reseeds after successful rendering. Retries reuse the logical request identity. Once generation or a tool side effect has been accepted, the original attempt's outcome must be reconciled before any retry. Repeating a request ID alone cannot make a tool effect idempotent.
 
 Wrong-pod routing is a performance miss, not a correctness failure. The selected vLLM pod resolves the portable token artifact and performs the missing prefill. It must not reject a correct request merely because resident KV blocks were evicted.
 
@@ -473,10 +458,10 @@ Endpoint-local token shortcuts may fail after pod restart or process rotation. l
 
 Cancelled, errored, or client-aborted generations do not advance durable continuation state. Incomplete responses are eligible only when the API contract accepts them as continuable logical state and the retained token artifact corresponds exactly to that accepted output.
 
-For streaming, logical checkpoint and prefix metadata are committed before the server reports durable completion. The current executor emits the final payload and `[DONE]` before running persistence; the implementation must move persistence into the producing task or otherwise ensure it completes independently of whether the client polls the stream again:
+For stored streaming responses, the current executor awaits logical persistence before yielding the terminal success event. Future checkpoint and prefix metadata must join that commit so a client can safely continue as soon as it receives completion.
 
-- `agentic-api: crates/agentic-server-core/src/executor/engine.rs::run_stream`
-- `agentic-api: crates/agentic-server-core/src/executor/persist.rs::persist_response`
+- `agentic-api: crates/agentic-server-core/src/executor/engine/streaming.rs::completed_stream_chunk`
+- `agentic-api: crates/agentic-server-core/src/executor/persist.rs::persist`
 
 ---
 
@@ -485,9 +470,9 @@ For streaming, logical checkpoint and prefix metadata are committed before the s
 `cache_salt` is part of both correctness and isolation. vLLM includes it in the first block's extra hash keys, and llm-d folds it into the first canonical request key:
 
 - `vllm: vllm/v1/core/kv_cache_utils.py::generate_block_hash_extra_keys`
-- `llm-d-router: pkg/epp/framework/plugins/requestcontrol/dataproducer/preciseprefixcache/blockkeys.go::foldCacheSalt`
+- `llm-d-router: pkg/epp/framework/plugins/requesthandling/dataproducer/preciseprefixcache/blockkeys.go::computeBlockKeysForTokens`
 
-Agentic-api must accept, derive, and forward an internal tenant-scoped salt. The Stage 1 benchmark required a separate implementation change that preserves an optional client/internal `cache_salt` through request parsing, rehydration, and upstream serialization:
+Agentic-api already forwards an optional `cache_salt` through request parsing and upstream serialization. A trusted deployment must derive or authorize the effective tenant-scoped value on every request, including continuations. [Agentic API #96](https://github.com/vllm-project/agentic-api/pull/96)
 
 - `agentic-api: crates/agentic-server-core/src/types/request_response.rs::RequestPayload`
 - `agentic-api: crates/agentic-server-core/src/types/request_response.rs::UpstreamRequest`
@@ -546,7 +531,7 @@ Initial targets:
 vLLM currently demonstrates why this proof is necessary. Non-Harmony Responses replay filters prior system messages and skips prior reasoning output in `construct_input_messages`; Harmony continuation currently ignores changed reasoning and instruction parameters:
 
 - `vllm: vllm/entrypoints/openai/responses/utils.py::construct_input_messages`
-- `vllm: vllm/entrypoints/openai/responses/serving.py::OpenAIServingResponses._construct_input_messages_with_harmony`
+- `vllm: vllm/renderers/online_renderer.py::OnlineRenderer._render_responses_with_harmony`
 
 Provider-managed encrypted or signed reasoning state is a separate remote-provider continuation concern. This ADR stores only the model-visible tokens and local renderer/parser state needed for vLLM execution. It does not define a general Claude/OpenAI remote reasoning-state abstraction.
 
@@ -567,13 +552,15 @@ benchmark client
   -> GPT-OSS-20B vLLM replicas on ports 8000 and 8001
 ```
 
-Both vLLM replicas used APC, 64-token blocks, and distinct KV-event publishers on ports 5557 and 5558. The precise EPP used the patched Responses token producer, two rank-indexed event subscribers, and `speculativeIndexing: false`. `/tokenize` returned the same 78-token smoke prompt on both replicas, and the KV index advanced from zero to six admissions with two successful lookup requests before measurement.
+Both vLLM replicas used APC, 64-token blocks, and distinct KV-event publishers on ports 5557 and 5558. The precise EPP used the patched Responses token producer, two rank-indexed event subscribers, and `speculativeIndexing: false`. `/tokenize` returned the same 78-token smoke prompt on both replicas, and the KV index advanced from zero to six admissions with two successful lookup requests before measurement. A separate upstream proposal for Responses-aware `/tokenize` closed unmerged. [vLLM #41510](https://github.com/vllm-project/vllm/pull/41510)
 
-The benchmark used 12 sequential two-turn pairs per routing profile. Every pair used a new unpredictable `cache_salt`; the second turn referred only to `previous_response_id`, so agentic-api had to rehydrate the complete first turn before llm-d tokenized and routed it. Each rehydrated continuation contained 6,653 input tokens. The profile switch restarted only EPP, while both vLLM processes and their cache configuration stayed fixed.
+The benchmark used 12 sequential two-turn pairs per routing profile. Each pair used its own unpredictable `cache_salt`. The continuation used `previous_response_id` as its history reference, so agentic-api rehydrated the complete first turn before llm-d tokenized and routed it. Each rehydrated continuation contained 6,653 input tokens. The profile switch restarted only EPP, while both vLLM processes and their cache configuration stayed fixed.
 
-Before the routing comparison, a fixed-replica isolation gate sent the same 12,944-token prompt with salt A, salt B, and salt B again. A and the different B both reported zero cached tokens and took 2,617.0 ms and 2,575.5 ms. Repeated B reported 12,928 cached tokens and took 283.0 ms. This proves that agentic-api forwarded `cache_salt` and that vLLM isolated different salts before the multi-replica measurements were accepted.
+Before the routing comparison, a fixed-replica isolation gate sent the same 12,944-token prompt with salt A, salt B, and salt B again. A and the different B both reported zero cached tokens and took 2,617.0 ms and 2,575.5 ms. Repeated B reported 12,928 cached tokens and took 283.0 ms. The gate verified forwarding and isolation for this prompt on the benchmark build.
 
-The three routing profiles differ only in how llm-d chooses a vLLM replica for the continuation:
+All profiles kept APC enabled. This experiment compares routing profiles through agentic-api rehydration and llm-d, using patched July vLLM and router builds. It supersedes the earlier standalone prompt-handle comparison. The committed artifacts include per-pair samples, summaries and the figure. They omit the benchmark image revisions, renderer requests and KV-event logs, so the results establish the measured comparison and leave exact deployment reproduction to the upstream qualification run.
+
+The three routing profiles differ in how llm-d chooses a vLLM replica for the continuation:
 
 - **Load-only** scores backend load, queue depth, and KV utilization without considering which replica owns the request's cached prefix. With two otherwise equivalent replicas, returning to the warm replica is therefore approximately a coin flip.
 - **Approximate prefix** derives an estimated prefix identity from the logical request. It can prefer the warm replica without asking vLLM for the exact model-visible Responses tokens, but its pseudo-token identity may diverge when rendering depends on templates, tools, instructions, reasoning configuration, or branching history.
@@ -591,7 +578,7 @@ Both cache-aware profiles increased the mean continuation hit rate by 49.542 per
 
 The load-only latency confidence interval is wide because its results are bimodal: its six warm-replica returns took approximately 0.30-0.42 seconds, while its six wrong-replica continuations had zero cached tokens and took approximately 1.27-1.31 seconds. Approximate and precise routing returned all 12 continuations to the warm replica, so their latency intervals are narrow and centered near 0.31 seconds.
 
-Precise and approximate routing are effectively tied in this idle, deterministic two-turn workload. The result does not show that precise routing is faster than approximate routing. It shows that exact Responses routing reaches the same maximum observed KV reuse without relying on estimate-mode pseudo-tokens. The expected advantage of exact identity must be tested with template-sensitive inputs, tool changes, longer branching histories, concurrent load, event lag, and partial-prefix/eviction cases where approximate identity can diverge from the actual engine prompt.
+Precise and approximate routing reached the same observed KV reuse and similar mean latency in this idle, deterministic two-turn workload. The expected advantage of exact identity must be tested with template-sensitive inputs, tool changes, longer branching histories, concurrent load, event lag, and partial-prefix/eviction cases where approximate identity can diverge from the actual engine prompt.
 
 Raw rows and summaries:
 
@@ -599,7 +586,7 @@ Raw rows and summaries:
 - [approximate rows](results/adr-04/2026-07-13-n12/approximate.csv) and [summary](results/adr-04/2026-07-13-n12/approximate.summary.json)
 - [precise rows](results/adr-04/2026-07-13-n12/precise.csv) and [summary](results/adr-04/2026-07-13-n12/precise.summary.json)
 
-This completes the single-client Stage 1 routing proof. It does not satisfy the broader production acceptance criterion until the same result holds under concurrent agent/tool traffic and cache pressure.
+The continuation intervals are two-sided Student's t intervals around the sample means, using the sample standard deviation, 12 pairs per profile, and a critical value of 2.201. The patch-based proof covers one client and one model. Production acceptance still requires current upstream images, concurrent agent/tool traffic and cache pressure.
 
 The benchmark matrix for this decision is:
 
@@ -629,12 +616,12 @@ Every result reports cache-hit ratio and matched blocks before reporting TTFT.
 | Area | Required change | Code locations |
 |---|---|---|
 | Deployment topology | Point the execution LLM base URL at llm-d for routed deployments; document that ingress llm-d and inference llm-d are distinct roles if both exist. | `crates/agentic-server-core/src/executor/request.rs::ExecutionContext::responses_url`, server configuration and deployment docs |
-| Request contract | Preserve `cache_salt` through parsing, rehydration, and upstream serialization (validated in Stage 1 and implemented in a separate change); add private continuation fields, idempotency identity, and typed fallback behavior without exposing token controls to public clients. | `crates/agentic-server-core/src/types/request_response.rs::{RequestPayload,UpstreamRequest,RequestPayload::to_upstream_request}`, `executor/upstream.rs` |
-| Session policy identity | Resolve a tenant-scoped `session_tag`, mint immutable checkpoint-level `continuation_id` values, and forward them only as authenticated internal metadata after lineage authorization. Never use raw `previous_response_id` as the stable session root. | response/conversation storage metadata, `executor/rehydrate.rs`, `executor/upstream.rs` |
+| Request contract | Use the upstream `cache_salt` forwarding from #96 with trusted tenant policy. Future private continuation requests need a stable retry identity and typed fallback. | `crates/agentic-server-core/src/types/request_response.rs::{RequestPayload,UpstreamRequest,RequestPayload::to_upstream_request}`, `executor/inference/http/mod.rs` |
+| Session policy identity | Resolve a tenant-scoped `session_tag`, mint immutable checkpoint-level `continuation_id` values, and forward them only as authenticated internal metadata after lineage authorization. | response/conversation storage metadata, `executor/rehydrate.rs`, `executor/inference/http/mod.rs` |
 | Durable checkpoint | Persist immutable token artifact identity, execution fingerprint, router receipt, status, and lineage with the accepted response. | `storage/types/response.rs::ResponseMetadata`, response/conversation models and migrations |
-| Atomic commit | Commit logical output and prefix metadata together; do not emit durable stream completion before persistence is guaranteed. | `executor/engine.rs::{run_blocking,run_stream}`, `executor/persist.rs` |
-| Exact rehydration | Treat missing, corrupt, unknown, or out-of-order history items as certification failure instead of silently dropping them. | `storage/response.rs::rehydrate`, `storage/conversation.rs::rehydrate`, `storage/models/item.rs::as_inout` |
-| Conversation concurrency | Add unique ordering and compare-and-swap/serialization for concurrent conversation turns. | migrations, `storage/conversation.rs::persist` |
+| Atomic commit | Extend the existing commit before terminal stream success to include the checkpoint's prefix metadata. | `executor/engine/streaming.rs::completed_stream_chunk`, `executor/persist.rs` |
+| Exact rehydration | Validate complete ordered history and artifact identity for certified checkpoints using the stores' existing fallible rehydration paths. | `storage/response.rs::rehydrate`, `storage/conversation.rs::rehydrate`, `storage/types/item.rs::InOutItem::try_from` |
+| Conversation concurrency | Bind certified checkpoint promotion to the same parent or latest-turn comparison as the logical commit. | `storage/conversation.rs::persist` |
 | Tool-loop affinity | Carry ephemeral token artifact/router receipt state through every gateway-tool subturn; promote only the accepted outer result. | `executor/engine.rs::run_until_gateway_tools_complete`, `executor/gateway.rs` |
 | Observability | Record fallback reason, artifact lookup, routing receipt age, matched blocks, vLLM cached tokens, conversation age, and commit latency. | executor tracing/metrics and response accumulator |
 
@@ -644,7 +631,7 @@ Agentic-api must not independently implement model tokenization or llm-d's canon
 
 | Area | Required change | Code locations |
 |---|---|---|
-| Responses tokenization | Accept `ResponsesRequest` input at `/tokenize`, delegate to `OpenAIServingResponses.render_response_inputs`, and return the exact prompt IDs without generation or persistence (implemented and exercised by Stage 1). | `entrypoints/serve/tokenize/{protocol.py,serving.py}`, `entrypoints/openai/responses/serving.py`, `entrypoints/generate/api_router.py` |
+| Responses tokenization | Qualify upstream `/v1/responses/render` against the inference prompt for each supported configuration. The native route is available in vLLM #50195. | `entrypoints/scale_out/render/{api_router.py,serving.py}`, `renderers/online_renderer.py` |
 | Typed session coordinates | Add optional opaque `session_tag`/`session_id` and `continuation_id` request metadata without overloading `request_id` or including the fields in block hashes; preserve them through parallel children and engine-core serialization. | OpenAI protocol/serving models, `v1/engine`, `v1/request.py` |
 | Labeled, epoch-safe events | Echo trusted session coordinates on store/reuse events while retaining hashes, token/extra-key evidence, group, and medium; add engine instance/epoch or explicit reset semantics. Treat first-admitter attribution as provenance rather than ownership. | `distributed/kv_events.py::{EventBatch,BlockStored,BlockRemoved,AllBlocksCleared}`, `v1/core/block_pool.py` |
 | Bounded retention mechanism | Apply request-range or resolved extent priority as a TTL-bounded eviction bias with no hard pinning and no change to unlabeled behavior. Session-addressed directives require an engine-local coordinate-to-extent map. | `v1/core/block_pool.py`, KV-cache block metadata/evictor, request protocol validation |
@@ -662,8 +649,8 @@ The implementation must reuse vLLM's existing APC path. It must not introduce a 
 
 | Area | Required change | Code locations |
 |---|---|---|
-| Responses token production | Dispatch Responses from `renderBackend.produce` to `vllmHTTPRenderer.RenderResponses`, call `/tokenize`, preserve `cache_salt`, and fail closed for unresolved handles or unsupported multimodal identity (implemented and exercised by Stage 1). | `dataproducer/tokenizer/backend.go`, `dataproducer/tokenizer/vllm_http.go`, token-producer tests |
-| Same-host event discovery | Propagate file-discovery `rankIndex` into `EndpointMetadata` so two replicas on one host subscribe at `socketPort + rankIndex` (implemented and exercised with ports 5557 and 5558). | `datalayer/discovery/file/plugin.go`, file-discovery tests, `preciseprefixcache/extractor.go::ensureSubscriber` |
+| Responses token production | Qualify the upstream native renderer dispatch from llm-d-router #2963. Preserve `cache_salt` and require complete prompt and multimodal identity for exact scoring. | `dataproducer/tokenizer/backend.go`, `dataproducer/tokenizer/vllm_http.go`, token-producer tests |
+| Same-host event discovery | Assign each endpoint its KV-event source using file-discovery `rankIndex` or explicit `zmqPort`. Both options are upstream. | [llm-d-router #2953](https://github.com/llm-d/llm-d-router/pull/2953), [llm-d-router #4288](https://github.com/llm-d/llm-d-router/pull/4288) |
 | Full-prompt routing | Feed exact Responses `TokenizedPrompt` data into the existing precise-prefix producer before enabling artifact shortcuts. | token producer DAG and `preciseprefixcache/producer.go::Produce` |
 | Session lifecycle policy | Consume authenticated session coordinates separately from exact `PrefixCacheMatchInfo`; maintain a many-to-many session/continuation-to-extent view, apply soft affinity/retention policy, and invalidate it by engine epoch. | focused session data types/producers, precise-prefix index integration, scheduling and lifecycle-policy plugins |
 | Router receipt | Define a versioned authenticated representation of llm-d canonical block keys and a producer that validates/consumes it without accepting public client input. | new focused request-control data type/plugin plus `preciseprefixcache` integration |
@@ -689,23 +676,21 @@ The implementation must reuse vLLM's existing APC path. It must not introduce a 
 
 ### Milestone 1 - prove KV-affine Responses routing
 
-- Enable Responses input on vLLM `/tokenize` through the inference renderer.
-- Route llm-d Responses token production through `/tokenize`.
+- Enable upstream vLLM's `/v1/responses/render` and llm-d's native Responses token producer.
 - Configure agentic-api to call llm-d after rehydration.
-- Verify `/tokenize` and inference prompt-token equality.
+- Verify native Responses render and inference prompt-token equality on the pinned deployment.
 - Run cache-hit benchmarks for user turns and gateway-tool rounds.
 
 Exit criterion: precise routing materially increases matched/cached prompt tokens under concurrency without changing model-visible prompt IDs or Responses output semantics.
 
-The 2026-07-13 single-client proof met the token-parity and cache-hit parts of this criterion: precise routing produced 12/12 warm returns and 99.083% mean continuation KV hits. The concurrency, cache-pressure, and agent/tool-loop portions remain open.
+The 2026-07-13 single-client proof produced 12/12 warm returns and 99.083% mean continuation KV hits on the patch-based stack. The same checks on compatible upstream builds and the concurrency, cache-pressure, and agent/tool-loop measurements remain open. [Agentic API #73](https://github.com/vllm-project/agentic-api/issues/73)
 
 ### Milestone 2 - make checkpoints reliable
 
-- Add cache salt and complete execution fingerprints.
-- Make rehydration fail closed for certified checkpoints.
-- Make streaming persistence independent of client polling.
-- Atomically store logical output and continuation metadata.
-- Add conversation concurrency and idempotency controls.
+- Define complete execution fingerprints and bind them to the authorized cache salt.
+- Validate exact ordered history and the matching artifact for certified checkpoints.
+- Extend the existing commit before terminal stream success to include continuation metadata.
+- Couple certified checkpoint promotion to conversation ordering and idempotency controls.
 
 Exit criterion: cancellation, retry, concurrent turn, and corrupt-history tests cannot promote an incorrect checkpoint or duplicate tool side effects.
 

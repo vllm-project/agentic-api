@@ -1,5 +1,11 @@
 # ADR-02: Response Store semantics for `previous_response_id`
 
+> **Implementation note:** The diagram below records the original storage decision, not the complete current schema.
+> Current history stores canonical public items with separate input/output metadata, response snapshots, and
+> background-job columns. See [what a turn persists](https://github.com/vllm-project/agentic-api/blob/main/ARCHITECTURE.md#what-a-turn-persists)
+> and [storage upgrade guidance](../deploying/container.md#postgresql-production-settings).
+
+
 > **Status:** Accepted
 > **Related discussion:** [Issue #14](https://github.com/vllm-project/agentic-apis/issues/14)
 

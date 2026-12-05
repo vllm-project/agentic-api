@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use agentic_core::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::WebSearchHandler;
 use agentic_core::types::io::{OutputItem, ResponsesInput};
 use agentic_core::types::request_response::RequestPayload;
@@ -85,12 +86,13 @@ async fn build_exec_ctx(llm_url: &str) -> Arc<ExecutionContext> {
     let conv_handler = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
-    Arc::new(ExecutionContext::new(
-        conv_handler,
-        resp_handler,
-        client,
-        llm_url.to_owned(),
-    ))
+    Arc::new(
+        TestContext::new(llm_url.to_owned())
+            .handlers(conv_handler, resp_handler)
+            .client(client)
+            .build()
+            .await,
+    )
 }
 
 /// Same as `build_exec_ctx` but registers a `WebSearchHandler` gateway executor
@@ -101,32 +103,27 @@ async fn build_exec_ctx_with_web_search(llm_url: &str, you_url: &str) -> Arc<Exe
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
     Arc::new(
-        ExecutionContext::new(conv_handler, resp_handler, Arc::clone(&client), llm_url.to_owned())
-            .with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+        TestContext::new(llm_url.to_owned())
+            .handlers(conv_handler, resp_handler)
+            .client(Arc::clone(&client))
+            .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
                 client,
                 "secret-you-key".to_owned(),
                 you_url,
-            ))),
+            )))
+            .build()
+            .await,
     )
 }
 
 fn request(text: &str, tools: Option<Vec<ResponsesTool>>) -> RequestPayload {
     RequestPayload {
-        model: "test-model".to_owned(),
+        model: "test-model".into(),
         input: ResponsesInput::Text(text.to_owned()),
-        instructions: None,
-        previous_response_id: None,
-        conversation_id: None,
-        tools,
-        tool_choice: None,
-        stream: false,
         store: true,
-        include: None,
-        temperature: None,
-        top_p: None,
+        tools,
         max_output_tokens: Some(1024),
-        truncation: None,
-        metadata: None,
+        ..Default::default()
     }
 }
 
@@ -221,7 +218,7 @@ async fn openai_mixed_gateway_and_client_owned_hands_back_after_gateway_exec() {
     };
 
     // web_search is gateway-owned → executed against You.com mock.
-    let search = captured_you.recv().await.expect("web_search should hit You.com");
+    let search = recv_search(&mut captured_you, "web_search should hit You.com").await;
     assert!(search.body.get("query").is_some(), "web_search executed with a query");
 
     // get_job_status is still client-owned → RequiresClientAction, one model call.
@@ -272,7 +269,7 @@ async fn assert_web_search_then_namespace(cassette_rel_path: &str) {
 
     // Round 0 executed the gateway web_search against the You.com mock, then
     // round 1 emitted the namespace call — two model calls in one conversation.
-    let search = captured_you.recv().await.expect("web_search should hit You.com");
+    let search = recv_search(&mut captured_you, "web_search should hit You.com").await;
     assert!(search.body.get("query").is_some(), "web_search executed with a query");
     assert_eq!(
         llm.request_bodies().await.len(),
@@ -280,13 +277,7 @@ async fn assert_web_search_then_namespace(cassette_rel_path: &str) {
         "gateway round + client-action round"
     );
 
-    let events: Vec<serde_json::Value> = chunks
-        .iter()
-        .filter_map(|chunk| {
-            let data = chunk.trim_end_matches('\n').strip_prefix("data: ")?;
-            (data != "[DONE]").then(|| serde_json::from_str(data).ok())?
-        })
-        .collect();
+    let events = support::streamed_sse_events(&chunks);
 
     // The gateway web_search surfaced as public web_search_call lifecycle events;
     // its raw function call never leaked to the client.
@@ -345,7 +336,7 @@ async fn vllm_gateway_web_search_then_codex_namespace_across_turns() {
 /// coverage of the loop's `Continue` decision firing **more than once**: round 0
 /// and round 1 both dispatch a gateway call and loop, round 2 returns a message
 /// so the loop terminates `Done`. Three model calls, two You.com executions.
-async fn assert_multi_round_web_search(cassette_rel_path: &str) {
+async fn assert_multi_round_web_search(cassette_rel_path: &str, expected_item_types: &[&str]) {
     let (you_url, mut captured_you, _you_handle) = spawn_mock_you().await;
     let llm = support::MockServer::start_deque(vec![
         cassette_turn_at(cassette_rel_path, 0),
@@ -369,9 +360,9 @@ async fn assert_multi_round_web_search(cassette_rel_path: &str) {
 
     // Two gateway web_search executions (rounds 0 and 1), three model calls total
     // (the loop continued twice, then the model answered).
-    let first = captured_you.recv().await.expect("first web_search should hit You.com");
+    let first = recv_search(&mut captured_you, "first web_search should hit You.com").await;
     assert!(first.body.get("query").is_some(), "round-0 web_search executed");
-    let second = captured_you.recv().await.expect("second web_search should hit You.com");
+    let second = recv_search(&mut captured_you, "second web_search should hit You.com").await;
     assert!(second.body.get("query").is_some(), "round-1 web_search executed");
     assert_eq!(
         llm.request_bodies().await.len(),
@@ -379,20 +370,11 @@ async fn assert_multi_round_web_search(cassette_rel_path: &str) {
         "two Continue rounds + a final answering round"
     );
 
-    let events: Vec<serde_json::Value> = chunks
-        .iter()
-        .filter_map(|chunk| {
-            let data = chunk.trim_end_matches('\n').strip_prefix("data: ")?;
-            (data != "[DONE]").then(|| serde_json::from_str(data).ok())?
-        })
-        .collect();
+    let events = support::streamed_sse_events(&chunks);
+    assert_multi_round_public_stream(&events, expected_item_types);
     // Both gateway calls surfaced as public web_search_call items in the terminal
     // response; the final turn produced a message.
-    let terminal = events
-        .iter()
-        .rev()
-        .find_map(|e| e.get("response").filter(|r| r.get("output").is_some()))
-        .expect("stream should include a terminal response payload");
+    let terminal = &events.last().expect("stream should end with a terminal event")["response"];
     let items = terminal["output"].as_array().unwrap();
     let searches = items.iter().filter(|it| it["type"] == "web_search_call").count();
     assert_eq!(searches, 2, "both gateway searches recorded on output: {terminal:#}");
@@ -408,17 +390,154 @@ async fn assert_multi_round_web_search(cassette_rel_path: &str) {
     );
 }
 
+fn assert_multi_round_public_stream(events: &[serde_json::Value], expected_item_types: &[&str]) {
+    let lifecycle: Vec<&str> = events
+        .iter()
+        .map(|event| event["type"].as_str().expect("event should have a type"))
+        .filter(|kind| {
+            matches!(
+                *kind,
+                "response.created"
+                    | "response.in_progress"
+                    | "response.completed"
+                    | "response.incomplete"
+                    | "response.failed"
+                    | "error"
+            )
+        })
+        .collect();
+    assert_eq!(
+        lifecycle,
+        ["response.created", "response.in_progress", "response.completed"],
+        "all inference rounds should share one successful public lifecycle"
+    );
+    assert_eq!(events.first().unwrap()["type"], "response.created");
+    let terminal = events.last().unwrap();
+    assert_eq!(
+        terminal["type"], "response.completed",
+        "completion must be the last event"
+    );
+
+    for (sequence, event) in events.iter().enumerate() {
+        assert_eq!(
+            event["sequence_number"].as_u64(),
+            Some(u64::try_from(sequence).unwrap()),
+            "public sequence must include synthetic and terminal events: {event}"
+        );
+    }
+
+    let mut expected_boundaries = Vec::new();
+    for (index, item_type) in expected_item_types.iter().enumerate() {
+        let index = u64::try_from(index).unwrap();
+        expected_boundaries.push(("response.output_item.added", index));
+        if *item_type == "web_search_call" {
+            expected_boundaries.extend([
+                ("response.web_search_call.in_progress", index),
+                ("response.web_search_call.searching", index),
+                ("response.web_search_call.completed", index),
+            ]);
+        }
+        expected_boundaries.push(("response.output_item.done", index));
+    }
+    let actual_boundaries: Vec<(&str, u64)> = events
+        .iter()
+        .filter(|event| {
+            let kind = event["type"].as_str().unwrap();
+            kind.starts_with("response.output_item.") || kind.starts_with("response.web_search_call.")
+        })
+        .map(|event| {
+            (
+                event["type"].as_str().unwrap(),
+                event["output_index"].as_u64().expect("item event should have an index"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual_boundaries, expected_boundaries,
+        "recorded reasoning, synthesized searches, and the answer must retain their public item order"
+    );
+
+    let output = terminal["response"]["output"].as_array().unwrap();
+    let actual_item_types: Vec<&str> = output.iter().map(|item| item["type"].as_str().unwrap()).collect();
+    assert_eq!(actual_item_types, expected_item_types);
+    assert_recorded_text_channels(events, output, expected_item_types);
+}
+
+fn assert_recorded_text_channels(
+    events: &[serde_json::Value],
+    output: &[serde_json::Value],
+    expected_item_types: &[&str],
+) {
+    for (index, item_type) in expected_item_types.iter().enumerate() {
+        let delta_type = match *item_type {
+            "reasoning" => "response.reasoning_text.delta",
+            "message" => "response.output_text.delta",
+            _ => continue,
+        };
+        let index = u64::try_from(index).unwrap();
+        assert!(
+            events.iter().any(|event| {
+                event["type"] == delta_type
+                    && event["output_index"].as_u64() == Some(index)
+                    && event["delta"].as_str().is_some_and(|text| !text.is_empty())
+            }),
+            "expected nonempty {delta_type} for public item {index}"
+        );
+    }
+
+    let visible_text: String = events
+        .iter()
+        .filter(|event| event["type"] == "response.output_text.delta")
+        .map(|event| {
+            let index = usize::try_from(event["output_index"].as_u64().unwrap()).unwrap();
+            assert_eq!(
+                expected_item_types[index], "message",
+                "answer delta must target a message"
+            );
+            event["delta"].as_str().expect("text delta should be a string")
+        })
+        .collect();
+    let terminal_text: String = output
+        .iter()
+        .filter(|item| item["type"] == "message")
+        .flat_map(|item| item["content"].as_array().unwrap())
+        .filter(|part| part["type"] == "output_text")
+        .map(|part| part["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        visible_text, terminal_text,
+        "streamed answer should match the terminal answer"
+    );
+    assert!(!visible_text.is_empty(), "recorded scenario must produce visible text");
+    // Inspect the assembled answer so a tag split across delta events is still detected.
+    assert!(!visible_text.contains("<think>") && !visible_text.contains("</think>"));
+}
+
 /// Real recorded **`OpenAI`** (`gpt-4o`) multi-round gateway loop.
 #[tokio::test]
 async fn openai_multi_round_web_search_loops_then_answers() {
-    assert_multi_round_web_search("codex/codex-openai-multi-round-web-search-gpt-4o-streaming.yaml").await;
+    assert_multi_round_web_search(
+        "codex/codex-openai-multi-round-web-search-gpt-4o-streaming.yaml",
+        &["web_search_call", "web_search_call", "message"],
+    )
+    .await;
 }
 
 /// Real recorded **vLLM** (`openai/gpt-oss-20b`) multi-round gateway loop —
 /// backend parity.
 #[tokio::test]
 async fn vllm_multi_round_web_search_loops_then_answers() {
-    assert_multi_round_web_search("codex/codex-vllm-multi-round-web-search-gpt-oss-20b-streaming.yaml").await;
+    assert_multi_round_web_search(
+        "codex/codex-vllm-multi-round-web-search-gpt-oss-20b-streaming.yaml",
+        &[
+            "reasoning",
+            "web_search_call",
+            "reasoning",
+            "web_search_call",
+            "message",
+        ],
+    )
+    .await;
 }
 
 /// Real recorded **OpenAI** (`gpt-4o`) turn that emits a gateway `web_search`
@@ -457,7 +576,7 @@ async fn openai_web_search_and_namespace_same_turn_hands_back_in_one_round() {
 
     // The gateway web_search executed this turn, and the turn ended in ONE model
     // call (no loop-back) because a client-owned namespace call was also present.
-    let search = captured_you.recv().await.expect("web_search should hit You.com");
+    let search = recv_search(&mut captured_you, "web_search should hit You.com").await;
     assert!(search.body.get("query").is_some(), "web_search executed with a query");
     assert_eq!(
         llm.request_bodies().await.len(),
@@ -465,13 +584,7 @@ async fn openai_web_search_and_namespace_same_turn_hands_back_in_one_round() {
         "mixed turn hands back immediately — no second model call"
     );
 
-    let events: Vec<serde_json::Value> = chunks
-        .iter()
-        .filter_map(|chunk| {
-            let data = chunk.trim_end_matches('\n').strip_prefix("data: ")?;
-            (data != "[DONE]").then(|| serde_json::from_str(data).ok())?
-        })
-        .collect();
+    let events = support::streamed_sse_events(&chunks);
     let terminal = events
         .iter()
         .rev()
@@ -501,13 +614,28 @@ struct CapturedSearch {
     body: serde_json::Value,
 }
 
+async fn recv_search(captured: &mut tokio::sync::mpsc::Receiver<CapturedSearch>, expectation: &str) -> CapturedSearch {
+    tokio::time::timeout(std::time::Duration::from_secs(5), captured.recv())
+        .await
+        .unwrap_or_else(|_| panic!("{expectation}: timed out after 5 seconds"))
+        .unwrap_or_else(|| panic!("{expectation}: mock server stopped before receiving a request"))
+}
+
+fn query_params_as_json(uri: &axum::http::Uri) -> serde_json::Value {
+    let params = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+        .map(|(key, value)| (key.into_owned(), serde_json::Value::String(value.into_owned())))
+        .collect();
+    serde_json::Value::Object(params)
+}
+
 async fn spawn_mock_you() -> (
     String,
     tokio::sync::mpsc::Receiver<CapturedSearch>,
     tokio::task::JoinHandle<()>,
 ) {
     use axum::extract::State;
-    use axum::routing::post;
+    use axum::http::Uri;
+    use axum::routing::get;
     use axum::{Json, Router};
     use tokio::net::TcpListener;
     use tokio::sync::mpsc;
@@ -516,8 +644,9 @@ async fn spawn_mock_you() -> (
     let app = Router::new()
         .route(
             "/v1/search",
-            post(
-                move |State(tx): State<mpsc::Sender<CapturedSearch>>, Json(body): Json<serde_json::Value>| async move {
+            get(
+                move |State(tx): State<mpsc::Sender<CapturedSearch>>, uri: Uri| async move {
+                    let body = query_params_as_json(&uri);
                     tx.send(CapturedSearch { body }).await.unwrap();
                     (
                         axum::http::StatusCode::OK,

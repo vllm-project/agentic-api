@@ -1,22 +1,68 @@
+use crate::types::io::InOutItem;
+
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use serde_json::Value;
-
-use crate::types::io::{FunctionTool, FunctionToolCall, OutputItem, ToolChoice};
-use crate::types::tools::{CodexNamespaceMember, CodexNamespaceToolParam, NonEmptyToolName, ResponsesTool};
-
+use super::function::FunctionHandler;
 use super::handler::{ToolError, ToolHandler};
-use super::registry::ToolType;
+use super::registry::{ToolEntry, ToolType};
+use crate::types::io::{FunctionTool, InputFunctionToolCall, InputItem, ResponsesInput, ToolChoice};
+use crate::types::tools::{CodexNamespaceMember, CodexNamespaceToolParam, NonEmptyToolName};
+
+use super::declaration::ToolDeclaration;
 
 // Upstream Responses-compatible backends only see flat function names. Prefix
 // flattened Codex namespace members so generated names are recognizable,
 // unlikely to collide with user functions, and can be restored to
 // `{ namespace, name }` on the way back to the client.
 pub const MODEL_VISIBLE_NAMESPACE_MEMBER_PREFIX: &str = "agentic_ns__";
+pub const MAX_MODEL_VISIBLE_TOOL_NAME_LEN: usize = 64;
+
+const HASHED_NAMESPACE_MEMBER_SUFFIX_LEN: usize = 18;
+
+fn stable_name_hash(value: &str) -> u64 {
+    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    value.bytes().fold(FNV_OFFSET_BASIS, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+    })
+}
 
 #[must_use]
 pub fn model_visible_namespace_member_name(namespace: &str, member: &str) -> String {
-    format!("{MODEL_VISIBLE_NAMESPACE_MEMBER_PREFIX}{namespace}__{member}")
+    let full_name = format!("{MODEL_VISIBLE_NAMESPACE_MEMBER_PREFIX}{namespace}__{member}");
+    if full_name.chars().count() <= MAX_MODEL_VISIBLE_TOOL_NAME_LEN {
+        return full_name;
+    }
+
+    let hash = stable_name_hash(&full_name);
+    let readable_len = MAX_MODEL_VISIBLE_TOOL_NAME_LEN - HASHED_NAMESPACE_MEMBER_SUFFIX_LEN;
+    let readable_prefix = full_name.chars().take(readable_len).collect::<String>();
+    format!("{readable_prefix}__{hash:016x}")
+}
+
+/// Registers one `ToolEntry` per `Function` member of `p`, keyed by the
+/// member's already-flattened, model-visible name — callers must resolve
+/// namespace members to those flat names first (see
+/// [`CodexNamespaceHandler::resolve_namespace_members`]).
+pub(crate) fn insert_namespace_entries(entries: &mut HashMap<String, ToolEntry>, p: &CodexNamespaceToolParam) {
+    for member in &p.tools {
+        let CodexNamespaceMember::Function(function) = member else {
+            continue;
+        };
+        let name = function.name.as_str().to_owned();
+        if entries
+            .insert(
+                name.clone(),
+                ToolEntry::client(ToolType::CodexNamespace, Some(p.name.clone()))
+                    .with_async_execution(function.is_async()),
+            )
+            .is_some()
+        {
+            tracing::warn!(name = %name, namespace = %p.name, "duplicate tool name - previous definition overwritten");
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -26,7 +72,7 @@ struct NamespaceMemberName {
 }
 
 #[derive(Clone, Debug)]
-struct NamespaceCallMapping {
+pub(crate) struct NamespaceCallMapping {
     member: NamespaceMemberName,
     upstream_name: String,
 }
@@ -34,11 +80,7 @@ struct NamespaceCallMapping {
 /// A pre-built, reusable namespace rename map, computed once per request from
 /// the declared tools via [`CodexNamespaceHandler::build_namespace_map`].
 ///
-/// Passing this into [`CodexNamespaceHandler::restore_output_items`],
-/// [`CodexNamespaceHandler::restore_response_value`], and
-/// [`CodexNamespaceHandler::resolve_tool_choice`] avoids
-/// rebuilding the map on every call — important for streaming responses,
-/// which call the restore path once per SSE line.
+/// Shared lookup facts for request normalization and public namespace translation.
 #[derive(Clone, Debug, Default)]
 pub struct NamespaceMap {
     calls: HashMap<String, NamespaceCallMapping>,
@@ -46,11 +88,16 @@ pub struct NamespaceMap {
 }
 
 impl NamespaceMap {
+    pub(crate) fn public_member(&self, name: &str) -> Option<(&str, &str)> {
+        self.mapping_for_call(name)
+            .map(|mapping| (mapping.member.namespace.as_str(), mapping.member.name.as_str()))
+    }
+
     fn mapping_for_call(&self, name: &str) -> Option<&NamespaceCallMapping> {
         self.calls.get(name)
     }
 
-    fn mapping_for_member(&self, namespace: &str, name: &str) -> Option<&NamespaceCallMapping> {
+    pub(crate) fn mapping_for_member(&self, namespace: &str, name: &str) -> Option<&NamespaceCallMapping> {
         let member = NamespaceMemberName {
             namespace: namespace.to_string(),
             name: name.to_string(),
@@ -63,14 +110,14 @@ impl NamespaceMap {
 
 #[derive(Default)]
 struct NamespaceMapBuilder {
-    top_level_names: HashSet<String>,
+    top_level_registry_keys: HashMap<String, ToolType>,
     map: NamespaceMap,
 }
 
 impl NamespaceMapBuilder {
-    fn new(top_level_names: HashSet<String>) -> Self {
+    fn new(top_level_registry_keys: HashMap<String, ToolType>) -> Self {
         Self {
-            top_level_names,
+            top_level_registry_keys,
             ..Self::default()
         }
     }
@@ -81,18 +128,19 @@ impl NamespaceMapBuilder {
         member_name: &str,
     ) -> Result<String, ToolError> {
         let flat_name = model_visible_namespace_member_name(namespace_name, member_name);
-        if self.top_level_names.contains(&flat_name) {
+        if let Some(tool_kind) = self.top_level_registry_keys.get(&flat_name) {
             return Err(ToolError::Config(format!(
-                "codex namespace member {namespace_name}.{member_name} collides with top-level function {flat_name}"
+                "codex namespace member {namespace_name}.{member_name} generates name {flat_name}, which collides with a declared {}",
+                tool_kind.description()
             )));
         }
-        if let Some(existing) = self.map.calls.get(&flat_name) {
-            if existing.member.namespace != namespace_name || existing.member.name != member_name {
-                return Err(ToolError::Config(format!(
-                    "codex namespace member {namespace_name}.{member_name} collides with {}.{} at generated name {flat_name}",
-                    existing.member.namespace, existing.member.name
-                )));
-            }
+        if let Some(existing) = self.map.calls.get(&flat_name)
+            && (existing.member.namespace != namespace_name || existing.member.name != member_name)
+        {
+            return Err(ToolError::Config(format!(
+                "codex namespace member {namespace_name}.{member_name} collides with {}.{} at generated name {flat_name}",
+                existing.member.namespace, existing.member.name
+            )));
         }
         Ok(self.record_flat_member_with_flat_name(namespace_name, member_name, flat_name))
     }
@@ -149,12 +197,14 @@ pub struct CodexNamespaceHandler;
 impl CodexNamespaceHandler {
     /// Rewrites every `Namespace` tool's function members to their flat,
     /// model-visible names (see [`model_visible_namespace_member_name`]),
-    /// given real collision detection against sibling top-level tool names.
+    /// with collision detection against sibling function-call registry keys.
     ///
-    /// Tools stay `ResponsesTool::Namespace` — only the nested members'
-    /// `name` fields change — so [`ResponsesTool::to_function_tools`] and
+    /// Tools stay `ToolDeclaration::Namespace` — only the nested members'
+    /// `name` fields change — so [`ToolDeclaration::to_function_tools`] and
     /// [`super::registry::ToolRegistry::build_with_handlers`] can read each
     /// member's already-flat name directly, with no further namespace logic.
+    /// The input is the request's declarations as its adapter converted them;
+    /// the resolved list is the tool layer's own.
     ///
     /// Request execution must handle the result so ambiguous declarations fail
     /// instead of being normalized into an irreversible flat shape.
@@ -162,15 +212,15 @@ impl CodexNamespaceHandler {
     /// # Errors
     ///
     /// Returns [`ToolError::Config`] when a generated namespace member name
-    /// collides with a top-level function tool or with another namespace
-    /// member.
-    pub fn resolve_namespace_members(&self, tools: &[ResponsesTool]) -> Result<Vec<ResponsesTool>, ToolError> {
-        let mut builder = NamespaceMapBuilder::new(typed_top_level_tool_names(tools));
+    /// collides with another declared function-call tool or with another
+    /// namespace member.
+    pub fn resolve_namespace_members(&self, tools: &[ToolDeclaration]) -> Result<Vec<ToolDeclaration>, ToolError> {
+        let mut builder = NamespaceMapBuilder::new(typed_top_level_registry_keys(tools));
         tools
             .iter()
             .map(|tool| match tool {
-                ResponsesTool::Namespace(namespace) => {
-                    rename_namespace_members(namespace, &mut builder).map(ResponsesTool::Namespace)
+                ToolDeclaration::Namespace(namespace) => {
+                    rename_namespace_members(namespace, &mut builder).map(ToolDeclaration::Namespace)
                 }
                 other => Ok(other.clone()),
             })
@@ -183,44 +233,16 @@ impl CodexNamespaceHandler {
     /// # Errors
     ///
     /// Returns [`ToolError::Config`] when a generated namespace member name
-    /// collides with a top-level function tool or with another namespace
-    /// member.
-    pub fn build_namespace_map(&self, tools: Option<&[ResponsesTool]>) -> Result<Option<NamespaceMap>, ToolError> {
+    /// collides with another declared function-call tool or with another
+    /// namespace member.
+    pub fn build_namespace_map(&self, tools: Option<&[ToolDeclaration]>) -> Result<Option<NamespaceMap>, ToolError> {
         namespace_map_from_tools(tools)
-    }
-
-    /// Rejects namespace declarations that cannot be represented
-    /// unambiguously by the gateway-owned flat model-visible naming scheme.
-    ///
-    /// This must run before building the upstream request or request-scoped
-    /// registry. Otherwise the gateway could silently drop a namespace member
-    /// or restore a flat model call to the wrong public `{ namespace, name }`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ToolError::Config`] when a generated namespace member name
-    /// collides with a top-level function tool or with another namespace
-    /// member.
-    pub fn validate_namespace_collisions(&self, tools: Option<&[ResponsesTool]>) -> Result<(), ToolError> {
-        let Some(tools) = tools else {
-            return Ok(());
-        };
-        let mut builder = NamespaceMapBuilder::new(typed_top_level_tool_names(tools));
-        for tool in tools {
-            let ResponsesTool::Namespace(namespace) = tool else {
-                continue;
-            };
-            for member_name in typed_function_member_names(namespace) {
-                builder.validate_and_record_flat_member(&namespace.name, &member_name)?;
-            }
-        }
-        Ok(())
     }
 
     /// Resolves the request's `tool_choice` (defaulting to `ToolChoice::Auto`
     /// when absent) and, if it's a namespaced `ToolChoice::Function {
     /// namespace, name }`, rewrites it to the flattened, model-visible name
-    /// that [`ResponsesTool::to_function_tools`] produces for the matching
+    /// that [`ToolDeclaration::to_function_tools`] produces for the matching
     /// namespace member — so `tool_choice` agrees with the tool names
     /// actually sent upstream.
     ///
@@ -235,68 +257,111 @@ impl CodexNamespaceHandler {
         rewrite_tool_choice_with_map(tool_choice, map)
     }
 
-    pub fn restore_output_items(&self, output: &mut [OutputItem], map: Option<&NamespaceMap>) {
-        let Some(map) = map else {
-            return;
-        };
-        for item in output {
-            if let OutputItem::FunctionCall(call) = item {
-                restore_function_call_with_map(call, map);
-            }
-        }
-    }
-
+    /// Rewrite public namespaced function-call history to the exact flat names
+    /// from the request-scoped namespace map used for tool declarations, and
+    /// unqualify a call to a searched top-level function, one of `functions`
+    /// (see [`unqualify_or_flatten_calls`]).
     #[must_use]
-    pub fn restore_response_value(&self, value: &mut Value, map: Option<&NamespaceMap>) -> bool {
-        let Some(map) = map else {
-            return false;
+    pub fn resolve_input<'a>(
+        &self,
+        map: Option<&NamespaceMap>,
+        functions: &HashSet<&str>,
+        input: Cow<'a, ResponsesInput>,
+    ) -> Cow<'a, ResponsesInput> {
+        let resolves = |call: &InputFunctionToolCall| {
+            call.namespace
+                .as_deref()
+                .is_some_and(|namespace| map.is_some_and(|map| map.mapping_for_member(namespace, &call.name).is_some()))
+                || is_searched_function_call(call, |name| functions.contains(name))
         };
-        restore_response_value_with_map(value, map)
+        let should_rewrite = matches!(&*input, ResponsesInput::Items(items) if items.iter().any(|item| {
+            matches!(item, InOutItem::Input(InputItem::FunctionCall(call)) if resolves(call))
+        }));
+        if !should_rewrite {
+            return input;
+        }
+        let mut input = input.into_owned();
+        unqualify_or_flatten_calls(&mut input, map, functions);
+        Cow::Owned(input)
     }
 }
 
 impl ToolHandler for CodexNamespaceHandler {
+    type ToolParams = CodexNamespaceToolParam;
+
     fn tool_type(&self) -> ToolType {
         ToolType::CodexNamespace
     }
 
-    fn validate(&self, param: &Value) -> Result<(), ToolError> {
-        serde_json::from_value::<CodexNamespaceToolParam>(param.clone())
-            .map(|_| ())
-            .map_err(|e| ToolError::Config(format!("invalid codex namespace tool config: {e}")))
+    fn validate(&self, _params: &CodexNamespaceToolParam) -> Result<(), ToolError> {
+        Ok(())
     }
 
     /// Converts an already-renamed namespace's function members straight to
     /// `FunctionTool`s. Callers must rename members to their flat, model-visible
     /// names first via [`CodexNamespaceHandler::resolve_namespace_members`] —
     /// this method has no sibling-tool context to do that itself.
-    fn normalize(&self, param: &Value) -> Vec<FunctionTool> {
-        let Ok(namespace) = serde_json::from_value::<CodexNamespaceToolParam>(param.clone()) else {
-            tracing::warn!("normalize() called with invalid codex namespace param - validate() must be called first");
-            return vec![];
-        };
-        namespace
+    fn normalize(&self, params: &CodexNamespaceToolParam) -> Vec<FunctionTool> {
+        params
             .tools
             .iter()
             .filter_map(|member| match member {
-                CodexNamespaceMember::Function(function) => Some(FunctionTool::from(function)),
+                CodexNamespaceMember::Function(function) => Some(FunctionHandler::model_visible_tool(function)),
                 CodexNamespaceMember::Unknown => None,
             })
             .collect()
     }
 }
 
-fn namespace_map_from_tools(tools: Option<&[ResponsesTool]>) -> Result<Option<NamespaceMap>, ToolError> {
+fn namespace_map_from_tools(tools: Option<&[ToolDeclaration]>) -> Result<Option<NamespaceMap>, ToolError> {
     let Some(tools) = tools else {
         return Ok(None);
     };
-    let mut builder = NamespaceMapBuilder::new(typed_top_level_tool_names(tools));
+    let mut builder = NamespaceMapBuilder::new(typed_top_level_registry_keys(tools));
     for tool in tools {
-        if let ResponsesTool::Namespace(namespace) = tool {
+        if let ToolDeclaration::Namespace(namespace) = tool {
             let _ = rename_namespace_members(namespace, &mut builder)?;
         }
     }
     Ok(Some(builder.finish()))
+}
+
+/// Lowers namespaced calls to the flat names the model knows. A call whose
+/// namespace is its own name, that no declared namespace maps, and whose name
+/// is one of the request's top-level `functions` is to a searched function: the
+/// public item mirrors the Responses API, but the model knows the function
+/// unqualified. Any other unmapped call keeps its namespace, since a namespace
+/// may hold a member of its own name.
+fn unqualify_or_flatten_calls(input: &mut ResponsesInput, map: Option<&NamespaceMap>, functions: &HashSet<&str>) {
+    let ResponsesInput::Items(items) = input else {
+        return;
+    };
+    for item in items {
+        let InOutItem::Input(InputItem::FunctionCall(call)) = item else {
+            continue;
+        };
+        let Some(namespace) = call.namespace.as_deref() else {
+            continue;
+        };
+        if let Some(mapping) = map.and_then(|map| map.mapping_for_member(namespace, &call.name)) {
+            call.name.clone_from(&mapping.upstream_name);
+            call.namespace = None;
+        } else if is_searched_function_call(call, |name| functions.contains(name)) {
+            call.namespace = None;
+        }
+    }
+}
+
+/// Whether `call` is to a searched top-level function: the Responses API names such a call's namespace after it, and
+/// `is_function` confirms the name is a top-level function the request declares or a search in its history loaded.
+/// The model knows the function unqualified, so every model-facing projection drops that namespace.
+pub(crate) fn is_searched_function_call(call: &InputFunctionToolCall, is_function: impl Fn(&str) -> bool) -> bool {
+    names_itself(call) && is_function(&call.name)
+}
+
+/// Whether `call` reports its own name as namespace, as the Responses API does for a searched top-level function.
+fn names_itself(call: &InputFunctionToolCall) -> bool {
+    call.namespace.as_deref() == Some(call.name.as_str())
 }
 
 /// Returns `namespace` with its function members' names rewritten to their
@@ -306,7 +371,8 @@ fn namespace_map_from_tools(tools: Option<&[ResponsesTool]>) -> Result<Option<Na
 /// # Errors
 ///
 /// Returns [`ToolError::Config`] when a generated namespace member name
-/// collides with a top-level function tool or with another namespace member.
+/// collides with another declared function-call tool or with another namespace
+/// member.
 fn rename_namespace_members(
     namespace: &CodexNamespaceToolParam,
     builder: &mut NamespaceMapBuilder,
@@ -347,18 +413,10 @@ fn rename_namespace_members(
     })
 }
 
-fn typed_top_level_tool_names(tools: &[ResponsesTool]) -> HashSet<String> {
+fn typed_top_level_registry_keys(tools: &[ToolDeclaration]) -> HashMap<String, ToolType> {
     tools
         .iter()
-        .filter_map(|tool| match tool {
-            ResponsesTool::Function(function) => Some(function.name.as_str().to_string()),
-            ResponsesTool::Mcp(_)
-            | ResponsesTool::WebSearch(_)
-            | ResponsesTool::FileSearch(_)
-            | ResponsesTool::CodeInterpreter(_)
-            | ResponsesTool::Namespace(_)
-            | ResponsesTool::Unknown => None,
-        })
+        .filter_map(|tool| Some((tool.top_level_registry_key()?, tool.tool_type()?)))
         .collect()
 }
 
@@ -371,26 +429,6 @@ fn typed_function_member_names(namespace: &CodexNamespaceToolParam) -> Vec<Strin
             CodexNamespaceMember::Unknown => None,
         })
         .collect()
-}
-
-fn restore_function_call_with_map(call: &mut FunctionToolCall, map: &NamespaceMap) -> bool {
-    if call.namespace.is_some() {
-        return false;
-    }
-    let Some(mapping) = map.mapping_for_call(&call.name) else {
-        return false;
-    };
-    let original_name = call.name.clone();
-
-    call.namespace = Some(mapping.member.namespace.clone());
-    call.name.clone_from(&mapping.member.name);
-    tracing::debug!(
-        upstream_name = %original_name,
-        namespace = %mapping.member.namespace,
-        member = %mapping.member.name,
-        "restored upstream namespace function call"
-    );
-    true
 }
 
 fn rewrite_tool_choice_with_map(choice: &ToolChoice, map: &NamespaceMap) -> ToolChoice {
@@ -416,85 +454,24 @@ fn rewrite_tool_choice_with_map(choice: &ToolChoice, map: &NamespaceMap) -> Tool
     ToolChoice::Function { namespace: None, name }
 }
 
-fn restore_response_value_with_map(value: &mut Value, map: &NamespaceMap) -> bool {
-    let mut changed = false;
-
-    if let Some(item) = value.as_object_mut().and_then(|object| object.get_mut("item")) {
-        changed |= restore_call_value_with_map(item, map);
-    }
-
-    changed |= restore_call_value_with_map(value, map);
-
-    for key in ["response", "payload"] {
-        if let Some(nested) = value.as_object_mut().and_then(|object| object.get_mut(key)) {
-            changed |= restore_response_value_with_map(nested, map);
-        }
-    }
-
-    if let Some(Value::Array(items)) = value.as_object_mut().and_then(|object| object.get_mut("output")) {
-        for item in items {
-            changed |= restore_call_value_with_map(item, map);
-        }
-    }
-
-    changed
-}
-
-fn restore_call_value_with_map(value: &mut Value, map: &NamespaceMap) -> bool {
-    let Some(object) = value.as_object_mut() else {
-        return false;
-    };
-    if object.get("type").and_then(Value::as_str) != Some("function_call") {
-        return false;
-    }
-    if object.get("namespace").and_then(Value::as_str).is_some() {
-        return false;
-    }
-    let Some(name) = object.get("name").and_then(Value::as_str) else {
-        return false;
-    };
-    let Some(mapping) = map.mapping_for_call(name) else {
-        return false;
-    };
-    let original_name = name.to_string();
-
-    object.insert("namespace".to_string(), Value::String(mapping.member.namespace.clone()));
-    object.insert("name".to_string(), Value::String(mapping.member.name.clone()));
-    tracing::debug!(
-        upstream_name = %original_name,
-        namespace = %mapping.member.namespace,
-        member = %mapping.member.name,
-        "restored upstream namespace function call"
-    );
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::event::MessageStatus;
-
-    fn completed_call(name: &str, arguments: &str) -> OutputItem {
-        OutputItem::FunctionCall(FunctionToolCall {
-            id: "fc_1".to_string(),
-            call_id: "call_1".to_string(),
-            name: name.to_string(),
-            namespace: None,
-            arguments: arguments.to_string(),
-            status: MessageStatus::Completed,
-        })
-    }
+    use crate::tool::declaration::responses_declarations;
+    use crate::types::tools::ResponsesTool;
 
     #[test]
     fn unqualified_function_tool_choice_is_not_rewritten_to_namespace_member() {
-        let tools: Vec<ResponsesTool> = serde_json::from_value(serde_json::json!([
-            {
-                "type": "namespace",
-                "name": "mcp__shell",
-                "tools": [{"type": "function", "name": "run"}]
-            }
-        ]))
-        .unwrap();
+        let tools = responses_declarations(
+            &serde_json::from_value::<Vec<ResponsesTool>>(serde_json::json!([
+                {
+                    "type": "namespace",
+                    "name": "mcp__shell",
+                    "tools": [{"type": "function", "name": "run"}]
+                }
+            ]))
+            .unwrap(),
+        );
         let choice = ToolChoice::Function {
             namespace: None,
             name: NonEmptyToolName::try_from("run").unwrap(),
@@ -517,26 +494,28 @@ mod tests {
             .expect("valid namespace members");
         assert!(matches!(
             resolved.as_slice(),
-            [ResponsesTool::Namespace(namespace)]
+            [ToolDeclaration::Namespace(namespace)]
                 if matches!(&namespace.tools[0], CodexNamespaceMember::Function(f) if f.name.as_str() == "agentic_ns__mcp__shell__run")
         ));
     }
 
     #[test]
     fn namespaced_function_tool_choice_flattens_exact_member() {
-        let tools: Vec<ResponsesTool> = serde_json::from_value(serde_json::json!([
-            {
-                "type": "namespace",
-                "name": "mcp__shell",
-                "tools": [{"type": "function", "name": "run"}]
-            },
-            {
-                "type": "namespace",
-                "name": "mcp__git",
-                "tools": [{"type": "function", "name": "run"}]
-            }
-        ]))
-        .unwrap();
+        let tools = responses_declarations(
+            &serde_json::from_value::<Vec<ResponsesTool>>(serde_json::json!([
+                {
+                    "type": "namespace",
+                    "name": "mcp__shell",
+                    "tools": [{"type": "function", "name": "run"}]
+                },
+                {
+                    "type": "namespace",
+                    "name": "mcp__git",
+                    "tools": [{"type": "function", "name": "run"}]
+                }
+            ]))
+            .unwrap(),
+        );
         let choice: ToolChoice = serde_json::from_value(serde_json::json!({
             "type": "function",
             "namespace": "mcp__git",
@@ -559,163 +538,111 @@ mod tests {
     }
 
     #[test]
-    fn validate_namespace_collisions_rejects_top_level_flat_name_collision() {
-        let tools: Vec<ResponsesTool> = serde_json::from_value(serde_json::json!([
-            {"type": "function", "name": "agentic_ns__mcp__shell__run"},
-            {
-                "type": "namespace",
-                "name": "mcp__shell",
-                "tools": [{"type": "function", "name": "run"}]
-            }
-        ]))
-        .unwrap();
+    fn long_namespace_member_name_is_stable_and_within_upstream_limit() {
+        let namespace = "mcp__codex_apps__github";
+        let member = "_remove_reaction_from_pr_review_comment";
 
-        let err = CodexNamespaceHandler
-            .validate_namespace_collisions(Some(&tools))
-            .unwrap_err();
+        let shortened = model_visible_namespace_member_name(namespace, member);
 
-        assert!(err.to_string().contains("collides with top-level function"));
+        assert_eq!(shortened.chars().count(), MAX_MODEL_VISIBLE_TOOL_NAME_LEN);
+        assert_eq!(
+            shortened,
+            "agentic_ns__mcp__codex_apps__github___remove_r__2e989f39f22daf41"
+        );
+        assert_eq!(shortened, model_visible_namespace_member_name(namespace, member));
+        assert_ne!(
+            shortened,
+            model_visible_namespace_member_name(namespace, "_remove_reaction_from_issue_comment")
+        );
+    }
+
+    #[test]
+    fn namespace_member_name_preserves_exact_limit_and_shortens_next_character() {
+        let namespace = "n";
+        let fixed_len = MODEL_VISIBLE_NAMESPACE_MEMBER_PREFIX.chars().count() + namespace.chars().count() + 2;
+        let member_at_limit = "m".repeat(MAX_MODEL_VISIBLE_TOOL_NAME_LEN - fixed_len);
+        let full_name_at_limit = format!("{MODEL_VISIBLE_NAMESPACE_MEMBER_PREFIX}{namespace}__{member_at_limit}");
+
+        assert_eq!(full_name_at_limit.chars().count(), MAX_MODEL_VISIBLE_TOOL_NAME_LEN);
+        assert_eq!(
+            model_visible_namespace_member_name(namespace, &member_at_limit),
+            full_name_at_limit
+        );
+
+        let member_over_limit = format!("{member_at_limit}m");
+        let shortened = model_visible_namespace_member_name(namespace, &member_over_limit);
+        assert_eq!(shortened.chars().count(), MAX_MODEL_VISIBLE_TOOL_NAME_LEN);
+        assert_ne!(
+            shortened,
+            format!("{MODEL_VISIBLE_NAMESPACE_MEMBER_PREFIX}{namespace}__{member_over_limit}")
+        );
+    }
+
+    #[test]
+    fn long_unicode_namespace_member_name_stays_valid_utf8() {
+        let namespace = "工具箱";
+        let member = "工具".repeat(30);
+
+        let shortened = model_visible_namespace_member_name(namespace, &member);
+
+        assert_eq!(shortened.chars().count(), MAX_MODEL_VISIBLE_TOOL_NAME_LEN);
+        assert!(shortened.starts_with("agentic_ns__工具箱__"));
     }
 
     #[test]
     fn resolve_namespace_members_rejects_top_level_flat_name_collision() {
-        let tools: Vec<ResponsesTool> = serde_json::from_value(serde_json::json!([
-            {"type": "function", "name": "agentic_ns__mcp__shell__run"},
-            {
-                "type": "namespace",
-                "name": "mcp__shell",
-                "tools": [{"type": "function", "name": "run"}]
-            }
-        ]))
-        .unwrap();
+        let tools = responses_declarations(
+            &serde_json::from_value::<Vec<ResponsesTool>>(serde_json::json!([
+                {"type": "function", "name": "agentic_ns__mcp__shell__run"},
+                {
+                    "type": "namespace",
+                    "name": "mcp__shell",
+                    "tools": [{"type": "function", "name": "run"}]
+                }
+            ]))
+            .unwrap(),
+        );
 
         let err = CodexNamespaceHandler.resolve_namespace_members(&tools).unwrap_err();
 
-        assert!(err.to_string().contains("collides with top-level function"));
+        assert!(err.to_string().contains("collides with a declared function tool"));
     }
 
     #[test]
-    fn validate_namespace_collisions_rejects_generated_name_collision_between_namespace_members() {
-        let tools: Vec<ResponsesTool> = serde_json::from_value(serde_json::json!([
-            {
-                "type": "namespace",
-                "name": "a__b",
-                "tools": [{"type": "function", "name": "c"}]
-            },
-            {
-                "type": "namespace",
-                "name": "a",
-                "tools": [{"type": "function", "name": "b__c"}]
-            }
-        ]))
-        .unwrap();
+    fn resolve_namespace_members_accepts_native_mcp_without_static_registry_key() {
+        let namespace = "mcp__codex_apps__github";
+        let member = "_remove_reaction_from_pr_review_comment";
+        let tools = responses_declarations(
+            &serde_json::from_value::<Vec<ResponsesTool>>(serde_json::json!([
+                {
+                    "type": "namespace",
+                    "name": namespace,
+                    "tools": [{"type": "function", "name": member}]
+                },
+                {
+                    "type": "mcp",
+                    "server_label": "fixture",
+                    "server_url": "http://127.0.0.1:1/mcp"
+                }
+            ]))
+            .unwrap(),
+        );
 
-        let err = CodexNamespaceHandler
-            .validate_namespace_collisions(Some(&tools))
-            .unwrap_err();
-
-        assert!(err.to_string().contains("generated name"));
+        CodexNamespaceHandler
+            .resolve_namespace_members(&tools)
+            .expect("native MCP registry keys are derived after discovery");
     }
 
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "namespace collisions must be validated before recording namespace members")]
     fn namespace_map_builder_debug_asserts_when_member_collision_validation_is_skipped() {
-        let mut builder = NamespaceMapBuilder::new(HashSet::new());
+        let mut builder = NamespaceMapBuilder::new(HashMap::new());
 
         assert_eq!(
             builder.record_flat_member_with_flat_name("a__b", "c", "agentic_ns__a__b__c".to_owned()),
             "agentic_ns__a__b__c"
         );
         let _ = builder.record_flat_member_with_flat_name("a", "b__c", "agentic_ns__a__b__c".to_owned());
-    }
-
-    #[test]
-    fn flat_namespace_member_call_preserves_tools_argument() {
-        let tools: Vec<ResponsesTool> = serde_json::from_value(serde_json::json!([
-            {
-                "type": "namespace",
-                "name": "mcp__agentic_fixture",
-                "tools": [{"type": "function", "name": "run"}]
-            }
-        ]))
-        .unwrap();
-        let mut output = vec![completed_call(
-            "agentic_ns__mcp__agentic_fixture__run",
-            "{\"tools\":\"legitimate\",\"cmd\":\"pwd\"}",
-        )];
-
-        let map = CodexNamespaceHandler
-            .build_namespace_map(Some(&tools))
-            .expect("valid namespace map");
-        CodexNamespaceHandler.restore_output_items(&mut output, map.as_ref());
-
-        let OutputItem::FunctionCall(call) = &output[0] else {
-            panic!("expected function call");
-        };
-        assert_eq!(call.namespace.as_deref(), Some("mcp__agentic_fixture"));
-        assert_eq!(call.name, "run");
-        assert_eq!(call.arguments, "{\"tools\":\"legitimate\",\"cmd\":\"pwd\"}");
-    }
-
-    #[test]
-    fn plain_function_call_round_trip() {
-        let tools: Vec<ResponsesTool> = serde_json::from_value(serde_json::json!([
-            {
-                "type": "function",
-                "name": "get_weather",
-                "parameters": {"type": "object"}
-            }
-        ]))
-        .unwrap();
-        let resolved = CodexNamespaceHandler
-            .resolve_namespace_members(&tools)
-            .expect("valid namespace members");
-        let mut output = vec![completed_call("get_weather", "{\"city\":\"SF\"}")];
-
-        let map = CodexNamespaceHandler
-            .build_namespace_map(Some(&tools))
-            .expect("valid namespace map");
-        CodexNamespaceHandler.restore_output_items(&mut output, map.as_ref());
-
-        assert!(matches!(
-            resolved.as_slice(),
-            [ResponsesTool::Function(function)] if function.name.as_str() == "get_weather"
-        ));
-        let OutputItem::FunctionCall(call) = &output[0] else {
-            panic!("expected function call");
-        };
-        assert!(call.namespace.is_none());
-        assert_eq!(call.name, "get_weather");
-        assert_eq!(call.arguments, "{\"city\":\"SF\"}");
-    }
-
-    #[test]
-    fn response_value_normalizes_nested_function_call_item() {
-        let tools: Vec<ResponsesTool> = serde_json::from_value(serde_json::json!([
-            {
-                "type": "namespace",
-                "name": "mcp__agentic_fixture",
-                "tools": [{"type": "function", "name": "add_numbers"}]
-            }
-        ]))
-        .unwrap();
-        let mut value = serde_json::json!({
-            "type": "response.output_item.done",
-            "item": {
-                "type": "function_call",
-                "name": "agentic_ns__mcp__agentic_fixture__add_numbers",
-                "call_id": "call_1",
-                "arguments": "{\"numbers\":[8,0]}"
-            }
-        });
-
-        let map = CodexNamespaceHandler
-            .build_namespace_map(Some(&tools))
-            .expect("valid namespace map");
-        assert!(CodexNamespaceHandler.restore_response_value(&mut value, map.as_ref()));
-        assert_eq!(value["item"]["namespace"], "mcp__agentic_fixture");
-        assert_eq!(value["item"]["name"], "add_numbers");
-        assert_eq!(value["item"]["arguments"], "{\"numbers\":[8,0]}");
     }
 }

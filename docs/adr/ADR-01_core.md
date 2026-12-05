@@ -3,6 +3,12 @@
 > **Language:** Python (Red Hat, DaoCloud, EmbeddedLLM voted Python; Meta leaned Rust but deferred)
 > **Deciders:** Francisco Arceo, Sébastien Han, Ben Browning, Andrew Xia, Tun Jian Tan, Jia Huei Tan, Cheong Ye Hur, Maral Bahari
 
+> **Implementation note:** This ADR preserves the early proposal and its MVP scope. The project is now Rust-first;
+> Responses, Conversations, Messages, built-in tools, and direct vLLM inference are implemented. See the maintained
+> [architecture](https://github.com/vllm-project/agentic-api/blob/main/ARCHITECTURE.md) and
+> [roadmap](https://github.com/vllm-project/agentic-api/blob/main/ROADMAP.md) for current boundaries and remaining work.
+
+
 ---
 
 ## 1. Overview

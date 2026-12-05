@@ -1,15 +1,16 @@
-use serde_json::Value;
+use std::collections::HashMap;
 
-use crate::types::io::FunctionTool;
+use crate::types::io::{FunctionTool, FunctionToolType};
 use crate::types::tools::FunctionToolParam;
 
+use super::async_execution::async_description;
 use super::handler::{ToolError, ToolHandler};
-use super::registry::ToolType;
+use super::registry::{ToolEntry, ToolType};
 
 impl From<&FunctionToolParam> for FunctionTool {
     fn from(p: &FunctionToolParam) -> Self {
         Self {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: p.name.as_str().to_owned(),
             description: p.description.clone(),
             parameters: p.parameters.clone(),
@@ -28,27 +29,47 @@ impl From<&FunctionToolParam> for FunctionTool {
 pub struct FunctionHandler;
 
 impl ToolHandler for FunctionHandler {
+    type ToolParams = FunctionToolParam;
+
     fn tool_type(&self) -> ToolType {
         ToolType::Function
     }
 
-    fn validate(&self, param: &Value) -> Result<(), ToolError> {
-        match param.get("name").and_then(Value::as_str) {
-            Some(name) if !name.is_empty() => Ok(()),
-            _ => Err(ToolError::Config("function tool must have a non-empty name".into())),
+    fn validate(&self, params: &FunctionToolParam) -> Result<(), ToolError> {
+        if params.name.as_str().is_empty() {
+            Err(ToolError::Config("function tool must have a non-empty name".into()))
+        } else {
+            Ok(())
         }
     }
 
-    fn normalize(&self, param: &Value) -> Vec<FunctionTool> {
-        // Deserialize into the typed struct so From<&FunctionToolParam> is the single
-        // conversion path. name is NonEmptyToolName so serde rejects empty names;
-        // any remaining deserialize error means validate() was not called first.
-        match serde_json::from_value::<FunctionToolParam>(param.clone()) {
-            Ok(p) => vec![FunctionTool::from(&p)],
-            Err(e) => {
-                tracing::warn!("normalize() called with invalid param: {e} — validate() must be called first");
-                vec![]
-            }
+    fn normalize(&self, params: &FunctionToolParam) -> Vec<FunctionTool> {
+        vec![Self::model_visible_tool(params)]
+    }
+}
+
+impl FunctionHandler {
+    /// The declaration the model sees: the public function, with the background-execution hint
+    /// when the function is async. Namespace members are normalized through this as well.
+    pub(crate) fn model_visible_tool(params: &FunctionToolParam) -> FunctionTool {
+        let mut tool = FunctionTool::from(params);
+        if params.is_async() {
+            tool.description = Some(async_description(tool.description.as_deref()));
         }
+        tool
+    }
+}
+
+pub(crate) fn insert_function_entry(entries: &mut HashMap<String, ToolEntry>, p: &FunctionToolParam) {
+    // p.name is NonEmptyToolName — empty names are impossible here
+    // (serde rejects them at deserialization time).
+    if entries
+        .insert(
+            p.name.as_str().to_owned(),
+            ToolEntry::client(ToolType::Function, None).with_async_execution(p.is_async()),
+        )
+        .is_some()
+    {
+        tracing::warn!(name = %p.name, "duplicate tool name — previous definition overwritten");
     }
 }

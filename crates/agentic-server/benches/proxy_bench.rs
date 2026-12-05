@@ -1,3 +1,5 @@
+use agentic_core::test_support::TestContext;
+use agentic_core::types::model_capabilities::ModelCapabilities;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -15,10 +17,10 @@ use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use agentic_core::config::Config;
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
 use agentic_core::proxy::ProxyState;
-use agentic_core::storage::{ConversationStore, ResponseStore};
-use agentic_server::app::{AppState, ServerConfig, build_router};
+use agentic_server::app::{
+    AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ServerConfig, WebSocketTracker, build_router_with_auth,
+};
 
 const CONTENT_TYPE_JSON: &str = "application/json";
 const PROMPT_SIZES: [usize; 3] = [1024, 10 * 1024, 100 * 1024];
@@ -31,7 +33,12 @@ fn bench_config(llm_url: &str) -> Config {
         llm_ready_interval_s: 0.1,
         skip_llm_ready_check: false,
         db_url: None,
+        postgres: agentic_core::config::PostgresConfig::default(),
         sqlite: agentic_core::config::SqliteConfig::default(),
+        tools: agentic_core::config::ToolRuntimeConfig::default(),
+        responses: agentic_core::config::ResponsesConfig::default(),
+        model_capabilities: ModelCapabilities::default(),
+        max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
     }
 }
 
@@ -83,21 +90,19 @@ async fn spawn_llm() -> String {
 
 async fn spawn_gateway(config: Config) -> String {
     let proxy_state = ProxyState::new(config.clone()).unwrap();
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        config.llm_api_base.clone(),
-    ));
+    let exec_ctx = Arc::new(TestContext::new(config.llm_api_base.clone()).build().await);
     let state = AppState {
         proxy_state,
         exec_ctx,
+        llm_readiness_client: agentic_core::readiness::llm_readiness_client().expect("readiness client"),
+        direct_status: None,
+        readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
-        llm_api_base: config.llm_api_base,
-        openai_api_key: config.openai_api_key,
+        websocket_tracker: WebSocketTracker::default(),
+        max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
     let server_config = ServerConfig::from_env();
-    let router = build_router(state, &server_config);
+    let router = build_router_with_auth(state, &server_config, None);
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -22,7 +23,8 @@ const HOP_BY_HOP: &[&str] = &[
     "upgrade",
 ];
 
-const REQUEST_DROP_EXTRA: &[&str] = &["host", "content-length"];
+const REQUEST_DROP_EXTRA: &[&str] = &["host", "content-length", "accept-encoding"];
+const PROCESSED_RESPONSE_DROP_EXTRA: &[&str] = &["content-length", "content-encoding"];
 
 fn is_hop_by_hop(name: &str) -> bool {
     HOP_BY_HOP.iter().any(|h| h.eq_ignore_ascii_case(name))
@@ -32,10 +34,50 @@ fn is_request_drop(name: &str) -> bool {
     is_hop_by_hop(name) || REQUEST_DROP_EXTRA.iter().any(|h| h.eq_ignore_ascii_case(name))
 }
 
+fn connection_options(headers: &HeaderMap) -> HashSet<HeaderName> {
+    let mut options = HashSet::new();
+    for value in headers.get_all("connection") {
+        for option in value.as_bytes().split(|byte| *byte == b',') {
+            if let Ok(name) = HeaderName::from_bytes(option.trim_ascii()) {
+                options.insert(name);
+            }
+        }
+    }
+    options
+}
+
+/// Raw request data forwarded to the default Responses upstream endpoint.
 pub struct ProxyRequest {
     pub headers: HeaderMap,
     pub body: Bytes,
     pub query: Option<String>,
+}
+
+/// Raw request whose body is streamed to the upstream as it arrives instead of being buffered.
+pub struct ProxyStreamRequest<S> {
+    pub headers: HeaderMap,
+    pub body: S,
+    /// The client's declared body length, so the upstream receives the same framing.
+    pub content_length: Option<u64>,
+    pub query: Option<String>,
+}
+
+impl ProxyRequest {
+    /// Read only the transport preference while preserving the original request bytes.
+    #[must_use]
+    pub fn is_streaming(&self) -> bool {
+        serde_json::from_slice::<Value>(&self.body)
+            .ok()
+            .and_then(|value| value.get("stream")?.as_bool())
+            .unwrap_or(false)
+    }
+}
+
+/// Authentication fallback used when proxying a request to an upstream API.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProxyAuth {
+    OpenAiBearer,
+    Anthropic,
 }
 
 pub enum ProxyBody {
@@ -63,7 +105,7 @@ impl ProxyState {
     pub fn new(config: Config) -> Result<Self, Error> {
         let stream_client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(900))
+            .timeout(Duration::from_mins(15))
             .pool_max_idle_per_host(0)
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -84,45 +126,78 @@ impl ProxyState {
     }
 }
 
-fn filter_request_headers(headers: &HeaderMap, config: &Config) -> reqwest::header::HeaderMap {
+/// Build the request headers forwarded to an upstream API.
+///
+/// Hop-by-hop and origin-specific headers are removed, all other headers stay
+/// open-ended, and the configured credential is injected only when the client
+/// did not supply one. W3C trace headers are replaced with the current gateway
+/// span's context; caller headers are never forwarded as the outbound parent.
+#[must_use]
+pub fn upstream_request_headers(headers: &HeaderMap, config: &Config, auth: ProxyAuth) -> reqwest::header::HeaderMap {
+    let connection_options = connection_options(headers);
     let mut out = reqwest::header::HeaderMap::new();
     for (name, value) in headers {
-        if is_request_drop(name.as_str()) {
+        if is_request_drop(name.as_str()) || connection_options.contains(name) {
             continue;
         }
-        if let Ok(n) = reqwest::header::HeaderName::from_bytes(name.as_str().as_bytes()) {
-            if let Ok(v) = reqwest::header::HeaderValue::from_bytes(value.as_bytes()) {
-                out.append(n, v);
-            }
+        if let Ok(n) = reqwest::header::HeaderName::from_bytes(name.as_str().as_bytes())
+            && let Ok(v) = reqwest::header::HeaderValue::from_bytes(value.as_bytes())
+        {
+            out.append(n, v);
         }
     }
 
     let has_auth = out.contains_key(reqwest::header::AUTHORIZATION);
-    if !has_auth {
-        if let Some(key) = config.openai_api_key.as_deref() {
-            let trimmed = key.trim();
-            if !trimmed.is_empty() {
-                if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {trimmed}")) {
-                    out.insert(reqwest::header::AUTHORIZATION, v);
-                }
+    let has_api_key = out.contains_key("x-api-key");
+    if !has_auth
+        && !has_api_key
+        && let Some(key) = config.openai_api_key.as_deref()
+    {
+        let trimmed = key.trim();
+        if !trimmed.is_empty() {
+            let (name, value) = match auth {
+                ProxyAuth::OpenAiBearer => (reqwest::header::AUTHORIZATION, format!("Bearer {trimmed}")),
+                ProxyAuth::Anthropic => (
+                    reqwest::header::HeaderName::from_static("x-api-key"),
+                    trimmed.to_owned(),
+                ),
+            };
+            if let Ok(v) = reqwest::header::HeaderValue::from_str(&value) {
+                out.insert(name, v);
             }
         }
     }
 
+    crate::executor::telemetry::stages::inject_context(&mut out);
     out
 }
 
 fn filter_response_headers(headers: &reqwest::header::HeaderMap) -> HeaderMap {
+    let connection_options = connection_options(headers);
     let mut out = HeaderMap::new();
     for (name, value) in headers {
-        if is_hop_by_hop(name.as_str()) {
+        if is_hop_by_hop(name.as_str()) || connection_options.contains(name) {
             continue;
         }
-        if let Ok(n) = HeaderName::from_bytes(name.as_str().as_bytes()) {
-            if let Ok(v) = HeaderValue::from_bytes(value.as_bytes()) {
-                out.append(n, v);
-            }
+        if let Ok(n) = HeaderName::from_bytes(name.as_str().as_bytes())
+            && let Ok(v) = HeaderValue::from_bytes(value.as_bytes())
+        {
+            out.append(n, v);
         }
+    }
+    out
+}
+
+/// Build response headers for an upstream body consumed or transformed in-process.
+///
+/// Hop-by-hop headers are removed along with representation metadata that may no
+/// longer describe the emitted body. Request IDs, retry guidance, and rate-limit
+/// metadata remain open-ended.
+#[must_use]
+pub fn processed_response_headers(headers: &reqwest::header::HeaderMap) -> HeaderMap {
+    let mut out = filter_response_headers(headers);
+    for name in PROCESSED_RESPONSE_DROP_EXTRA {
+        out.remove(*name);
     }
     out
 }
@@ -136,14 +211,28 @@ fn is_sse_content_type(headers: &reqwest::header::HeaderMap) -> bool {
 
 #[must_use]
 pub fn error_response(status: StatusCode, code: &str, message: &str) -> ProxyResponse {
-    let body = serde_json::json!({
-        "error": {
-            "message": message,
-            "type": "api_error",
-            "param": null,
-            "code": code,
-        }
-    });
+    error_response_for_auth(status, code, message, ProxyAuth::OpenAiBearer)
+}
+
+#[must_use]
+pub fn error_response_for_auth(status: StatusCode, code: &str, message: &str, auth: ProxyAuth) -> ProxyResponse {
+    let body = match auth {
+        ProxyAuth::OpenAiBearer => serde_json::json!({
+            "error": {
+                "message": message,
+                "type": "api_error",
+                "param": null,
+                "code": code,
+            }
+        }),
+        ProxyAuth::Anthropic => serde_json::json!({
+            "type": "error",
+            "error": {
+                "type": if status == StatusCode::BAD_REQUEST { "invalid_request_error" } else { "api_error" },
+                "message": message,
+            }
+        }),
+    };
     let mut headers = HeaderMap::new();
     headers.insert("content-type", HeaderValue::from_static("application/json"));
     ProxyResponse {
@@ -155,11 +244,11 @@ pub fn error_response(status: StatusCode, code: &str, message: &str) -> ProxyRes
 
 /// Proxy a GET request to an arbitrary upstream path.
 ///
-/// Applies the same header filtering and auth injection as [`proxy_request`].
+/// Applies the same header filtering and auth injection as [`proxy_request_with_path`].
 /// Uses the non-streaming client; the response body is returned as a full
 /// [`ProxyBody::Full`] payload.
 pub async fn proxy_get(path: &str, request_headers: &HeaderMap, state: &ProxyState) -> ProxyResponse {
-    let llm_headers = filter_request_headers(request_headers, &state.config);
+    let llm_headers = upstream_request_headers(request_headers, &state.config, ProxyAuth::OpenAiBearer);
     let base = state.config.llm_api_base.trim_end_matches('/');
     let url = format!("{base}/{}", path.trim_start_matches('/'));
 
@@ -195,20 +284,17 @@ pub async fn proxy_get(path: &str, request_headers: &HeaderMap, state: &ProxySta
     }
 }
 
-pub async fn proxy_request(request: ProxyRequest, state: &ProxyState) -> ProxyResponse {
-    let is_streaming = serde_json::from_slice::<Value>(&request.body)
-        .ok()
-        .and_then(|v| v.get("stream")?.as_bool())
-        .unwrap_or(false);
+/// Proxy a raw request to a selected upstream path.
+pub async fn proxy_request_with_path(
+    request: ProxyRequest,
+    path: &str,
+    auth: ProxyAuth,
+    state: &ProxyState,
+) -> ProxyResponse {
+    let is_streaming = request.is_streaming();
 
-    let llm_headers = filter_request_headers(&request.headers, &state.config);
-
-    let base = state.config.llm_api_base.trim_end_matches('/');
-    let mut url = format!("{base}/v1/responses");
-    if let Some(q) = &request.query {
-        url.push('?');
-        url.push_str(q);
-    }
+    let llm_headers = upstream_request_headers(&request.headers, &state.config, auth);
+    let url = upstream_url(&state.config, path, request.query.as_deref());
 
     let client = if is_streaming {
         &state.stream_client
@@ -216,15 +302,61 @@ pub async fn proxy_request(request: ProxyRequest, state: &ProxyState) -> ProxyRe
         &state.non_stream_client
     };
 
-    let llm_resp = match client.post(&url).headers(llm_headers).body(request.body).send().await {
+    let sent = client.post(&url).headers(llm_headers).body(request.body).send().await;
+    relay_upstream_response(sent, auth).await
+}
+
+/// Proxy a request with a streamed body, such as a multipart upload, to a selected upstream path.
+///
+/// Uses the streaming client: the body offers no `stream` field to inspect without reading it,
+/// and an upload's response may itself be an event stream.
+pub async fn proxy_stream_with_path<S>(
+    request: ProxyStreamRequest<S>,
+    path: &str,
+    auth: ProxyAuth,
+    state: &ProxyState,
+) -> ProxyResponse
+where
+    S: Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
+{
+    let mut llm_headers = upstream_request_headers(&request.headers, &state.config, auth);
+    if let Some(length) = request.content_length {
+        llm_headers.insert(reqwest::header::CONTENT_LENGTH, HeaderValue::from(length));
+    }
+    let url = upstream_url(&state.config, path, request.query.as_deref());
+
+    let sent = state
+        .stream_client
+        .post(&url)
+        .headers(llm_headers)
+        .body(reqwest::Body::wrap_stream(request.body))
+        .send()
+        .await;
+    relay_upstream_response(sent, auth).await
+}
+
+fn upstream_url(config: &Config, path: &str, query: Option<&str>) -> String {
+    let base = config.llm_api_base.trim_end_matches('/');
+    let mut url = format!("{base}/{}", path.trim_start_matches('/'));
+    if let Some(query) = query {
+        url.push('?');
+        url.push_str(query);
+    }
+    url
+}
+
+/// Relay the upstream's answer to a forwarded request: event streams as they arrive, other
+/// bodies in full, and transport failures as gateway errors.
+async fn relay_upstream_response(sent: Result<reqwest::Response, reqwest::Error>, auth: ProxyAuth) -> ProxyResponse {
+    let llm_resp = match sent {
         Ok(r) => r,
         Err(e) if e.is_timeout() => {
             warn!("LLM request timed out: {e}");
-            return error_response(StatusCode::GATEWAY_TIMEOUT, "llm_timeout", "LLM timeout");
+            return error_response_for_auth(StatusCode::GATEWAY_TIMEOUT, "llm_timeout", "LLM timeout", auth);
         }
         Err(e) => {
             warn!("LLM request failed: {e}");
-            return error_response(StatusCode::BAD_GATEWAY, "llm_unavailable", "LLM unavailable");
+            return error_response_for_auth(StatusCode::BAD_GATEWAY, "llm_unavailable", "LLM unavailable", auth);
         }
     };
 
@@ -247,10 +379,11 @@ pub async fn proxy_request(request: ProxyRequest, state: &ProxyState) -> ProxyRe
         Ok(b) => b,
         Err(e) => {
             warn!("failed to read LLM response body: {e}");
-            return error_response(
+            return error_response_for_auth(
                 StatusCode::BAD_GATEWAY,
                 "llm_unavailable",
                 "Failed to read LLM response",
+                auth,
             );
         }
     };
@@ -266,6 +399,7 @@ pub async fn proxy_request(request: ProxyRequest, state: &ProxyState) -> ProxyRe
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::types::model_capabilities::ModelCapabilities;
 
     fn test_config() -> Config {
         Config {
@@ -275,7 +409,12 @@ mod tests {
             llm_ready_interval_s: 0.1,
             skip_llm_ready_check: false,
             db_url: None,
+            postgres: crate::config::PostgresConfig::default(),
             sqlite: crate::config::SqliteConfig::default(),
+            max_request_body_size: crate::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
+            tools: crate::config::ToolRuntimeConfig::default(),
+            responses: crate::config::ResponsesConfig::default(),
+            model_capabilities: ModelCapabilities::default(),
         }
     }
 
@@ -306,8 +445,18 @@ mod tests {
     fn request_drop_includes_host_and_content_length() {
         assert!(is_request_drop("host"));
         assert!(is_request_drop("content-length"));
+        assert!(is_request_drop("accept-encoding"));
         assert!(is_request_drop("connection"));
         assert!(!is_request_drop("content-type"));
+    }
+
+    #[test]
+    fn proxy_request_retains_legacy_construction_shape() {
+        let _request = ProxyRequest {
+            headers: HeaderMap::new(),
+            body: Bytes::new(),
+            query: None,
+        };
     }
 
     #[test]
@@ -319,12 +468,32 @@ mod tests {
         headers.insert("x-custom", "value".parse().unwrap());
 
         let config = test_config_no_key();
-        let filtered = filter_request_headers(&headers, &config);
+        let filtered = upstream_request_headers(&headers, &config, ProxyAuth::OpenAiBearer);
 
         assert!(filtered.contains_key("content-type"));
         assert!(filtered.contains_key("x-custom"));
         assert!(!filtered.contains_key("connection"));
         assert!(!filtered.contains_key("proxy-authorization"));
+    }
+
+    #[test]
+    fn filter_request_headers_strips_connection_options() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            "connection",
+            HeaderValue::from_bytes(b"keep-alive, \tX-Request-Hop\t").unwrap(),
+        );
+        headers.append("connection", "x-repeated-hop".parse().unwrap());
+        headers.insert("x-request-hop", "first".parse().unwrap());
+        headers.insert("x-repeated-hop", "second".parse().unwrap());
+        headers.insert("x-end-to-end", "preserved".parse().unwrap());
+
+        let filtered = upstream_request_headers(&headers, &test_config_no_key(), ProxyAuth::OpenAiBearer);
+
+        assert!(!filtered.contains_key("connection"));
+        assert!(!filtered.contains_key("x-request-hop"));
+        assert!(!filtered.contains_key("x-repeated-hop"));
+        assert_eq!(filtered["x-end-to-end"], "preserved");
     }
 
     #[test]
@@ -335,7 +504,7 @@ mod tests {
         headers.insert("accept", "*/*".parse().unwrap());
 
         let config = test_config_no_key();
-        let filtered = filter_request_headers(&headers, &config);
+        let filtered = upstream_request_headers(&headers, &config, ProxyAuth::OpenAiBearer);
 
         assert!(!filtered.contains_key("host"));
         assert!(!filtered.contains_key("content-length"));
@@ -346,7 +515,7 @@ mod tests {
     fn auth_injected_when_no_client_auth() {
         let headers = HeaderMap::new();
         let config = test_config();
-        let filtered = filter_request_headers(&headers, &config);
+        let filtered = upstream_request_headers(&headers, &config, ProxyAuth::OpenAiBearer);
 
         assert_eq!(
             filtered.get("authorization").unwrap().to_str().unwrap(),
@@ -360,12 +529,31 @@ mod tests {
         headers.insert("authorization", "Bearer client-token".parse().unwrap());
 
         let config = test_config();
-        let filtered = filter_request_headers(&headers, &config);
+        let filtered = upstream_request_headers(&headers, &config, ProxyAuth::OpenAiBearer);
 
         assert_eq!(
             filtered.get("authorization").unwrap().to_str().unwrap(),
             "Bearer client-token"
         );
+    }
+
+    #[test]
+    fn anthropic_auth_preserves_client_api_key() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-api-key", "client-anthropic-key".parse().unwrap());
+
+        let filtered = upstream_request_headers(&headers, &test_config(), ProxyAuth::Anthropic);
+
+        assert_eq!(filtered.get("x-api-key").unwrap(), "client-anthropic-key");
+        assert!(!filtered.contains_key("authorization"));
+    }
+
+    #[test]
+    fn anthropic_auth_uses_configured_key_as_api_key_fallback() {
+        let filtered = upstream_request_headers(&HeaderMap::new(), &test_config(), ProxyAuth::Anthropic);
+
+        assert_eq!(filtered.get("x-api-key").unwrap(), "test-key");
+        assert!(!filtered.contains_key("authorization"));
     }
 
     #[test]
@@ -375,7 +563,7 @@ mod tests {
             openai_api_key: Some("  ".to_owned()),
             ..test_config()
         };
-        let filtered = filter_request_headers(&headers, &config);
+        let filtered = upstream_request_headers(&headers, &config, ProxyAuth::OpenAiBearer);
 
         assert!(!filtered.contains_key("authorization"));
     }
@@ -384,7 +572,7 @@ mod tests {
     fn no_auth_injected_when_key_none() {
         let headers = HeaderMap::new();
         let config = test_config_no_key();
-        let filtered = filter_request_headers(&headers, &config);
+        let filtered = upstream_request_headers(&headers, &config, ProxyAuth::OpenAiBearer);
 
         assert!(!filtered.contains_key("authorization"));
     }
@@ -401,6 +589,44 @@ mod tests {
         assert!(filtered.contains_key("content-type"));
         assert!(filtered.contains_key("x-request-id"));
         assert!(!filtered.contains_key("connection"));
+    }
+
+    #[test]
+    fn filter_response_headers_strips_connection_options() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.append(
+            "connection",
+            reqwest::header::HeaderValue::from_bytes(b"upgrade, \tX-Response-Hop\t").unwrap(),
+        );
+        headers.append("connection", "x-repeated-hop".parse().unwrap());
+        headers.insert("x-response-hop", "first".parse().unwrap());
+        headers.insert("x-repeated-hop", "second".parse().unwrap());
+        headers.insert("x-end-to-end", "preserved".parse().unwrap());
+
+        let filtered = filter_response_headers(&headers);
+
+        assert!(!filtered.contains_key("connection"));
+        assert!(!filtered.contains_key("x-response-hop"));
+        assert!(!filtered.contains_key("x-repeated-hop"));
+        assert_eq!(filtered["x-end-to-end"], "preserved");
+    }
+
+    #[test]
+    fn processed_response_headers_preserve_metadata_and_strip_representation_headers() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("request-id", "req_123".parse().unwrap());
+        headers.insert("retry-after", "3".parse().unwrap());
+        headers.insert("anthropic-ratelimit-requests-remaining", "7".parse().unwrap());
+        headers.insert("content-length", "99".parse().unwrap());
+        headers.insert("content-encoding", "gzip".parse().unwrap());
+
+        let filtered = processed_response_headers(&headers);
+
+        assert_eq!(filtered["request-id"], "req_123");
+        assert_eq!(filtered["retry-after"], "3");
+        assert_eq!(filtered["anthropic-ratelimit-requests-remaining"], "7");
+        assert!(!filtered.contains_key("content-length"));
+        assert!(!filtered.contains_key("content-encoding"));
     }
 
     #[test]

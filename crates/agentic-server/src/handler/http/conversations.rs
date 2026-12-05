@@ -1,15 +1,30 @@
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
-use serde_json::json;
 
-use agentic_core::executor::{ExecutorError, create_conversation};
+use agentic_core::executor::ExecutorError;
+use agentic_core::storage::ConversationData;
+use agentic_core::types::{
+    ConversationResponse, CreateConversationRequest, DEFAULT_TENANT_ID, DeletedResponse, UpdateConversationRequest,
+};
 
-use super::super::common::{executor_error_response, extract_store, read_bytes};
+use super::super::common::{executor_error_response, extract_json, extract_store, read_bytes, read_json};
 use crate::app::AppState;
 
-pub async fn conversations(State(state): State<AppState>, req: Request) -> Response {
+/// Create a new conversation with optional metadata and initial items.
+#[cfg_attr(feature = "openapi", utoipa::path(
+    post,
+    path = "/v1/conversations",
+    request_body(content = Option<CreateConversationRequest>, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Conversation created", body = ConversationResponse),
+        (status = 400, description = "Invalid request"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "conversations",
+))]
+pub async fn create_conversation(State(state): State<AppState>, req: Request) -> Response {
     let (_, body) = req.into_parts();
-    let bytes = match read_bytes(body).await {
+    let bytes = match read_bytes(body, state.max_request_body_size).await {
         Ok(b) => b,
         Err(e) => return e,
     };
@@ -18,14 +33,129 @@ pub async fn conversations(State(state): State<AppState>, req: Request) -> Respo
         return executor_error_response(ExecutorError::InvalidRequest("conversations require store=true".into()));
     }
 
-    match create_conversation(&state.exec_ctx).await {
-        Ok(data) => axum::Json(json!({
-            "id": data.conversation_id,
-            "created_at": data.created_at,
-            "object": "conversation",
-            "metadata": {}
-        }))
-        .into_response(),
-        Err(e) => executor_error_response(e),
+    let request: CreateConversationRequest = if bytes.is_empty() {
+        CreateConversationRequest {
+            metadata: None,
+            items: None,
+        }
+    } else {
+        match extract_json(&bytes) {
+            Ok(request) => request,
+            Err(error) => return error,
+        }
+    };
+
+    match state
+        .exec_ctx
+        .conv_handler
+        .create(
+            DEFAULT_TENANT_ID,
+            &request.metadata.unwrap_or_default(),
+            &request.items.unwrap_or_default(),
+        )
+        .await
+    {
+        Ok(data) => conversation_response(data),
+        Err(error) => executor_error_response(error),
     }
+}
+
+/// Retrieve a conversation by ID.
+#[cfg_attr(feature = "openapi", utoipa::path(
+    get,
+    path = "/v1/conversations/{conversation_id}",
+    params(
+        ("conversation_id" = String, Path, description = "Conversation ID")
+    ),
+    responses(
+        (status = 200, description = "Conversation retrieved", body = ConversationResponse),
+        (status = 404, description = "Conversation not found"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "conversations",
+))]
+pub async fn retrieve_conversation(State(state): State<AppState>, Path(conversation_id): Path<String>) -> Response {
+    match state
+        .exec_ctx
+        .conv_handler
+        .retrieve(DEFAULT_TENANT_ID, &conversation_id)
+        .await
+    {
+        Ok(data) => conversation_response(data),
+        Err(error) => executor_error_response(error),
+    }
+}
+
+/// Update a conversation's metadata.
+#[cfg_attr(feature = "openapi", utoipa::path(
+    post,
+    path = "/v1/conversations/{conversation_id}",
+    params(
+        ("conversation_id" = String, Path, description = "Conversation ID")
+    ),
+    request_body = UpdateConversationRequest,
+    responses(
+        (status = 200, description = "Conversation updated", body = ConversationResponse),
+        (status = 404, description = "Conversation not found"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "conversations",
+))]
+pub async fn update_conversation(
+    State(state): State<AppState>,
+    Path(conversation_id): Path<String>,
+    req: Request,
+) -> Response {
+    let request: UpdateConversationRequest = match read_json(req.into_body(), state.max_request_body_size).await {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+
+    match state
+        .exec_ctx
+        .conv_handler
+        .update_metadata(DEFAULT_TENANT_ID, &conversation_id, request.metadata)
+        .await
+    {
+        Ok(data) => conversation_response(data),
+        Err(error) => executor_error_response(error),
+    }
+}
+
+/// Delete a conversation by ID.
+#[cfg_attr(feature = "openapi", utoipa::path(
+    delete,
+    path = "/v1/conversations/{conversation_id}",
+    params(
+        ("conversation_id" = String, Path, description = "Conversation ID")
+    ),
+    responses(
+        (status = 200, description = "Conversation deleted", body = DeletedResponse),
+        (status = 404, description = "Conversation not found"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "conversations",
+))]
+pub async fn delete_conversation(State(state): State<AppState>, Path(conversation_id): Path<String>) -> Response {
+    match state
+        .exec_ctx
+        .conv_handler
+        .delete(DEFAULT_TENANT_ID, &conversation_id)
+        .await
+    {
+        Ok(()) => {
+            let response = DeletedResponse::conversation(conversation_id);
+            axum::Json(response).into_response()
+        }
+        Err(error) => executor_error_response(error),
+    }
+}
+
+pub(super) fn conversation_response(data: ConversationData) -> Response {
+    axum::Json(ConversationResponse::new(
+        data.conversation_id,
+        data.created_at,
+        data.metadata,
+    ))
+    .into_response()
 }
