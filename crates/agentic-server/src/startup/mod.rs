@@ -423,7 +423,7 @@ mod tests {
             llm_api_base: Some("invalid-saved-http-url".to_owned()),
             ..FileConfig::default()
         };
-        super::run(cli, home.path().to_owned(), Some(file), Some(native))
+        Box::pin(super::run(cli, home.path().to_owned(), Some(file), Some(native)))
             .await
             .unwrap();
     }
