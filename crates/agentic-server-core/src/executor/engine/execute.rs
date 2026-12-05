@@ -429,18 +429,6 @@ impl ExecuteRequest {
     }
 }
 
-/// Prepare a rehydrated turn for local completion without model generation.
-/// Consumes the context so rejected input cannot expose a partially prepared
-/// agent tree. The returned context is ready for [`crate::executor::persist_turn`].
-///
-/// # Errors
-/// Rejects invalid multi-agent continuation input or checkpoint retention limits
-/// before publishing a checkpoint.
-pub fn prepare_non_generating_turn(mut ctx: RequestContext, exec: &ExecutionContext) -> ExecutorResult<RequestContext> {
-    super::multi_agent::prepare_without_inference(&mut ctx, exec)?;
-    Ok(ctx)
-}
-
 pub(super) async fn prepare(
     payload: RequestPayload,
     exec: &ExecutionContext,
