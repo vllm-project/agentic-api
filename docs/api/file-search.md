@@ -1,9 +1,10 @@
 # Files, vector stores, and file search
 
 Agentic API stores uploaded file bytes on the local filesystem. File metadata,
-vector stores, chunks, and vectors use its SQLite or PostgreSQL database.
-Its built-in `file_search` tool retrieves document passages and supplies them to
-the model within the Responses tool loop. An OGX service is not required.
+vector stores, chunks, and vectors use its SQLite or PostgreSQL database. The
+Files and vector-store HTTP APIs can ingest and search documents directly.
+The Responses `file_search` built-in tool uses the same service to supply
+retrieved passages to the model.
 
 ## Configure local file storage
 
@@ -45,229 +46,116 @@ variables `AGENTIC_FILE_SEARCH_EMBEDDING_BASE_URL`,
 override these settings. The generation model and embedding model can be served
 by separate processes.
 
-A vector store records its embedding endpoint, model, and vector dimensions.
-Changing that configuration requires a new store and reingestion for semantic
-search. Existing stores remain available for keyword search.
+A vector store records its search provider identity, embedding endpoint, model,
+and vector dimensions. Changing the provider or embedding configuration requires
+a new store and reingestion. The default SQL repository preserves the identities
+of stores created before provider injection was added.
 
-## Model-assisted retrieval configuration
+### Configure retrieval models
 
-Use `file_search.vector_stores` to group independently configured model providers.
-Requests select allowlisted models; they cannot supply endpoints or credentials.
-Qualified selectors split once into provider ID and provider-local model name, so
-`local/org/rerank` sends model `org/rerank` to provider `local`. Unqualified selectors
-use `default_provider_id`. Unknown providers and models fail before model calls.
+Use `[vector_stores]` in `config.toml` to choose models for query rewriting, the
+reranker, and contextual ingestion. The model catalog belongs to the deployment.
+Queries and tool requests can select allowlisted models by name when a model
+selector is supported.
 
 ```toml
-[file_search.vector_stores]
+[vector_stores]
 default_provider_id = "local"
 
-[file_search.vector_stores.providers.local]
+[vector_stores.providers.local]
 base_url = "http://localhost:8001/v1"
-models = ["embedding-model", "context-model", "org/rerank"]
-api_key_env = "LOCAL_RETRIEVAL_KEY"
-protocol = "vllm"
-score_interpretation = "probability"
+models = ["local-chat", "local-reranker"]
+api_key_env = "RETRIEVAL_API_KEY"
 
-[file_search.vector_stores.default_embedding_model]
+[vector_stores.rewrite_query_params.model]
 provider_id = "local"
-model_id = "embedding-model"
-embedding_dimensions = 768
+model_id = "local-chat"
 
-[file_search.vector_stores.default_reranker_model]
+[vector_stores.default_reranker_model]
 provider_id = "local"
-model_id = "org/rerank"
+model_id = "local-reranker"
 
-[file_search.vector_stores.contextual_retrieval_params]
-model = { provider_id = "local", model_id = "context-model" }
-default_timeout_seconds = 120
-default_max_concurrency = 3
-max_document_tokens = 100000
-
-[file_search.vector_stores.rewrite_query_params]
-model = { provider_id = "local", model_id = "context-model" }
-max_tokens = 100
-temperature = 0.0
-
-[file_search.vector_stores.chunk_retrieval_params]
-chunk_multiplier = 5
-max_tokens_in_context = 4000
-default_reranker_strategy = "rrf"
-rrf_impact_factor = 60.0
-weighted_search_alpha = 0.5
-# Optional: default_search_mode = "vector"
+[vector_stores.contextual_retrieval_params.model]
+provider_id = "local"
+model_id = "local-chat"
 ```
 
-Grouped embeddings and the legacy embedding connection are alternative forms;
-configuring both is an error. Existing legacy environment overrides still apply.
-Each provider's secret is resolved from its `api_key_env`, redacted in diagnostics,
-and omitted from serialized configuration. Credentials are never inherited from
-the Responses model. Different providers can serve each operation. The supported
-`vllm` text protocol uses embeddings and Chat Completions below the base URL and
-`/rerank` after removing a trailing `/v1`.
+The example uses the existing `[file_search]` embedding settings. To select
+embeddings from the catalog, configure `[vector_stores.default_embedding_model]`
+with a provider and model instead of the legacy embedding settings. Its optional
+`embedding_dimensions` is validated against provider output and included in the
+stored embedding identity.
 
-Absent explicit defaults preserve keyword-only local setup and hybrid search when
-embeddings exist. `file_ingestion_params.default_chunk_size_tokens` and
-`default_chunk_overlap_tokens` configure auto ingestion; defaults preserve native
-800/400 behavior. Static overlap remains limited to half the chunk size.
-`file_batch_params` validates `max_concurrent_files_per_batch` (default 3, range
-1–32), `file_batch_chunk_size` (10, 1–1000), and `cleanup_interval_seconds` (86400,
-1–604800); asynchronous workers are a later layer.
+On vector store search, `rewrite_query: true` rewrites each query before
+retrieval and returns the rewritten values in `search_query`. The Responses
+file search tool accepts the same setting as a gateway extension. The rewriting
+model receives the supplied queries.
 
-### Contextual ingestion
+The default `ranker: "auto"` applies the deployment strategy. Set
+`default_reranker_strategy = "neural"` under `[vector_stores.chunk_retrieval_params]`
+to use the configured model by default. `ranker: "none"` bypasses the model.
+The gateway extensions `"neural"` and `"classifier"` use the configured vLLM
+`/rerank` endpoint on bounded candidates before applying the score threshold
+and final result limit. These gateway ranker names select a deployment model.
+OpenAI's named model rankers are unsupported. Retrieval quality and scores depend
+on the configured provider and model.
 
-```json
-{
-  "file_id": "file-...",
-  "chunking_strategy": {
-    "type": "contextual",
-    "contextual": {
-      "model_id": "local/context-model",
-      "max_chunk_size_tokens": 700,
-      "chunk_overlap_tokens": 400
-    }
-  }
-}
-```
+To generate context during ingestion, use
+`"chunking_strategy":{"type":"contextual","contextual":{}}` when attaching files.
+This gateway extension sends the document and its chunks to the configured
+context model and uses its output as extra embedding input. Retrieved passages
+retain the original chunk text. `max_document_tokens` uses the gateway's bounded
+`cl100k_base` tokenization and limits the document before the model calls.
 
-The nested `contextual` object is required; all its fields have defaults. Chunk
-size is 100–4096; contextual overlap must be strictly less than chunk size.
-`model_id` overrides the configured contextual model. `timeout_seconds` (1–600)
-overrides the deployment timeout (10–600, default 120). `max_concurrency` (1–32)
-can reduce per-ingestion concurrency, still capped by the deployment's shared
-contextual semaphore (1–32, default 3). Document size uses a character-count/4 token
-estimate, bounded by `max_document_tokens` (1000–1000000) and existing extraction
-byte limits. Optional `context_prompt` must contain `{{WHOLE_DOCUMENT}}` exactly
-once before `{{CHUNK_CONTENT}}`, also exactly once, and fit 16 KiB.
+### Use sqlite-vec for semantic search
 
-The model receives the document as a shared system prefix and the chunk in a user
-message, with temperature zero and at most 256 output tokens. Nonempty context is
-prepended to the embedding input and stored separately as `embedding_text`.
-Returned/cited source text stays original. Every context call must succeed before
-embedding or publishing the attachment; partial failure, timeout, cancellation,
-or malformed/empty output publishes nothing. Contextual ingestion requires
-embeddings. Calls have no retries or silent fallback. Prompt expansion is
-size-checked before allocation. JSON request bodies are bounded to 32 MiB while
-being serialized, chat/rerank responses to 1 MiB, contextual output to 8 KiB, and
-rewritten queries to 4096 bytes. Rewrite and rerank calls time out after 45 seconds.
-
-### Rewrite and ranking semantics
-
-Direct search and the Responses tool declaration accept `rewrite_query` and
-`search_mode`. Rewriting joins input queries with spaces and makes one model call
-before retrieval. `search_query` (tool `queries`) contains the single rewritten
-query; without rewriting, established multi-query retrieval and deduplication
-apply. Rewrite `temperature` includes explicit zero (range 0–2), `max_tokens` is
-1–4096, and optional `prompt` must include `{query}` and fit 16 KiB. Missing
-configuration, failed calls, and empty output fail the search.
-
-`ranking_options.ranker` accepts `auto`, `none`, `rrf`, `normalized`, `weighted`,
-`neural`, and `classifier`. `auto` uses the configured strategy; `none` bypasses
-model reranking while retaining the selected retrieval mode's base ranking.
-`normalized` aliases normalized RRF. `weighted` min-max normalizes each present
-score list and combines vector proportion `alpha` with keyword proportion
-`1-alpha`. Equal nonempty scores normalize to one; absent scores normalize to zero.
-RRF uses one-based ranks with configurable `impact_factor` (0–10000) and scales
-scores to [0,1]. Explicit `weights` contains nonnegative `vector` and `keyword`
-values summing to one. Existing `hybrid_search.embedding_weight`/`text_weight`
-remain supported; do not combine these two weight forms. Explicit parameters
-override deployment defaults. Fusion weights require hybrid mode. Neural score
-blending is not supported.
-
-OpenAI selectors `default-2024-11-15` and `default-2024-08-21` select the configured
-model ranker; `default_2024_08_21` remains accepted as a compatibility alias. These
-selectors do not reproduce OpenAI's hosted models or scores. `ranking_options.model`
-overrides `default_reranker_model` for both neural and classifier ranking. Missing
-model configuration is an error. Both use vLLM/Cohere-style text reranking
-(`documents`, `top_n`, `results`) before final truncation. The deployment
-`chunk_multiplier` (1–20) expands the initial result count within existing
-pgvector aggregate candidate limits. No additional corpus data is loaded to
-refill results. Filters and store isolation apply before provider calls.
-
-Reranker indexes must form a complete unique permutation of bounded candidates.
-Scores must be finite. `score_interpretation = "probability"` requires [0,1];
-`"logit"` applies a numerically stable sigmoid. Arbitrary scores are never clipped.
-Model scores are implementation-specific: select the interpretation for the model
-being deployed. `score_threshold` (0–1) applies to final model scores for both
-neural and classifier ranking, before the final result limit. Zero initial
-similarity does not exclude an otherwise selected model-reranking candidate.
-Without model reranking, the threshold applies to base retrieval scores.
-Provider errors return no partial search response.
-
-The Responses tool keeps whole source chunks within `max_tokens_in_context`
-(1–32768, default 4000), using bounded `cl100k_base` token counting. Chunks that do
-not fit are omitted. Direct search is independent of that context budget.
-Search and context preparation share the service admission slot; queued or running
-tokenization retains that slot until it exits, including after caller cancellation.
-Cancellation is checked between bounded tokenization blocks. Citation item types
-and file IDs remain unchanged.
-
-## Select PostgreSQL indexed retrieval
-
-The default `exact` backend works with SQLite and plain PostgreSQL. To use
-pgvector, configure PostgreSQL as the database and add this deployment setting
-alongside the embedding configuration above:
+For a file-backed SQLite deployment, install a trusted [sqlite-vec loadable
+extension](https://github.com/asg017/sqlite-vec) and set its absolute path:
 
 ```toml
-[file_search.backend]
-type = "pgvector"
-dimensions = 768
-candidate_limit = 100
-
-[file_search.backend.index]
-type = "hnsw"
-m = 16
-ef_construction = 64
-ef_search = 100
+[file_search]
+sqlite_vec_extension_path = "/opt/sqlite-vec/vec0.so"
 ```
 
-The pgvector extension must be version 0.8.0 or later. Provision it with
-`CREATE EXTENSION vector` as a database administrator. Startup verifies the
-extension and initializes the optional projection and indexes; the runtime role
-needs schema/table/index modification permissions. Selecting pgvector on SQLite
-or without configured embeddings is a configuration error. `dimensions` must
-match the provider and existing stores, between 1 and 2000. Embeddings must be
-finite, nonzero float32 vectors. Deployment settings never accept client-supplied
-endpoints or credentials.
+`AGENTIC_FILE_SEARCH_SQLITE_VEC_EXTENSION_PATH` overrides the configuration
+file. The gateway loads this binary at startup, so keep it under deployment
+control. The SQLite vector index stores unit-normalized float32 embeddings and
+uses cosine distance for semantic search. Keyword and hybrid modes use the
+bounded exact SQL ranker. SQLite-vec is optional; without an extension path,
+all search modes use the SQL repository unless pgvector is configured. Existing vector stores retain their
+provider identity and must be reingested to change providers.
 
-For IVFFlat, replace the index table with:
+## Integrate storage providers
 
-```toml
-[file_search.backend.index]
-type = "ivfflat"
-lists = 100
-probes = 10
-```
+`FileSearchService::new` uses the existing SQLite or PostgreSQL pool for file
+metadata, vector stores, attachments, and exact chunk retrieval, plus the local
+filesystem for uploaded bytes. A persistent volume claim (PVC) mounted at the
+configured files directory uses this same local-files implementation.
 
-`lists` must be 2–32768 and `probes` 1–`lists - 1`. HNSW accepts `m` 2–100,
-`ef_construction` 4–1000 and at least twice `m`, and `ef_search` 1–1000.
-`candidate_limit` is 50–1000 per query and retrieval method. Queries use cosine
-distance operators, SQL store/attribute filters, and transaction-local search
-settings with iterative scans. Established-index retrieval does not acquire the
-schema initialization lock; index maintenance commits before candidate queries.
-ANN recall depends on index/search settings;
-PostgreSQL can choose an exact scan for small or selective corpora. Keyword
-candidates use a `simple` text-search GIN index; the shared ranker applies BM25
-and hybrid fusion to the bounded candidate union before the final result limit.
-This candidate selection can differ from portable full-corpus BM25. The aggregate
-candidate transfer is capped at 64 MiB and 10000 rows across queries and methods;
-exceeding either bound returns a resource-limit error.
+Rust integrations can instead supply implementations of `FileSearchRepository`
+and `FileBlobStore` through `FileSearchService::with_providers`, then wrap the
+service with `FileHandler::new` and assign it to `ExecutionContext.file_handler`.
+The HTTP routes and Responses built-in tool use that handler. A repository adapter
+can compose SQL metadata with Milvus or another vector index; a blob-store
+adapter can use S3, GCS, or Azure Blob Storage. This layer provides SQL and
+sqlite-vec and pgvector repositories and the local blob store. Storage provider configuration uses the existing typed file-search settings.
+Repository adapters expose their shared `FileSearchStorage` through `metadata()`;
+trait defaults forward metadata and blob-cleanup operations there. Adapters
+implement index identity, publication, and search, and override deletion when
+index cleanup needs extra coordination (as sqlite-vec does).
 
-The optional vector column is generated from the existing chunk row, so legacy
-vectors are backfilled when it is installed. Metadata and vector publication,
-rollback, updates, and cascading deletion remain one database transaction.
-Extension setup does not modify the portable migrations. Back up first and plan
-for a table lock during initial projection creation or index replacement.
-Incompatible legacy vectors cause initialization to fail without partial schema
-publication. Restart preserves indexes; changing construction settings atomically
-replaces the selected index for that dimension. All replicas sharing a database
-must use the same index construction settings. HNSW is suitable for empty stores. IVFFlat training waits for at least
-`lists * 1000` rows of the configured dimension, matching OGX; until then queries
-use bounded SQL cosine retrieval without an ANN index. Search creates the index
-when sufficient rows exist. IVFFlat may need
-`REINDEX INDEX file_search_vector_768` after substantial corpus growth.
-
-To return to portable retrieval, configure `[file_search.backend]` with
-`type = "exact"`. Existing projected columns and indexes remain consistent.
+Repository implementations must publish an attachment only after its chunks
+are searchable, keep store embedding identities and dimensions compatible, and
+remove indexed chunks on deletion. When metadata and an external index cannot
+share a transaction, the adapter needs a durable recovery or compensation path
+for partial publication and deletion. Blob stores must create objects under
+generated file IDs without replacing existing bytes, validate bounded reads,
+and make deletion idempotent. The service retains a local metadata fallback for
+uploads stored inline by an earlier draft.
+Each external repository supplies a stable, nonempty `index_identity`; changing
+it makes existing vector stores incompatible until they are reingested.
+Switching blob-store providers also requires migrating the existing uploaded
+objects or pointing the new provider at the same object namespace.
 
 ## Upload and ingest
 
@@ -282,7 +170,7 @@ curl http://localhost:8080/v1/vector_stores \
 
 curl http://localhost:8080/v1/vector_stores/vs_REPLACE/files \
   -H 'Content-Type: application/json' \
-  -d '{"file_id":"file-REPLACE","attributes":{"department":"engineering"}}'
+  -d '{"file_id":"file_REPLACE","attributes":{"department":"engineering"}}'
 ```
 
 Use the returned IDs in later requests. A successful attachment is fully ingested;
@@ -290,22 +178,30 @@ failed or cancelled ingestion publishes no partial chunks. Creating a store with
 `file_ids` ingests those files before publishing the store. Attachments preserve
 the uploaded file ID, filename, attributes, and chunking strategy.
 
-The Files API accepts binary uploads independently of search ingestion. Uploads
-stream to disk with a 512 MiB limit (including zero-byte files). Accepted purposes are
-`assistants`, `batch`, `fine-tune`, `vision`, `user_data`, and `evals`. The multipart
-fields may occur in any order. Preambles, individual part-header blocks, and boundary
-padding are each limited to 8 KiB; boundary values are limited to 70 bytes. A bounded
-HTTP adapter enforces these limits before multipart parsing and yields between
-64 KiB deliveries, including when the incoming body is immediately available. Optional `expires_after[anchor]=created_at` and
-`expires_after[seconds]` (3600 through 2592000) set expiration. Batch-purpose files
-expire after 30 days by default; other purposes persist by default. Responses
-include `expires_at` when set. OpenAI Python SDK 3.13.0 accepts `evals` in upload
-parameters but omits it from its response-purpose literal; strict response validation
-in that SDK version rejects this purpose even though the HTTP contract accepts it.
+The Files API streams binary uploads up to 512 MiB to the local blob store. The
+configured gateway request-body limit also applies to the full multipart request,
+including its headers and boundaries. The default request-body limit is 10 MiB.
+Raise `server.max_request_body_size_bytes` above the desired file size to allow
+larger uploads. Ingestion into a vector store and model-facing file references
+still read at most 20 MiB of uploaded bytes.
+Uploads accept the OpenAI purposes `fine-tune`, `assistants`, `batch`, `user_data`, `vision`, and
+`evals`. Use `vision` for images referenced from Responses input; a `vision` upload must use an
+image media type (`image/gif`, `image/jpeg`, `image/jpg`, `image/png`, or `image/webp`).
+Empty uploads return 400. The `GET /v1/files/{file_id}/content` route streams
+`vision` uploads. Another purpose returns 400
+`Not allowed to download files of purpose: <purpose>`, matching the recorded OpenAI rows.
 
-Attaching a
-file to a vector store retains a separate 20 MiB input limit and validates its format:
-UTF-8 text, Markdown, CSV, JSON, source
+Set `expires_after[anchor]=created_at` and `expires_after[seconds]` in the multipart
+request to expire a file after 3600 to 2592000 seconds. A `batch` upload expires
+after 30 days by default. Other uploads have no expiration by default. Files with
+a deadline include an `expires_at` Unix timestamp. Expired uploads disappear from
+file lists and lookups, vector-store membership and search. The gateway's
+periodic cleanup removes their bytes through the existing durable cleanup queue.
+
+`GET /v1/files` accepts a `limit` from 1 through 10000 and defaults to 10000.
+Vector-store list limits are independent.
+
+Attaching a file to a vector store validates its format: UTF-8 text, Markdown, CSV, JSON, source
 files, and other supported text formats work in the default build. The default
 chunk size is 800 tokens with a 400-token overlap. Override it with:
 
@@ -329,11 +225,36 @@ PDF ingestion is an optional build feature:
 cargo build -p agentic-server --features file-search-pdf
 ```
 
-This feature requires Rust 1.88 or newer for the parser's decompression limits.
+Use the workspace's Rust 1.98.1 or newer toolchain; the PDF parser's bounded decompression APIs are available there.
 PDFs must contain extractable text; scanned PDFs require OCR before ingestion.
 Encrypted PDFs and documents exceeding parsing, decompression, or extracted-text
-limits are rejected. The default build can store and download PDFs, but returns
-an actionable error when a PDF is attached for ingestion.
+limits are rejected. The default build can store PDFs, but returns an actionable error when a PDF is attached
+for ingestion. The feature changes ingestion only: `/v1/files/{file_id}/content` still serves only `vision`
+uploads, which accept image media types rather than PDFs.
+
+## Reference uploads from Responses input
+
+A message `input_image` can reference an uploaded image with `file_id` instead of an
+inline `image_url`, and a message `input_file` can reference an uploaded text file with
+`file_id` instead of inline `file_data`. When the gateway builds the model-facing request,
+it reads the file from the same store and substitutes the model-facing content: the text
+for an `input_file`, a base64 data URL for an `input_image`. Stored response
+and conversation history keep the client's reference, so each continuation resolves it
+again; deleting the file makes a later continuation fail with 404. Compaction windows and
+multi-agent tree snapshots keep the same client-facing item, including the reference.
+
+An `input_image` reference must resolve to a stored file whose filename has an accepted
+image extension: `.jpeg`, `.jpg`, `.png`, `.gif`, or `.webp`; upload those files with
+purpose `vision`. An `input_file` reference must resolve to a stored file whose filename
+passes the text filename rules (a stored file carries no client-visible media type), and
+its content must decode as UTF-8; the stored filename supplies the `File: <name>` prefix.
+A part must use `file_id` or its inline field, not both. A missing file returns 404
+`invalid_request_error` with `Files [<id>] were not found`; a wrong file type returns 400
+`invalid_request_error`. `file_url` is never fetched.
+
+Resolved content counts toward the same request body limit
+(`server.max_request_body_size_bytes`) as inline content. Exceeding the configured limit
+returns HTTP 413 with error code `body_too_large`.
 
 ## Search directly
 
@@ -357,9 +278,8 @@ Results include file ID, filename, attributes, score, and text content.
 
 Filters support `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, and `nin`, combined with
 nested `and` and `or` filters. Comparisons use the attribute's actual string,
-number, or boolean type. String ranges use UTF-8 byte ordering on both backends,
-independently of the PostgreSQL database collation. Result limits range from 1 to 50 and apply globally
-across queries and, for the built-in tool, selected stores.
+number, or boolean type. Result limits range from 1 to 50 and apply globally
+across queries and selected stores.
 
 ## Use the Responses built-in tool
 
@@ -379,15 +299,28 @@ across queries and, for the built-in tool, selected stores.
 
 The model-facing declaration is normalized to a function and executed inside
 Agentic API. Public output contains `file_search_call`; retrieved passages appear
-there only when `file_search_call.results` is included. Private tool call outputs
-remain available for stored continuation. The tool works alongside client-executed
+there only when `file_search_call.results` is included; otherwise `results` is `null`.
+Stored file-search items retain the passages for continuation and retrieval with
+`include`. Continuation reconstructs the model-facing call and result at the item's
+original position, after its reasoning. The tool works alongside client-executed
 functions and supports `previous_response_id` continuation.
+
+Missing or deleted vector stores return HTTP 404 during request preparation,
+before inference or a successful streaming response begins.
+
+When upgrading a deployment with older model-facing file-search call/output pairs
+in its history, configure fresh storage first. That history is unsupported and is
+not migrated or automatically reset. The schema and minimum supported migration
+are unchanged; see [storage upgrade guidance](../deploying/container.md).
 
 Answers may include `【file-id】` citation markers. Valid markers produce typed
 `file_citation` annotations containing the uploaded file ID and filename. A source
 is annotated only when the model cites a retrieved file. Streaming keeps text
 deltas and final text identical, and includes annotations on completed content
 parts, output items, and the terminal response.
+Citation validation applies to gateway-owned `file_search` execution. Native upstream
+annotations are preserved when the gateway does not own that tool, including when a
+client function happens to be named `file_search`.
 
 ## Manage stored data
 
@@ -399,165 +332,204 @@ parts, output items, and the terminal response.
 | Create/list vector stores | `POST` / `GET /v1/vector_stores` |
 | Retrieve/update/delete a vector store | `GET` / `POST` / `DELETE /v1/vector_stores/{store_id}` |
 | Attach/list files in a store | `POST` / `GET /v1/vector_stores/{store_id}/files` |
-| Retrieve/update/detach a store file | `GET` / `POST` / `DELETE /v1/vector_stores/{store_id}/files/{file_id}` |
-| Retrieve parsed original text | `GET /v1/vector_stores/{store_id}/files/{file_id}/content` |
+| Retrieve/detach a store file | `GET` / `DELETE /v1/vector_stores/{store_id}/files/{file_id}` |
+| Update attachment attributes | `POST /v1/vector_stores/{store_id}/files/{file_id}` |
+| List the attachment’s original parsed text | `GET /v1/vector_stores/{store_id}/files/{file_id}/content` |
 | Search a store | `POST /v1/vector_stores/{store_id}/search` |
 
-Lists accept `limit`, `after`, `before`, and `order`. Files lists additionally accept
-`purpose`, with a limit of 1–10000 and default 10000; vector store lists retain their
-1–100 limit and default 20. Files deletion returns `object: "file"`. Detaching a file preserves the
+Lists accept `limit`, `after`, `before`, and `order`; `GET /v1/files` additionally accepts
+`purpose` to return only files uploaded for that purpose. Detaching a file preserves the
 original upload. Deleting an upload removes its metadata, attachments, and chunks
 from all stores, then removes its local file bytes. Deleting a vector store
 preserves uploaded files.
 
-
-### Store updates, activity, and expiration
-
-Create accepts optional `name`, `description` (up to 512 bytes), nullable `metadata`,
-and `expires_after: {"anchor": "last_active_at", "days": 1}`. Days must be 1–365.
-Store responses include nullable `last_active_at`, `expires_after`, and `expires_at`.
-`POST /v1/vector_stores/{store_id}` updates `name`, `metadata`, and `expires_after`:
-omitted fields are preserved; null clears them. Clearing `name` produces an empty
-string; clearing metadata produces null; clearing the policy removes the deadline.
-
-In this implementation, creation initializes activity using the database clock.
-Successful attachment publication and successful search completion refresh
-`last_active_at` and recompute the policy deadline. This applies to both the search
-endpoint and the Responses built-in tool, including searches with no matches.
-Reads, lists, attribute changes, and store metadata/policy updates do not refresh
-activity. Setting a policy on an idle permanent store uses its previous activity
-and can expire it immediately. This refresh-event policy describes this server;
-it is not a claim about undocumented hosted-service behavior.
-
-An expired store remains retrievable and listable with `status: "expired"`, zero
-visible file counts, and zero usage bytes. Its attachments, parsed content, and
-search are unavailable immediately, before any cleanup. Updates and late model
-completions cannot revive it. Explicit store deletion still works. Search checks
-all selected stores after model calls; if any expired or was deleted, it returns
-not-found. A successful search linearizes activity at this final database check;
-a subsequent deletion or expiration cannot retract an already returned response.
-Publication locks the source upload before the store, then checks fresh database
-time after both locks. Policy updates and cleanup share the same store guard.
-
-`FileSearchService::cleanup_expired_vector_stores(limit)` processes 1–1000 due
-stores per call and returns the number expired. It rechecks each deadline after
-acquiring its store lock, commits expired status and removal of attachments/chunks
-atomically, and preserves uploaded files, including those used by other stores.
-Repeated cleanup is safe after a restart. The server runtime invokes explicit cleanup;
-service construction and cloning never start workers.
-
-### Attachment updates and parsed content
-
-Attachment creation accepts null `attributes`, equivalent to an empty map.
-`POST /v1/vector_stores/{store_id}/files/{file_id}` requires the `attributes` member;
-an object replaces the attributes and null clears them. Updates also change the
-attributes used by exact and indexed search in the same transaction.
-Attachment responses report `chunking_strategy` separately from request options:
-new auto, static, and contextual ingestion report `type: "static"` with the actual
-resolved chunk size and overlap. Legacy auto/contextual records report
-`type: "other"`; their original request settings did not persist resolved boundaries.
-Legacy static settings remain static. Contextual ingestion retains its extension
-semantics, including its default 700-token size and 400-token overlap; reporting
-those boundaries does not make that overlap valid for an OpenAI-style static request.
-Store-file lists accept `filter=in_progress|completed|cancelled|failed`. Filtering
-happens before keyset pagination and only completed attachments are searchable.
-`filter` is rejected on Files and vector store lists.
-
-The content endpoint returns one bounded page:
-
-```json
-{
-  "object": "vector_store.file_content.page",
-  "data": [{"type": "text", "text": "Original extracted document text"}],
-  "has_more": false,
-  "next_page": null
-}
-```
-
-Parsed text is saved during ingestion, before overlapping chunks or contextual
-hints are generated. It is bounded by the existing 16 MiB extracted-document limit.
-Legacy attachments reparse their original uploaded bytes without model calls.
-This endpoint returns extracted text; the Files content endpoint returns the
-original bytes, including a PDF's binary representation.
-
 Uploads publish complete, synced files before committing metadata. Failures and
 cancellation before commit clean up the upload. Filesystem and SQL commits are
-separate: a process crash or uncertain upload commit can leave unreferenced files.
-Deletion and expiration atomically persist a blob-cleanup intent with SQL deletion;
-`FileSearchService::cleanup_expired_files(limit)` retries pending filesystem deletion
-and acknowledges it only after directory synchronization. It never sweeps arbitrary
-unreferenced files that another upload might be publishing. The server runtime
-invokes this method to reclaim expired bytes; visibility does not depend on that worker.
-Expired files disappear from reads, lists, attachment reads, and search immediately,
-and publication rechecks expiry after model work. Cleanup removes attachments and
-chunks from every store while preserving independent uploads. Servers sharing SQL
-must share the same files storage directory/mount.
+separate: a process crash, failed unlink, or uncertain database commit can leave
+unreferenced files. Automatic orphan-file cleanup is not included. A missing or
+damaged file referenced by metadata returns a storage error instead of a partial
+download. Uploads stored inline by an earlier draft remain readable.
 
-Downloads stream through a bounded buffer with verified `Content-Length`. Missing or
-already damaged files return a storage error before headers; integrity or I/O errors
-during streaming terminate the response. Download visibility is checked when opening;
-an already-open download can finish if its metadata is subsequently deleted or expires.
-Search revalidates visible attachments after rewriting, embedding, and reranking.
-Uploads stored inline by an earlier draft remain readable.
-
-The routes use the gateway's configured authentication policy. Retrieval uses bounded exact SQL or the configured pgvector backend and returns
-explicit capacity errors when limits are exceeded.
-Each store is limited to 10,000 chunks and 64 MiB of serialized chunk data,
-including embeddings; ingestion enforces these limits before publication.
+The routes use the gateway's configured authentication policy. Retrieval is
+bounded and intended for small corpora; it returns capacity errors when limits
+are exceeded.
+Each store is limited to 10,000 chunks and 64 MiB of serialized chunk data
+with the default exact-search provider, or 256 MiB with sqlite-vec.
+These limits include embeddings; ingestion enforces them before publication.
 Searching multiple stores shares the same aggregate retrieval budget.
-It does not expose OGX's provider catalog or asynchronous file batches.
 
-### Durable file batches and workers
+### Store expiration and attachments
 
-`POST /v1/vector_stores/{store_id}/file_batches` accepts exactly one of `file_ids`
-or `files`, with 1–2000 members. Shared `attributes` and `chunking_strategy` apply
-only to `file_ids`; `files` contains independent attachment requests and ignores
-shared options. Auto chunk boundaries and contextual model identity are resolved
-at creation. Responses use `object: "vector_store.files_batch"`. Retrieve a batch
-at `.../file_batches/{batch_id}`, cancel unfinished work with POST to its `/cancel`
-path, and list membership snapshots at `/files` with the usual `filter`, `limit`,
-`order`, `after`, and `before` parameters.
+Set `expires_after` on a store with `{"anchor":"last_active_at","days":7}`.
+The policy accepts 1 to 365 days. A successful attachment or search refreshes
+the activity time. Store updates leave omitted fields at their previous values.
+Pass `null` to clear `metadata` or the expiration policy.
 
-Creation atomically saves every member and its immediately visible `in_progress`
-attachment. Duplicate IDs reject the entire request. A completed existing
-attachment contributes a completed member with its existing options and no new
-model calls. Any existing in-progress, failed, or cancelled attachment rejects the
-entire batch with conflict. Detach unsuccessful attachments before retrying them.
-Missing or expired source files reject creation atomically. An unsupported or
-malformed uploaded document fails independently during processing. A batch becomes
-`completed` when every member finishes, including when individual members failed;
-its five `file_counts` fields describe those results.
+Expired stores remain in vector-store reads and lists with status `expired`.
+Their attachment and search routes return 404. The gateway removes expired
+attachments and search data through its periodic cleanup, preserving the
+underlying upload and store metadata.
 
-Cancellation preserves completed and failed members, marks unfinished members
-cancelled, and invalidates their claims transactionally. Membership snapshots
-survive detach and source deletion; deleting the store removes its batch history.
-Source deletion, store expiration, and detach invalidate pending work. Expiration
-visibility remains immediate even before cleanup. Pending attribute updates are
-applied to both the eventual attachment and its chunks at publication.
+List attachments with `filter=in_progress`, `completed`, `failed`, or
+`cancelled`. Filtering occurs before pagination. Updating attributes replaces
+the attachment’s attributes for subsequent searches. The attachment content
+route returns the extracted text in one bounded page.
 
-Server startup explicitly owns a `FileSearchRuntime`, separate from the cloneable
-request service. SQL is the durable queue. Four worker slots share the service's
-four-operation admission limit with synchronous ingestion; capacity is acquired
-before claiming. `file_batch_params.max_concurrent_files_per_batch` additionally
-limits active claims for each batch across instances, `file_batch_chunk_size`
-bounds candidate and cleanup scans, and `cleanup_interval_seconds` schedules
-expired-file, expired-store, and durable blob-intent cleanup. Failed cleanup is
-retried after one second.
+## PostgreSQL pgvector index
 
-Claims have a 30-second database-clock lease and renew once per second. Every
-attempt receives a fresh token; each pending attachment has a separate generation.
-Publication locks source, store, and job, checks fresh time after contention, then
-uses the same atomic chunk writer as synchronous ingestion. Reclaimed work may
-repeat provider calls, but stale attempts cannot publish. Recovery rejects changed
-embedding or contextual model identities instead of mixing configurations. All
-instances sharing SQL must share the Files storage mount.
+For PostgreSQL deployments, enable [pgvector 0.8.0 or later](https://github.com/pgvector/pgvector)
+with a typed configuration in `config.toml`:
 
-Signals stop admission and cancel model preparation. Shutdown joins worker and
-parser work and releases only still-owned claims for later recovery; it does not
-cancel the API batch. SQL transactions and COMMIT are allowed to finish. Worker
-drain can outlast the eight-second HTTP drain while bounded extraction/filesystem
-operations and configured database waits finish. PostgreSQL defaults are 30 seconds
-for pool acquisition/statement execution and five seconds for lock waits; SQLite
-uses a five-second busy timeout. Embedding HTTP calls have a 45-second timeout;
-contextual calls use the bounded configured timeout, and both respond to runtime
-cancellation. Library callers must explicitly consume the runtime with `shutdown`.
+```toml
+[file_search.pgvector]
+dimensions = 768
+candidate_limit = 100
+
+[file_search.pgvector.index]
+type = "hnsw"
+m = 16
+ef_construction = 64
+ef_search = 100
+```
+
+Keep the embedding endpoint and model under `[file_search]` as above. Configure
+only one of `pgvector` and `sqlite_vec_extension_path`. `PgvectorRepository`
+implements `FileSearchRepository`, so Rust integrations can also inject it with
+any `FileBlobStore`. The Files API, vector-store API, and Responses tool share
+this adapter and their existing wire contracts.
+
+Dimensions must be 1–2000. Embeddings must match that dimension and contain
+finite float32-representable values with a nonzero, normal float32 component;
+invalid embeddings fail before attachment publication. `candidate_limit` is
+50–1000 per query and retrieval leg. HNSW accepts `m` 2–100,
+`ef_construction` 4–1000 and at least twice `m`, and `ef_search` 1–1000.
+For IVFFlat, replace the index section:
+
+```toml
+[file_search.pgvector.index]
+type = "ivfflat"
+lists = 100
+probes = 10
+```
+
+`lists` must be 2–32768 and `probes` 1–`lists - 1`. Below `lists * 1000` vectors
+of the configured dimension, the adapter uses bounded exact distance selection
+in PostgreSQL. In gateway-managed mode, reaching that threshold triggers index
+construction on the next semantic or hybrid search. Both index methods use
+iterative scans for filtered retrieval.
+
+Semantic candidates use cosine distance; keyword candidates use PostgreSQL's
+`simple` full-text configuration. Hybrid search combines both candidate sets.
+Typed attribute filters are applied in SQL before candidate limits, with binary
+string ordering matching the shared Rust filter. The shared cosine/BM25/fusion
+ranker then applies deduplication, score thresholds, and the global result limit.
+ANN retrieval and candidate-bounded keyword scoring can differ from full-corpus
+exact ranking; increasing recall settings and candidate limits can help. Selected
+candidate reads are limited to 64 MiB and 10,000 rows across all query legs.
+Per-store ingestion retains the SQL provider's 64 MiB and 10,000-chunk limits.
+
+### Startup and existing data
+
+The PostgreSQL backend schema step in `storage/schema/pgvector.rs` creates the
+optional `vector` extension, the `file_search_pgvector_chunks` projection, a
+full-text GIN index, and one ANN index per configured dimension. The projection
+stores unit-normalized float32 vectors and full-text search documents for
+pgvector stores. This is an optional backend schema step after
+portable migrations; SQLite and unconfigured PostgreSQL databases do not require
+the extension.
+A PostgreSQL trigger writes the projection in the chunk transaction. Deleting a
+chunk cascades to its projection row. Failed publication rolls both writes back.
+
+The database role needs extension, table-alteration, and index-creation privileges;
+managed services may require an administrator to install `vector` first.
+Projection backfill and index construction acquire database locks and can be
+expensive on populated databases. Plan an initialization window. Index changes
+rebuild the selected dimension's index transactionally, so replicas sharing a
+database must use identical index construction settings. Established searches do
+not hold the setup advisory lock. Increasing only search-time settings does not
+rebuild the index.
+
+Initialization backfills existing chunks from pgvector stores. Exact-search
+embeddings remain in their original format. Recreate and reingest stores when
+switching providers or changing pgvector dimensions.
+Changing HNSW/IVFFlat construction or recall settings preserves store identity.
+
+### Supervisor-managed schema
+
+With `AGENTIC_API_SCHEMA_READY`, the gateway verifies pgvector schema readiness
+on startup. Operators create the projection and indexes after applying the
+portable migrations. Use the gateway's database search path, with the schema
+containing `file_search_chunks` first and the `vector` extension visible.
+
+Install the extension as a database role with the required privileges, then run
+the projection SQL from the gateway source checkout for the installed version.
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction \
+    -f crates/agentic-server-core/src/storage/schema/pgvector_projection.sql
+```
+
+Create the ANN index for your configured method. The examples use 768 dimensions
+and the construction settings from the configuration above. Adapt the name, cast,
+predicate, options, and comment to your settings. The gateway checks the index
+comment against the configured method and construction options.
+
+For HNSW, create the index before startup.
+
+```sql
+CREATE INDEX file_search_vector_768 ON file_search_pgvector_chunks
+    USING hnsw ((embedding::vector(768)) vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64) WHERE vector_dims(embedding) = 768;
+COMMENT ON INDEX file_search_vector_768 IS 'hnsw m = 16, ef_construction = 64';
+```
+
+For IVFFlat, the gateway can start with exact distance retrieval below the
+training floor. Build the index when the database has at least `lists * 1000`
+vectors of the configured dimension. At that point semantic and hybrid searches
+require the index. The operator owns index creation and rebuilds in this mode.
+
+```sql
+CREATE INDEX file_search_vector_768 ON file_search_pgvector_chunks
+    USING ivfflat ((embedding::vector(768)) vector_cosine_ops)
+    WITH (lists = 100) WHERE vector_dims(embedding) = 768;
+COMMENT ON INDEX file_search_vector_768 IS 'ivfflat lists = 100';
+```
+
+## Asynchronous vector store file batches
+
+Create work with `POST /v1/vector_stores/{store_id}/file_batches` and exactly one
+of `file_ids` or `files`, with one to 2,000 members. Shared attributes and
+chunking settings apply to `file_ids`. When using `files`, supply each member's
+options alongside its ID. Auto chunk boundaries and the contextual model
+identity resolve at creation.
+
+Retrieve a batch from `GET /v1/vector_stores/{store_id}/file_batches/{batch_id}`.
+Post to its `/cancel` route to cancel outstanding members. Get its `/files`
+route to list membership snapshots using `filter`, `limit`, `order`, `before`,
+and `after`.
+
+Creation records every member and pending attachment atomically. A request with
+duplicate IDs, missing or expired uploads, or any existing non-completed
+attachment fails without creating a batch. An existing completed attachment is
+reused with its current options. New members may fail individually. The batch's
+status becomes `completed` when every member finishes, and `file_counts`
+reports the individual outcomes. Cancelling preserves completed and failed
+members, marks unfinished members cancelled, and invalidates their work.
+Membership snapshots survive detach and upload deletion. Deleting the vector
+store removes its history.
+
+The gateway runs up to four workers per instance, sharing the ingestion
+capacity used by synchronous attachments. Replicas sharing the database also
+need shared Files storage and matching model configuration. A worker claims a
+30-second lease and renews it once per second. Restarted workers reclaim expired
+leases, and a worker that loses its lease cannot publish chunks. Native SQL and
+pgvector support batch ingestion. With SQLite vec, use the synchronous attachment
+API.
+
+In `[vector_stores.file_batch_params]`,
+`max_concurrent_files_per_batch` limits active jobs in each batch across
+instances (default 3, range 1–32). `file_batch_chunk_size` bounds each claim
+scan and store expiration sweep (default 10, range 1–1000).
+`cleanup_interval_seconds` controls the store expiration sweep (default 30,
+range 1–604800). File and blob cleanup run every 30 seconds.

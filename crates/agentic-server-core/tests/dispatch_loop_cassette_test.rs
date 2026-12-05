@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use agentic_core::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::WebSearchHandler;
 use agentic_core::types::io::{OutputItem, ResponsesInput};
 use agentic_core::types::request_response::RequestPayload;
@@ -85,12 +86,13 @@ async fn build_exec_ctx(llm_url: &str) -> Arc<ExecutionContext> {
     let conv_handler = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
-    Arc::new(ExecutionContext::new(
-        conv_handler,
-        resp_handler,
-        client,
-        llm_url.to_owned(),
-    ))
+    Arc::new(
+        TestContext::new(llm_url.to_owned())
+            .handlers(conv_handler, resp_handler)
+            .client(client)
+            .build()
+            .await,
+    )
 }
 
 /// Same as `build_exec_ctx` but registers a `WebSearchHandler` gateway executor
@@ -101,38 +103,27 @@ async fn build_exec_ctx_with_web_search(llm_url: &str, you_url: &str) -> Arc<Exe
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
     Arc::new(
-        ExecutionContext::new(conv_handler, resp_handler, Arc::clone(&client), llm_url.to_owned())
-            .with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+        TestContext::new(llm_url.to_owned())
+            .handlers(conv_handler, resp_handler)
+            .client(Arc::clone(&client))
+            .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
                 client,
                 "secret-you-key".to_owned(),
                 you_url,
-            ))),
+            )))
+            .build()
+            .await,
     )
 }
 
 fn request(text: &str, tools: Option<Vec<ResponsesTool>>) -> RequestPayload {
     RequestPayload {
-        model: "test-model".to_owned(),
+        model: "test-model".into(),
         input: ResponsesInput::Text(text.to_owned()),
-        instructions: None,
-        previous_response_id: None,
-        conversation_id: None,
-        tools,
-        tool_choice: None,
-        stream: false,
         store: true,
-        include: None,
-        reasoning: None,
-        text: None,
-        temperature: None,
-        top_p: None,
+        tools,
         max_output_tokens: Some(1024),
-        ignore_eos: None,
-        truncation: None,
-        metadata: None,
-        parallel_tool_calls: None,
-        cache_salt: None,
-        context_management: None,
+        ..Default::default()
     }
 }
 

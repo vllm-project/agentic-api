@@ -1,24 +1,6 @@
 //! Typed text-only model transport for in-tree file search.
 use serde::{Deserialize, Serialize};
 #[derive(Serialize)]
-pub struct EmbeddingRequest<'a> {
-    pub model: &'a str,
-    pub input: &'a [String],
-    pub encoding_format: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dimensions: Option<usize>,
-}
-#[derive(Deserialize)]
-pub struct EmbeddingResponse {
-    pub model: String,
-    pub data: Vec<EmbeddingData>,
-}
-#[derive(Deserialize)]
-pub struct EmbeddingData {
-    pub index: usize,
-    pub embedding: Vec<f64>,
-}
-#[derive(Serialize)]
 pub struct RetrievalChatRequest<'a> {
     pub model: &'a str,
     pub messages: Vec<RetrievalMessage<'a>>,
@@ -64,7 +46,7 @@ pub enum RetrievalTextPart {
 pub struct TextRerankRequest<'a> {
     pub model: &'a str,
     pub query: &'a str,
-    pub documents: Vec<&'a str>,
+    pub documents: &'a [&'a str],
     pub top_n: usize,
 }
 #[derive(Deserialize)]

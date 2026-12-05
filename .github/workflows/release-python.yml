@@ -1,30 +1,123 @@
 name: Release Python
 
-run-name: Release Python wheels (${{ inputs.version }})
+run-name: Release Python wheels (${{ inputs.publish && 'publish' || 'build only' }})
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/python.yml"
+      - ".github/workflows/release-crates.yml"
+      - ".github/workflows/release-python.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - "crates/**"
+      - "README.md"
+      - "docs/**"
+      - "pyproject.toml"
+      - "python-build-constraints.txt"
+      - "python/**"
+      - "scripts/check-python-wheel.sh"
+      - "scripts/validate-python-release-version.sh"
+      - "tests/python/**"
+  merge_group:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/python.yml"
+      - ".github/workflows/release-crates.yml"
+      - ".github/workflows/release-python.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - "crates/**"
+      - "README.md"
+      - "docs/**"
+      - "pyproject.toml"
+      - "python-build-constraints.txt"
+      - "python/**"
+      - "scripts/check-python-wheel.sh"
+      - "scripts/validate-python-release-version.sh"
+      - "tests/python/**"
+
   workflow_dispatch:
     inputs:
-      version:
-        description: "Build-only Python release version already merged into main"
+      publish:
+        description: "Publish validated wheels to PyPI after all builds succeed"
         required: true
-        type: string
-        default: "0.6.0"
+        type: boolean
+        default: false
 
 concurrency:
-  group: release-python-${{ inputs.version }}
-  cancel-in-progress: false
+  # Keep publication serialized, without letting PR validation occupy its queue.
+  group: release-python-${{ inputs.publish && 'publish' || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ !inputs.publish }}
 
 permissions:
   contents: read
 
 jobs:
+  release-version:
+    name: Read declared workspace version
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || !inputs.publish
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+
+      - name: Read Cargo workspace version
+        id: version
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          with Path("Cargo.toml").open("rb") as manifest:
+              version = tomllib.load(manifest)["workspace"]["package"]["version"]
+          if not isinstance(version, str) or not version or any(c in version for c in "\r\n"):
+              raise SystemExit("Invalid Cargo workspace version")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={version}\n")
+          print(f"Release version: {version}")
+          PYTHON
+
+      - name: Reject an existing PyPI release
+        if: inputs.publish
+        env:
+          AGENTIC_API_RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --connect-timeout 10 --max-time 30 \
+            "https://pypi.org/pypi/agentic-api/${AGENTIC_API_RELEASE_VERSION}/json")"
+          case "$status" in
+            404) echo "Version $AGENTIC_API_RELEASE_VERSION is not published" ;;
+            200)
+              echo "::error::agentic-api $AGENTIC_API_RELEASE_VERSION is already published; bump the Cargo workspace version"
+              exit 1
+              ;;
+            *)
+              echo "::error::Unable to check PyPI release availability (HTTP $status)"
+              exit 1
+              ;;
+          esac
+
   build-wheels:
     name: Build ${{ matrix.target }} wheel artifact
+    needs: release-version
     runs-on: ${{ matrix.runs-on }}
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || !inputs.publish
     env:
-      AGENTIC_API_RELEASE_VERSION: ${{ inputs.version }}
+      AGENTIC_API_RELEASE_VERSION: ${{ needs.release-version.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -38,7 +131,7 @@ jobs:
             target: macos-x86_64
             wheel-tag: py3-none-macosx_10_12_x86_64
             deployment-target: "10.12"
-          - runs-on: macos-14
+          - runs-on: macos-15
             os: macos
             target: macos-arm64
             wheel-tag: py3-none-macosx_11_0_arm64
@@ -47,7 +140,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      - name: Verify build-only release gate version
+      - name: Verify release version
         run: scripts/validate-python-release-version.sh
 
       - name: Set up Python
@@ -62,7 +155,8 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
-          toolchain: 1.98.0
+          toolchain: 1.98.1
+          components: clippy, rustfmt
 
       - name: Cache cargo registry and build
         uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v4
@@ -117,12 +211,17 @@ jobs:
         uses: PyO3/maturin-action@86b9d133d34bc1b40018696f782949dac11bd380 # v1.49.4
         with:
           command: build
-          args: --release --locked --out ${{ steps.prepare.outputs.wheel_dir }}
+          # The manylinux image omits OpenSSL headers. Build and statically link
+          # the Cargo.lock-pinned source so the wheel needs no system OpenSSL.
+          args: --release --locked --features vendored-openssl --out ${{ steps.prepare.outputs.wheel_dir }}
           container: quay.io/pypa/manylinux2014_x86_64@sha256:95440e0e72dd3a81dc8d2cf59a84d57af661456620f5bc821ff92048d0e54ff9
           manylinux: "2014"
           maturin-version: v1.14.1
-          rust-toolchain: 1.98.0
+          rust-toolchain: 1.98.1
           target: x86_64-unknown-linux-gnu
+          # OpenSSL's Configure script needs core Perl modules (including
+          # IPC::Cmd) that are absent from the stripped-down manylinux image.
+          before-script-linux: yum install -y perl-core
 
       - name: Build macOS wheel
         if: matrix.os == 'macos'
@@ -164,9 +263,65 @@ jobs:
             scripts/check-python-wheel.sh "$wheel_path"
           echo "wheel_path=$wheel_path" >> "$GITHUB_OUTPUT"
 
+      - name: Check Linux wheel has no system OpenSSL dependency
+        if: matrix.os == 'linux'
+        run: |
+          set -euo pipefail
+          dependencies="$(ldd .venv/bin/agentic)"
+          printf '%s\n' "$dependencies"
+          case "$dependencies" in
+            *libssl.so*|*libcrypto.so*|*"not found"*)
+              echo "::error::wheel binary has a system OpenSSL dependency or an unresolved shared library"
+              exit 1
+              ;;
+          esac
+
       - name: Upload wheel artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: agentic-api-${{ inputs.version }}-${{ matrix.target }}
+          name: agentic-api-${{ needs.release-version.outputs.version }}-${{ matrix.target }}
           path: ${{ steps.build.outputs.wheel_path }}
           if-no-files-found: error
+
+  publish:
+    name: Publish validated wheels to PyPI
+    needs: [release-version, build-wheels]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/agentic-api/
+    permissions:
+      id-token: write
+    steps:
+      - name: Download validated wheels from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: agentic-api-${{ needs.release-version.outputs.version }}-*
+          merge-multiple: true
+          path: dist/
+
+      - name: Validate publication artifacts
+        env:
+          AGENTIC_API_RELEASE_VERSION: ${{ needs.release-version.outputs.version }}
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+
+          version = os.environ["AGENTIC_API_RELEASE_VERSION"]
+          tags = (
+              "py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64",
+              "py3-none-macosx_10_12_x86_64",
+              "py3-none-macosx_11_0_arm64",
+          )
+          expected = {f"agentic_api-{version}-{tag}.whl" for tag in tags}
+          actual = {path.name for path in Path("dist").iterdir() if path.is_file()}
+          if actual != expected:
+              raise SystemExit(f"Expected exactly {sorted(expected)}, found {sorted(actual)}")
+          PYTHON
+
+      - name: Publish wheels using Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
+        with:
+          packages-dir: dist/

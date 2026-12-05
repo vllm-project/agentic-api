@@ -47,6 +47,16 @@ impl DatabaseBackend {
     }
 }
 
+/// Wall-clock Unix time on the database host, including after a lock wait.
+pub(crate) async fn database_now(connection: &mut sqlx::AnyConnection) -> Result<i64, sqlx::Error> {
+    let sql = match DatabaseBackend::from_connection(connection) {
+        DatabaseBackend::Postgres => "SELECT CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp())) AS BIGINT)",
+        DatabaseBackend::Sqlite => "SELECT CAST(strftime('%s', 'now') AS BIGINT)",
+        DatabaseBackend::Other => return Err(sqlx::Error::Configuration("unsupported lease clock backend".into())),
+    };
+    sqlx::query_scalar(sql).fetch_one(connection).await
+}
+
 pub(crate) async fn configure_postgres_timeouts(
     connection: &mut sqlx::AnyConnection,
     lock_timeout: Duration,

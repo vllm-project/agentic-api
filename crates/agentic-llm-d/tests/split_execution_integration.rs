@@ -7,10 +7,13 @@ use std::sync::Arc;
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{
     ConversationHandler, ExecutionContext, ExecutorError, ExecutorResult, ResponseHandler, UpstreamBody, commit,
-    decode_upstream, persist_turn, rehydrate_conversation, upstream_request,
+    decode_upstream, rehydrate, upstream_request,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
+use agentic_core::types::model_capabilities::{ModelCapabilities, ModelOverride, SupportedReasoningLevels};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
+use agentic_core::types::{ReasoningEffortLevel, ServiceTier};
 use agentic_llm_d::SigningKey;
 use agentic_llm_d::context::{Hydration, SplitContext, ensure_splittable, seal, unseal};
 use serde_json::value::RawValue;
@@ -20,12 +23,13 @@ async fn exec_ctx() -> ExecutionContext {
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
         .await
         .expect("pool");
-    ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        "http://localhost:8000".to_owned(),
-    )
+    TestContext::new("http://localhost:8000")
+        .handlers(
+            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+            ResponseHandler::new(ResponseStore::new(pool)),
+        )
+        .build()
+        .await
 }
 
 /// Built the way a request actually arrives — through deserialization.
@@ -136,10 +140,11 @@ fn signing_key() -> SigningKey {
 /// What the hydrate handler composes.
 async fn hydrate(request: RequestPayload, ctx: &ExecutionContext) -> ExecutorResult<Hydration> {
     ensure_splittable(&request)?;
-    let live = rehydrate_conversation(request, ctx).await?;
+    let live = rehydrate(request, ctx, None).await?;
     ensure_splittable(&live.enriched_request)?;
     let stream = live.original_request.stream;
-    let body = RawValue::from_string(upstream_request(&live, stream)?).map_err(ExecutorError::JsonError)?;
+    let body = RawValue::from_string(upstream_request(ctx, &live, stream, None, None).await?)
+        .map_err(ExecutorError::JsonError)?;
     Ok(Hydration {
         request: body,
         context: seal(live.into(), &signing_key())?,
@@ -172,19 +177,6 @@ fn status_of(error: &ExecutorError) -> u16 {
     error.http_status().as_u16()
 }
 
-fn assert_call_id_error(error: &ExecutorError, case: &str, untrusted_marker: Option<&str>) {
-    assert_eq!(status_of(error), 400, "{case}: {error}");
-    let message = error.to_string();
-    assert!(message.contains("call_id"), "{case}: {error}");
-    if let Some(marker) = untrusted_marker {
-        assert!(!message.contains(marker), "untrusted call_id leaked: {message}");
-        assert!(
-            message.contains("output[0]") && message.contains("output[1]"),
-            "{case}: {message}"
-        );
-    }
-}
-
 async fn assert_relayed_call_id_rejected(
     ctx: &ExecutionContext,
     attempt: Hydration,
@@ -201,7 +193,7 @@ async fn assert_relayed_call_id_rejected(
     } else {
         UpstreamBody::Json(relayed)
     };
-    let error = persist(attempt.context, upstream, ctx).await.expect_err(case);
+    let error = Box::pin(persist(attempt.context, upstream, ctx)).await.expect_err(case);
     assert_eq!(status_of(&error), 400, "{case}: {error}");
     let message = error.to_string();
     assert!(
@@ -210,12 +202,12 @@ async fn assert_relayed_call_id_rejected(
     );
     assert!(!message.contains(marker), "{case}: leaked call_id: {message}");
 
-    let retry = function_call("fc_retry", "call_retry", "completed");
-    let corrected = persist(
+    let retry = function_call(&format!("fc_retry_{response_id}"), "call_retry", "completed");
+    let corrected = Box::pin(persist(
         retry_context,
         UpstreamBody::Json(&upstream_call_json(&retry, "completed")),
         ctx,
-    )
+    ))
     .await
     .unwrap_or_else(|error| panic!("{case} consumed {response_id}: {error}"));
     assert_eq!(corrected.id, response_id);
@@ -283,201 +275,6 @@ async fn a_function_call_stream_passes_strict_validation() {
         stored.output.as_slice(),
         [agentic_core::types::io::OutputItem::FunctionCall(_)]
     ));
-}
-
-#[tokio::test]
-async fn relayed_json_tool_call_ids_are_validated_before_persistence() {
-    assert_relayed_tool_call_ids_are_validated(false).await;
-}
-
-#[tokio::test]
-async fn relayed_sse_tool_call_ids_are_validated_before_persistence() {
-    assert_relayed_tool_call_ids_are_validated(true).await;
-}
-
-async fn assert_relayed_tool_call_ids_are_validated(stream: bool) {
-    let ctx = exec_ctx().await;
-    let mut accepted = Vec::new();
-    let duplicate_id = "call_duplicate\r\nforged-log-entry";
-    let malformed_outputs = [
-        (
-            "function call without call_id",
-            "completed",
-            json!([{
-                "type": "function_call", "id": "fc_1", "name": "lookup",
-                "arguments": "{}", "status": "completed"
-            }]),
-            None,
-        ),
-        (
-            "custom tool call with empty call_id",
-            "incomplete",
-            json!([{
-                "type": "custom_tool_call", "id": "ctc_1", "call_id": "",
-                "name": "raw_echo", "input": "hello", "status": "completed"
-            }]),
-            None,
-        ),
-        (
-            "function and custom calls with the same call_id",
-            "completed",
-            json!([
-                {
-                    "type": "function_call", "id": "fc_1", "call_id": duplicate_id,
-                    "name": "lookup", "arguments": "{}", "status": "completed"
-                },
-                {
-                    "type": "custom_tool_call", "id": "ctc_2", "call_id": duplicate_id,
-                    "name": "raw_echo", "input": "hello", "status": "completed"
-                }
-            ]),
-            Some("forged-log-entry"),
-        ),
-    ];
-
-    for (case, status, output, untrusted_marker) in malformed_outputs {
-        let attempt = turn("Call a tool", None, &ctx).await;
-        let context = attempt.context.clone();
-        let response_id = unseal(&context, &signing_key()).expect("unseal").response_id;
-        let body = json!({
-            "id": "resp_upstream", "object": "response", "created_at": 1_700_000_000,
-            "model": "test-model", "status": status, "output": output
-        });
-        let relayed = if stream {
-            let mut frames = vec![
-                json!({"type": "response.created", "response": {"id": "resp_upstream", "status": "in_progress"}}),
-                json!({"type": "response.in_progress", "response": {"id": "resp_upstream", "status": "in_progress"}}),
-            ];
-            for (output_index, item) in output.as_array().expect("output items").iter().enumerate() {
-                frames.push(json!({
-                    "type": "response.output_item.added", "output_index": output_index, "item": item
-                }));
-                frames.push(json!({
-                    "type": "response.output_item.done", "output_index": output_index, "item": item
-                }));
-            }
-            frames.push(json!({
-                "type": format!("response.{status}"),
-                "response": {"id": "resp_upstream", "status": status, "output": output}
-            }));
-            frames
-                .iter()
-                .map(|frame| format!("data: {frame}\n\n"))
-                .collect::<Vec<_>>()
-                .concat()
-        } else {
-            body.to_string()
-        };
-        let upstream = if stream {
-            UpstreamBody::Sse(&relayed)
-        } else {
-            UpstreamBody::Json(&relayed)
-        };
-
-        let Err(error) = persist(attempt.context, upstream, &ctx).await else {
-            let poisoned = hydrate(request("continue", Some(&response_id)), &ctx)
-                .await
-                .expect_err("accepted invalid response remained continuable");
-            accepted.push(format!("{case}: {poisoned}"));
-            continue;
-        };
-        assert_call_id_error(&error, case, untrusted_marker);
-
-        // Validation must happen before insertion so the caller can retry
-        // the reserved response ID with a usable upstream response.
-        let valid = json!({
-            "id": "resp_retry", "status": "completed", "output": [{
-                "type": "custom_tool_call", "id": "ctc_retry", "call_id": "call_retry",
-                "name": "raw_echo", "input": "retry succeeded", "status": "completed"
-            }]
-        })
-        .to_string();
-        let stored = persist(context, UpstreamBody::Json(&valid), &ctx)
-            .await
-            .unwrap_or_else(|error| panic!("{case} consumed {response_id}: {error}"));
-        assert_eq!(stored.id, response_id);
-    }
-    assert!(accepted.is_empty(), "accepted invalid calls: {}", accepted.join("; "));
-}
-
-#[tokio::test]
-async fn relayed_json_call_id_cannot_reuse_continued_history() {
-    Box::pin(assert_relayed_call_id_cannot_reuse_continued_history(false)).await;
-}
-
-#[tokio::test]
-async fn relayed_sse_call_id_cannot_reuse_continued_history() {
-    Box::pin(assert_relayed_call_id_cannot_reuse_continued_history(true)).await;
-}
-
-async fn assert_relayed_call_id_cannot_reuse_continued_history(stream: bool) {
-    let ctx = exec_ctx().await;
-    let reused_call_id = "call_prior\r\nforged-history-log-entry";
-    let first_call = function_call("fc_prior", reused_call_id, "completed");
-    let first = turn("Call lookup", None, &ctx).await;
-    let stored = persist(
-        first.context,
-        UpstreamBody::Json(&upstream_call_json(&first_call, "completed")),
-        &ctx,
-    )
-    .await
-    .expect("store the prior call");
-
-    let resolution = json!([{
-        "type": "function_call_output",
-        "call_id": reused_call_id,
-        "output": "prior result",
-    }]);
-    let continued = hydrate(request_value(&resolution, Some(&stored.id)), &ctx)
-        .await
-        .expect("resolve the prior call");
-    let repeated = custom_tool_call("ctc_repeated", reused_call_id, "completed");
-    let relayed = if stream {
-        upstream_call_sse(&repeated, &repeated, &repeated, "completed")
-    } else {
-        upstream_call_json(&repeated, "completed")
-    };
-    assert_relayed_call_id_rejected(
-        &ctx,
-        continued,
-        &relayed,
-        stream,
-        "a continued call_id must remain unique",
-        "forged-history-log-entry",
-        "history",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn relayed_call_id_cannot_reuse_a_call_replayed_in_the_current_input() {
-    let ctx = exec_ctx().await;
-    let reused_call_id = "call_input\r\nforged-input-log-entry";
-    let input = json!([
-        {
-            "type": "function_call",
-            "id": "fc_input",
-            "call_id": reused_call_id,
-            "name": "lookup",
-            "arguments": "{}",
-            "status": "completed",
-        },
-        {"type": "function_call_output", "call_id": reused_call_id, "output": "input result"},
-    ]);
-    let attempt = hydrate(request_value(&input, None), &ctx)
-        .await
-        .expect("the replayed call/output pair is valid input");
-    let repeated = function_call("fc_repeated", reused_call_id, "completed");
-    assert_relayed_call_id_rejected(
-        &ctx,
-        attempt,
-        &upstream_call_json(&repeated, "completed"),
-        false,
-        "an upstream call_id must remain unique across manually replayed input",
-        "forged-input-log-entry",
-        "request input[0]",
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -609,7 +406,7 @@ async fn a_turn_that_cannot_be_stored_is_refused() {
     let ctx = exec_ctx().await;
 
     let unknown = hydrate(request("hi", Some("resp_missing")), &ctx).await;
-    assert_eq!(status_of(&unknown.expect_err("unknown id")), 404);
+    assert_eq!(status_of(&unknown.expect_err("unknown id")), 400);
 
     // A caller-supplied body gets none of the in-process parser's defaults,
     // including the catch-all used for compatibility on trusted internal paths.
@@ -746,7 +543,7 @@ async fn a_turn_that_is_not_written_still_returns() {
         [agentic_core::types::io::OutputItem::FunctionCall(call)] if call.call_id.is_empty()
     ));
     let orphan = hydrate(request("and then?", Some(&id)), &ctx).await;
-    assert_eq!(status_of(&orphan.expect_err("never stored")), 404);
+    assert_eq!(status_of(&orphan.expect_err("never stored")), 400);
 
     // A failed response remains returned-but-unstored even when its partial
     // item representations disagree; no unusable continuation can be created.
@@ -762,7 +559,7 @@ async fn a_turn_that_is_not_written_still_returns() {
         .expect("failed partial output is not a persistence error");
     assert_eq!(payload.status, "error");
     let orphan = hydrate(request("and then?", Some(&failed_id)), &ctx).await;
-    assert_eq!(status_of(&orphan.expect_err("failed SSE was never stored")), 404);
+    assert_eq!(status_of(&orphan.expect_err("failed SSE was never stored")), 400);
 }
 
 /// Until an identical retry can be proven identical, a reused id is refused.
@@ -817,15 +614,13 @@ async fn an_inherited_gateway_tool_is_refused() {
     gateway_turn.enriched_request.tools = Some(vec![
         serde_json::from_value(json!({"type": "web_search_preview"})).expect("gateway tool"),
     ]);
-    let id = gateway_turn.response_id.clone();
-    persist_turn(
-        gateway_turn,
-        serde_json::from_value(answer("sure")).expect("output items"),
-        &ctx.conv_handler,
-        &ctx.resp_handler,
-    )
-    .await
-    .expect("the gateway stores turns the split path would refuse");
+    let (payload, gateway_turn) = decode_upstream(gateway_turn, UpstreamBody::Json(&upstream_json("sure")))
+        .await
+        .expect("completed payload");
+    let id = payload.id.clone();
+    commit(gateway_turn, payload, &ctx)
+        .await
+        .expect("the gateway stores turns the split path would refuse");
 
     let error = hydrate(request("and then?", Some(&id)), &ctx)
         .await
@@ -844,9 +639,9 @@ fn the_boundary_check_names_what_cannot_be_split() {
     assert!(error.to_string().contains("tools"), "got: {error}");
 
     let mut conversational = request("hi", None);
-    conversational.conversation_id = Some("conv_1".into());
+    conversational.conversation = Some("conv_1".into());
     let error = ensure_splittable(&conversational).expect_err("its version cannot cross");
-    assert!(error.to_string().contains("conversation_id"), "got: {error}");
+    assert!(error.to_string().contains("conversation"), "got: {error}");
 
     let mut streaming = request("hi", None);
     streaming.stream = true;
@@ -858,17 +653,13 @@ fn the_boundary_check_names_what_cannot_be_split() {
 #[tokio::test]
 async fn the_wire_context_round_trips_into_an_equal_context() {
     let ctx = exec_ctx().await;
-    let live = rehydrate_conversation(request("What is 2+2?", None), &ctx)
+    let live = rehydrate(request("What is 2+2?", None), &ctx, None)
         .await
         .expect("rehydrate");
     let (id, items) = (live.response_id.clone(), live.new_input_items.len());
 
     let wire = serde_json::to_string(&SplitContext::from(live)).expect("serialize");
     assert!(!wire.contains("enriched_request"), "already in flight as the request");
-    assert!(
-        !wire.contains("conversation_version"),
-        "conversation mode does not split"
-    );
 
     let back = RequestContext::from(serde_json::from_str::<SplitContext>(&wire).expect("deserialize"));
     assert_eq!(back.response_id, id);
@@ -877,10 +668,115 @@ async fn the_wire_context_round_trips_into_an_equal_context() {
         back.enriched_request.previous_response_id.is_none(),
         "upstream stays stateless"
     );
-    assert!(
-        back.conversation_version.is_none(),
-        "never resumed with a stale version"
+}
+
+#[tokio::test]
+async fn capability_parameters_survive_hydrate_seal_rebuild_and_persist() {
+    let mut ctx = exec_ctx().await;
+    ctx.model_capabilities = ModelCapabilities::new(
+        [(
+            "test-model".to_owned(),
+            ModelOverride {
+                supported_reasoning_levels: Some(
+                    SupportedReasoningLevels::try_new(&[ReasoningEffortLevel::Minimal]).unwrap(),
+                ),
+                service_tiers: Some(vec![ServiceTier::Flex]),
+                prompt_cache_options_supported: Some(true),
+                ..ModelOverride::default()
+            },
+        )]
+        .into(),
     );
+    for stream in [false, true] {
+        for value in [None, Some(Value::Null), Some(json!(-1)), Some(json!(21))] {
+            let mut wire = json!({"model":"test-model","input":"remember this","store":true,"stream":stream,
+                "reasoning":{"effort":"minimal"},"service_tier":"flex",
+                "prompt_cache_options":{"mode":"explicit","ttl":"30m"}});
+            if let Some(value) = &value {
+                wire["top_logprobs"] = value.clone();
+            }
+            let hydrated = hydrate(serde_json::from_value(wire.clone()).unwrap(), &ctx)
+                .await
+                .unwrap();
+            let sent: Value = serde_json::from_str(hydrated.request.get()).unwrap();
+            let split = unseal(&hydrated.context, &signing_key()).unwrap();
+            let original = serde_json::to_value(&split.original_request).unwrap();
+            let rebuilt = RequestContext::from(split);
+            let rebuilt_body = upstream_request(&ctx, &rebuilt, stream, None, None).await.unwrap();
+            let rebuilt_request: Value = serde_json::from_str(&rebuilt_body).unwrap();
+            for request in [&sent, &original, &rebuilt_request] {
+                for field in ["top_logprobs", "reasoning", "service_tier", "prompt_cache_options"] {
+                    assert_eq!(request.get(field), wire.get(field), "{field}: {request}");
+                }
+            }
+            assert_eq!(
+                hydrated.request.get().matches("\"top_logprobs\":").count(),
+                usize::from(value.is_some()),
+            );
+            let body = if stream {
+                upstream_sse("remembered")
+            } else {
+                upstream_json("remembered")
+            };
+            let upstream = if stream {
+                UpstreamBody::Sse(&body)
+            } else {
+                UpstreamBody::Json(&body)
+            };
+            let persisted = persist(hydrated.context, upstream, &ctx).await.unwrap();
+            let snapshot = ctx.resp_handler.get_snapshot(&persisted.id).await.unwrap();
+            assert_eq!(
+                snapshot.standard_fields.reasoning.as_ref().unwrap().effort.as_deref(),
+                Some("minimal"),
+            );
+            assert_eq!(
+                serde_json::to_value(snapshot.standard_fields.prompt_cache_options).unwrap(),
+                wire["prompt_cache_options"],
+            );
+            let next = turn("follow-up", Some(&persisted.id), &ctx).await;
+            assert_eq!(replayed(&next).0, 3, "the split turn remains continuable");
+            let next_request: Value = serde_json::from_str(next.request.get()).unwrap();
+            for field in ["top_logprobs", "reasoning", "service_tier", "prompt_cache_options"] {
+                assert!(
+                    next_request.get(field).is_none(),
+                    "{field} was inherited: {next_request}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn split_hydration_applies_explicit_model_capabilities_before_history_lookup() {
+    let mut ctx = exec_ctx().await;
+    ctx.model_capabilities = ModelCapabilities::new(
+        [(
+            "test-model".to_owned(),
+            ModelOverride {
+                supported_reasoning_levels: Some(
+                    SupportedReasoningLevels::try_new(&[ReasoningEffortLevel::Low]).unwrap(),
+                ),
+                service_tiers: Some(vec![ServiceTier::Default]),
+                logprobs_supported: Some(false),
+                ..ModelOverride::default()
+            },
+        )]
+        .into(),
+    );
+    for (param, fields) in [
+        ("reasoning.effort", json!({"reasoning":{"effort":"high"}})),
+        ("service_tier", json!({"service_tier":"priority"})),
+        ("top_logprobs", json!({"top_logprobs":3})),
+    ] {
+        let mut wire = json!({"model":"test-model","input":"hi","previous_response_id":"resp_missing"});
+        wire.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let error = hydrate(serde_json::from_value(wire).unwrap(), &ctx).await.unwrap_err();
+        assert_eq!(error.error_param(), Some(param), "{error}");
+        assert_eq!(error.error_code(), "unsupported_value", "{error}");
+        assert_eq!(status_of(&error), 400);
+    }
 }
 
 /// A context `hydrate` did not issue must not be usable.

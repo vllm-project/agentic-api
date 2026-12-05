@@ -11,15 +11,17 @@ use std::{
 
 use tokio::{
     fs,
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     sync::OnceCell,
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::types::file_search::FileSearchError;
+use crate::tool::file_search::MAX_FILE_BYTES;
+use crate::types::file_search::{FileSearchError, cancelled_upload_error, validate_file_id};
 
+/// Blob storage on a local filesystem or a shared persistent volume.
 #[derive(Clone)]
-pub(crate) struct LocalFiles {
+pub struct LocalFiles {
     directory: PathBuf,
     missing_directories: Arc<OnceCell<Vec<PathBuf>>>,
     directory_ready: Arc<OnceCell<()>>,
@@ -28,7 +30,11 @@ pub(crate) struct LocalFiles {
 }
 
 impl LocalFiles {
-    pub(crate) fn new(directory: PathBuf) -> Result<Self, FileSearchError> {
+    /// Creates a local blob store rooted at an absolute directory.
+    ///
+    /// # Errors
+    /// Returns invalid-request when the directory is not absolute.
+    pub fn new(directory: PathBuf) -> Result<Self, FileSearchError> {
         if !directory.is_absolute() {
             return Err(FileSearchError::InvalidRequest(
                 "files_storage_dir must be an absolute path".into(),
@@ -43,44 +49,29 @@ impl LocalFiles {
         })
     }
 
-    pub(crate) fn validate_id(id: &str) -> Result<(), FileSearchError> {
-        let valid = id
-            .strip_prefix("file-")
-            .and_then(|suffix| uuid::Uuid::parse_str(suffix).ok().map(|uuid| (suffix, uuid)))
-            .is_some_and(|(suffix, uuid)| uuid.hyphenated().to_string() == suffix);
-        if !valid {
-            return Err(FileSearchError::InvalidRequest(
-                "file ID must be a generated file-UUID key".into(),
-            ));
-        }
-        Ok(())
-    }
-
     fn path(&self, id: &str) -> Result<PathBuf, FileSearchError> {
-        Self::validate_id(id)?;
+        validate_file_id(id)?;
         Ok(self.directory.join(id))
     }
 
-    #[cfg(test)]
     pub(crate) async fn publish(
         &self,
         id: &str,
         bytes: &[u8],
         cancelled: &CancellationToken,
     ) -> Result<(), FileSearchError> {
-        self.publish_stream(id, &mut std::io::Cursor::new(bytes), cancelled)
-            .await
-            .map(|_| ())
+        self.publish_stream(id, &mut io::Cursor::new(bytes), cancelled).await?;
+        Ok(())
     }
 
     pub(crate) async fn publish_stream(
         &self,
         id: &str,
-        reader: &mut (impl tokio::io::AsyncRead + Unpin),
+        reader: &mut (dyn AsyncRead + Send + Unpin),
         cancelled: &CancellationToken,
     ) -> Result<usize, FileSearchError> {
         let destination = self.path(id)?;
-        let temporary = self.directory.join(format!(".upload-{id}-{}", uuid::Uuid::now_v7()));
+        let temporary = self.directory.join(format!(".upload-{id}"));
         self.ensure_directory().await?;
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -96,14 +87,14 @@ impl LocalFiles {
             loop {
                 let len = tokio::select! {
                     biased;
-                    () = cancelled.cancelled() => return Err(cancelled_error()),
+                    () = cancelled.cancelled() => return Err(cancelled_upload_error()),
                     result = reader.read(&mut buffer) => result.map_err(|source| io_error("upload read", source))?,
                 };
                 if len == 0 {
                     break;
                 }
                 total = total.saturating_add(len);
-                if total > crate::tool::file_search::MAX_FILE_BYTES {
+                if total > MAX_FILE_BYTES {
                     return Err(FileSearchError::InvalidRequest("File exceeds 512 MiB".into()));
                 }
                 file.write_all(&buffer[..len])
@@ -128,7 +119,7 @@ impl LocalFiles {
         };
         if cancelled.is_cancelled() {
             remove_if_present(&temporary).await?;
-            return Err(cancelled_error());
+            return Err(cancelled_upload_error());
         }
         // A hard link gives atomic create-if-absent semantics without overwriting
         // another blob on the same filesystem. No caller-controlled path is used.
@@ -154,14 +145,12 @@ impl LocalFiles {
         max_bytes: usize,
     ) -> Result<Vec<u8>, FileSearchError> {
         let file = self.open_read(id, expected_bytes, max_bytes).await?;
-        let expected = u64::try_from(expected_bytes)
-            .map_err(|_| io_error("read", io::Error::new(io::ErrorKind::InvalidData, "invalid blob size")))?;
         let mut bytes = Vec::new();
         file.take(max_bytes as u64 + 1)
             .read_to_end(&mut bytes)
             .await
             .map_err(|source| io_error("read", source))?;
-        if bytes.len() > max_bytes || bytes.len() as u64 != expected {
+        if bytes.len() > max_bytes || i64::try_from(bytes.len()).ok() != Some(expected_bytes) {
             return Err(io_error(
                 "read",
                 io::Error::new(io::ErrorKind::InvalidData, "blob size changed while reading"),
@@ -170,7 +159,12 @@ impl LocalFiles {
         Ok(bytes)
     }
 
-    async fn open_read(&self, id: &str, expected_bytes: i64, max_bytes: usize) -> Result<fs::File, FileSearchError> {
+    pub(crate) async fn open_read(
+        &self,
+        id: &str,
+        expected_bytes: i64,
+        max_bytes: usize,
+    ) -> Result<fs::File, FileSearchError> {
         let path = self.path(id)?;
         let metadata = fs::symlink_metadata(&path)
             .await
@@ -198,78 +192,14 @@ impl LocalFiles {
         Ok(file)
     }
 
-    pub(crate) async fn stream(
-        &self,
-        id: &str,
-        expected_bytes: i64,
-        sender: tokio::sync::mpsc::Sender<Result<bytes::Bytes, FileSearchError>>,
-        ready: tokio::sync::oneshot::Sender<Result<(), FileSearchError>>,
-    ) {
-        let mut file = match self
-            .open_read(id, expected_bytes, crate::tool::file_search::MAX_FILE_BYTES)
-            .await
-        {
-            Ok(file) => file,
-            Err(error) => {
-                let _ = ready.send(Err(error));
-                return;
-            }
-        };
-        if ready.send(Ok(())).is_err() {
-            return;
-        }
-        let result = async {
-            let mut remaining = u64::try_from(expected_bytes)
-                .map_err(|_| io_error("read", io::Error::new(io::ErrorKind::InvalidData, "invalid blob size")))?;
-            loop {
-                if sender.is_closed() {
-                    return Ok(());
-                }
-                let mut buffer = vec![0; 64 * 1024];
-                let len = file
-                    .read(&mut buffer)
-                    .await
-                    .map_err(|source| io_error("read", source))?;
-                if len as u64 > remaining || (len == 0 && remaining != 0) {
-                    return Err(io_error(
-                        "read",
-                        io::Error::new(io::ErrorKind::InvalidData, "blob size changed while reading"),
-                    ));
-                }
-                if len == 0 {
-                    break;
-                }
-                remaining -= len as u64;
-                // Verify EOF before emitting the final declared bytes: an HTTP
-                // client may consider Content-Length satisfied immediately.
-                if remaining == 0 {
-                    let mut extra = [0];
-                    let read = file.read(&mut extra).await.map_err(|source| io_error("read", source))?;
-                    let metadata = file.metadata().await.map_err(|source| io_error("read", source))?;
-                    if read != 0 || metadata.len() != u64::try_from(expected_bytes).unwrap_or(u64::MAX) {
-                        return Err(io_error(
-                            "read",
-                            io::Error::new(io::ErrorKind::InvalidData, "blob size changed while reading"),
-                        ));
-                    }
-                }
-                buffer.truncate(len);
-                if sender.send(Ok(bytes::Bytes::from(buffer))).await.is_err() {
-                    return Ok(());
-                }
-            }
-            Ok(())
-        }
-        .await;
-        if let Err(error) = result {
-            let _ = sender.send(Err(error)).await;
-        }
-    }
-
     pub(crate) async fn remove(&self, id: &str) -> Result<(), FileSearchError> {
-        remove_if_present(&self.path(id)?).await?;
-        self.ensure_directory().await?;
-        self.sync_directory().await
+        let destination = self.path(id)?;
+        remove_if_present(&destination).await?;
+        remove_if_present(&self.directory.join(format!(".upload-{id}"))).await?;
+        match self.sync_directory().await {
+            Err(FileSearchError::FileStorage { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 
     async fn ensure_directory(&self) -> Result<(), FileSearchError> {
@@ -367,10 +297,6 @@ async fn remove_if_present(path: &Path) -> Result<(), FileSearchError> {
     }
 }
 
-pub(crate) fn cancelled_error() -> FileSearchError {
-    FileSearchError::Unavailable("File upload was cancelled".into())
-}
-
 fn io_error(operation: &'static str, source: io::Error) -> FileSearchError {
     FileSearchError::FileStorage { operation, source }
 }
@@ -378,6 +304,33 @@ fn io_error(operation: &'static str, source: io::Error) -> FileSearchError {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn remove_is_idempotent_before_lazy_directory_creation() {
+        let base = tempfile::tempdir().unwrap();
+        let directory = base.path().join("not-created").join("files");
+        let files = LocalFiles::new(directory.clone()).unwrap();
+        files.remove(&format!("file-{}", uuid::Uuid::now_v7())).await.unwrap();
+        assert!(!directory.exists());
+    }
+
+    #[tokio::test]
+    async fn remove_reclaims_interrupted_staging_files_for_the_id() {
+        let base = tempfile::tempdir().unwrap();
+        let id = format!("file-{}", uuid::Uuid::now_v7());
+        let other = format!("file-{}", uuid::Uuid::now_v7());
+        let stage = base.path().join(format!(".upload-{id}"));
+        let other_stage = base.path().join(format!(".upload-{other}"));
+        fs::write(&stage, b"interrupted").await.unwrap();
+        fs::write(&other_stage, b"active other upload").await.unwrap();
+        LocalFiles::new(base.path().to_owned())
+            .unwrap()
+            .remove(&id)
+            .await
+            .unwrap();
+        assert!(!stage.exists());
+        assert!(other_stage.exists());
+    }
 
     #[tokio::test]
     async fn first_upload_syncs_new_directory_entries_before_publishing() {

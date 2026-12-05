@@ -31,8 +31,47 @@ while verifying [issue #190](https://github.com/vllm-project/agentic-api/issues/
 
 CI pins Claude Code 2.1.245 and Codex 0.149.1 and runs both real CLIs through the attach commands against recorded
 Qwen/vLLM streams. The Claude job verifies a gateway-owned web-search round trip; the Codex job verifies a completed
-Responses answer. Run the same checks locally with `bash scripts/claude-code-smoke.sh` and
+Responses answer and a real PNG attachment through both `agentic harness codex` and `agentic run codex`.
+The image checks use the committed Qwen2.5-VL response recording, compare the upstream image bytes with the attached
+PNG, and verify that the same attachment is absent with an explicit text-only catalog. They exercise the actual pinned
+CLI and gateway, without contacting a live model or claiming fresh vision inference. Run the same checks locally with `bash scripts/claude-code-smoke.sh` and
 `bash scripts/codex-smoke.sh` after building both binaries with `cargo build -p agentic-server --bins`.
+
+## Claude Code with a self-hosted model
+
+Do not start Claude Code directly with a self-hosted model ID such as `zai-org/GLM-5.2-FP8`. Claude Code validates
+the selected model against its own catalog before it sends a request, so it reports an `unrecognized_model` error for
+IDs it does not recognize. Updating Claude Code alone does not make an arbitrary served model a catalog entry.
+
+Use the attach command for an existing Agentic API gateway:
+
+```console
+agentic harness claude \
+  --gateway-url http://127.0.0.1:9000 \
+  --model zai-org/GLM-5.2-FP8 \
+  -- -p "summarize the files in this directory"
+```
+
+For a locally started gateway, use `agentic run claude --upstream <vLLM URL> --model <served model>` instead. Both
+commands generate a private settings file that maps Claude Code's canonical
+`claude-sonnet-4-5-20250929` identifier to the selected served model, then launch Claude with the canonical
+identifier. They also isolate Claude state from the user's normal configuration and remove cloud-provider routing
+variables.
+
+For a lightweight wrapper around an already-running gateway, use `scripts/agentic-claude.sh`. It reads
+`GET /v1/models` to select or validate `AGENTIC_MODEL`, records the server-advertised context limit when available,
+and writes the same canonical-model override. It requires `curl` and `jq`. By default, each invocation creates an
+isolated temporary Claude configuration and removes it when Claude exits; set `AGENTIC_CLAUDE_CONFIG_DIR` to preserve
+configuration and session state between invocations:
+
+```console
+AGENTIC_GATEWAY_URL=http://127.0.0.1:9000 \
+AGENTIC_MODEL=zai-org/GLM-5.2-FP8 \
+bash scripts/agentic-claude.sh -p "summarize the files in this directory"
+```
+
+Set `AGENTIC_GATEWAY_API_KEY` when the gateway requires authentication; the wrapper uses it for both model discovery
+and Claude Code's gateway requests.
 
 ## CLI behavior worth knowing
 
@@ -43,6 +82,7 @@ Responses answer. Run the same checks locally with `bash scripts/claude-code-smo
 | Claude uses isolated settings and state | Per-run settings map Claude Code's canonical `claude-sonnet-4-5-20250929` identifier to the exact served model ID, while every default and small/fast model tier is pinned to that served model. Session history is isolated from the user's normal Claude home under `$AGENTIC_API_HOME/harnesses/claude` (default `~/.agentic-api/harnesses/claude`) so `--resume` and `--continue` work across invocations. Inherited Vertex, Bedrock, and Foundry routing switches are removed. |
 | Claude effort is pinned to `medium` | Claude Code defaults to `high`, which Qwen's vLLM chat template rejects (`ValueError`). The CLI always passes `--effort medium` and sets `CLAUDE_CODE_EFFORT_LEVEL=medium` (the env var wins inside Claude Code). Override both with `AGENTIC_CLAUDE_EFFORT=low|medium|xhigh`. |
 | Claude resource limits are pinned | The generated environment sets a 32,768-token context, 2,048 output tokens, and disables extended thinking. These conservative defaults fit the tested Qwen deployment. |
+| Codex reads its model and image support from the gateway | Before writing an isolated Codex home, both `run codex` and `harness codex` fetch `GET {gateway}/v1/models?client_version=<ver>` and take the model and its `input_modalities` from that one response, so the isolated catalog always matches what the gateway serves. The client version comes from `codex --version` (honoring `AGENTIC_CODEX_BIN`); set `AGENTIC_CODEX_CLIENT_VERSION` to skip that probe. A gateway that is unreachable, rejects the request, or does not serve the selected model fails the launch with an actionable error instead of writing text-only metadata. Against an OIDC-protected gateway, pass `--api-key`. Configure image support with `[models."<id>"] input_modalities = ["text", "image"]`; see [Codex integration](../design/codex-integration.md). |
 | `--yolo` | Adds `--dangerously-skip-permissions` (Claude) or `--dangerously-bypass-approvals-and-sandbox` (Codex). Use only in an externally isolated environment. |
 | `--skip-llm-ready-check` | Skips the upstream `/health` probe. Avoid it while testing: the probe is what surfaces an unreachable upstream before the harness starts. |
 | Arguments after `--` | Forwarded to the harness (`-p`, `--resume`, `exec`, ...). Claude's `--model`, `--settings`, `--setting-sources`, and `--bare` are rejected because they would bypass the generated model and provider isolation. Generated settings are temporary, but Claude session history persists in the isolated Agentic API home. |
@@ -262,6 +302,82 @@ kubectl --namespace agentic-api logs deploy/agentic-api --all-pods --since=10m |
 Match the log level rather than the word `error`: Codex closes its WebSocket without a closing handshake when
 `exec` finishes, which the gateway logs as a `WARN ... WebSocket protocol error: Connection reset without closing
 handshake` line per run. That line is expected; anything at `ERROR` level is not.
+
+## Messages threads and real Claude Code smoke test
+
+Build the gateway and run the installed Claude Code CLI against an isolated gateway
+and a deterministic Messages backend:
+
+```bash
+cargo build -p agentic-server --bin agentic-server --features vendored-openssl
+python3 scripts/tests/messages-claude-cli-e2e-test.py --trace-file /tmp/messages-cli-sqlite.json
+```
+
+The script creates a thread, restarts the gateway, and continues from the database.
+It then runs the real CLI, makes it execute `Read`, and verifies the returned tool
+result reaches the upstream. It records HTTP methods, protocol versions, content
+types, and thread directives without logging prompts or authentication headers.
+It exercises protocol compatibility rather than live-model answer quality.
+
+For PostgreSQL, pass `--database-url` with an isolated test database. The same test
+also runs against a temporary SQLite file by default. The child gateway uses a
+separate temporary `AGENTIC_API_HOME`, and the smoke test checks that startup writes
+its configuration there. For storage and HTTP tests,
+set `TEST_POSTGRES_URL` to an isolated PostgreSQL server with permission to create
+databases; each test creates its own UUID-named database:
+
+```bash
+cargo test -p agentic-server-core --test messages_thread_storage_test
+cargo test -p agentic-server --test messages_threads_test
+```
+
+In observed Claude Code 2.1.296 normal and `--bare` gateway runs, and a normal
+2.1.317 run after updating the installed CLI, inference used HTTP POST
+`/v1/messages?beta=true` with SSE responses and no WebSocket upgrade. The CLI sent
+full history on its second request and did not send a `thread` directive in this
+default configuration. The test reports `cli_used_threads` explicitly; the independent
+create/continue probes verify durable thread recovery even when that value is false.
+Pass `--full-cli` to exercise normal startup with the same isolated configuration.
+
+The installed 2.1.317 binary also exposes an undocumented
+`CLAUDE_CODE_TETHER_LIVE=1` opt-in. Exercise it only in the test child process with:
+
+```bash
+python3 scripts/tests/messages-claude-cli-e2e-test.py --full-cli --experimental-cli-threads \
+  --require-cli-threads \
+  --trace-file /tmp/messages-cli-thread-opt-in.json
+```
+
+The gateway implements a compatibility extension for Claude Code's beta identifier
+`claude-code-20250219`. It accepts repeated, unchanged `system` and `tools` on a
+continuation and removes the reserved billing-attribution block before retaining
+or forwarding the prompt. Changed instructions or tools still fail before the
+parent is consumed. Ordinary thread requests follow
+[Anthropic's create-only field rules](https://platform.claude.com/docs/en/build-with-claude/message-threads#what-to-send-on-each-request).
+
+The trace distinguishes `cli_sent_incremental_turn` from
+`cli_incremental_turn_verified`: the latter requires exactly two inference
+requests, both successful, with the continuation referencing the create response
+ID and containing only the new `tool_result` message. Full-history recovery cannot
+satisfy this check. `--require-cli-threads` makes this a required assertion.
+
+Use `--experimental-cli-inherited-fields` instead of `--experimental-cli-threads`
+to also exercise the installed CLI's separate inherited-field gate. The test seeds
+`tengu_quiet_heron` in disposable CLI configuration and permits reading that cache
+while telemetry is disabled. In this mode the CLI omits `tools` and the stored
+system prompt but retains one `system` attribution block. The trace records its
+shape as `system_shape[].cli_attribution` without recording the text.
+
+These opt-ins are internal CLI implementation details and may change between
+versions. They affect only the test child process and disposable configuration.
+The tests do not change the user's normal Claude configuration or rewrite requests
+between the CLI and gateway. Both modes are exercised against SQLite and PostgreSQL
+with database restart recovery and a real `Read` tool execution. The backend is a
+deterministic fixture; live Anthropic inference is not part of this smoke test.
+
+This does not establish which transports other Claude Code features use. See
+[Anthropic's gateway compatibility guide](https://code.claude.com/docs/en/llm-gateway-protocol)
+for the supported inference formats.
 
 ## Troubleshooting
 

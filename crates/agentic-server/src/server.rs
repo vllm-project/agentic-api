@@ -1,21 +1,47 @@
-use std::future::Future;
+pub(crate) mod direct;
+pub use direct::{DirectInferenceStatus, run_direct};
+
+use std::error::Error as StdError;
+use std::future::{Future, IntoFuture};
+use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::app::{
+    AppState, ReadinessTracker, ServerConfig, WebSocketTracker, build_router_with_auth, gateway_listener,
+};
+use crate::auth::{OidcAuthError, OidcAuthenticator, OidcConfig};
+use crate::rate_limit::RateLimitConfig;
+use crate::telemetry::TelemetryError;
 use agentic_core::config::Config;
 use agentic_core::error::Error as CoreError;
 use agentic_core::executor::ExecutionContext;
+use agentic_core::executor::inference::direct::DirectInferenceBackend;
 use agentic_core::proxy::ProxyState;
 use agentic_core::readiness::{llm_readiness_client, wait_llm_ready};
 use agentic_core::tool::file_search::{FileSearchError, FileSearchRuntime};
-use agentic_server::app::{AppState, ReadinessTracker, ServerConfig, WebSocketTracker, build_router_with_auth};
-use agentic_server::auth::{OidcAuthError, OidcAuthenticator, OidcConfig};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 const GATEWAY_DRAIN_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Transport-level gateway settings resolved before the server starts.
+///
+/// These are deliberately separate from [`Config`], which carries inference,
+/// storage, and tool concerns that core owns.
+pub struct GatewayOptions<'a> {
+    pub host: &'a str,
+    pub port: u16,
+    /// Ceiling on serialized inbound request bytes for HTTP bodies and
+    /// WebSocket messages and frames.
+    pub max_request_body_size: NonZeroUsize,
+    /// Per-caller request rate; `None` disables rate limiting.
+    pub rate_limit: Option<RateLimitConfig>,
+    pub oidc: Option<OidcConfig>,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
@@ -27,6 +53,10 @@ pub enum ServerError {
     Io(#[from] std::io::Error),
     #[error("failed to initialize OIDC authentication: {0}")]
     Oidc(#[source] OidcAuthError),
+    #[error("failed to initialize telemetry: {0}")]
+    Telemetry(#[from] TelemetryError),
+    #[error("native inference startup failed: {0}")]
+    Native(#[source] Box<dyn StdError + Send + Sync>),
 }
 
 impl From<OidcAuthError> for ServerError {
@@ -35,20 +65,29 @@ impl From<OidcAuthError> for ServerError {
     }
 }
 
-async fn build_state(config: &Config, shutdown_token: CancellationToken) -> Result<AppState, ServerError> {
+async fn build_state(
+    config: &Config,
+    shutdown_token: CancellationToken,
+    max_request_body_size: NonZeroUsize,
+    direct: Option<Arc<dyn DirectInferenceBackend>>,
+) -> Result<AppState, ServerError> {
     let proxy_state = ProxyState::new(config.clone())?;
-    let exec_ctx = Arc::new(ExecutionContext::from_config(config).await?);
+    // The executor reads `config.max_request_body_size`; the transport keeps its own copy.
+    let mut exec_ctx = ExecutionContext::from_config(config).await?;
+    if let Some(backend) = direct {
+        exec_ctx = exec_ctx.with_direct_inference(backend);
+    }
+    let exec_ctx = Arc::new(exec_ctx);
 
     Ok(AppState {
         proxy_state,
         exec_ctx,
         llm_readiness_client: llm_readiness_client()?,
+        direct_status: None,
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token,
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base.clone(),
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key.clone(),
+        max_request_body_size,
     })
 }
 
@@ -57,20 +96,58 @@ async fn serve_gateway(
     host: &str,
     port: u16,
     authenticator: Option<OidcAuthenticator>,
+    rate_limit: Option<RateLimitConfig>,
 ) -> Result<(), ServerError> {
     let addr = format!("{host}:{port}");
-    let server_config = ServerConfig::from_env();
+    let server_config = ServerConfig {
+        rate_limit,
+        ..ServerConfig::from_env()
+    };
     let shutdown_token = state.shutdown_token.clone();
     let websocket_tracker = state.websocket_tracker.clone();
+    let messages_threads = state.exec_ctx.messages_threads.clone();
+    let shutdown_on_error = shutdown_token.clone();
+    let background_jobs = state.exec_ctx.background_jobs().clone();
     let router = build_router_with_auth(state, &server_config, authenticator);
     let listener = TcpListener::bind(&addr).await?;
+    let addr = listener.local_addr()?;
     info!("gateway listening on {addr}");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async move {
+    // Rate limiting tells callers apart by peer address when OIDC is off.
+    let server = axum::serve(
+        gateway_listener(listener),
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown({
+        let background_jobs = background_jobs.clone();
+        async move {
             shutdown_token.cancelled().await;
-        })
-        .await?;
+            // Stop admitting and stop running jobs while connections drain.
+            background_jobs.begin_shutdown();
+        }
+    })
+    .into_future();
+    tokio::pin!(server);
+    let maintenance = async {
+        let mut expiry = tokio::time::interval(Duration::from_secs(10));
+        loop {
+            expiry.tick().await;
+            if let Err(error) = messages_threads.maintain().await {
+                tracing::error!(%error, "Messages thread maintenance failed");
+            }
+        }
+    };
+    let result = tokio::select! {
+        result = &mut server => result,
+        () = maintenance => Ok(()),
+    };
+    if result.is_err() {
+        shutdown_on_error.cancel();
+    }
     websocket_tracker.wait_until_idle().await;
+    messages_threads.shutdown().await;
+    // Each stopped job records its row `failed` within the drain timeout.
+    background_jobs.shutdown().await;
+    result?;
     Ok(())
 }
 
@@ -79,9 +156,10 @@ async fn serve_gateway_until_signal(
     host: &str,
     port: u16,
     authenticator: Option<OidcAuthenticator>,
+    rate_limit: Option<RateLimitConfig>,
 ) -> Result<(), ServerError> {
     let shutdown_token = state.shutdown_token.clone();
-    let gateway = serve_gateway(state, host, port, authenticator);
+    let gateway = serve_gateway(state, host, port, authenticator, rate_limit);
     tokio::pin!(gateway);
 
     tokio::select! {
@@ -109,8 +187,12 @@ where
     }
 }
 
+/// Register graceful shutdown signals before starting managed resources.
+///
+/// # Errors
+/// Returns an error if a signal listener cannot be installed.
 #[cfg(unix)]
-fn shutdown_signal() -> Result<impl Future<Output = ()>, std::io::Error> {
+pub fn shutdown_signal() -> Result<impl Future<Output = ()>, std::io::Error> {
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
 
@@ -122,8 +204,12 @@ fn shutdown_signal() -> Result<impl Future<Output = ()>, std::io::Error> {
     })
 }
 
+/// Register graceful shutdown signals before starting managed resources.
+///
+/// # Errors
+/// Returns an error if a signal listener cannot be installed.
 #[cfg(not(unix))]
-fn shutdown_signal() -> Result<impl Future<Output = ()>, std::io::Error> {
+pub fn shutdown_signal() -> Result<impl Future<Output = ()>, std::io::Error> {
     let mut interrupt = tokio::signal::windows::ctrl_c()?;
     Ok(async move {
         interrupt.recv().await;
@@ -147,32 +233,45 @@ async fn wait_until_llm_ready(config: &Config) -> Result<(), ServerError> {
 ///
 /// Returns an error if OIDC discovery or verification-key loading, DB
 /// initialisation, LLM readiness polling, or the server binding fails.
-pub async fn run(config: Config, host: &str, port: u16, oidc_config: Option<OidcConfig>) -> Result<(), ServerError> {
-    let authenticator = match oidc_config {
-        Some(config) => Some(OidcAuthenticator::discover(config).await?),
+pub async fn run(config: Config, gateway: GatewayOptions<'_>) -> Result<(), ServerError> {
+    let GatewayOptions {
+        host,
+        port,
+        max_request_body_size,
+        rate_limit,
+        oidc,
+    } = gateway;
+    let authenticator = match oidc {
+        Some(oidc) => Some(OidcAuthenticator::discover(oidc).await?),
         None => None,
     };
     wait_until_llm_ready(&config).await?;
-    let state = build_state(&config, CancellationToken::new()).await?;
-    let runtime = state
-        .exec_ctx
-        .file_search
-        .clone()
-        .map(|service| FileSearchRuntime::start_with_shutdown(service, state.shutdown_token.child_token()));
-    let result = serve_gateway_until_signal(state, host, port, authenticator).await;
-    shutdown_runtime(runtime, result).await
+    let state = build_state(&config, CancellationToken::new(), max_request_body_size, None).await?;
+    let file_search = start_file_search(&state);
+    let served = serve_gateway_until_signal(state, host, port, authenticator, rate_limit).await;
+    stop_file_search(file_search, served).await
 }
 
-async fn shutdown_runtime(
+fn start_file_search(state: &AppState) -> Option<FileSearchRuntime> {
+    state
+        .exec_ctx
+        .file_handler
+        .service()
+        .ok()
+        .cloned()
+        .map(|service| FileSearchRuntime::start_with_shutdown(service, state.shutdown_token.child_token()))
+}
+
+async fn stop_file_search(
     runtime: Option<FileSearchRuntime>,
-    result: Result<(), ServerError>,
+    served: Result<(), ServerError>,
 ) -> Result<(), ServerError> {
-    let shutdown = match runtime {
+    let stopped = match runtime {
         Some(runtime) => runtime.shutdown().await,
         None => Ok(()),
     };
-    result?;
-    shutdown?;
+    served?;
+    stopped?;
     Ok(())
 }
 
@@ -184,13 +283,18 @@ async fn shutdown_runtime(
 /// fails to start, DB initialisation fails, or the gateway errors.
 pub async fn run_with_llm(
     config: Config,
-    host: &str,
-    port: u16,
+    gateway: GatewayOptions<'_>,
     llm_args: Vec<String>,
-    oidc_config: Option<OidcConfig>,
 ) -> Result<(), ServerError> {
-    let authenticator = match oidc_config {
-        Some(config) => Some(OidcAuthenticator::discover(config).await?),
+    let GatewayOptions {
+        host,
+        port,
+        max_request_body_size,
+        rate_limit,
+        oidc,
+    } = gateway;
+    let authenticator = match oidc {
+        Some(oidc) => Some(OidcAuthenticator::discover(oidc).await?),
         None => None,
     };
     // Register signal handlers before spawning the owned subprocess, and
@@ -219,21 +323,17 @@ pub async fn run_with_llm(
             }
             state = async {
                 wait_until_llm_ready(&config).await?;
-                build_state(&config, shutdown_token.clone()).await
+                build_state(&config, shutdown_token.clone(), max_request_body_size, None).await
             } => state?,
         };
 
-        let runtime = state
-            .exec_ctx
-            .file_search
-            .clone()
-            .map(|service| FileSearchRuntime::start_with_shutdown(service, state.shutdown_token.child_token()));
-        let gateway = serve_gateway(state, host, port, authenticator);
+        let file_search = start_file_search(&state);
+        let gateway = serve_gateway(state, host, port, authenticator, rate_limit);
         tokio::pin!(gateway);
 
-        let serving = async {
+        let served = async {
             tokio::select! {
-                gateway = &mut gateway => gateway,
+                result = &mut gateway => result,
                 status = child.wait() => {
                     shutdown_token.cancel();
                     let status = status?;
@@ -247,7 +347,7 @@ pub async fn run_with_llm(
             }
         }
         .await;
-        shutdown_runtime(runtime, serving).await
+        stop_file_search(file_search, served).await
     }
     .await;
 
