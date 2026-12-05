@@ -845,6 +845,10 @@ ResponsesInput::model_input()          ← final upstream-visibility filter
   rebuilding continuation input from persisted history. Already stored `InputItem`s
   pass through unchanged.
 
+A completed assistant message can have no content parts when generation stops immediately. Its
+continuation input uses empty text to retain the assistant turn in the model prompt. The stored
+output and the child's public input items keep the message's original ID and empty content array.
+
 Every output item keeps its public type: messages, reasoning, function, custom and shell
 calls, `file_search_call`, `web_search_call`, `mcp_call`, `code_interpreter_call`, tool-search calls and
 outputs (client and hosted), compaction items, and MCP list metadata. History stores

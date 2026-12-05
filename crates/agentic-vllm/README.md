@@ -74,6 +74,8 @@ attempt token on admission cancellation, timeout, stream error, or drop.
 - Temperature, top-p, output-token limit, ignore-EOS, reasoning effort, parallel
   tool choice, and cache salt. Omitted sampling values remain omitted for vLLM's
   own defaults. Metadata and prompt-cache hints remain orchestration hints.
+- Per-request vLLM stop controls. The shared text decoder matches `stop` strings across tokens,
+  and EngineCore receives `stop_token_ids`. Set `include_stop_str_in_output` to retain a matched delimiter.
 - Responses `text.format` supports `text`, `json_object`, and `json_schema`.
   The adapter validates the schema, resolves local references such as `#/$defs/Answer`,
   and checks the configured decoder's capabilities.
@@ -87,7 +89,7 @@ attempt token on admission cancellation, timeout, stream error, or drop.
 Unsupported model/input/options fail before engine submission: multimodal input,
 opaque or summarized reasoning replay, requested logprobs,
 non-disabled truncation, prompt-cache controls (including `prompt_cache_retention`), non-default service tiers, upstream
-extension fields, and additional reasoning/text controls. Parser and tool
+extensions other than the stop controls above, and additional reasoning/text controls. Parser and tool
 support also depend on the loaded frontend/model. This profile does not establish
 Anthropic Messages parity, a gRPC adapter, or distributed cache routing.
 

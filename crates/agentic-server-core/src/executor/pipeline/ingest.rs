@@ -3,6 +3,7 @@
 use crate::events::{ClassifiedSseLine, EventFrame, EventPayload, SSEItemType};
 use crate::executor::accumulator::{ResponseAccumulator, Validation};
 use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::executor::item_lifecycle::materialized_item_frames;
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::{Translation, TranslationContext, TranslationDispatcher};
 use crate::types::request_response::ResponsePayload;
@@ -18,6 +19,7 @@ pub(in crate::executor) struct RoundIngestion {
     accumulator: ResponseAccumulator,
     body_kind: BodyKind,
     translator: TranslationDispatcher,
+    has_stop_conditions: bool,
 }
 
 impl RoundIngestion {
@@ -29,6 +31,7 @@ impl RoundIngestion {
         Self {
             body_kind: BodyKind::Empty,
             accumulator: ResponseAccumulator::with_validation_and_budget(validation, budget),
+            has_stop_conditions: translation_context.has_stop_conditions,
             translator: TranslationDispatcher::new(translation_context),
         }
     }
@@ -58,10 +61,17 @@ impl RoundIngestion {
     /// Ingests an already normalized event without parsing an SSE data line.
     pub(in crate::executor) fn push_frame(&mut self, frame: EventFrame) -> ExecutorResult<Translation> {
         self.body_kind = BodyKind::Stream;
-        Ok(
-            Self::translate_frame(&mut self.accumulator, frame, &mut self.translator)?
-                .unwrap_or_else(|| self.empty_translation()),
-        )
+        let mut translation = Self::translate_frame(&mut self.accumulator, frame, &mut self.translator)?
+            .unwrap_or_else(|| self.empty_translation());
+        if self.has_stop_conditions
+            && let Some(terminal) = translation.frames.last()
+            && let Some(item) = self.accumulator.complete_empty_stop(terminal)?
+        {
+            let lifecycle = materialized_item_frames(item, 0).collect::<ExecutorResult<Vec<_>>>()?;
+            let index = translation.frames.len() - 1;
+            translation.frames.splice(index..index, lifecycle);
+        }
+        Ok(translation)
     }
 
     /// Request an intentional terminal boundary using the accumulator's item

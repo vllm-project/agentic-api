@@ -4,6 +4,10 @@ All notable changes to Agentic API are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+
 ## [0.11.0] - 2026-12-04
 
 ### Upgrade notes

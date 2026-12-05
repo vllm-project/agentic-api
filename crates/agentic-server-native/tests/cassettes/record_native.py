@@ -85,24 +85,77 @@ def record(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> No
     retrieved(searched)
     items(searched)
 
+def record_stopping(client: httpx.Client, proxy_url: str, model: str) -> None:
+    """Compare the same Qwen tokenizer and greedy generation through both Responses backends."""
+    def create(expected: str, **settings: Any) -> dict:
+        result = _observed_turn(client, proxy_url, {
+            "model": model, "input": "Repeat exactly: alpha beta gamma", "temperature": 0,
+            "max_output_tokens": 24, "store": True, **settings,
+        })
+        if result.get("status") != "completed" or _responses_text_from_payload(result) != expected:
+            raise RuntimeError(f"expected {expected!r} for {settings}, got {result}")
+        if expected == "":
+            message, = result["output"]
+            if (message["type"], message["role"], message["status"], message["content"]) != (
+                "message", "assistant", "completed", [],
+            ):
+                raise RuntimeError(f"unexpected immediate-stop message: {message}")
+        return result
+
+    def check_continuation(parent: dict) -> None:
+        stored = _item_request(client, proxy_url, "GET", f"/v1/responses/{parent['id']}")
+        if stored["output"] != parent["output"] or stored["usage"] != parent["usage"]:
+            raise RuntimeError("retrieval changed the stopped output or usage")
+        child = create("alpha beta gamma", previous_response_id=parent["id"])
+        history = _item_request(client, proxy_url, "GET", f"/v1/responses/{child['id']}/input_items")
+        if child["previous_response_id"] != parent["id"] or parent["output"][0] not in history["data"]:
+            raise RuntimeError("continuation did not retain the stopped message")
+
+    create("alpha beta gamma")
+    check_continuation(create("alpha b", stop="eta g", stream=True))
+    create("alpha beta ga", stop=["absent", "beta ga"], include_stop_str_in_output=True, stream=True)
+    # In the pinned Qwen tokenizer 13440 is the single token " beta".
+    create("alpha", stop_token_ids=[13440])
+    create("alpha beta", stop_token_ids=[13440], include_stop_str_in_output=True, stream=True)
+    immediate = create("", stop="alpha")
+    invalid = _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=400,
+                            body={"model": model, "input": "hi", "stop_token_ids": [99999999]})
+    if invalid["error"].get("param") != "stop_token_ids":
+        raise RuntimeError(f"expected the invalid token ID to name its parameter: {invalid}")
+    # The default vLLM limit is four. A streaming request must receive the HTTP error before any SSE frame.
+    _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=400,
+                  body={"model": model, "input": "hi", "stream": True, "stop": ["a", "b", "c", "d", "e"]})
+    # 7141 is the first sampled token ("alpha") in the control.
+    check_continuation(immediate)
+    check_continuation(create("", stop_token_ids=[7141], stream=True))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gateway", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--proxy-port", type=int, default=7070)
     parser.add_argument("--stream", action="store_true")
+    parser.add_argument("--scenario", choices=["tools", "stopping"], default="tools")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.scenario == "stopping" and args.stream:
+        parser.error("the stopping scenario already exercises both JSON and SSE")
     temporary = args.output.with_suffix(".yaml.tmp")
     proxy = _start_proxy(temporary, args.gateway, args.proxy_port)
     try:
         with httpx.Client(timeout=300) as client:
-            record(client, f"http://127.0.0.1:{args.proxy_port}", args.model, args.stream)
+            proxy_url = f"http://127.0.0.1:{args.proxy_port}"
+            if args.scenario == "stopping":
+                record_stopping(client, proxy_url, args.model)
+            else:
+                record(client, proxy_url, args.model, args.stream)
     finally:
         _stop_proxy(proxy)
     document = yaml.safe_load(temporary.read_text())
-    if len(document["turns"]) != 10:
-        raise RuntimeError("expected ten captured requests")
+    expected_turns = 18 if args.scenario == "stopping" else 10
+    if len(document["turns"]) != expected_turns:
+        raise RuntimeError(f"expected {expected_turns} captured requests")
     temporary.replace(args.output)
 
 

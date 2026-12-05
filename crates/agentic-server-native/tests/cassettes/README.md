@@ -1,10 +1,10 @@
 # Native inference qualification
 
-`record_native.py` owns the native/HTTP comparison scenario. It imports the recording proxy, request helpers and
+`record_native.py` owns the native/HTTP comparison scenarios. It imports the recording proxy, request helpers and
 weather tool from core's `tests/cassettes/record_cassette.py`; it adds no proxy, cassette format or model mock.
 Read the [shared recorder guide](../../../agentic-server-core/tests/cassettes/README.md) before changing captures.
 
-Each JSON/SSE capture contains ten HTTP exchanges: reasoning generation and retrieval, stored continuation and
+Each JSON/SSE tools capture in `qwen3/` contains ten HTTP exchanges: reasoning generation and retrieval, stored continuation and
 its input page, a client function call and its output continuation/input page, then a gateway-owned web-search
 round, retrieval and input page. Search data comes from a local fixture. Both inference rounds, the Qwen parsers,
 request preparation, tool dispatcher, response assembly and SQLite are real. These captures qualify the tested
@@ -85,3 +85,27 @@ identity, retrieval, usage arithmetic and matching output kinds across native/HT
 offline checks require the final answers to contain `21` from the client tool and `SAPPHIRE` from the search result.
 Model wording and token counts may differ between the frontends. Existing structured-output replays and lifecycle tests continue to
 exercise the real gateway with the shared token-level frontend fixture.
+
+## Stop conditions
+
+`stopping/http.yaml` and `stopping/native.yaml` record the same eighteen JSON, SSE, and SQLite exchanges against
+the Python vLLM HTTP frontend and the direct Rust frontend. Both used Qwen/Qwen2.5-0.5B-Instruct revision
+`7ae557604adf67be50417f59c2c2f167def9a775`, Python vLLM 0.34.0+cpu with the Metal 0.34.0 plugin,
+`generation_config = "vllm"`, the default stop limits, and greedy decoding. Run the recorder against each gateway
+with its corresponding output path.
+
+```bash
+python crates/agentic-server-native/tests/cassettes/record_native.py \
+  --scenario stopping --gateway http://127.0.0.1:9000 --model Qwen/Qwen2.5-0.5B-Instruct \
+  --output crates/agentic-server-native/tests/cassettes/stopping/native.yaml
+```
+
+The control returns `alpha beta gamma`. The stops exercise matches crossing token boundaries and inside
+tokens, the tokenizer's ID for ` beta`, delimiter inclusion, an immediate stop, and an out-of-vocabulary ID.
+A streaming request with five stop strings records the HTTP 400 response before the first SSE event.
+The native adapter enforces the pinned vLLM limit of 128 distinct stop IDs. The Python 0.34.0+cpu wheel
+used for this comparison accepted 129 distinct IDs.
+The immediate string stop and first-token ID stop each return one assistant message with empty content.
+Python vLLM 0.34.0 omits the item from its own stream. Both gateway streams emit the added and done events.
+Retrieval and continuation preserve the message ID and empty content for both parents. The offline gateway
+replay feeds the entire control text in two token batches so the real decoder has to recognize the split delimiter.
