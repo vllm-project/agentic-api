@@ -1274,7 +1274,10 @@ Run the lifecycle scenario separately for each provider with
 responses, provision an expired store on that provider beforehand and set
 `FILES_EXPIRED_STORE_ID` to its ID for that run. The scenario reads its metadata
 and attachments, attempts search and policy clearing, and leaves the fixture in
-place. The shortest public expiration policy is one day.
+place. The shortest public expiration policy is one day. The gateway capture
+uses local SQLite with an expiry deadline seeded in the past for a dedicated
+fixture. Its four expiry requests observe HTTP 200 for store metadata and HTTP
+404 for listing attachments, searching, and clearing the expiry policy.
 
 **Recorded configuration.** vLLM 0.33.0 (`vllm/vllm-openai:latest`) serving `Qwen/Qwen2.5-3B-Instruct` for
 `files-text`/`files-errors` and `Qwen/Qwen2.5-VL-3B-Instruct` for `files-image`, with the gateway on port 9000. On a
