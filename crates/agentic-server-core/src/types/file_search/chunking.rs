@@ -33,12 +33,24 @@ pub struct ContextualChunking {
 impl Default for ContextualChunking {
     fn default() -> Self {
         Self {
-        model_id: None, max_chunk_size_tokens: 700, chunk_overlap_tokens: 400,
-        timeout_seconds: None, max_concurrency: None,
-        context_prompt: "<document>\n{{WHOLE_DOCUMENT}}\n</document>\nHere is the chunk we want to situate within the whole document\n<chunk>\n{{CHUNK_CONTENT}}\n</chunk>\nPlease give a short succinct description to situate this chunk of text within the overall document for the purposes of improving search retrieval of the chunk. Answer only with the succinct description and nothing else.".into(),
-    }
+            model_id: None,
+            max_chunk_size_tokens: 700,
+            chunk_overlap_tokens: 400,
+            timeout_seconds: None,
+            max_concurrency: None,
+            context_prompt: concat!(
+                "<document>\n{{WHOLE_DOCUMENT}}\n</document>\n",
+                "Here is the chunk we want to situate within the whole document\n",
+                "<chunk>\n{{CHUNK_CONTENT}}\n</chunk>\n",
+                "Please give a short succinct description to situate this chunk of text within the ",
+                "overall document for the purposes of improving search retrieval of the chunk. ",
+                "Answer only with the succinct description and nothing else."
+            )
+            .into(),
+        }
     }
 }
+
 impl ContextualChunking {
     /// # Errors
     /// Rejects unsupported bounds and malformed context templates.

@@ -128,7 +128,16 @@ pub struct RewriteQueryParams {
 }
 impl Default for RewriteQueryParams {
     fn default() -> Self {
-        Self{model:None,max_tokens:100,temperature:0.3,prompt:"Expand this query with relevant synonyms and related terms. Return only the improved query, no explanations:\n\n{query}\n\nImproved query:".into()}
+        Self {
+            model: None,
+            max_tokens: 100,
+            temperature: 0.3,
+            prompt: concat!(
+                "Expand this query with relevant synonyms and related terms. ",
+                "Return only the improved query, no explanations:\n\n{query}\n\nImproved query:"
+            )
+            .into(),
+        }
     }
 }
 impl VectorStoresConfig {

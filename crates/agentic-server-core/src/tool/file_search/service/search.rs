@@ -45,24 +45,7 @@ impl FileSearchService {
         {
             return invalid("hybrid_search weights require hybrid search mode");
         }
-        let mut dimensions = None;
-        for id in store_ids {
-            let store = self.storage.store(id).await?;
-            self.compatible_index(&store)?;
-            if mode != SearchMode::Keyword {
-                self.compatible(&store)?;
-                if store.embedding_dimensions != 0 {
-                    let dimension =
-                        usize::try_from(store.embedding_dimensions).map_err(|_| FileSearchError::ProviderProtocol)?;
-                    if dimensions.is_some_and(|expected| expected != dimension) {
-                        return Err(FileSearchError::Conflict(
-                            "Selected vector stores have incompatible embedding dimensions".into(),
-                        ));
-                    }
-                    dimensions = Some(dimension);
-                }
-            }
-        }
+        let dimensions = self.search_dimensions(store_ids, mode).await?;
         let has_chunks = if mode == SearchMode::Keyword {
             false
         } else {
@@ -137,5 +120,30 @@ impl FileSearchService {
             has_more: false,
             next_page: None,
         })
+    }
+    async fn search_dimensions(
+        &self,
+        store_ids: &[String],
+        mode: SearchMode,
+    ) -> Result<Option<usize>, FileSearchError> {
+        let mut dimensions = None;
+        for id in store_ids {
+            let store = self.storage.store(id).await?;
+            self.compatible_index(&store)?;
+            if mode != SearchMode::Keyword {
+                self.compatible(&store)?;
+                if store.embedding_dimensions != 0 {
+                    let dimension =
+                        usize::try_from(store.embedding_dimensions).map_err(|_| FileSearchError::ProviderProtocol)?;
+                    if dimensions.is_some_and(|expected| expected != dimension) {
+                        return Err(FileSearchError::Conflict(
+                            "Selected vector stores have incompatible embedding dimensions".into(),
+                        ));
+                    }
+                    dimensions = Some(dimension);
+                }
+            }
+        }
+        Ok(dimensions)
     }
 }
