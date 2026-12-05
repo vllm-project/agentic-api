@@ -36,13 +36,15 @@ impl SqliteVecIndex {
         let placeholders = in_placeholders(store_ids.len());
         let sql = format!(
             "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) \
-             FROM file_search_chunks WHERE store_id IN ({placeholders})"
+             FROM file_search_chunks WHERE store_id IN ({placeholders}) \
+             AND file_id IN (SELECT id FROM file_search_files WHERE expires_at IS NULL OR expires_at > ${deadline})",
+            deadline = store_ids.len() + 1,
         );
         let mut query = sqlx::query_as::<_, (i64, i64)>(&sql);
         for store_id in store_ids {
             query = query.bind(store_id);
         }
-        Ok(query.fetch_one(&self.pool).await?)
+        Ok(query.bind(utcnow_str()).fetch_one(&self.pool).await?)
     }
 
     pub(crate) async fn nearest_rows(
