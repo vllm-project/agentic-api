@@ -1,4 +1,4 @@
-use crate::events::WireEvent;
+use crate::events::{EventFrame, EventPayload, SSEEventType, WireEvent};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::tool::custom::CustomToolMap;
 use crate::tool::file_search::handler::FileSearchCitations;
@@ -6,12 +6,14 @@ use crate::tool::{NamespaceMap, ToolType};
 use crate::types::event::ResponseStatus;
 use crate::types::io::MultiAgentAction;
 use crate::types::io::ToolChoice;
-use crate::types::io::{FunctionToolCall, OutputItem, OutputMessage, ReasoningOutput};
+use crate::types::io::{FunctionToolCall, OutputAnnotation, OutputItem, OutputMessage, ReasoningOutput};
 use crate::types::request_response::{RequestPayload, ResponsePayload, StandardResponseFields};
 use crate::types::tools::ResponsesTool;
 use crate::types::tools::names::{FILE_SEARCH_TOOL_NAME, TOOL_SEARCH_NAME};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
+
+const ANNOTATION_ADDED: &str = "response.output_text.annotation.added";
 
 /// An owned snapshot of the effective tool classification and availability for one round.
 #[derive(Default)]
@@ -163,6 +165,72 @@ impl TranslationContext {
             normalize_content_part(part);
         }
         Ok(())
+    }
+
+    pub(super) fn project_file_citations(&self, frames: &mut Vec<EventFrame>) -> ExecutorResult<()> {
+        if self.file_search_citations.is_none() {
+            return Ok(());
+        }
+        frames.retain(|frame| {
+            frame.wire.event_type.as_deref() != Some(ANNOTATION_ADDED)
+                || frame
+                    .wire
+                    .rest
+                    .get("annotation")
+                    .and_then(|annotation| annotation.get("type"))
+                    .and_then(Value::as_str)
+                    != Some("file_citation")
+        });
+        for index in (0..frames.len()).rev() {
+            let citations = Self::file_citation_events(&frames[index])?;
+            if !citations.is_empty() {
+                frames.splice(index..index, citations);
+            }
+        }
+        Ok(())
+    }
+
+    /// Projects the citations already grounded by `restore_stream_event_wire`.
+    /// The relay applies the same output index and sequence rules as the part.
+    fn file_citation_events(frame: &EventFrame) -> ExecutorResult<Vec<EventFrame>> {
+        let EventPayload::ContentPartDone { content_index, .. } = &frame.payload else {
+            return Ok(Vec::new());
+        };
+        let Some(part) = frame.wire.rest.get("part") else {
+            return Ok(Vec::new());
+        };
+        let (Some(item_id), Some(output_index), Some(annotations)) = (
+            frame.wire.rest.get("item_id").and_then(Value::as_str),
+            frame.wire.output_index,
+            part.get("annotations").and_then(Value::as_array),
+        ) else {
+            return Ok(Vec::new());
+        };
+        if part.get("type").and_then(Value::as_str) != Some("output_text") {
+            return Ok(Vec::new());
+        }
+        let mut emitted = Vec::new();
+        for (annotation_index, value) in annotations.iter().enumerate() {
+            if value.get("type").and_then(Value::as_str) != Some("file_citation") {
+                continue;
+            }
+            let OutputAnnotation::FileCitation(annotation) = serde_json::from_value(value.clone())? else {
+                continue;
+            };
+            let mut wire = WireEvent::new(ANNOTATION_ADDED);
+            wire.output_index = Some(output_index);
+            wire.agent.clone_from(&frame.wire.agent);
+            wire.rest.insert("item_id".into(), item_id.into());
+            wire.rest.insert("content_index".into(), (*content_index).into());
+            wire.rest.insert("annotation_index".into(), annotation_index.into());
+            wire.rest.insert("annotation".into(), serde_json::to_value(annotation)?);
+            emitted.push(EventFrame {
+                event_type: SSEEventType::Other,
+                payload: EventPayload::None,
+                wire,
+            });
+        }
+        Ok(emitted)
     }
 
     /// The wire counterpart of [`Self::normalize_output_item`]: the same public call rewrite, plus the

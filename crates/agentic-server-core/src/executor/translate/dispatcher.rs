@@ -144,6 +144,7 @@ impl TranslationDispatcher {
             }
             self.context.restore_stream_event_wire(&mut frame.wire)?;
         }
+        self.context.project_file_citations(&mut translated.frames)?;
         translated.defer_from_output_index = self.defer_from_output_index();
         Ok(translated)
     }

@@ -169,6 +169,26 @@ fn assert_file_search_stream(events: &[Value], output: &Value) {
         .find(|event| event["type"] == "response.content_part.done")
         .unwrap();
     assert_eq!(content_done["part"], output[1]["content"][0]);
+    let expected_citations: Vec<_> = content_done["part"]["annotations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, annotation)| annotation["type"] == "file_citation")
+        .collect();
+    let citation_events: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "response.output_text.annotation.added")
+        .collect();
+    assert_eq!(citation_events.len(), expected_citations.len());
+    for (event, (index, annotation)) in citation_events.into_iter().zip(expected_citations) {
+        assert_eq!(event["annotation"], *annotation);
+        assert_eq!(event["annotation_index"], index);
+        assert_eq!(event["content_index"], content_done["content_index"]);
+        assert_eq!(event["output_index"], content_done["output_index"]);
+        assert_eq!(event["item_id"], content_done["item_id"]);
+        assert!(event["sequence_number"].as_u64() < content_done["sequence_number"].as_u64());
+    }
     assert_eq!(
         events
             .iter()
