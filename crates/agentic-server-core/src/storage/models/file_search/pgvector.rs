@@ -3,7 +3,7 @@
 use futures::TryStreamExt;
 use std::collections::HashSet;
 
-use super::StoredChunk;
+use crate::storage::file_search::{ChunkOrigin, RetrievedChunk};
 use crate::storage::{DbPool, schema::pgvector::PgvectorSchema};
 mod filter;
 use crate::types::file_search::{FileSearchError, PgvectorConfig, PgvectorIndex, SearchFilter, SearchMode, invalid};
@@ -42,7 +42,7 @@ impl PgvectorStorage {
         vectors: &[Vec<f64>],
         mode: SearchMode,
         filter: Option<&SearchFilter>,
-    ) -> Result<Vec<StoredChunk>, FileSearchError> {
+    ) -> Result<Vec<RetrievedChunk>, FileSearchError> {
         if mode != SearchMode::Keyword && matches!(self.schema.index(), PgvectorIndex::Ivfflat { .. }) {
             self.schema.maintain_index(pool).await?;
         }
@@ -74,8 +74,11 @@ impl PgvectorStorage {
                     continue;
                 }
                 let mut sql = CandidateSql::new(
-                    "SELECT store_id, data FROM file_search_pgvector_chunks \
-                     JOIN file_search_chunks USING (store_id, file_id, chunk_index) \
+                    "SELECT store_id, file_id, chunk_index, data,
+                     (SELECT a.generation FROM file_search_attachments a
+                      WHERE a.store_id = file_search_chunks.store_id AND a.file_id = file_search_chunks.file_id)
+                     AS generation FROM file_search_pgvector_chunks
+                     JOIN file_search_chunks USING (store_id, file_id, chunk_index)
                      WHERE file_search_pgvector_chunks.store_id IN (",
                 );
                 for (i, store) in stores.iter().enumerate() {
@@ -117,20 +120,28 @@ impl PgvectorStorage {
                         .push(")) DESC");
                 }
                 sql.push(format!(" LIMIT {}", self.limit));
-                let mut query = sqlx::query_as::<_, (String, String)>(&sql.text);
+                let mut query = sqlx::query_as::<_, (String, String, i64, String, String)>(&sql.text);
                 for value in &sql.parameters {
                     query = query.bind(value);
                 }
                 let mut rows = query.fetch(&mut *tx);
-                while let Some((store_id, data)) = rows.try_next().await? {
+                while let Some((store_id, file_id, chunk_index, data, generation)) = rows.try_next().await? {
                     candidate_bytes = candidate_bytes.saturating_add(data.len());
                     candidate_count += 1;
                     if candidate_bytes > 64 * 1024 * 1024 || candidate_count > 10_000 {
                         return Err(FileSearchError::Unavailable("Indexed candidate union exceeds 64 MiB or 10000 rows; reduce candidate_limit or the number of queries".into()));
                     }
-                    let chunk: StoredChunk = serde_json::from_str(&data)?;
-                    if seen.insert((store_id, chunk.file_id.clone(), chunk.chunk_index)) {
-                        chunks.push(chunk);
+                    let origin = ChunkOrigin {
+                        store_id,
+                        file_id,
+                        chunk_index,
+                        generation,
+                    };
+                    if seen.insert(origin.clone()) {
+                        chunks.push(RetrievedChunk {
+                            origin,
+                            chunk: serde_json::from_str(&data)?,
+                        });
                     }
                 }
             }

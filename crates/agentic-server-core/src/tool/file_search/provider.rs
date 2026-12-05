@@ -2,20 +2,21 @@
 //! deletion consistency; the service owns API validation and ingestion.
 
 use futures::future::BoxFuture;
+use std::collections::HashMap;
 use std::io::Cursor;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
 
-use super::ranking::rank;
+use super::ranking::{RankedSearchResult, rank};
 use super::service::MAX_BUFFERED_FILE_BYTES;
 use crate::storage::file_search::{
-    Collection, FilePublicationFailure, FileSearchStorage, MAX_CORPUS_BYTES, PreparedAttachment, StoredVectorStore,
-    UploadedFile,
+    ChunkOrigin, Collection, FilePublicationFailure, FileSearchStorage, MAX_CORPUS_BYTES, PreparedAttachment,
+    StoredVectorStore, UploadedFile,
 };
 use crate::storage::local_files::LocalFiles;
 use crate::storage::models::file_search::{self as model, blob_cleanup, lifecycle};
 use crate::types::file_search::{
-    FileAttributes, FileObject, FileSearchError, ListParams, SearchMode, SearchRequest, SearchResult,
+    FileAttributes, FileObject, FileSearchError, ListParams, SearchFilter, SearchMode, SearchRequest,
     UpdateVectorStoreRequest, VectorStoreFileObject, VectorStoreObject, cancelled_upload_error,
 };
 
@@ -102,6 +103,16 @@ pub trait FileSearchRepository: Send + Sync {
     /// Shared durable metadata and blob-cleanup operations. Providers override
     /// publication, deletion, or search when their index needs extra coordination.
     fn metadata(&self) -> &FileSearchStorage;
+
+    /// Rechecks a ranked origin's attachment generation and current filter values.
+    /// Repositories with externally indexed chunks can override the SQL check.
+    fn visible_chunk_origins<'a>(
+        &'a self,
+        origins: &'a [&'a ChunkOrigin],
+        filter: Option<&'a SearchFilter>,
+    ) -> BoxFuture<'a, Result<HashMap<ChunkOrigin, FileAttributes>, FileSearchError>> {
+        Box::pin(self.metadata().visible_chunk_origins(origins, filter))
+    }
 
     /// Stable identity of the chunk index. `None` is reserved for the original
     /// SQL implementation so its existing vector stores remain compatible.
@@ -324,7 +335,7 @@ pub trait FileSearchRepository: Send + Sync {
         expected_dimensions: Option<usize>,
         mode: SearchMode,
         request: &'a SearchRequest,
-    ) -> BoxFuture<'a, Result<Vec<SearchResult>, FileSearchError>>;
+    ) -> BoxFuture<'a, Result<Vec<RankedSearchResult>, FileSearchError>>;
 }
 
 impl FileBlobStore for LocalFiles {
@@ -417,7 +428,7 @@ impl FileSearchRepository for FileSearchStorage {
         expected_dimensions: Option<usize>,
         mode: SearchMode,
         request: &'a SearchRequest,
-    ) -> BoxFuture<'a, Result<Vec<SearchResult>, FileSearchError>> {
+    ) -> BoxFuture<'a, Result<Vec<RankedSearchResult>, FileSearchError>> {
         Box::pin(exact_search(
             self,
             store_ids,
@@ -446,7 +457,7 @@ pub(super) async fn exact_search(
     query_embeddings: &[Vec<f64>],
     request: &SearchRequest,
     options: ExactSearchOptions,
-) -> Result<Vec<SearchResult>, FileSearchError> {
+) -> Result<Vec<RankedSearchResult>, FileSearchError> {
     let chunks = storage.chunks_with_limit(store_ids, options.max_bytes).await?;
     if options.mode != SearchMode::Keyword {
         if !chunks.is_empty() && query_embeddings.len() != queries.len() {
@@ -456,7 +467,7 @@ pub(super) async fn exact_search(
         }
         let mut dimension = options.expected_dimensions;
         for chunk in &chunks {
-            let vector = chunk.embedding.as_ref().ok_or_else(|| {
+            let vector = chunk.chunk.embedding.as_ref().ok_or_else(|| {
                 FileSearchError::Unavailable("Stored embeddings are missing; recreate this vector store".into())
             })?;
             if dimension.is_some_and(|expected| expected != vector.len())

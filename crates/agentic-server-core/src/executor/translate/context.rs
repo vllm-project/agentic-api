@@ -165,6 +165,10 @@ impl TranslationContext {
         Ok(())
     }
 
+    pub(super) const fn projects_file_citations(&self) -> bool {
+        self.file_search_citations.is_some()
+    }
+
     /// The wire counterpart of [`Self::normalize_output_item`]: the same public call rewrite, plus the
     /// shape fixes only upstream JSON needs. Provider fields the typed item does not model are kept.
     pub(super) fn normalize_wire_item(&self, item: &mut Value) {

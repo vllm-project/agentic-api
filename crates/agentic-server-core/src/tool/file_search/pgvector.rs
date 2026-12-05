@@ -3,6 +3,7 @@
 //! The PostgreSQL projection follows chunk publication and deletion in the
 //! metadata transaction, so failed writes cannot leave searchable index orphans.
 
+use super::ranking::RankedSearchResult;
 use super::{provider::FileSearchRepository, ranking};
 use crate::{
     storage::{
@@ -10,9 +11,7 @@ use crate::{
         file_search::{FileSearchStorage, PreparedAttachment},
         models::file_search::pgvector::{PgvectorStorage, validate_vector},
     },
-    types::file_search::{
-        FileSearchError, PgvectorConfig, SearchMode, SearchRequest, SearchResult, VectorStoreObject, invalid,
-    },
+    types::file_search::{FileSearchError, PgvectorConfig, SearchMode, SearchRequest, VectorStoreObject, invalid},
 };
 use futures::future::BoxFuture;
 use std::sync::Arc;
@@ -110,7 +109,7 @@ impl FileSearchRepository for PgvectorRepository {
         expected_dimensions: Option<usize>,
         mode: SearchMode,
         request: &'a SearchRequest,
-    ) -> BoxFuture<'a, Result<Vec<SearchResult>, FileSearchError>> {
+    ) -> BoxFuture<'a, Result<Vec<RankedSearchResult>, FileSearchError>> {
         Box::pin(async move {
             request.validate_candidates()?;
             if store_ids.is_empty() {

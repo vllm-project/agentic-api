@@ -3,8 +3,11 @@
 use std::sync::Arc;
 
 use super::FileSearchService;
+use crate::tool::file_search::RankedSearchResult;
 use crate::types::{
-    file_search::{FileSearchError, SearchMode, SearchQuery, SearchRequest, SearchResponse, invalid},
+    file_search::{
+        FileSearchError, SearchFilter, SearchMode, SearchQuery, SearchRequest, SearchResponse, SearchResult, invalid,
+    },
     vector_stores::Ranker,
 };
 
@@ -90,10 +93,13 @@ impl FileSearchService {
         if ranker.uses_model() {
             data = self.models.rerank(&queries, data, model).await?;
             let threshold = options.and_then(|options| options.score_threshold).unwrap_or(0.0);
-            data.retain(|result| result.score >= threshold);
-            data.truncate(limit);
+            data.retain(|candidate| candidate.result.score >= threshold);
         }
         self.storage.refresh_activity(store_ids).await?;
+        let mut data = self
+            .visible_ranked_results(data, request.filters.as_ref(), ranker)
+            .await?;
+        data.truncate(limit);
         Ok(SearchResponse {
             object: "vector_store.search_results.page".into(),
             search_query: queries,
@@ -101,6 +107,39 @@ impl FileSearchService {
             has_more: false,
             next_page: None,
         })
+    }
+
+    async fn visible_ranked_results(
+        &self,
+        candidates: Vec<RankedSearchResult>,
+        filter: Option<&SearchFilter>,
+        ranker: Ranker,
+    ) -> Result<Vec<SearchResult>, FileSearchError> {
+        let origins: Vec<_> = candidates
+            .iter()
+            .flat_map(|candidate| &candidate.origins)
+            .map(|source| &source.origin)
+            .collect();
+        let visible = self.storage.visible_chunk_origins(&origins, filter).await?;
+        let mut results: Vec<_> = candidates
+            .into_iter()
+            .filter_map(|mut candidate| {
+                let (source, attributes) = candidate
+                    .origins
+                    .iter()
+                    .filter_map(|source| visible.get(&source.origin).map(|attributes| (source, attributes)))
+                    .min_by(|(left, _), (right, _)| right.score.total_cmp(&left.score))?;
+                if !ranker.uses_model() {
+                    candidate.result.score = source.score;
+                }
+                candidate.result.attributes.clone_from(attributes);
+                Some(candidate.result)
+            })
+            .collect();
+        if !ranker.uses_model() {
+            results.sort_by(|left, right| right.score.total_cmp(&left.score));
+        }
+        Ok(results)
     }
     fn search_mode(&self, request: &SearchRequest) -> Result<SearchMode, FileSearchError> {
         let mode = request

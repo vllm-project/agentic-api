@@ -5,27 +5,64 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 use serde::Deserialize;
 
 use crate::{
-    storage::file_search::StoredChunk,
+    storage::file_search::{ChunkOrigin, RetrievedChunk},
     types::file_search::{FileAttributes, SearchContent, SearchMode, SearchRequest, SearchResult},
 };
 
+/// An internal result plus the indexed attachment revision used to score it.
+#[derive(Debug)]
+pub struct RankedSearchResult {
+    pub result: SearchResult,
+    pub origins: Vec<RankedOrigin>,
+}
+
+/// Score contributed by one attachment for a deduplicated passage.
+#[derive(Debug)]
+pub struct RankedOrigin {
+    pub origin: ChunkOrigin,
+    pub score: f64,
+}
+
+struct ChunkMatches {
+    best_index: usize,
+    best_score: f64,
+    origins: Vec<RankedOrigin>,
+}
+
+fn keep_best_origin(origins: &mut Vec<RankedOrigin>, origin: &ChunkOrigin, score: f64) {
+    if let Some(prior) = origins
+        .iter_mut()
+        .find(|prior| prior.origin.store_id == origin.store_id && prior.origin.generation == origin.generation)
+    {
+        if score > prior.score {
+            prior.origin.chunk_index = origin.chunk_index;
+            prior.score = score;
+        }
+    } else {
+        origins.push(RankedOrigin {
+            origin: origin.clone(),
+            score,
+        });
+    }
+}
+
 pub(super) fn rank(
-    chunks: Vec<StoredChunk>,
+    chunks: Vec<RetrievedChunk>,
     queries: &[String],
     query_embeddings: &[Vec<f64>],
     mode: SearchMode,
     request: &SearchRequest,
-) -> Vec<SearchResult> {
+) -> Vec<RankedSearchResult> {
     let chunks: Vec<_> = chunks
         .into_iter()
         .filter(|chunk| {
             request
                 .filters
                 .as_ref()
-                .is_none_or(|filter| filter.matches(&chunk.attributes))
+                .is_none_or(|filter| filter.matches(&chunk.chunk.attributes))
         })
         .collect();
-    let mut best: HashMap<(&str, &str), (usize, f64)> = HashMap::new();
+    let mut best = HashMap::<(&str, &str), ChunkMatches>::new();
     let threshold = request
         .ranking_options
         .as_ref()
@@ -33,75 +70,100 @@ pub(super) fn rank(
         .unwrap_or(0.0);
     let model_candidates = request.uses_model_ranker();
     for (query_index, query) in queries.iter().enumerate() {
-        let keyword = if mode == SearchMode::Semantic {
-            vec![0.0; chunks.len()]
-        } else {
-            bm25(&chunks, query)
-        };
-        let semantic: Vec<f64> = if mode == SearchMode::Keyword {
-            vec![0.0; chunks.len()]
-        } else {
-            chunks
-                .iter()
-                .map(|chunk| {
-                    chunk
-                        .embedding
-                        .as_ref()
-                        .map_or(0.0, |embedding| cosine(embedding, &query_embeddings[query_index]))
-                })
-                .collect()
-        };
-        let scores = match mode {
-            SearchMode::Keyword => keyword,
-            SearchMode::Semantic => semantic,
-            SearchMode::Hybrid => {
-                let weights = request
-                    .ranking_options
-                    .as_ref()
-                    .and_then(|options| options.hybrid_search.as_ref());
-                fuse(
-                    &semantic,
-                    &keyword,
-                    weights.and_then(|weights| weights.embedding_weight).unwrap_or(1.0),
-                    weights.and_then(|weights| weights.text_weight).unwrap_or(1.0),
-                )
-            }
-        };
+        let scores = query_scores(
+            &chunks,
+            query,
+            query_embeddings.get(query_index).map(Vec::as_slice),
+            mode,
+            request,
+        );
         for (index, score) in scores.into_iter().enumerate() {
             if !model_candidates && (score <= 0.0 || score < threshold) {
                 continue;
             }
-            let key = (chunks[index].file_id.as_str(), chunks[index].text.as_str());
-            let entry = best.entry(key).or_insert((index, score));
-            if score > entry.1 {
-                *entry = (index, score);
+            let chunk = &chunks[index].chunk;
+            let key = (chunk.file_id.as_str(), chunk.text.as_str());
+            let matched = best.entry(key).or_insert_with(|| ChunkMatches {
+                best_index: index,
+                best_score: score,
+                origins: Vec::new(),
+            });
+            if score > matched.best_score {
+                matched.best_index = index;
+                matched.best_score = score;
             }
+            keep_best_origin(&mut matched.origins, &chunks[index].origin, score);
         }
     }
     let mut matches: Vec<_> = best.into_values().collect();
-    matches.sort_by(|(left, left_score), (right, right_score)| {
-        right_score
-            .total_cmp(left_score)
-            .then_with(|| chunks[*left].file_id.cmp(&chunks[*right].file_id))
-            .then_with(|| chunks[*left].chunk_index.cmp(&chunks[*right].chunk_index))
+    matches.sort_by(|left, right| {
+        let left_chunk = &chunks[left.best_index].chunk;
+        let right_chunk = &chunks[right.best_index].chunk;
+        right
+            .best_score
+            .total_cmp(&left.best_score)
+            .then_with(|| left_chunk.file_id.cmp(&right_chunk.file_id))
+            .then_with(|| left_chunk.chunk_index.cmp(&right_chunk.chunk_index))
     });
     matches.truncate(request.max_num_results.unwrap_or(10));
     matches
         .into_iter()
-        .map(|(index, score)| {
-            let chunk = &chunks[index];
-            SearchResult {
-                file_id: chunk.file_id.clone(),
-                filename: chunk.filename.clone(),
-                score,
-                attributes: chunk.attributes.clone(),
-                content: vec![SearchContent {
-                    type_: "text".into(),
-                    text: chunk.text.clone(),
-                }],
+        .map(|matched| {
+            let chunk = &chunks[matched.best_index].chunk;
+            RankedSearchResult {
+                origins: matched.origins,
+                result: SearchResult {
+                    file_id: chunk.file_id.clone(),
+                    filename: chunk.filename.clone(),
+                    score: matched.best_score,
+                    attributes: chunk.attributes.clone(),
+                    content: vec![SearchContent {
+                        type_: "text".into(),
+                        text: chunk.text.clone(),
+                    }],
+                },
             }
         })
         .collect()
+}
+
+fn query_scores(
+    chunks: &[RetrievedChunk],
+    query: &str,
+    query_embedding: Option<&[f64]>,
+    mode: SearchMode,
+    request: &SearchRequest,
+) -> Vec<f64> {
+    let keyword = || bm25(chunks, query);
+    let semantic = || {
+        chunks
+            .iter()
+            .map(|chunk| {
+                chunk
+                    .chunk
+                    .embedding
+                    .as_ref()
+                    .zip(query_embedding)
+                    .map_or(0.0, |(embedding, query)| cosine(embedding, query))
+            })
+            .collect::<Vec<_>>()
+    };
+    match mode {
+        SearchMode::Keyword => keyword(),
+        SearchMode::Semantic => semantic(),
+        SearchMode::Hybrid => {
+            let weights = request
+                .ranking_options
+                .as_ref()
+                .and_then(|options| options.hybrid_search.as_ref());
+            fuse(
+                &semantic(),
+                &keyword(),
+                weights.and_then(|weights| weights.embedding_weight).unwrap_or(1.0),
+                weights.and_then(|weights| weights.text_weight).unwrap_or(1.0),
+            )
+        }
+    }
 }
 
 /// Native vector search only needs display fields. Ignoring the serialized
@@ -115,21 +177,33 @@ pub(super) struct SemanticCandidate {
     attributes: FileAttributes,
 }
 
+pub(super) struct ScoredSemanticCandidate {
+    pub(super) source: RankedOrigin,
+    pub(super) chunk: SemanticCandidate,
+}
+
+struct SemanticMatches {
+    best_chunk: SemanticCandidate,
+    best_score: f64,
+    origins: Vec<RankedOrigin>,
+}
+
 /// Keeps one best-scoring result per file and text as native queries complete.
 #[derive(Default)]
 pub(super) struct SemanticCandidateAccumulator {
-    best: HashMap<(String, String), (SemanticCandidate, f64)>,
+    best: HashMap<(String, String), SemanticMatches>,
 }
 
 impl SemanticCandidateAccumulator {
-    pub(super) fn extend(&mut self, candidates: Vec<(SemanticCandidate, f64)>, request: &SearchRequest) {
+    pub(super) fn extend(&mut self, candidates: Vec<ScoredSemanticCandidate>, request: &SearchRequest) {
         let threshold = request
             .ranking_options
             .as_ref()
             .and_then(|options| options.score_threshold)
             .unwrap_or(0.0);
         let model_candidates = request.uses_model_ranker();
-        for (chunk, score) in candidates {
+        for ScoredSemanticCandidate { source, chunk } in candidates {
+            let score = source.score;
             if (!model_candidates && (score <= 0.0 || score < threshold))
                 || !request
                     .filters
@@ -141,38 +215,55 @@ impl SemanticCandidateAccumulator {
             let key = (chunk.file_id.clone(), chunk.text.clone());
             match self.best.entry(key) {
                 Entry::Vacant(entry) => {
-                    entry.insert((chunk, score));
+                    entry.insert(SemanticMatches {
+                        best_chunk: chunk,
+                        best_score: score,
+                        origins: vec![source],
+                    });
                 }
                 Entry::Occupied(mut entry) => {
-                    if score > entry.get().1 {
-                        entry.insert((chunk, score));
+                    let matched = entry.get_mut();
+                    if score > matched.best_score {
+                        matched.best_chunk = chunk;
+                        matched.best_score = score;
                     }
+                    keep_best_origin(&mut matched.origins, &source.origin, score);
                 }
             }
         }
     }
 
-    pub(super) fn finish(self, request: &SearchRequest) -> Vec<SearchResult> {
+    pub(super) fn finish(self, request: &SearchRequest) -> Vec<RankedSearchResult> {
         let mut matches: Vec<_> = self.best.into_values().collect();
-        matches.sort_by(|(left, left_score), (right, right_score)| {
-            right_score
-                .total_cmp(left_score)
-                .then_with(|| left.file_id.cmp(&right.file_id))
-                .then_with(|| left.chunk_index.cmp(&right.chunk_index))
+        matches.sort_by(|left, right| {
+            right
+                .best_score
+                .total_cmp(&left.best_score)
+                .then_with(|| left.best_chunk.file_id.cmp(&right.best_chunk.file_id))
+                .then_with(|| left.best_chunk.chunk_index.cmp(&right.best_chunk.chunk_index))
         });
         matches.truncate(request.max_num_results.unwrap_or(10));
         matches
             .into_iter()
-            .map(|(chunk, score)| SearchResult {
-                file_id: chunk.file_id,
-                filename: chunk.filename,
-                score,
-                attributes: chunk.attributes,
-                content: vec![SearchContent {
-                    type_: "text".into(),
-                    text: chunk.text,
-                }],
-            })
+            .map(
+                |SemanticMatches {
+                     best_chunk: chunk,
+                     best_score: score,
+                     origins,
+                 }| RankedSearchResult {
+                    origins,
+                    result: SearchResult {
+                        file_id: chunk.file_id,
+                        filename: chunk.filename,
+                        score,
+                        attributes: chunk.attributes,
+                        content: vec![SearchContent {
+                            type_: "text".into(),
+                            text: chunk.text,
+                        }],
+                    },
+                },
+            )
             .collect()
     }
 }
@@ -213,7 +304,7 @@ fn terms(text: &str) -> impl Iterator<Item = &str> {
     clippy::cast_precision_loss,
     reason = "corpus and query sizes are bounded far below f64 integer precision"
 )]
-fn bm25(chunks: &[StoredChunk], query: &str) -> Vec<f64> {
+fn bm25(chunks: &[RetrievedChunk], query: &str) -> Vec<f64> {
     if chunks.is_empty() {
         return Vec::new();
     }
@@ -225,7 +316,7 @@ fn bm25(chunks: &[StoredChunk], query: &str) -> Vec<f64> {
         let mut frequencies = HashMap::<String, usize>::new();
         let mut length = 0usize;
         // Only query terms are retained; corpus vocabulary cannot amplify memory usage.
-        for term in terms(&chunk.text) {
+        for term in terms(&chunk.chunk.text) {
             length += 1;
             let term = term.to_lowercase();
             if query.contains(&term) {
@@ -278,7 +369,9 @@ fn fuse(semantic: &[f64], keyword: &[f64], embedding_weight: f64, text_weight: f
 
 #[cfg(test)]
 mod tests {
-    use super::{SemanticCandidate, SemanticCandidateAccumulator, cosine};
+    use super::{
+        ChunkOrigin, RankedOrigin, ScoredSemanticCandidate, SemanticCandidate, SemanticCandidateAccumulator, cosine,
+    };
     use crate::types::file_search::SearchRequest;
 
     #[test]
@@ -303,12 +396,42 @@ mod tests {
         let second: SemanticCandidate = serde_json::from_value(data).unwrap();
         let request = SearchRequest::default();
         let mut candidates = SemanticCandidateAccumulator::default();
-        candidates.extend(vec![(first, 0.4)], &request);
-        candidates.extend(vec![(second, 0.9)], &request);
+        let origin = ChunkOrigin {
+            store_id: "vs_1".into(),
+            file_id: "file_1".into(),
+            chunk_index: 0,
+            generation: "first".into(),
+        };
+        candidates.extend(
+            vec![ScoredSemanticCandidate {
+                source: RankedOrigin {
+                    origin: origin.clone(),
+                    score: 0.4,
+                },
+                chunk: first,
+            }],
+            &request,
+        );
+        let second_origin = ChunkOrigin {
+            store_id: "vs_2".into(),
+            ..origin
+        };
+        candidates.extend(
+            vec![ScoredSemanticCandidate {
+                source: RankedOrigin {
+                    origin: second_origin.clone(),
+                    score: 0.9,
+                },
+                chunk: second,
+            }],
+            &request,
+        );
         assert_eq!(candidates.best.len(), 1);
         let results = candidates.finish(&request);
         assert_eq!(results.len(), 1);
-        assert!((results[0].score - 0.9).abs() < f64::EPSILON);
-        assert_eq!(results[0].content[0].text, "coral reef");
+        assert!((results[0].result.score - 0.9).abs() < f64::EPSILON);
+        assert_eq!(results[0].result.content[0].text, "coral reef");
+        assert_eq!(results[0].origins.len(), 2);
+        assert_eq!(results[0].origins[1].origin, second_origin);
     }
 }

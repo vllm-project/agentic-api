@@ -2,7 +2,8 @@
 
 use super::{
     AttributeValue, ComparisonOperator, CompoundOperator, FileAttributes, FileSearchError, FilterValue, SearchFilter,
-    invalid, validate_attribute_value,
+    attributes::{valid_attribute_key, validate_attribute_value},
+    invalid,
 };
 
 impl SearchFilter {
@@ -21,8 +22,8 @@ impl SearchFilter {
                 }
             }
             Self::Comparison(filter) => {
-                if filter.key.is_empty() || filter.key.len() > 64 {
-                    return invalid("filter keys must contain 1 to 64 bytes");
+                if !valid_attribute_key(&filter.key) {
+                    return invalid("filter keys must contain 1 to 64 characters");
                 }
                 match (&filter.operator, &filter.value) {
                     (ComparisonOperator::In | ComparisonOperator::Nin, FilterValue::List(values))

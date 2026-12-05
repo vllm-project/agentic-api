@@ -9,6 +9,7 @@ use futures::future::BoxFuture;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 use super::provider::{ExactSearchOptions, FileSearchRepository, exact_search};
+use super::ranking::RankedSearchResult;
 use crate::{
     storage::{
         DbPool,
@@ -19,8 +20,7 @@ use crate::{
         models::file_search::{insert_store_sqlite, lifecycle, publish_attachment_sqlite, sqlite_vec::SqliteVecIndex},
     },
     types::file_search::{
-        FileAttributes, FileSearchError, SearchMode, SearchRequest, SearchResult, VectorStoreFileObject,
-        VectorStoreObject,
+        FileAttributes, FileSearchError, SearchMode, SearchRequest, VectorStoreFileObject, VectorStoreObject,
     },
 };
 
@@ -210,7 +210,7 @@ impl FileSearchRepository for SqliteVecRepository {
         expected_dimensions: Option<usize>,
         mode: SearchMode,
         request: &'a SearchRequest,
-    ) -> BoxFuture<'a, Result<Vec<SearchResult>, FileSearchError>> {
+    ) -> BoxFuture<'a, Result<Vec<RankedSearchResult>, FileSearchError>> {
         Box::pin(async move {
             if mode == SearchMode::Semantic {
                 self.semantic_search(store_ids, queries, query_embeddings, expected_dimensions, request)

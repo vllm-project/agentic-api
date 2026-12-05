@@ -1,6 +1,6 @@
 //! Cancellation-safe bounded text generation and vLLM reranking.
 use crate::types::{
-    file_search::{ContextualChunking, FileSearchError, SearchResult, invalid},
+    file_search::{ContextualChunking, FileSearchError, invalid},
     retrieval_models::{
         RetrievalChatRequest, RetrievalChatResponse, RetrievalMessage, RetrievalRole, RetrievalText, RetrievalTextPart,
         TextRerankRequest, TextRerankResponse,
@@ -11,6 +11,8 @@ use crate::utils::{BoundedBodyError, read_bounded_body};
 use futures::{StreamExt, TryStreamExt};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{sync::Arc, time::Duration};
+
+use super::ranking::RankedSearchResult;
 
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
@@ -156,9 +158,9 @@ impl Models {
     pub(super) async fn rerank(
         &self,
         queries: &[String],
-        mut candidates: Vec<SearchResult>,
+        mut candidates: Vec<RankedSearchResult>,
         selection: Option<&str>,
-    ) -> Result<Vec<SearchResult>, FileSearchError> {
+    ) -> Result<Vec<RankedSearchResult>, FileSearchError> {
         if candidates.is_empty() {
             return Ok(candidates);
         }
@@ -169,6 +171,7 @@ impl Models {
             .iter()
             .map(|result| {
                 result
+                    .result
                     .content
                     .first()
                     .map(|part| part.text.as_str())
@@ -204,9 +207,9 @@ impl Models {
             .await
             .map_err(|_| FileSearchError::Unavailable("File search reranking timed out".into()))??;
         for (candidate, score) in candidates.iter_mut().zip(highest) {
-            candidate.score = score;
+            candidate.result.score = score;
         }
-        candidates.sort_by(|left, right| right.score.total_cmp(&left.score));
+        candidates.sort_by(|left, right| right.result.score.total_cmp(&left.result.score));
         Ok(candidates)
     }
 
