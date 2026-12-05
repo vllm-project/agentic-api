@@ -1,3 +1,4 @@
+use super::file_citations::FileCitationEvents;
 use super::tool_search::ToolSearchStreamState;
 use super::{
     CallExecution, HasTranslator, MAX_PENDING_FUNCTION_BYTES, ToolEvent, ToolTranslator, Translation,
@@ -45,6 +46,7 @@ pub(in crate::executor) struct TranslationDispatcher {
     pending_unnamed: HashMap<u32, PendingFunctionCall>,
     pending_bytes: usize,
     first_gateway_output_index: Option<u32>,
+    file_citations: FileCitationEvents,
     tool_search: ToolSearchStreamState,
     terminal: StreamTerminalState,
 }
@@ -57,6 +59,7 @@ impl TranslationDispatcher {
             pending_unnamed: HashMap::new(),
             pending_bytes: 0,
             first_gateway_output_index: None,
+            file_citations: FileCitationEvents::default(),
             tool_search: ToolSearchStreamState::default(),
             terminal: StreamTerminalState::Open,
         }
@@ -144,7 +147,9 @@ impl TranslationDispatcher {
             }
             self.context.restore_stream_event_wire(&mut frame.wire)?;
         }
-        self.context.project_file_citations(&mut translated.frames)?;
+        if self.context.projects_file_citations() {
+            self.file_citations.project(&mut translated.frames)?;
+        }
         translated.defer_from_output_index = self.defer_from_output_index();
         Ok(translated)
     }

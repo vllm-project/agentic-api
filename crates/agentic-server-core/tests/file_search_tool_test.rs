@@ -72,10 +72,15 @@ fn search_call() -> Value {
 }
 
 fn upstream(items: Vec<Value>, streaming: bool) -> support::MockResponse {
-    upstream_with_deltas(items, streaming, &[])
+    upstream_with_message_events(items, streaming, 0, true)
 }
 
-fn upstream_with_deltas(items: Vec<Value>, streaming: bool, deltas: &[String]) -> support::MockResponse {
+fn upstream_with_message_events(
+    items: Vec<Value>,
+    streaming: bool,
+    content_index: u32,
+    part_done: bool,
+) -> support::MockResponse {
     let response = json!({"id":"resp_upstream","object":"response","created_at":0,"model":"test-model","status":"completed","output":items});
     if !streaming {
         return support::MockResponse::Json(response.to_string());
@@ -93,15 +98,12 @@ fn upstream_with_deltas(items: Vec<Value>, streaming: bool, deltas: &[String]) -
         events.push(json!({"type":"response.output_item.added","output_index":index,"item":started}));
         if item["type"] == "message" {
             let text = item["content"][0]["text"].as_str().unwrap();
-            events.push(json!({"type":"response.content_part.added","output_index":index,"content_index":0,"item_id":item["id"],"part":{"type":"output_text","text":"","annotations":[]}}));
-            let default_delta = [text.to_owned()];
-            let deltas = if deltas.is_empty() { &default_delta } else { deltas };
-            assert_eq!(deltas.concat(), text);
-            for delta in deltas {
-                events.push(json!({"type":"response.output_text.delta","output_index":index,"content_index":0,"item_id":item["id"],"delta":delta}));
+            events.push(json!({"type":"response.content_part.added","output_index":index,"content_index":content_index,"item_id":item["id"],"part":{"type":"output_text","text":"","annotations":[]}}));
+            events.push(json!({"type":"response.output_text.delta","output_index":index,"content_index":content_index,"item_id":item["id"],"delta":text}));
+            events.push(json!({"type":"response.output_text.done","output_index":index,"content_index":content_index,"item_id":item["id"],"text":text}));
+            if part_done {
+                events.push(json!({"type":"response.content_part.done","output_index":index,"content_index":content_index,"item_id":item["id"],"part":item["content"][0]}));
             }
-            events.push(json!({"type":"response.output_text.done","output_index":index,"content_index":0,"item_id":item["id"],"text":text}));
-            events.push(json!({"type":"response.content_part.done","output_index":index,"content_index":0,"item_id":item["id"],"part":item["content"][0]}));
         }
         events.push(json!({"type":"response.output_item.done","output_index":index,"item":item}));
     }
@@ -267,6 +269,38 @@ async fn file_search_blocking_and_streaming_preserve_context_include_and_citatio
             );
         }
     }
+}
+
+#[tokio::test]
+async fn file_search_stream_projects_citations_when_the_provider_only_completes_the_item() {
+    let (service, store_id, file_id, _files) = fixture().await;
+    let llm = support::MockServer::start_deque(vec![
+        upstream(vec![search_call()], true),
+        upstream_with_message_events(vec![answer(&file_id)], true, 1, false),
+    ])
+    .await;
+    let ctx = context(service, llm.url()).await;
+    let mut request = support::make_request("What does the coral policy protect?", false, true, None, None);
+    request.tools =
+        Some(serde_json::from_value(json!([{"type":"file_search","vector_store_ids":[store_id]}])).unwrap());
+    let (response, events) = collect(ExecuteRequest::new(request, ctx).run().await.unwrap()).await;
+    let output = serde_json::to_value(&response.output).unwrap();
+    let citations: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "response.output_text.annotation.added")
+        .collect();
+    assert_eq!(citations.len(), 1);
+    let citation = citations[0];
+    let message_done = events
+        .iter()
+        .find(|event| event["type"] == "response.output_item.done" && event["item"]["type"] == "message")
+        .unwrap();
+    assert_eq!(citation["item_id"], message_done["item"]["id"]);
+    assert_eq!(citation["output_index"], message_done["output_index"]);
+    assert_eq!(citation["content_index"], 1);
+    assert_eq!(citation["annotation_index"], 0);
+    assert_eq!(citation["annotation"], output[1]["content"][0]["annotations"][0]);
+    assert!(citation["sequence_number"].as_u64() < message_done["sequence_number"].as_u64());
 }
 
 fn assert_search_continuation(live: &[Value], continued: &[Value], output: &[Value]) {

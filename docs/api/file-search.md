@@ -318,6 +318,12 @@ Answers may include `【file-id】` citation markers. Valid markers produce type
 is annotated only when the model cites a retrieved file. Streaming keeps text
 deltas and final text identical, and includes annotations on completed content
 parts, output items, and the terminal response.
+The gateway emits `response.output_text.annotation.added` immediately before the
+corresponding content part completion. When the upstream supplies completed content
+only on the output item, the event precedes the item completion. OpenAI can emit
+the annotation during text deltas. The gateway uses completed content to validate
+the citation and assign its annotation index.
+
 Citation validation applies to gateway-owned `file_search` execution. Native upstream
 annotations are preserved when the gateway does not own that tool, including when a
 client function happens to be named `file_search`.

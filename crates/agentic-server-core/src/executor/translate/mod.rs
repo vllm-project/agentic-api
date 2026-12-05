@@ -5,6 +5,7 @@ mod client;
 mod context;
 mod custom;
 mod dispatcher;
+mod file_citations;
 mod function;
 mod json_string;
 mod namespace;
