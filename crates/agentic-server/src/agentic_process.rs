@@ -2,16 +2,17 @@ mod catalog;
 mod harness;
 mod server;
 
-pub use server::{run_server, server_args, server_binary_path};
+pub use server::{ensure_server_binary, run_server, server_args, server_binary_path};
 use server::{server_command, stop_server};
 
 pub use catalog::resolve_model;
 #[cfg(test)]
 use catalog::{CATALOG_MODEL_GRACE, CatalogBudget, MAX_CATALOG_BYTES, catalog_selection};
 use catalog::{CodexModelSelection, resolve_codex_selection};
+pub use harness::validate_harness_binary;
 #[cfg(test)]
 use harness::{build_harness_command, harness_launch_args};
-use harness::{harness_environment, prepare_attached_harness_environment, spawn_harness, validate_claude_passthrough};
+use harness::{prepare_harness_environment, spawn_harness, stop_harness, validate_claude_passthrough};
 
 use std::{path::Path, time::Duration};
 
@@ -20,7 +21,8 @@ use reqwest::Client;
 use tokio::time::{Instant, sleep};
 
 use crate::{
-    agentic_cli::{Harness, HarnessOptions},
+    agentic_cli::{AttachedHarnessOptions, Harness, HarnessOptions, SourceOptions},
+    agentic_harness::HarnessEnv,
     agentic_output::redact_url,
     server::shutdown_signal,
 };
@@ -32,10 +34,25 @@ use crate::{
 pub const DEFAULT_CLAUDE_EFFORT: &str = "medium";
 const CLAUDE_EFFORT_ENV: &str = "AGENTIC_CLAUDE_EFFORT";
 const PLACEHOLDER_MODEL: &str = "agentic-api";
-/// Readiness budget for a gateway the launcher did not start.
-const ATTACHED_GATEWAY_TIMEOUT: Duration = Duration::from_secs(30);
-/// Readiness poll interval for a gateway the launcher did not start.
-const ATTACHED_GATEWAY_INTERVAL: Duration = Duration::from_millis(250);
+/// Readiness and catalog polling schedule for a gateway the launcher did not start.
+const ATTACHED_GATEWAY_POLL: PollSchedule = PollSchedule::new(Duration::from_secs(30), Duration::from_millis(250));
+
+/// Wall-clock timeout and retry interval for gateway readiness and catalog polling.
+#[derive(Clone, Copy, Debug)]
+pub struct PollSchedule {
+    /// Overall wall-clock budget for polling.
+    pub timeout: Duration,
+    /// Delay between attempts.
+    pub interval: Duration,
+}
+
+impl PollSchedule {
+    /// Creates a polling schedule from an overall timeout and retry interval.
+    #[must_use]
+    pub const fn new(timeout: Duration, interval: Duration) -> Self {
+        Self { timeout, interval }
+    }
+}
 
 #[must_use]
 pub fn claude_effort() -> String {
@@ -54,11 +71,10 @@ pub fn claude_effort() -> String {
 pub async fn wait_for_gateway(
     client: &Client,
     gateway_url: &str,
-    timeout: Duration,
-    interval: Duration,
+    poll: PollSchedule,
     skip_llm_ready_check: bool,
 ) -> Result<(), Error> {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now() + poll.timeout;
     let health_url = format!("{}/health", gateway_url.trim_end_matches('/'));
     let ready_url = format!("{}/ready", gateway_url.trim_end_matches('/'));
     let ready = tokio::time::timeout_at(deadline, async {
@@ -78,7 +94,7 @@ pub async fn wait_for_gateway(
                 // A completed future can win timeout polling after the deadline.
                 return Instant::now() < deadline;
             }
-            sleep(interval).await;
+            sleep(poll.interval).await;
         }
         false
     })
@@ -102,36 +118,66 @@ enum HarnessModel {
     Claude(String),
 }
 
+enum HarnessModelSource<'a> {
+    Session(&'a SourceOptions),
+    Attached(&'a str),
+}
+
+struct HarnessLaunchSpec<'a> {
+    harness: Harness,
+    gateway_url: &'a str,
+    api_key: Option<&'a str>,
+    model_source: HarnessModelSource<'a>,
+    poll: PollSchedule,
+    skip_llm_ready_check: bool,
+    inherit_claude_auth_token: bool,
+}
+
 /// Resolve the model each harness will run.
 ///
 /// Codex reads its model and capabilities from the gateway catalog; Claude Code keeps using the
-/// upstream model listing, which needs no capability metadata.
+/// upstream model listing (or explicit attached model), which needs no capability metadata.
 ///
 /// # Errors
 ///
 /// Returns a configuration error when no model can be resolved.
-async fn resolve_harness_model(
-    client: &Client,
-    harness: Harness,
-    gateway_url: &str,
-    options: &HarnessOptions,
-) -> Result<HarnessModel, Error> {
-    match harness {
-        Harness::Codex => Ok(HarnessModel::Codex(
-            resolve_codex_selection(
-                client,
-                gateway_url,
-                options.source.upstream.as_ref().and(options.source.model.as_deref()),
-                options.common.api_key.as_deref(),
-                Duration::from_secs_f64(options.common.llm_ready_timeout_s),
-                Duration::from_secs_f64(options.common.llm_ready_interval_s),
-            )
-            .await?,
-        )),
-        Harness::Claude => Ok(HarnessModel::Claude(
-            resolve_model(client, &options.source, options.common.api_key.as_deref()).await?,
-        )),
+async fn resolve_harness_model(client: &Client, spec: &HarnessLaunchSpec<'_>) -> Result<HarnessModel, Error> {
+    match spec.harness {
+        Harness::Codex => {
+            let requested_model = match spec.model_source {
+                HarnessModelSource::Session(source) => source.upstream.as_ref().and(source.model.as_deref()),
+                HarnessModelSource::Attached(model) => Some(model),
+            };
+            Ok(HarnessModel::Codex(
+                resolve_codex_selection(client, spec.gateway_url, requested_model, spec.api_key, spec.poll).await?,
+            ))
+        }
+        Harness::Claude => {
+            let model = match spec.model_source {
+                HarnessModelSource::Session(source) => resolve_model(client, source, spec.api_key).await?,
+                HarnessModelSource::Attached(model) => model.to_owned(),
+            };
+            Ok(HarnessModel::Claude(model))
+        }
     }
+}
+
+async fn prepare_harness_launch(
+    spec: &HarnessLaunchSpec<'_>,
+    session_root: &Path,
+    claude_state_root: &Path,
+) -> Result<HarnessEnv, Error> {
+    let client = gateway_client()?;
+    wait_for_gateway(&client, spec.gateway_url, spec.poll, spec.skip_llm_ready_check).await?;
+    let model = resolve_harness_model(&client, spec).await?;
+    prepare_harness_environment(
+        &model,
+        spec.gateway_url,
+        spec.api_key,
+        spec.inherit_claude_auth_token,
+        session_root,
+        claude_state_root,
+    )
 }
 
 /// Run one gateway-plus-harness session and return the harness exit status.
@@ -158,20 +204,20 @@ pub async fn run_session(
     let session_root = create_session_root("agentic-api-session")?;
     let claude_state_root = harness_state_root(harness, session_root.path())?;
     let mut server = server_command(current_exe, &options.source, &options.common)?.spawn()?;
+    let spec = HarnessLaunchSpec {
+        harness,
+        gateway_url: &gateway_url,
+        api_key: options.common.api_key.as_deref(),
+        model_source: HarnessModelSource::Session(&options.source),
+        poll: PollSchedule::new(
+            Duration::from_secs_f64(options.common.llm_ready_timeout_s),
+            Duration::from_secs_f64(options.common.llm_ready_interval_s),
+        ),
+        skip_llm_ready_check: options.common.skip_llm_ready_check,
+        inherit_claude_auth_token: true,
+    };
     let result = async {
-        let preparation = async {
-            let client = gateway_client()?;
-            wait_for_gateway(
-                &client,
-                &gateway_url,
-                Duration::from_secs_f64(options.common.llm_ready_timeout_s),
-                Duration::from_secs_f64(options.common.llm_ready_interval_s),
-                options.common.skip_llm_ready_check,
-            )
-            .await?;
-            let model = resolve_harness_model(&client, harness, &gateway_url, &options).await?;
-            harness_environment(&model, &gateway_url, &options, session_root.path(), &claude_state_root)
-        };
+        let preparation = prepare_harness_launch(&spec, session_root.path(), &claude_state_root);
         let harness_env = tokio::select! {
             biased;
             () = &mut shutdown => return stop_server(&mut server).await.map_err(Into::into),
@@ -184,13 +230,9 @@ pub async fn run_session(
         let mut harness_child = spawn_harness(harness, options.common.yolo, &options.harness_args, &harness_env)?;
         tokio::select! {
             status = harness_child.wait() => status.map_err(Into::into),
-            () = &mut shutdown => {
-                let _ = harness_child.kill().await;
-                harness_child.wait().await.map_err(Into::into)
-            }
+            () = &mut shutdown => stop_harness(&mut harness_child).await.map_err(Into::into),
             status = server.wait() => {
-                let _ = harness_child.kill().await;
-                let _ = harness_child.wait().await;
+                let _ = stop_harness(&mut harness_child).await;
                 Err(Error::LlmProcessExited { status: status?.to_string() })
             }
         }
@@ -206,64 +248,43 @@ pub async fn run_session(
 ///
 /// Returns an error when the gateway is not ready, configuration cannot be written, or the harness cannot start.
 pub async fn run_attached_harness(
-    harness: crate::agentic_cli::Harness,
-    options: crate::agentic_cli::AttachedHarnessOptions,
+    harness: Harness,
+    options: AttachedHarnessOptions,
 ) -> Result<std::process::ExitStatus, Error> {
-    if matches!(harness, crate::agentic_cli::Harness::Claude) {
+    if matches!(harness, Harness::Claude) {
         validate_claude_passthrough(&options.harness_args)?;
     }
+    let shutdown = shutdown_signal()?;
+    tokio::pin!(shutdown);
     let session_root = create_session_root("agentic-api-harness")?;
     let claude_state_root = harness_state_root(harness, session_root.path())?;
+    let spec = HarnessLaunchSpec {
+        harness,
+        gateway_url: &options.gateway_url,
+        api_key: options.api_key.as_deref(),
+        model_source: HarnessModelSource::Attached(&options.model),
+        poll: ATTACHED_GATEWAY_POLL,
+        skip_llm_ready_check: false,
+        inherit_claude_auth_token: false,
+    };
 
     let result = async {
-        let client = gateway_client()?;
-        wait_for_gateway(
-            &client,
-            &options.gateway_url,
-            ATTACHED_GATEWAY_TIMEOUT,
-            ATTACHED_GATEWAY_INTERVAL,
-            false,
-        )
-        .await?;
-        let harness_model = match harness {
-            Harness::Codex => HarnessModel::Codex(
-                resolve_codex_selection(
-                    &client,
-                    &options.gateway_url,
-                    Some(&options.model),
-                    options.api_key.as_deref(),
-                    ATTACHED_GATEWAY_TIMEOUT,
-                    ATTACHED_GATEWAY_INTERVAL,
-                )
-                .await?,
-            ),
-            Harness::Claude => HarnessModel::Claude(options.model.clone()),
+        let preparation = prepare_harness_launch(&spec, session_root.path(), &claude_state_root);
+        let harness_env = tokio::select! {
+            biased;
+            () = &mut shutdown => {
+                return Err(Error::Config("interrupted while preparing harness".to_owned()));
+            }
+            result = preparation => result?,
         };
-        let mut harness_env = prepare_attached_harness_environment(
-            &harness_model,
-            session_root.path(),
-            &claude_state_root,
-            &options.gateway_url,
-            options.api_key.as_deref(),
-        )?;
-        if matches!(harness, Harness::Claude) {
-            harness_env
-                .environment
-                .insert("CLAUDE_CODE_EFFORT_LEVEL".to_owned(), claude_effort());
-        }
         if !options.quiet {
             println!("{}", harness_env.summary);
         }
         let mut child = spawn_harness(harness, options.yolo, &options.harness_args, &harness_env)?;
-        let status = tokio::select! {
-            status = child.wait() => status?,
-            signal = tokio::signal::ctrl_c() => {
-                signal?;
-                let _ = child.kill().await;
-                child.wait().await?
-            }
-        };
-        Ok(status)
+        tokio::select! {
+            status = child.wait() => status.map_err(Into::into),
+            () = &mut shutdown => stop_harness(&mut child).await.map_err(Into::into),
+        }
     }
     .await;
     let _ = tokio::fs::remove_dir_all(session_root.path()).await;
