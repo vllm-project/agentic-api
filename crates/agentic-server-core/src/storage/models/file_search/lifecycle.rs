@@ -10,8 +10,8 @@ use crate::storage::{
     file_search::{StoredChunk, validate_capacity_with_limit},
 };
 use crate::types::file_search::{
-    FileAttributes, FileCounts, FileSearchError, UpdateVectorStoreRequest, VectorStoreExpirationAnchor,
-    VectorStoreExpiresAfter, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
+    AttachmentStatus, FileAttributes, FileCounts, FileSearchError, UpdateVectorStoreRequest,
+    VectorStoreExpirationAnchor, VectorStoreExpiresAfter, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus,
 };
 use crate::utils::common::utcnow_str;
 
