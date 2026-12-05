@@ -145,12 +145,13 @@ async fn fixture(pool: Arc<DbPool>, options: &PgvectorConfig) -> (PgvectorReposi
 }
 
 async fn assert_index_plan(pool: &DbPool, method: &str, store: &VectorStoreObject) {
-    sqlx::query("ANALYZE file_search_pgvector_chunks")
+    sqlx::query("ANALYZE file_search_pgvector_chunks, file_search_chunks")
         .execute(pool)
         .await
         .unwrap();
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SET LOCAL enable_seqscan = off")
+    // Validate the index path is available regardless of cost estimates for this small fixture.
+    sqlx::raw_sql("SET LOCAL enable_seqscan = off; SET LOCAL enable_sort = off")
         .execute(&mut *tx)
         .await
         .unwrap();
