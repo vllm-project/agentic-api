@@ -1235,6 +1235,7 @@ bytes and boundary.
 | `files-image` | `Qwen/Qwen2.5-VL-3B-Instruct` | upload the `red-blue-64.png` fixture as `colors.png` (`vision`), retrieval, an `input_image.file_id` answer (`Red, Blue`), a continuation, delete, the post-delete continuation (`404`), `notes.txt` as `input_image` (`400`), delete |
 | `files-errors` | `Qwen/Qwen2.5-3B-Instruct` | invalid purpose, missing `file`, missing multipart body, and missing-file metadata, content, and delete (`404`) |
 | `files-api` | text model | every upload purpose with text, image, PDF (`notes.pdf`), empty, and binary content; listing with `limit`, `after`, and `purpose` plus invalid list parameters; metadata and content retrieval; repeated deletion |
+| `files-expiration` | no inference | multipart expiration bounds, a batch upload with implicit expiration, retrieval of the deadline, and list requests with default and boundary limits |
 | `files-input` | text model | `input_file` by `file_id` (text, PDF, image), inline PDF `file_data`, `file_url`, `file_id` with `filename` or `file_data`, `input_image` by `file_id` (image with `detail`, PDF, with `image_url`), a missing file, `store: false`, streaming, then continuing after deleting the response, the file, or a conversation item's file |
 | `files-search` | text model | vector store creation with `file_ids`, retrieval and listing, attaching a file with `attributes`, search with filters, ranking, list queries, and invalid parameters, then the Responses `file_search` tool with `include`, streaming, `tool_choice`, filters, continuation, missing or empty `vector_store_ids`, and after detaching, deleting a file, and deleting the store |
 | `files-search-history` | text model | search without including results and answer only `READY`; retrieve the response and history with and without `include`; recall the unquoted codeword and deployment owner with no tools, using both `previous_response_id` and a conversation; delete the recorded resources (24 HTTP exchanges) |
@@ -1285,6 +1286,14 @@ TEXT_FILE_RECORD_SET=openai \
 TEXT_FILE_SCENARIOS="files-text files-image files-errors files-api files-input files-search files-compact" \
 OPENAI_API_KEY=sk-... bash crates/agentic-server-core/tests/cassettes/record_text_file_input_cassettes.sh
 ```
+
+Select `TEXT_FILE_SCENARIOS=files-expiration` to reproduce the timestamp and
+list requests in `text_files/responses/files-api-expiration-gateway-local-files-probe.yaml`.
+Use `TEXT_FILE_RECORD_SET=gateway` and `MODEL=local-files-probe` with an empty
+gateway database. When replaying, map recorded file IDs to the IDs from each
+successful upload and compare expiration as `expires_at - created_at`.
+Use an isolated OpenAI project for the OpenAI recording. The HTTP integration
+test exercises large transfers because the recorder stores uploaded bytes inline.
 
 The script validates each recording before promoting it: every successful reference answer must contain `PAPAYA-7`
 (text) or `red` and `blue` (image), the text and image gateway recordings must contain both the reference answer and

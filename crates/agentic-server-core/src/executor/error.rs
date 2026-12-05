@@ -569,6 +569,7 @@ mod tests {
             filename: "notes.txt".to_owned(),
             purpose: "user_data".to_owned(),
             status: "processed".to_owned(),
+            expires_at: None,
         };
         let mut files = ResolvedFiles::default();
         files.insert("file-1".to_owned(), (object, b"hi".to_vec()));

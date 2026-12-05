@@ -25,6 +25,7 @@ fn test_file() -> FileObject {
         filename: "search.txt".into(),
         purpose: "assistants".into(),
         status: "processed".into(),
+        expires_at: None,
     }
 }
 
@@ -288,6 +289,7 @@ async fn sqlite_vec_indexes_published_chunks_and_excludes_deleted_rows() {
         filename: "notes.txt".into(),
         purpose: "assistants".into(),
         status: "processed".into(),
+        expires_at: None,
     };
     repository
         .stage_blob_cleanup(&file.id, "test-upload", i64::MAX)

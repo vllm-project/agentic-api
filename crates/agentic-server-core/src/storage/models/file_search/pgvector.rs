@@ -7,6 +7,7 @@ use super::StoredChunk;
 use crate::storage::{DbPool, schema::pgvector::PgvectorSchema};
 mod filter;
 use crate::types::file_search::{FileSearchError, PgvectorConfig, PgvectorIndex, SearchFilter, SearchMode, invalid};
+use crate::utils::common::utcnow_str;
 use filter::{CandidateSql, push_filter};
 
 #[derive(Clone)]
@@ -83,7 +84,9 @@ impl PgvectorStorage {
                     }
                     sql.push_bind(store);
                 }
-                sql.push(")");
+                sql.push(") AND file_search_pgvector_chunks.file_id IN (SELECT id FROM file_search_files WHERE expires_at IS NULL OR expires_at > ")
+                    .push_bind(utcnow_str().to_string())
+                    .push("::bigint)");
                 if let Some(filter) = filter {
                     sql.push(" AND ");
                     push_filter(&mut sql, filter)?;

@@ -11,11 +11,12 @@ use std::{
 
 use tokio::{
     fs,
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     sync::OnceCell,
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::tool::file_search::MAX_FILE_BYTES;
 use crate::types::file_search::{FileSearchError, cancelled_upload_error, validate_file_id};
 
 /// Blob storage on a local filesystem or a shared persistent volume.
@@ -59,6 +60,16 @@ impl LocalFiles {
         bytes: &[u8],
         cancelled: &CancellationToken,
     ) -> Result<(), FileSearchError> {
+        self.publish_stream(id, &mut io::Cursor::new(bytes), cancelled).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn publish_stream(
+        &self,
+        id: &str,
+        reader: &mut (dyn AsyncRead + Send + Unpin),
+        cancelled: &CancellationToken,
+    ) -> Result<usize, FileSearchError> {
         let destination = self.path(id)?;
         let temporary = self.directory.join(format!(".upload-{id}"));
         self.ensure_directory().await?;
@@ -71,27 +82,41 @@ impl LocalFiles {
             .await
             .map_err(|source| io_error("staging creation", source))?;
         let written = async {
-            for chunk in bytes.chunks(64 * 1024) {
-                if cancelled.is_cancelled() {
-                    return Err(cancelled_upload_error());
+            let mut total = 0usize;
+            let mut buffer = vec![0; 64 * 1024];
+            loop {
+                let len = tokio::select! {
+                    biased;
+                    () = cancelled.cancelled() => return Err(cancelled_upload_error()),
+                    result = reader.read(&mut buffer) => result.map_err(|source| io_error("upload read", source))?,
+                };
+                if len == 0 {
+                    break;
                 }
-                file.write_all(chunk)
+                total = total.saturating_add(len);
+                if total > MAX_FILE_BYTES {
+                    return Err(FileSearchError::InvalidRequest("File exceeds 512 MiB".into()));
+                }
+                file.write_all(&buffer[..len])
                     .await
                     .map_err(|source| io_error("write", source))?;
             }
             file.flush().await.map_err(|source| io_error("flush", source))?;
             file.sync_all().await.map_err(|source| io_error("sync", source))?;
-            Ok(())
+            Ok(total)
         }
         .await;
         // Tokio may have a buffered write in flight when cancellation was observed.
         // Finish it before unlinking so cleanup also works on Windows.
         let flushed = file.flush().await.map_err(|source| io_error("flush", source));
         drop(file);
-        if let Err(error) = written.and(flushed) {
-            remove_if_present(&temporary).await?;
-            return Err(error);
-        }
+        let total = match written.and_then(|total| flushed.map(|()| total)) {
+            Ok(total) => total,
+            Err(error) => {
+                remove_if_present(&temporary).await?;
+                return Err(error);
+            }
+        };
         if cancelled.is_cancelled() {
             remove_if_present(&temporary).await?;
             return Err(cancelled_upload_error());
@@ -110,7 +135,7 @@ impl LocalFiles {
             remove_if_present(&destination).await?;
             return Err(error);
         }
-        Ok(())
+        Ok(total)
     }
 
     pub(crate) async fn read(
@@ -119,6 +144,27 @@ impl LocalFiles {
         expected_bytes: i64,
         max_bytes: usize,
     ) -> Result<Vec<u8>, FileSearchError> {
+        let file = self.open_read(id, expected_bytes, max_bytes).await?;
+        let mut bytes = Vec::new();
+        file.take(max_bytes as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|source| io_error("read", source))?;
+        if bytes.len() > max_bytes || i64::try_from(bytes.len()).ok() != Some(expected_bytes) {
+            return Err(io_error(
+                "read",
+                io::Error::new(io::ErrorKind::InvalidData, "blob size changed while reading"),
+            ));
+        }
+        Ok(bytes)
+    }
+
+    pub(crate) async fn open_read(
+        &self,
+        id: &str,
+        expected_bytes: i64,
+        max_bytes: usize,
+    ) -> Result<fs::File, FileSearchError> {
         let path = self.path(id)?;
         let metadata = fs::symlink_metadata(&path)
             .await
@@ -143,18 +189,7 @@ impl LocalFiles {
                 io::Error::new(io::ErrorKind::InvalidData, "blob size mismatch or limit exceeded"),
             ));
         }
-        let mut bytes = Vec::new();
-        file.take(max_bytes as u64 + 1)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|source| io_error("read", source))?;
-        if bytes.len() > max_bytes || bytes.len() as u64 != expected {
-            return Err(io_error(
-                "read",
-                io::Error::new(io::ErrorKind::InvalidData, "blob size changed while reading"),
-            ));
-        }
-        Ok(bytes)
+        Ok(file)
     }
 
     pub(crate) async fn remove(&self, id: &str) -> Result<(), FileSearchError> {

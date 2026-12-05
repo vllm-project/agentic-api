@@ -22,6 +22,7 @@
 #                  `input_image.file_id`, including the wrong-type rejection
 #   files-errors   invalid uploads (purpose, missing file, missing purpose) and
 #                  the missing-file errors for metadata, content, and delete
+#   files-expiration  Files timestamp and pagination boundaries
 #   files-api      every upload purpose and content kind (text, image, PDF,
 #                  empty, binary), listing with limit/after/purpose, retrieval,
 #                  content download, and repeated deletion
@@ -356,6 +357,7 @@ expected_words = {
     "image": ["red", "blue"],
     "errors": [],
     "api": [],
+    "expiration": [],
     "input": [],
     "search": [],
     "search-ranking": [],
@@ -513,7 +515,7 @@ record_provider_suite() {
         record_files_scenario errors "$provider" "$conversation_flag" "$conversation_endpoint" "$model" \
           "$BASE_DIR/files-api-errors-${provider}-${model_slug}.yaml"
         ;;
-      files-api|files-input|files-search|files-search-ranking|files-search-history|files-search-deletion|files-compact)
+      files-api|files-expiration|files-input|files-search|files-search-ranking|files-search-history|files-search-deletion|files-compact)
         local kind="${scenario#files-}"
         local name="$kind"
         [[ "$kind" == "api" ]] && name=endpoints

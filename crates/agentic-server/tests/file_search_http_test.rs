@@ -552,12 +552,10 @@ async fn files_api_rows_follow_the_recorded_upload_lookup_and_delete_rules() {
     let body: Value = response.json().await.unwrap();
     assert_eq!(error(&body)["message"], "'file' is a required property");
 
-    let file: Value = upload("vision", "colors.png", "image/png", b"png")
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let response = upload("vision", "colors.png", "image/png", b"png").await.unwrap();
+    let status = response.status();
+    let file: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "valid upload after rejections failed: {file}");
     let file_id = file["id"].as_str().unwrap();
     let deleted = api_json(client.delete(format!("{}/v1/files/{file_id}", server.url))).await;
     assert_eq!(deleted["object"], "file");
@@ -573,4 +571,87 @@ async fn files_api_rows_follow_the_recorded_upload_lookup_and_delete_rules() {
     let body: Value = response.json().await.unwrap();
     assert_eq!(error(&body)["param"], "after");
     assert_eq!(error(&body)["message"], format!("No such File object: {missing}"));
+}
+
+#[tokio::test]
+async fn files_stream_larger_uploads_and_vision_downloads() {
+    let size = 21 * 1024 * 1024;
+    let server = gateway_with(None, NonZeroUsize::new(size + 64 * 1024)).await;
+    let client = reqwest::Client::new();
+    let files_url = format!("{}/v1/files", server.url);
+    let block = bytes::Bytes::from_static(&[0xa5; 64 * 1024]);
+    let prefix = multipart_with("large.png", "image/png", "vision", b"");
+    let split = prefix.len() - b"\r\n--upload--\r\n".len();
+    let (prefix, suffix) = prefix.split_at(split);
+    let chunks = std::iter::once(bytes::Bytes::copy_from_slice(prefix))
+        .chain(std::iter::repeat_n(block, size / (64 * 1024)))
+        .chain(std::iter::once(bytes::Bytes::copy_from_slice(suffix)));
+    let upload = reqwest::Body::wrap_stream(futures::stream::iter(chunks.map(Ok::<_, std::io::Error>)));
+    let file = api_json(
+        client
+            .post(&files_url)
+            .header("content-type", "multipart/form-data; boundary=upload")
+            .body(upload),
+    )
+    .await;
+    assert_eq!(file["bytes"], size);
+    let mut response = client
+        .get(format!("{files_url}/{}/content", file["id"].as_str().unwrap()))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(response.content_length(), Some(size as u64));
+    let mut downloaded = 0;
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        assert!(chunk.iter().all(|byte| *byte == 0xa5));
+        downloaded += chunk.len();
+    }
+    assert_eq!(downloaded, size);
+}
+
+#[tokio::test]
+async fn files_expiration_form_and_list_limit() {
+    let server = gateway().await;
+    let client = reqwest::Client::new();
+    let files_url = format!("{}/v1/files", server.url);
+    let post = |body| {
+        client
+            .post(&files_url)
+            .header("content-type", "multipart/form-data; boundary=upload")
+            .body(body)
+    };
+    let bytes = multipart("expiry.txt", "expiring");
+    let mut encoded = bytes[..bytes.len() - b"--upload--\r\n".len()].to_vec();
+    encoded.extend_from_slice(
+        b"--upload\r\nContent-Disposition: form-data; name=\"expires_after[anchor]\"\r\n\r\ncreated_at\r\n--upload\r\nContent-Disposition: form-data; name=\"expires_after[seconds]\"\r\n\r\n3600\r\n--upload--\r\n",
+    );
+    let file = api_json(post(encoded)).await;
+    assert_eq!(
+        file["expires_at"].as_i64().unwrap() - file["created_at"].as_i64().unwrap(),
+        3600
+    );
+    let batch = api_json(post(multipart_with(
+        "batch.jsonl",
+        "application/jsonl",
+        "batch",
+        b"{}\n",
+    )))
+    .await;
+    assert_eq!(
+        batch["expires_at"].as_i64().unwrap() - batch["created_at"].as_i64().unwrap(),
+        2_592_000
+    );
+    let page = api_json(client.get(format!("{files_url}?limit=10000"))).await;
+    assert_eq!(page["data"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        client
+            .get(format!("{files_url}?limit=10001"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST,
+    );
 }
