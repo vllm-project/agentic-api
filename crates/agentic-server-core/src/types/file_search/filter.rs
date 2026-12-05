@@ -2,7 +2,8 @@
 
 use super::{
     AttributeValue, ComparisonOperator, CompoundOperator, FileAttributes, FileSearchError, FilterValue, SearchFilter,
-    invalid, valid_attribute_key, validate_attribute_value,
+    attributes::{valid_attribute_key, validate_attribute_value},
+    invalid,
 };
 
 impl SearchFilter {
