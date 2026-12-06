@@ -12,12 +12,13 @@ use tokio::sync::mpsc;
 use super::{GatewayCallResult, GatewayEventPlan, GatewayPublicOutputSource, GatewayScheduler};
 use crate::events::{EventFrame, EventPayload, SSEEventType};
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::gateway_accumulator::synthetic_event;
+use crate::executor::gateway_accumulator::{synthetic_event, synthetic_event_at};
+use crate::executor::item_lifecycle::{item_done_frame, item_status_frame, list_tools_finished_event};
 use crate::executor::relay::{Release, StreamRelay};
 use crate::executor::request::RequestContext;
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::types::io::output::{McpCallStatus, WebSearchCallStatus};
-use crate::types::io::{CodeInterpreterCallStatus, CodeInterpreterCallStreamEvent, OutputItem};
+use crate::types::io::{CodeInterpreterCallStatus, CodeInterpreterCallStreamEvent, FileSearchCall, OutputItem};
 use crate::types::request_response::ResponsePayload;
 use crate::types::tools::ToolSearchStatus;
 use crate::utils::common::{deserialize_from_value, serialize_to_value};
@@ -99,6 +100,21 @@ async fn emit_code_interpreter_start_events(
     Ok(())
 }
 
+async fn emit_file_search_start_events(
+    call: &FileSearchCall,
+    output_index: u32,
+    relay: &mut StreamRelay,
+) -> ExecutorResult<()> {
+    for event_type in [
+        SSEEventType::FileSearchCallInProgress,
+        SSEEventType::FileSearchCallSearching,
+    ] {
+        let mut event = item_status_frame(event_type, u64::from(output_index), &call.id)?;
+        relay.emit_local(&mut event).await?;
+    }
+    Ok(())
+}
+
 pub(in crate::executor) async fn emit_response_start_events(
     payload: &ResponsePayload,
     relay: &mut StreamRelay,
@@ -111,6 +127,7 @@ pub(in crate::executor) async fn emit_response_start_events(
     "in_progress".clone_into(&mut response.status);
     response.output.clear();
     response.usage = None;
+    response.standard_fields.completed_at = None;
     let response = serialize_to_value(&response).map_err(ExecutorError::JsonError)?;
     for event_type in [SSEEventType::ResponseCreated, SSEEventType::ResponseInProgress] {
         let mut event = synthetic_event(event_type, [("response".to_owned(), response.clone())])?;
@@ -132,12 +149,10 @@ async fn emit_gateway_added_event(
         }
         _ => output_item_value(output_item)?,
     };
-    let mut added_event = synthetic_event(
+    let mut added_event = synthetic_event_at(
         SSEEventType::OutputItemAdded,
-        [
-            ("output_index".to_owned(), serde_json::json!(output_index)),
-            ("item".to_owned(), item),
-        ],
+        u64::from(output_index),
+        [("item".to_owned(), item)],
     )?;
     relay.emit_local(&mut added_event).await?;
     Ok(())
@@ -156,60 +171,44 @@ pub(in crate::executor) async fn emit_gateway_start_events<'a>(
         };
         emit_gateway_added_event(plan.output_index, output_item, relay).await?;
         match output_item {
+            OutputItem::FileSearchCall(call) => emit_file_search_start_events(call, plan.output_index, relay).await?,
             OutputItem::WebSearchCall(web_search_call) => {
-                let mut in_progress_event = synthetic_event(
+                for event_type in [
                     SSEEventType::WebSearchCallInProgress,
-                    [
-                        ("item_id".to_owned(), serde_json::json!(web_search_call.id)),
-                        ("output_index".to_owned(), serde_json::json!(plan.output_index)),
-                    ],
-                )?;
-                relay.emit_local(&mut in_progress_event).await?;
-                let mut searching_event = synthetic_event(
                     SSEEventType::WebSearchCallSearching,
-                    [
-                        ("item_id".to_owned(), serde_json::json!(web_search_call.id)),
-                        ("output_index".to_owned(), serde_json::json!(plan.output_index)),
-                    ],
-                )?;
-                relay.emit_local(&mut searching_event).await?;
+                ] {
+                    let mut event = item_status_frame(event_type, u64::from(plan.output_index), &web_search_call.id)?;
+                    relay.emit_local(&mut event).await?;
+                }
             }
             OutputItem::McpCall(mcp_call) => {
-                let mut in_progress_event = synthetic_event(
+                let mut in_progress_event = item_status_frame(
                     SSEEventType::McpCallInProgress,
-                    [
-                        ("item_id".to_owned(), serde_json::json!(mcp_call.id)),
-                        ("output_index".to_owned(), serde_json::json!(plan.output_index)),
-                    ],
+                    u64::from(plan.output_index),
+                    &mcp_call.id,
                 )?;
                 relay.emit_local(&mut in_progress_event).await?;
                 let arguments = plan.arguments.as_deref().unwrap_or_default();
-                let mut arguments_delta_event = synthetic_event(
-                    SSEEventType::McpCallArgumentsDelta,
-                    [
-                        ("delta".to_owned(), serde_json::json!(arguments)),
-                        ("item_id".to_owned(), serde_json::json!(mcp_call.id)),
-                        ("output_index".to_owned(), serde_json::json!(plan.output_index)),
-                    ],
-                )?;
-                relay.emit_local(&mut arguments_delta_event).await?;
-                let mut arguments_done_event = synthetic_event(
-                    SSEEventType::McpCallArgumentsDone,
-                    [
-                        ("arguments".to_owned(), serde_json::json!(arguments)),
-                        ("item_id".to_owned(), serde_json::json!(mcp_call.id)),
-                        ("output_index".to_owned(), serde_json::json!(plan.output_index)),
-                    ],
-                )?;
-                relay.emit_local(&mut arguments_done_event).await?;
+                for (event_type, field) in [
+                    (SSEEventType::McpCallArgumentsDelta, "delta"),
+                    (SSEEventType::McpCallArgumentsDone, "arguments"),
+                ] {
+                    let mut event = synthetic_event_at(
+                        event_type,
+                        u64::from(plan.output_index),
+                        [
+                            (field.to_owned(), serde_json::json!(arguments)),
+                            ("item_id".to_owned(), serde_json::json!(mcp_call.id)),
+                        ],
+                    )?;
+                    relay.emit_local(&mut event).await?;
+                }
             }
             OutputItem::McpListTools(list_tools) => {
-                let mut in_progress_event = synthetic_event(
+                let mut in_progress_event = item_status_frame(
                     SSEEventType::McpListToolsInProgress,
-                    [
-                        ("item_id".to_owned(), serde_json::json!(list_tools.id)),
-                        ("output_index".to_owned(), serde_json::json!(plan.output_index)),
-                    ],
+                    u64::from(plan.output_index),
+                    &list_tools.id,
                 )?;
                 relay.emit_local(&mut in_progress_event).await?;
             }
@@ -251,6 +250,7 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
         };
         let output_index = plan.output_index;
         let completed_event = match public_output {
+            OutputItem::FileSearchCall(call) => Some((SSEEventType::FileSearchCallCompleted, call.id.as_str())),
             OutputItem::WebSearchCall(web_search_call) => (web_search_call.status != WebSearchCallStatus::Searching)
                 .then_some((SSEEventType::WebSearchCallCompleted, web_search_call.id.as_str())),
             OutputItem::McpCall(mcp_call) => Some((
@@ -261,14 +261,9 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
                 },
                 mcp_call.id.as_str(),
             )),
-            OutputItem::McpListTools(list_tools) => Some((
-                if list_tools.error.is_some() {
-                    SSEEventType::McpListToolsFailed
-                } else {
-                    SSEEventType::McpListToolsCompleted
-                },
-                list_tools.id.as_str(),
-            )),
+            OutputItem::McpListTools(list_tools) => {
+                Some((list_tools_finished_event(list_tools), list_tools.id.as_str()))
+            }
             // A hosted search has only the generic added/done events.
             OutputItem::CodeInterpreterCall(_)
             | OutputItem::Compaction(_)
@@ -284,7 +279,6 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
             | OutputItem::AgentMessage(_)
             | OutputItem::Unknown => continue,
         };
-        let item = output_item_value(public_output)?;
         if let OutputItem::CodeInterpreterCall(code_interpreter_call) = public_output
             && code_interpreter_call.status != CodeInterpreterCallStatus::Interpreting
         {
@@ -299,23 +293,14 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
             .await?;
         }
         if let Some((event_type, item_id)) = completed_event {
-            let mut completed_fields = serde_json::Map::from_iter([
-                ("item_id".to_owned(), serde_json::json!(item_id)),
-                ("output_index".to_owned(), serde_json::json!(output_index)),
-            ]);
+            let mut completed_fields = vec![("item_id".to_owned(), serde_json::json!(item_id))];
             if matches!(public_output, OutputItem::WebSearchCall(_)) {
-                completed_fields.insert("item".to_owned(), item.clone());
+                completed_fields.push(("item".to_owned(), output_item_value(public_output)?));
             }
-            let mut completed_event = synthetic_event(event_type, completed_fields)?;
+            let mut completed_event = synthetic_event_at(event_type, u64::from(output_index), completed_fields)?;
             relay.emit_local(&mut completed_event).await?;
         }
-        let mut done_event = synthetic_event(
-            SSEEventType::OutputItemDone,
-            [
-                ("output_index".to_owned(), serde_json::json!(output_index)),
-                ("item".to_owned(), item),
-            ],
-        )?;
+        let mut done_event = item_done_frame(public_output, u64::from(output_index))?;
         relay.emit_local(&mut done_event).await?;
         if let Some(follow_up) = &plan.follow_up_output {
             emit_follow_up_events(output_index.saturating_add(1), follow_up, relay).await?;
@@ -332,13 +317,7 @@ async fn emit_follow_up_events(output_index: u32, item: &OutputItem, relay: &mut
         output.status = ToolSearchStatus::InProgress;
     }
     emit_gateway_added_event(output_index, &added, relay).await?;
-    let mut done_event = synthetic_event(
-        SSEEventType::OutputItemDone,
-        [
-            ("output_index".to_owned(), serde_json::json!(output_index)),
-            ("item".to_owned(), output_item_value(item)?),
-        ],
-    )?;
+    let mut done_event = item_done_frame(item, u64::from(output_index))?;
     relay.emit_local(&mut done_event).await?;
     Ok(())
 }
@@ -458,4 +437,45 @@ fn planned_event(scheduler: &GatewayScheduler, call_index: usize) -> ExecutorRes
     scheduler
         .event_plan(call_index)
         .ok_or_else(|| ExecutorError::StreamError("a gateway call has no event plan".to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::gateway_accumulator::StreamEvent;
+    use crate::executor::relay::RelayLimits;
+
+    /// A response the gateway completes before streaming it, such as a `compaction_trigger` turn, still starts as an
+    /// in-progress response with no completion time.
+    #[tokio::test]
+    async fn start_events_carry_no_completion_time() {
+        let payload: ResponsePayload = deserialize_from_value(serde_json::json!({
+            "id": "resp_1",
+            "object": "response",
+            "created_at": 1,
+            "model": "test-model",
+            "status": "completed",
+            "completed_at": 2,
+        }))
+        .unwrap();
+        let (sender, mut receiver) = mpsc::channel(4);
+        let mut relay = StreamRelay::client(sender, RelayLimits::default());
+
+        emit_response_start_events(&payload, &mut relay).await.unwrap();
+        drop(relay);
+
+        let mut started = Vec::new();
+        while let Some(StreamEvent::Frame(frame)) = receiver.recv().await {
+            let data = frame
+                .content
+                .lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .unwrap();
+            let event: serde_json::Value = serde_json::from_str(data).unwrap();
+            assert_eq!(event["response"]["status"], "in_progress");
+            assert!(event["response"]["completed_at"].is_null(), "{event}");
+            started.push(event["type"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(started, ["response.created", "response.in_progress"]);
+    }
 }

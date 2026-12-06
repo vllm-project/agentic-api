@@ -7,10 +7,11 @@ use crate::events::SSEEventType;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::gateway_accumulator::{
     GatewayStreamAccumulator, STREAM_EVENT_BUFFER, StreamEvent, executor_error_frame, synthetic_event,
-    terminal_response_frame,
+    synthetic_event_at, terminal_response_frame,
 };
 use crate::executor::inference::UpstreamHeaders;
 use crate::executor::inference::{BoxStream, DONE_MARKER};
+use crate::executor::item_lifecycle::item_status_frame;
 use crate::executor::multi_agent::RunControlReceiver;
 use crate::executor::persist::{TurnOutput, persist};
 use crate::executor::pipeline::AgentPipeline;
@@ -22,13 +23,11 @@ use crate::tool::{ToolSearchMetadata, ToolSearchState};
 use crate::types::io::OutputItem;
 use crate::types::io::output::McpListTools;
 use crate::types::request_response::ResponsePayload;
-use crate::types::tools::ResponsesTool;
 use crate::utils::common::serialize_to_value;
 use crate::utils::common::utcnow_str;
 use async_stream::stream;
 use futures::StreamExt;
 use producer::ProducerEvent;
-use std::num::NonZeroU64;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::Instrument as _;
@@ -68,21 +67,15 @@ pub(super) async fn run_stream(
     let clock = execution.clock().clone();
     let relay_clock = clock.clone();
     let mut frames = Box::pin(stream! {
-        let failure_context = StreamFailureContext::from(&ctx);
+        let failure_context = ResponseShell::from(&ctx);
         let (event_tx, event_rx) = mpsc::channel(STREAM_EVENT_BUFFER);
         let exec_ctx_for_run = Arc::clone(&exec_ctx);
         let relay = StreamRelay::client(event_tx, RelayLimits::with_event_bytes(options.max_event_bytes));
-        let mut agent = AgentPipeline::new(ctx, tool_search_state, relay);
+        let mut agent = AgentPipeline::new(ctx, tool_search_state, relay, auth.map(Arc::new));
         agent.control = control;
         agent.set_execution_clock(clock.clone());
         let run = async move {
-            let result = Box::pin(run_until_gateway_tools_complete(
-                &mut agent,
-                exec_ctx_for_run.as_ref(),
-                auth.as_ref(),
-                true,
-            ))
-            .await;
+            let result = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx_for_run.as_ref())).await;
             let (ctx, stream_accumulator) = agent.into_parts();
             (result.map(|(payload, metadata)| (payload, ctx, metadata)), stream_accumulator)
         };
@@ -160,7 +153,7 @@ pub(super) async fn run_stream(
 
 fn failed_stream_chunk(
     error: &ExecutorError,
-    context: &StreamFailureContext,
+    context: &ResponseShell,
     accumulator: &mut GatewayStreamAccumulator,
     next_sequence_number: u64,
 ) -> String {
@@ -183,7 +176,7 @@ fn failed_stream_chunk(
 fn mcp_list_tools_failed_chunk(
     listing: &McpListTools,
     error: &ExecutorError,
-    context: &StreamFailureContext,
+    context: &ResponseShell,
     accumulator: &mut GatewayStreamAccumulator,
 ) -> Result<String, ExecutorError> {
     let item = OutputItem::McpListTools(listing.clone());
@@ -193,30 +186,22 @@ fn mcp_list_tools_failed_chunk(
     let started = serialize_to_value(&started).map_err(ExecutorError::JsonError)?;
     let mut failed = context.failed_payload(error);
     failed.output = vec![item.clone()];
-    let item_fields = || {
-        [
-            ("item_id".to_owned(), serde_json::json!(listing.id)),
-            ("output_index".to_owned(), serde_json::json!(0)),
-        ]
-    };
     let frames = vec![
         synthetic_event(
             SSEEventType::ResponseCreated,
             [("response".to_owned(), started.clone())],
         )?,
         synthetic_event(SSEEventType::ResponseInProgress, [("response".to_owned(), started)])?,
-        synthetic_event(
+        synthetic_event_at(
             SSEEventType::OutputItemAdded,
-            [
-                ("output_index".to_owned(), serde_json::json!(0)),
-                (
-                    "item".to_owned(),
-                    serialize_to_value(&item).map_err(ExecutorError::JsonError)?,
-                ),
-            ],
+            0,
+            [(
+                "item".to_owned(),
+                serialize_to_value(&item).map_err(ExecutorError::JsonError)?,
+            )],
         )?,
-        synthetic_event(SSEEventType::McpListToolsInProgress, item_fields())?,
-        synthetic_event(SSEEventType::McpListToolsFailed, item_fields())?,
+        item_status_frame(SSEEventType::McpListToolsInProgress, 0, &listing.id)?,
+        item_status_frame(SSEEventType::McpListToolsFailed, 0, &listing.id)?,
         executor_error_frame(error),
         terminal_response_frame(&failed)?,
     ];
@@ -267,73 +252,39 @@ async fn completed_stream_chunk(
     }
 }
 
-pub(super) struct StreamFailureContext {
-    response_id: String,
-    conversation_id: Option<String>,
-    model: String,
-    previous_response_id: Option<String>,
-    instructions: Option<String>,
-    max_tool_calls: Option<u64>,
-    /// The public declarations, stripped of credentials and discovery details, as every lifecycle frame echoes them.
-    tools: Option<Vec<ResponsesTool>>,
-    standard_fields: crate::types::request_response::StandardResponseFields,
-}
+/// A response with this request's identity, echoed settings, and public tool declarations and no output, built
+/// before the request context moves into the run: a stream failure, or a background response before its terminal
+/// result.
+pub(super) struct ResponseShell(ResponsePayload);
 
-impl From<&RequestContext> for StreamFailureContext {
+impl From<&RequestContext> for ResponseShell {
     fn from(ctx: &RequestContext) -> Self {
-        Self {
-            response_id: ctx.response_id.clone(),
-            conversation_id: ctx.conversation_id.clone(),
-            model: ctx.enriched_request.model.clone(),
-            previous_response_id: ctx.original_request.previous_response_id.clone(),
-            instructions: ctx.original_request.instructions.clone(),
-            max_tool_calls: ctx.max_tool_calls().map(NonZeroU64::get),
-            tools: ctx.original_request.tools.clone().map(|mut tools| {
-                for tool in &mut tools {
-                    tool.sanitize_for_persistence();
-                }
-                tools
-            }),
-            standard_fields: {
-                let mut fields = crate::types::request_response::StandardResponseFields::default();
-                fields.apply_request(&ctx.original_request);
-                fields
-            },
-        }
+        let mut payload = ctx.response_shell(ctx.enriched_request.model.clone(), "failed");
+        payload.instructions.clone_from(&ctx.original_request.instructions);
+        // The public declarations, stripped of credentials and discovery details, as every lifecycle frame echoes them.
+        payload.tools = ctx.original_request.tools.clone().map(|mut tools| {
+            for tool in &mut tools {
+                tool.sanitize_for_persistence();
+            }
+            tools
+        });
+        Self(payload)
     }
 }
 
-impl StreamFailureContext {
+impl ResponseShell {
     pub(super) fn failed_payload(&self, error: &ExecutorError) -> ResponsePayload {
-        ResponsePayload {
-            id: self.response_id.clone(),
-            object: "response".to_owned(),
-            created_at: utcnow_str(),
-            model: self.model.clone(),
-            status: "failed".to_owned(),
-            output: Vec::new(),
-            usage: None,
-            incomplete_details: None,
-            error: Some({
-                let mut details = serde_json::json!({
-                    "message": error.error_message(),
-                    "type": error.error_type(),
-                    "code": error.error_code(),
-                });
-                if let Some(param) = error.error_param() {
-                    details["param"] = serde_json::json!(param);
-                }
-                details
-            }),
-            previous_response_id: self.previous_response_id.clone(),
-            conversation: self.conversation_id.clone(),
-            instructions: self.instructions.clone(),
-            max_tool_calls: self.max_tool_calls,
-            service_tier: None,
-            tools: self.tools.clone(),
-            tool_choice: None,
-            standard_fields: self.standard_fields.clone(),
-        }
+        let mut payload = self.payload("failed");
+        payload.error = Some(error.failed_response_error());
+        payload
+    }
+
+    /// The response with `status`, no output, and no error, created now.
+    pub(super) fn payload(&self, status: &str) -> ResponsePayload {
+        let mut payload = self.0.clone();
+        status.clone_into(&mut payload.status);
+        payload.created_at = utcnow_str();
+        payload
     }
 }
 

@@ -3,10 +3,11 @@ use std::pin::Pin;
 
 use super::registry::ToolType;
 
+use crate::types::file_search::FileSearchError;
 use crate::types::io::input::hosted_search_output_text;
 use crate::types::io::output::{FunctionToolCall, GatewayCallStatus, OutputItem};
 use crate::types::io::{FunctionTool, InputItem, InputToolSearchCall, ToolSearchCall, ToolSearchOutputMessage};
-use crate::types::tools::ToolSearchStatus;
+use crate::types::tools::{McpDiscoveredToolParam, ToolSearchStatus};
 
 pub(crate) const MAX_GATEWAY_TOOL_OUTPUT_BYTES: usize = 1024 * 1024;
 
@@ -161,6 +162,8 @@ impl PlannedResult {
 pub enum ToolError {
     #[error("execution failed: {0}")]
     Execution(String),
+    #[error("file_search failed: {}", .0.public_message())]
+    FileSearch(#[from] FileSearchError),
     #[error("invalid tool config: {0}")]
     Config(String),
     #[error("upstream returned an invalid tool-search call")]
@@ -205,10 +208,9 @@ pub trait ToolHandler: Send + Sync {
 
 /// Extension of [`ToolHandler`] for tool types that are executed by the gateway.
 ///
-/// Only executable gateway handlers implement this trait. MCP and web search
-/// implement it unconditionally; the Eryx-backed code interpreter implements
-/// it when its Cargo feature is enabled. File search remains gateway-owned in
-/// the registry without an executor. Client-owned tools (`Function`,
+/// Only executable gateway handlers implement this trait. MCP, web search, and
+/// file search implement it unconditionally; the Eryx-backed code interpreter
+/// implements it when its Cargo feature is enabled. Client-owned tools (`Function`,
 /// `ToolSearch`, `Custom`, `CodexNamespace`) do not implement it, so they cannot
 /// be dispatched through this interface.
 ///
@@ -226,6 +228,20 @@ pub trait GatewayExecutor: ToolHandler + 'static {
     /// declaration but executes one
     /// [`McpDiscoveredToolParam`](crate::types::tools::McpDiscoveredToolParam).
     type ExecutionParams: Clone + Send + Sync + 'static;
+
+    /// Validate request-scoped resources before inference starts.
+    fn prepare<'a>(
+        &'a self,
+        params: &'a Self::ToolParams,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ToolError>> + Send + 'a>> {
+        Box::pin(async move { self.validate(params) })
+    }
+
+    /// The discovered MCP parameters bound to this executable tool, when applicable.
+    #[must_use]
+    fn mcp_tool<'a>(&self, _params: &'a Self::ExecutionParams) -> Option<&'a McpDiscoveredToolParam> {
+        None
+    }
 
     /// Execute a tool call and return the result.
     ///

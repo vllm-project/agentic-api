@@ -7,6 +7,8 @@
 
 #![allow(dead_code)]
 
+pub mod replay;
+
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -24,25 +26,32 @@ use tokio::task::JoinHandle;
 use agentic_core::executor::{BoxStream, ConversationHandler, ExecutionContext, ResponseHandler};
 use agentic_core::storage::{ConversationStore, DbPool, ResponseStore, create_pool_with_schema};
 use agentic_core::storage::{ResponseMetadata, StoreResult};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::io::{OutputItem, OutputMessageContent};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 
 #[derive(Debug, Deserialize)]
-pub struct Cassette {
-    pub turns: Vec<Turn>,
+pub struct Cassette<B = TurnBody> {
+    pub turns: Vec<Turn<B>>,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct Turn {
-    pub request: TurnRequest,
+pub struct Turn<B = TurnBody> {
+    #[serde(default)]
+    pub filename: String,
+    pub request: TurnRequest<B>,
     pub response: TurnResponse,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct TurnRequest {
+pub struct TurnRequest<B = TurnBody> {
+    #[serde(default)]
+    pub method: String,
     pub path: String,
-    pub body: TurnBody,
+    #[serde(default)]
+    pub query_params: Value,
+    pub body: B,
 }
 
 #[derive(Debug, Deserialize, Default, PartialEq)]
@@ -367,12 +376,13 @@ impl TestFixture {
         let conv_handler = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
         let resp_handler = ResponseHandler::new(ResponseStore::new(Arc::clone(&pool)));
         let client = Arc::new(reqwest::Client::new());
-        let exec_ctx = Arc::new(ExecutionContext::new(
-            conv_handler,
-            resp_handler,
-            client,
-            server.url().to_string(),
-        ));
+        let exec_ctx = Arc::new(
+            TestContext::new(server.url().to_string())
+                .handlers(conv_handler, resp_handler)
+                .client(client)
+                .build()
+                .await,
+        );
 
         Self { exec_ctx, pool, server }
     }
@@ -384,12 +394,13 @@ impl TestFixture {
         let conv_handler = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
         let resp_handler = ResponseHandler::new(ResponseStore::new(Arc::clone(&pool)));
         let client = Arc::new(reqwest::Client::new());
-        let exec_ctx = Arc::new(ExecutionContext::new(
-            conv_handler,
-            resp_handler,
-            client,
-            server.url().to_string(),
-        ));
+        let exec_ctx = Arc::new(
+            TestContext::new(server.url().to_string())
+                .handlers(conv_handler, resp_handler)
+                .client(client)
+                .build()
+                .await,
+        );
 
         Self { exec_ctx, pool, server }
     }
@@ -666,6 +677,16 @@ pub fn request_input_texts(body: &Value) -> Vec<String> {
     }
 }
 
+/// The `type` of each input item in a request body the gateway sent upstream.
+pub fn input_item_types(body: &Value) -> Vec<Value> {
+    body["input"]
+        .as_array()
+        .expect("item input")
+        .iter()
+        .map(|item| item["type"].clone())
+        .collect()
+}
+
 pub fn make_request(
     input: impl Serialize,
     store: bool,
@@ -725,6 +746,7 @@ pub fn output_text(payload: &ResponsePayload) -> String {
             | OutputItem::ToolSearchOutput(_)
             | OutputItem::CustomToolCall(_)
             | OutputItem::ShellCall(_)
+            | OutputItem::FileSearchCall(_)
             | OutputItem::WebSearchCall(_)
             | OutputItem::McpCall(_)
             | OutputItem::McpListTools(_)

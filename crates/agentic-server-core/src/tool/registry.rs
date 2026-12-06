@@ -1,7 +1,9 @@
+mod client_action;
 mod hosted_search;
 mod mcp_listing;
 
 use std::collections::HashMap;
+mod file_search;
 use std::collections::HashSet;
 use std::collections::hash_map::Entry;
 use std::future::{Future, ready};
@@ -16,11 +18,10 @@ use super::custom::{CustomHandler, CustomToolMap, insert_custom_entry};
 use super::declaration::ToolDeclaration;
 use super::executors::GatewayExecutors;
 use super::function::insert_function_entry;
-use super::mcp::registry::insert_discovered_mcp_entry;
+use super::mcp::registry::{apply_tool_filter, insert_discovered_mcp_entry};
 use super::normalize::code_interpreter_unavailable_error;
 use super::ownership::{GatewayBinding, ToolOwnership};
 use super::shell::insert_shell_entry;
-use super::tool_search::TOOL_SEARCH_NAME;
 use super::web_fetch::insert_web_fetch_entry;
 use super::web_search::insert_web_search_entry;
 use super::{CodexNamespaceHandler, McpHandler, NamespaceMap, ToolError, ToolOutput};
@@ -28,11 +29,12 @@ use hosted_search::insert_tool_search_entry;
 
 use crate::types::io::ResponsesInput;
 use crate::types::io::output::{FunctionToolCall, McpListTools};
-use crate::types::tools::{CodeInterpreterToolParam, FileSearchToolParam, WebFetchToolParam};
+use crate::types::tools::names::{CODE_INTERPRETER_FUNCTION_NAME, TOOL_SEARCH_NAME};
+use crate::types::tools::{CodeInterpreterToolParam, WebFetchToolParam};
 
 const MAX_MCP_SERVERS_PER_REQUEST: usize = 64;
 const MAX_DISCOVERED_MCP_TOOLS_PER_REQUEST: usize = 128;
-const MAX_MCP_DISCOVERY_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_MCP_DISCOVERY_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -182,15 +184,6 @@ pub struct GatewayDispatchResult {
     pub output: Result<ToolOutput, ToolError>,
 }
 
-// TODO: move to a dedicated file_search module alongside its `ToolHandler`
-// once file_search execution is implemented.
-fn insert_file_search_entry(entries: &mut HashMap<String, ToolEntry>, _params: &FileSearchToolParam) {
-    entries.insert(
-        "file_search".to_owned(),
-        ToolEntry::gateway(ToolType::FileSearch, None, None),
-    );
-}
-
 fn insert_code_interpreter_entry(
     entries: &mut HashMap<String, ToolEntry>,
     executors: &GatewayExecutors,
@@ -201,7 +194,7 @@ fn insert_code_interpreter_entry(
         .ok_or_else(code_interpreter_unavailable_error)?;
     insert_unique_tool_entries(entries, |resolved| {
         resolved.insert(
-            super::code_interpreter::CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
+            CODE_INTERPRETER_FUNCTION_NAME.to_owned(),
             ToolEntry::gateway(
                 ToolType::CodeInterpreter,
                 None,
@@ -315,7 +308,7 @@ impl ToolRegistry {
                 ToolDeclaration::Mcp(p) => {
                     let _materialization_guard = acquire_materialization().await;
                     let listing = history.and_then(|input| McpHandler::reusable_listing(input, p));
-                    let tool_set = match executors.mcp_server_tools(p, listing).await {
+                    let mut tool_set = match executors.mcp_server_tools(p, listing).await {
                         Ok(tool_set) => tool_set,
                         // Config errors mean the declaration is invalid; the client can fix it.
                         Err(error @ ToolError::Config(_)) => return Err(error.into()),
@@ -329,6 +322,7 @@ impl ToolRegistry {
                             continue;
                         }
                     };
+                    apply_tool_filter(&mut tool_set, p);
                     let handlers = tool_set.discovered_handlers;
                     discovered_mcp_tools = discovered_mcp_tools.checked_add(handlers.len()).ok_or_else(|| {
                         E::from(ToolError::Execution(
@@ -364,9 +358,7 @@ impl ToolRegistry {
                     })?;
                 }
                 ToolDeclaration::WebFetch(p) => insert_web_fetch_binding(&mut entries, executors, p)?,
-                ToolDeclaration::FileSearch(p) => {
-                    insert_unique_tool_entries(&mut entries, |resolved| insert_file_search_entry(resolved, p))?;
-                }
+                ToolDeclaration::FileSearch(p) => file_search::insert_file_search_binding(&mut entries, executors, p)?,
                 ToolDeclaration::CodeInterpreter(param) => {
                     insert_code_interpreter_entry(&mut entries, executors, param)?;
                 }
@@ -655,7 +647,7 @@ mod tests {
             .await
             .expect("code interpreter registry");
         let entry = registry
-            .lookup(super::super::code_interpreter::CODE_INTERPRETER_FUNCTION_NAME)
+            .lookup(CODE_INTERPRETER_FUNCTION_NAME)
             .expect("code interpreter registry entry");
 
         assert_eq!(entry.tool_type, ToolType::CodeInterpreter);
@@ -971,9 +963,33 @@ mod tests {
         );
     }
 
+    fn assert_bound_mcp_identity(registry: &ToolRegistry) {
+        let internal_name = "mcp__counter__increment";
+        let mcp = registry.mcp_tool(internal_name).expect("bound MCP parameters");
+        assert_eq!(mcp.internal_name, internal_name);
+        assert_eq!(mcp.server_label, "counter");
+        assert_eq!(mcp.tool_name, "increment");
+        assert!(std::ptr::eq(
+            mcp,
+            registry.mcp_tool_by_identity("counter", "increment").unwrap()
+        ));
+        assert!(registry.mcp_tool_by_identity("Counter", "increment").is_none());
+        assert!(registry.mcp_tool_by_identity("counter", internal_name).is_none());
+        assert_eq!(registry.mcp_tools().count(), 2);
+        let cloned = registry.clone();
+        assert!(std::ptr::eq(mcp, cloned.mcp_tool(internal_name).unwrap()));
+        for name in ["echo", "web_search", "missing"] {
+            assert!(registry.mcp_tool(name).is_none());
+        }
+    }
+
     #[tokio::test]
     async fn build_with_handlers_registers_mixed_tools_and_runtime_metadata() {
-        let mut executors = GatewayExecutors::from_env(Arc::new(reqwest::Client::new()));
+        let mut executors = GatewayExecutors::from_config(
+            Arc::new(reqwest::Client::new()),
+            &crate::config::ToolRuntimeConfig::default(),
+        )
+        .expect("default tool configuration");
         executors.insert(GatewayExecutorRegistration::Mcp {
             server_label: "counter".to_owned(),
             handlers: vec![
@@ -998,6 +1014,7 @@ mod tests {
         assert!(registry.contains_mcp_server_label("counter"));
         assert!(!registry.contains_mcp_server_label("missing"));
         assert_mcp_list_tools_metadata(&registry);
+        assert_bound_mcp_identity(&registry);
 
         let expected_entries = [
             ("echo", ToolType::Function, None, false),
@@ -1006,7 +1023,7 @@ mod tests {
             ("mcp__counter__increment", ToolType::Mcp, Some("counter"), true),
             ("mcp__counter__get_value", ToolType::Mcp, Some("counter"), true),
             ("web_search", ToolType::WebSearch, None, true),
-            ("file_search", ToolType::FileSearch, None, false),
+            ("file_search", ToolType::FileSearch, None, true),
             (
                 "agentic_ns__mcp__shell__run",
                 ToolType::CodexNamespace,
@@ -1068,7 +1085,11 @@ mod tests {
     #[tokio::test]
     async fn web_fetch_registers_only_with_an_enabled_executor() {
         let declaration = ToolDeclaration::WebFetch(crate::types::tools::WebFetchToolParam::default());
-        let mut executors = GatewayExecutors::from_env(Arc::new(reqwest::Client::new()));
+        let mut executors = GatewayExecutors::from_config(
+            Arc::new(reqwest::Client::new()),
+            &crate::config::ToolRuntimeConfig::default(),
+        )
+        .expect("default tool configuration");
         let registry = ToolRegistry::build_with_handlers(&mut [declaration.clone()], &mut executors)
             .await
             .expect("web_fetch registry");

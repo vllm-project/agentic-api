@@ -280,8 +280,10 @@ By default, every new pod applies the embedded SQLx migrations before starting t
 locking serializes concurrent migration attempts, and a failed migration keeps the pod out of service. Keep migrations
 backward-compatible with the previous gateway version so a rolling update can run old and new replicas together.
 
-Upgrading from a release before this one is an exception: this release rejects a database created by an earlier
-release instead of migrating it, so old and new replicas cannot share a database. During a maintenance window:
+Two history formats require fresh storage: populated databases whose latest successful migration is below **9**,
+and databases containing the older model-facing file-search call/output pairs. PostgreSQL startup rejects the
+first condition; the file-search history change has no automatic reset or data migration. For these deployments,
+use a maintenance window:
 
 1. stop or drain inbound writers, scale every older gateway replica to zero, and verify that no old pod remains;
 2. back up the database if its contents must be kept, then point `DATABASE_URL` at a new empty database or drop the
@@ -291,9 +293,23 @@ release instead of migrating it, so old and new replicas cannot share a database
 Ordinary rolling updates are appropriate only after every migration in the target release has been verified as
 expand/contract compatible with the previously deployed gateway.
 
+The background-response migration (`0014_background_responses.sql`) only adds three nullable columns and a partial
+index to `responses`; migration 0013 adds and backfills the file-purpose column. These schema additions permit a
+rolling update only when the history-format conditions above do not apply. Until every pod runs the new release,
+the older pods reject `background: true`, answer `POST /v1/responses/{response_id}/cancel` as an unknown route, and
+continue from a running background response as if it had no history; finish the rollout before clients rely on
+background mode.
+
+Background jobs run in the pod that admitted them. Stopping a pod stops its jobs: the bounded drain records each
+running or queued background response `failed`, so a rolling update or scale-down fails in-flight background
+responses and clients must retry them. A pod that exits without draining leaves rows that another pod fails once their
+30-second ownership lease expires, at its startup or when the response is retrieved or cancelled. The replicas' clocks
+must agree to within a few seconds. See [background mode](../api/index.md#background-mode).
+
 For a supervisor-managed schema:
 
-1. apply the repository migrations in a release job before updating the Deployment;
+1. apply all missing repository migrations in order through `0014_background_responses.sql`, including
+   `0013_file_search_purpose.sql`, in a release job before updating the Deployment;
 2. verify the target schema and any required compatibility upgrades;
 3. set `AGENTIC_API_SCHEMA_READY=1` in the gateway ConfigMap; and
 4. roll out the gateway only after the release job succeeds.
@@ -347,6 +363,28 @@ that the cluster's network plugin enforces NetworkPolicy before relying on it as
 Those selectors trust the whole matching ingress controller, not one Ingress object. In a shared or multi-tenant
 controller, use admission policy and RBAC to prevent untrusted routes from selecting this Service, or deploy a dedicated
 controller. Prefer mTLS or workload identity between the boundary and gateway when controller tenancy is not exclusive.
+
+### Exposing the Service through a NodePort or L4 load balancer
+
+The base Service is a `ClusterIP`, so it is not reachable from outside the cluster. An environment overlay can change
+it to a `NodePort` (or put a bare L4 load balancer in front of the node ports), but the base default-deny NetworkPolicy
+still applies. A rule that selects only source pods, such as `podSelector: {}`, is not enough for this exposure path:
+with `externalTrafficPolicy: Cluster`, kube-proxy SNATs NodePort traffic so its source is the **node IP**, not a pod IP.
+The symptom is confusing — a pod on the same node as the gateway can reach `<nodeIP>:<nodePort>` (the source is that
+node itself), while the same URL times out from another node or from outside the cluster, even though the Service and
+its allocated port look correct.
+
+For a dev/test deployment that accepts traffic on the gateway port from anywhere, copy
+`network-policy-nodeport.example.yaml` into the overlay alongside the base policy. It adds an ingress rule that allows
+TCP 9000 from all sources; keep the base default-deny policy in place. If the gateway must be reachable only from known
+networks, list those client CIDRs under `from` instead and use `externalTrafficPolicy: Local` to preserve the client
+source IP, accepting the availability trade-off that only nodes with a gateway pod can serve traffic. In either case,
+put an authenticated boundary in front of the gateway before allowing untrusted callers. Exposing the Service directly
+lets anonymous callers spend the upstream credential and read or write unscoped stored state.
+
+Because nodePort values are unique across the whole cluster, an administrator-assigned port can already be in use by
+another Service. `kubectl apply` then fails with `provided port is already allocated`; either keep an unused port or
+let Kubernetes allocate one by omitting `nodePort`.
 
 The portable base does not restrict egress because the DNS resolver, managed PostgreSQL addresses, ports, and external
 inference destinations are environment-specific. Add a default-deny egress policy and explicit DNS, database, and

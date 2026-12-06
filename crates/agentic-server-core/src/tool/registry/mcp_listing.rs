@@ -1,10 +1,51 @@
 //! MCP list-tools lifecycle state: which servers this request listed, and what history already holds.
 
 use super::{ToolRegistry, ToolType};
+use crate::tool::ToolOwnership;
+#[cfg(test)]
+use crate::tool::mcp::registry::insert_discovered_mcp_entry;
+#[cfg(test)]
+use crate::tool::{McpDiscoveredHandler, McpHandler};
+use crate::types::io::ResponsesInput;
 use crate::types::io::output::McpListTools;
-use crate::types::io::{InOutItem, InputItem, ResponsesInput};
+use crate::types::tools::McpDiscoveredToolParam;
+#[cfg(test)]
+use std::sync::Arc;
 
 impl ToolRegistry {
+    /// The discovered MCP parameters on the request's current executable binding.
+    pub(crate) fn mcp_tool(&self, tool_name: &str) -> Option<&McpDiscoveredToolParam> {
+        match &self.lookup(tool_name)?.ownership {
+            ToolOwnership::Gateway(Some(binding)) => binding.mcp_tool(),
+            ToolOwnership::Gateway(None) | ToolOwnership::Client => None,
+        }
+    }
+
+    pub(crate) fn mcp_tools(&self) -> impl Iterator<Item = &McpDiscoveredToolParam> {
+        self.entries.keys().filter_map(|name| self.mcp_tool(name))
+    }
+
+    /// Resolve an exact server and original tool name against current executable bindings.
+    pub(crate) fn mcp_tool_by_identity(&self, server: &str, tool: &str) -> Option<&McpDiscoveredToolParam> {
+        self.mcp_tools()
+            .find(|params| params.server_label == server && params.tool_name == tool)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_mcp_tools(params: Vec<McpDiscoveredToolParam>) -> Self {
+        let mut registry = Self::default();
+        for param in params {
+            insert_discovered_mcp_entry(
+                &mut registry.entries,
+                McpDiscoveredHandler {
+                    param,
+                    handler: Arc::new(McpHandler::discovered_tool_spec_only()),
+                },
+            );
+        }
+        registry
+    }
+
     #[must_use]
     pub fn contains_mcp_server_label(&self, server_label: &str) -> bool {
         self.entries
@@ -13,17 +54,12 @@ impl ToolRegistry {
     }
 
     pub(crate) fn cache_listed_mcp_tools(&mut self, input: &ResponsesInput) {
-        if let ResponsesInput::Items(items) = input {
-            for item in items.iter().filter_map(InOutItem::as_input) {
-                let InputItem::McpListTools(list_tools) = &*item else {
-                    continue;
-                };
-                // Only a currently declared MCP server can emit discovery in
-                // this request. Ignore history for labels absent from the
-                // current registry instead of turning it into a new candidate.
-                if let Some(items) = self.mcp_list_tools_items.get_mut(&list_tools.server_label) {
-                    items.push(list_tools.clone());
-                }
+        for list_tools in input.mcp_list_tools() {
+            // Only a currently declared MCP server can emit discovery in
+            // this request. Ignore history for labels absent from the
+            // current registry instead of turning it into a new candidate.
+            if let Some(items) = self.mcp_list_tools_items.get_mut(&list_tools.server_label) {
+                items.push(list_tools.clone());
             }
         }
     }

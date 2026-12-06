@@ -3,6 +3,8 @@
 //! Validates that real cassette request bodies — the exact JSON the gateway receives —
 //! parse correctly into `Vec<ResponsesTool>` and normalize through the full pipeline.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -109,7 +111,7 @@ fn upstream_request_value(payload: RequestPayload, stream: bool) -> Value {
     };
     let upstream_request = ctx
         .enriched_request
-        .to_upstream_request(stream)
+        .to_upstream_request(stream, &HashMap::default())
         .expect("valid upstream request");
     let body = serialize_to_string(&upstream_request).expect("serialize upstream request");
     serde_json::from_str(&body).expect("upstream request should be JSON")
@@ -145,7 +147,8 @@ fn assert_tools_normalize(cassette_file: &str) {
         let normalized: Vec<_> = resolved.iter().flat_map(ToolDeclaration::to_function_tools).collect();
         for ft in &normalized {
             assert_eq!(
-                ft.type_, "function",
+                serde_json::to_value(ft).unwrap()["type"],
+                "function",
                 "{cassette_file} turn {i}: normalized type must be 'function'"
             );
             assert!(
@@ -347,7 +350,7 @@ fn codex_custom_grammar_cassettes_fail_closed_before_upstream_normalization() {
             // output did not prove equivalent enforcement. Reject the format
             // rather than silently normalizing it to an unconstrained function.
             let error = payload
-                .to_upstream_request(false)
+                .to_upstream_request(false, &HashMap::default())
                 .expect_err("custom grammar must be rejected before normalization");
             assert!(
                 error.to_string().contains("cannot preserve constrained decoding"),

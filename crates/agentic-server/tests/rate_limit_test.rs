@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use agentic_server::app::{ServerConfig, build_router};
+use agentic_server::app::{ServerConfig, build_router_with_auth};
 use agentic_server::rate_limit::RateLimitConfig;
 use axum::Router;
 use axum::body::Body;
@@ -61,13 +61,14 @@ async fn gateway_with_server_key(
 ) -> String {
     let mut config = test_config(upstream_url);
     config.openai_api_key = server_key.map(str::to_owned);
-    let state = test_state(&config);
-    let router = build_router(
+    let state = test_state(&config).await;
+    let router = build_router_with_auth(
         state,
         &ServerConfig {
             rate_limit,
             ..ServerConfig::from_env()
         },
+        None,
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -240,12 +241,13 @@ async fn status_from(router: &Router, peer: &str) -> StatusCode {
 #[tokio::test]
 async fn separate_peer_addresses_have_separate_buckets() {
     let (upstream, _calls) = counting_upstream().await;
-    let router = build_router(
-        test_state(&test_config(&upstream)),
+    let router = build_router_with_auth(
+        test_state(&test_config(&upstream)).await,
         &ServerConfig {
             rate_limit: Some(per_minute(1)),
             ..ServerConfig::from_env()
         },
+        None,
     );
 
     assert_eq!(status_from(&router, "192.0.2.1:4000").await, StatusCode::OK);

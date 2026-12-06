@@ -16,7 +16,7 @@ async fn create_conversation_with_items(url: &str, items: Vec<serde_json::Value>
 
 #[tokio::test]
 async fn regression_openai_batch_item_request() {
-    let state = test_state_with_storage("http://127.0.0.1:1").await;
+    let state = test_state_with_storage("http://127.0.0.1:1", None).await;
     let (url, handle) = spawn_gateway(state).await;
     let conv_id = create_conversation_with_items(&url, vec![]).await;
     let response = reqwest::Client::new()
@@ -33,7 +33,7 @@ async fn regression_openai_batch_item_request() {
 
 #[tokio::test]
 async fn regression_list_wire_shape() {
-    let state = test_state_with_storage("http://127.0.0.1:1").await;
+    let state = test_state_with_storage("http://127.0.0.1:1", None).await;
     let (url, handle) = spawn_gateway(state).await;
     let conv_id = create_conversation_with_items(
         &url,
@@ -56,7 +56,7 @@ async fn regression_list_wire_shape() {
 
 #[tokio::test]
 async fn regression_list_descending_order() {
-    let state = test_state_with_storage("http://127.0.0.1:1").await;
+    let state = test_state_with_storage("http://127.0.0.1:1", None).await;
     let (url, handle) = spawn_gateway(state).await;
     let conv_id = create_conversation_with_items(
         &url,
@@ -89,7 +89,7 @@ fn regression_output_item_roundtrip() {
 
 #[tokio::test]
 async fn regression_delete_item_returns_conversation() {
-    let state = test_state_with_storage("http://127.0.0.1:1").await;
+    let state = test_state_with_storage("http://127.0.0.1:1", None).await;
     let (url, handle) = spawn_gateway(state).await;
     let conv_id = create_conversation_with_items(
         &url,
@@ -123,7 +123,7 @@ async fn regression_delete_item_returns_conversation() {
 
 #[tokio::test]
 async fn rejects_oversized_batches_and_invalid_limits() {
-    let state = test_state_with_storage("http://127.0.0.1:1").await;
+    let state = test_state_with_storage("http://127.0.0.1:1", None).await;
     let (url, handle) = spawn_gateway(state).await;
     let conv_id = create_conversation_with_items(&url, vec![]).await;
     let client = reqwest::Client::new();

@@ -79,7 +79,7 @@ async fn retrieval_preserves_each_turn_and_rejects_unstored_or_legacy_ids() {
     let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
     config.db_url = Some("sqlite://?mode=memory".into());
     let exec = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&exec);
     let (url, gateway) = common::spawn_gateway(state).await;
     let client = reqwest::Client::new();
@@ -170,7 +170,7 @@ async fn store_false_continuation_of_a_stored_response_is_not_retained() {
     let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
     config.db_url = Some("sqlite://?mode=memory".into());
     let exec = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&exec);
     let (url, gateway) = common::spawn_gateway(state).await;
     let client = reqwest::Client::new();
@@ -234,7 +234,7 @@ async fn store_false_continuation_of_a_stored_response_is_not_retained() {
 
 #[tokio::test]
 async fn retrieval_reports_disabled_storage_as_server_error() {
-    let state = common::test_state(&common::test_config("http://127.0.0.1:1"));
+    let state = common::test_state(&common::test_config("http://127.0.0.1:1")).await;
     let (url, gateway) = common::spawn_gateway(state).await;
     let response = reqwest::Client::new()
         .get(format!("{url}/v1/responses/resp_missing"))
@@ -255,7 +255,7 @@ async fn retrieval_allows_unauthenticated_access_without_configured_authenticati
         config.openai_api_key = key;
         config.db_url = Some("sqlite://?mode=memory".into());
         let exec = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-        let mut state = common::test_state(&config);
+        let mut state = common::test_state(&config).await;
         state.exec_ctx = Arc::clone(&exec);
         let (url, gateway) = common::spawn_gateway(state).await;
         let response = reqwest::get(format!("{url}/v1/responses/resp_missing")).await.unwrap();
@@ -274,7 +274,7 @@ async fn deleting_a_response_keeps_its_descendants_and_ends_its_own_continuation
     let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
     config.db_url = Some("sqlite://?mode=memory".into());
     let exec = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&exec);
     let (url, gateway) = common::spawn_gateway(state).await;
     let client = reqwest::Client::new();

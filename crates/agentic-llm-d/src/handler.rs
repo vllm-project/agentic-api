@@ -12,13 +12,12 @@ use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use subtle::ConstantTimeEq;
 use tracing::warn;
 
 use agentic_core::executor::request::RequestContext;
 
-use agentic_core::executor::{
-    ExecutorError, UpstreamBody, commit, decode_upstream, rehydrate_conversation, upstream_request,
-};
+use agentic_core::executor::{ExecutorError, UpstreamBody, commit, decode_upstream, rehydrate, upstream_request};
 use agentic_core::types::request_response::RequestPayload;
 
 use crate::BackendState;
@@ -60,14 +59,8 @@ pub async fn require_token(State(state): State<BackendState>, request: Request, 
     }
 }
 
-/// No early return, so a wrong token takes the same time whatever byte differs.
 fn token_matches(presented: &str, expected: &str) -> bool {
-    presented.len() == expected.len()
-        && presented
-            .bytes()
-            .zip(expected.bytes())
-            .fold(0_u8, |differences, (a, b)| differences | (a ^ b))
-            == 0
+    bool::from(presented.as_bytes().ct_eq(expected.as_bytes()))
 }
 
 pub async fn health() -> StatusCode {
@@ -100,13 +93,13 @@ async fn build_hydration(
     state: &BackendState,
 ) -> agentic_core::executor::ExecutorResult<Hydration> {
     ensure_splittable(&request)?;
-    let ctx = rehydrate_conversation(request, state.exec_ctx.as_ref()).await?;
+    let ctx = rehydrate(request, state.exec_ctx.as_ref(), None).await?;
     // Rehydration can restore a gateway-owned tool from the stored turn, so
     // check what will actually run.
     ensure_splittable(&ctx.enriched_request)?;
     let stream = ctx.original_request.stream;
-    let request =
-        RawValue::from_string(upstream_request(&ctx, stream, None, None)?).map_err(ExecutorError::JsonError)?;
+    let request = RawValue::from_string(upstream_request(state.exec_ctx.as_ref(), &ctx, stream, None, None).await?)
+        .map_err(ExecutorError::JsonError)?;
     let context = seal(ctx.into(), state.secrets.signing_key())?;
     if context.len() > MAX_CONTEXT_SIZE {
         return Err(ExecutorError::PayloadTooLarge(

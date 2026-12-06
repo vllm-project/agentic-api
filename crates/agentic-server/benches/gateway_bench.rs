@@ -40,10 +40,14 @@ use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use agentic_core::config::Config;
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::proxy::ProxyState;
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
-use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ServerConfig, WebSocketTracker, build_router};
+use agentic_core::test_support::TestContext;
+use agentic_core::types::model_capabilities::ModelCapabilities;
+use agentic_server::app::{
+    AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ServerConfig, WebSocketTracker, build_router_with_auth,
+};
 
 fn bench_turns() -> usize {
     std::env::var("BENCH_TURNS")
@@ -161,30 +165,32 @@ async fn spawn_gateway(llm_url: &str) -> (Arc<reqwest::Client>, String) {
         sqlite: agentic_core::config::SqliteConfig::default(),
         tools: agentic_core::config::ToolRuntimeConfig::default(),
         responses: agentic_core::config::ResponsesConfig::default(),
+        model_capabilities: ModelCapabilities::default(),
+        max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
     };
 
     let proxy_state = ProxyState::new(config.clone()).unwrap();
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(pool.clone())),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        config.llm_api_base.clone(),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(config.llm_api_base.clone())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(pool.clone())),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .build()
+            .await,
+    );
     let state = AppState {
         proxy_state,
         exec_ctx,
         llm_readiness_client: agentic_core::readiness::llm_readiness_client().expect("readiness client"),
+        direct_status: None,
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base,
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key,
-        model_capabilities: std::sync::Arc::default(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
 
-    let router = build_router(state, &ServerConfig::from_env());
+    let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { serve(listener, router).await.unwrap() });

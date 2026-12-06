@@ -11,6 +11,7 @@ use futures::future::join_all;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+use crate::executor::error::ExecutorResult;
 use crate::executor::gateway::GatewaySchedulerPolicy;
 use crate::executor::messages_context::MessagesRequestContext;
 use crate::executor::messages_request::{
@@ -18,8 +19,8 @@ use crate::executor::messages_request::{
 };
 use crate::executor::messages_server_tools::sealing::MessagesResultKey;
 use crate::executor::messages_server_tools::{
-    NativeOutcome, NativeServerTools, NativeTool, ProjectedResult, Refusal, ServerToolView, fetch_error_message,
-    project_native_call,
+    ClientToolResult, NativeOutcome, NativeServerTools, NativeTool, ProjectedResult, Refusal, ServerToolView,
+    fetch_error_message, project_native_call,
 };
 use crate::executor::messages_usage::ServerToolUses;
 use crate::executor::telemetry::FailureCategory;
@@ -28,8 +29,11 @@ use crate::tool::web_fetch::{WebFetchArguments, WebFetchErrorCode};
 use crate::tool::web_search::args::{WebSearchArguments, requested_searches};
 use crate::tool::{ToolOwnership, ToolRegistry, ToolType};
 use crate::types::io::output::FunctionToolCall;
+use crate::types::messages::content::KnownContentBlock;
 use crate::types::messages::tool_call::MessagesToolCall;
-use crate::types::messages::{GatewayToolResult, ServerToolResultBlock, tool_seam};
+use crate::types::messages::{GatewayToolResult, tool_seam};
+use crate::types::tools::McpDiscoveredToolParam;
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
 #[cfg(test)]
 mod tests;
@@ -44,7 +48,7 @@ const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Debug)]
 pub(super) struct ExecutedCall {
     pub(super) tool_result: GatewayToolResult,
-    pub(super) server_result: Option<ServerToolResultBlock>,
+    pub(super) server_result: Option<ClientToolResult>,
     pub(super) uses: ServerToolUses,
 }
 
@@ -106,9 +110,18 @@ pub(super) fn request_gateway_map(
     registry: &ToolRegistry,
 ) -> tool_seam::GatewayToolMap {
     let web_fetch_owned = registry
-        .lookup(tool_seam::WEB_FETCH_EXECUTOR)
+        .lookup(WEB_FETCH_TOOL_NAME)
         .is_some_and(|entry| entry.tool_type == ToolType::WebFetch && entry.ownership.is_gateway());
     operator.clone().with_web_fetch_owned(web_fetch_owned)
+}
+
+/// Classify the model-visible call against its current binding and configured aliases.
+pub(in crate::executor) fn is_gateway_call(
+    name: &str,
+    registry: &ToolRegistry,
+    map: &tool_seam::GatewayToolMap,
+) -> bool {
+    registry.mcp_tool(name).is_some() || registry.is_gateway_owned_name(map.canonical_executor(name).unwrap_or(name))
 }
 
 /// Execute one round's gateway calls under the shared scheduling policy. The
@@ -135,14 +148,22 @@ pub(super) async fn execute_gateway_calls(
     // calls run concurrently.
     let admissions: Vec<_> = tool_uses
         .into_iter()
-        .map(|tool_use| admit(tool_use, ctx, gateway_map, view.native))
+        .map(|tool_use| {
+            let mcp = registry.mcp_tool(&tool_use.name);
+            (admit(tool_use, ctx, gateway_map, view.native, mcp), mcp)
+        })
         .collect();
     let execution_slots = policy.new_round_execution_slots();
-    join_all(
-        admissions
-            .into_iter()
-            .map(|admission| run(admission, registry, view.key, policy, &execution_slots, metrics)),
-    )
+    let execution_slots = &execution_slots;
+    join_all(admissions.into_iter().map(|(admission, mcp)| async move {
+        let mut executed = run(admission, registry, view.key, policy, execution_slots, metrics).await;
+        if mcp.is_some() {
+            executed.server_result = Some(ClientToolResult::Mcp(KnownContentBlock::mcp_tool_result(
+                &executed.tool_result,
+            )));
+        }
+        executed
+    }))
     .await
 }
 
@@ -157,9 +178,10 @@ fn admit(
     ctx: &mut MessagesRequestContext,
     gateway_map: &tool_seam::GatewayToolMap,
     native_tools: NativeServerTools,
+    mcp: Option<&McpDiscoveredToolParam>,
 ) -> Admission {
     let MessagesToolCall { id, name, input } = tool_use;
-    let native_tool = native_tools.tool(&name);
+    let native_tool = mcp.is_none().then(|| native_tools.tool(&name)).flatten();
     let input = match input {
         Ok(input) => input,
         // F4: never dispatch with arguments the model did not supply.
@@ -173,7 +195,13 @@ fn admit(
         }
     };
     let input = Value::Object(input);
-    let call = tool_seam::tool_use_to_call(&id, &name, &input, gateway_map);
+    let call = if mcp.is_some() {
+        // A discovered binding takes precedence over an operator alias with
+        // the same internal name.
+        tool_seam::tool_use_to_call(&id, &name, &input, &tool_seam::GatewayToolMap::default())
+    } else {
+        tool_seam::tool_use_to_call(&id, &name, &input, gateway_map)
+    };
     let native = match native_tool.map(|tool| NativeCall { tool, input }) {
         Some(native)
             if native.tool == NativeTool::WebSearch && WebSearchArguments::from_json(&call.arguments).is_err() =>
@@ -187,14 +215,14 @@ fn admit(
         native => native,
     };
     let admitted = match call.name.as_str() {
-        tool_seam::WEB_SEARCH_EXECUTOR => {
+        WEB_SEARCH_TOOL_NAME => {
             if ctx.admit_searches(requested_searches(&call.arguments)) {
                 Ok(())
             } else {
                 Err((Refusal::MaxUsesExceeded, web_search_budget_exhausted_result(&id)))
             }
         }
-        tool_seam::WEB_FETCH_EXECUTOR => admit_fetch(&id, &call.arguments, ctx),
+        WEB_FETCH_TOOL_NAME => admit_fetch(&id, &call.arguments, ctx),
         _ => Ok(()),
     };
     match admitted {
@@ -291,7 +319,7 @@ async fn run(
 fn shown(projected: ProjectedResult) -> ExecutedCall {
     ExecutedCall {
         tool_result: projected.tool_result,
-        server_result: Some(projected.block),
+        server_result: Some(ClientToolResult::Native(projected.block)),
         uses: projected.uses,
     }
 }
@@ -337,4 +365,31 @@ async fn dispatch(
             "gateway tool '{name}' timed out after {GATEWAY_TOOL_TIMEOUT:?}"
         )),
     }
+}
+
+/// Resume only connector calls validated by request preparation, before inference.
+/// Both response modes use the same dispatch and history mutation.
+pub(super) async fn resume_pending_mcp(
+    ctx: &mut MessagesRequestContext,
+    registry: &ToolRegistry,
+    map: &tool_seam::GatewayToolMap,
+    view: ServerToolView<'_>,
+    policy: &GatewaySchedulerPolicy,
+    metrics: &ExecutorMetrics,
+) -> ExecutorResult<Vec<ClientToolResult>> {
+    let pending = ctx.take_pending_mcp();
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+    let executed = execute_gateway_calls(pending, ctx, registry, map, view, policy, metrics).await;
+    let mut shown = Vec::with_capacity(executed.len());
+    let results = executed
+        .into_iter()
+        .map(|call| {
+            shown.extend(call.server_result);
+            call.tool_result
+        })
+        .collect::<Vec<_>>();
+    ctx.complete_pending_mcp(&results)?;
+    Ok(shown)
 }

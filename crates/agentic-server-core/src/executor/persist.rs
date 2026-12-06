@@ -3,13 +3,15 @@
 //! Writes the completed response and output items to storage, routing to the
 //! appropriate handler based on whether the turn belongs to a conversation.
 
+use crate::executor::background::BackgroundRun;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::multi_agent::ValidatedTreeCheckpoint;
 use crate::executor::prepare::prepare_request_tools;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::session::ResponseContinuation;
 use crate::executor::telemetry::metrics::Stage;
-use crate::storage::{ResponseMetadata, StorageError};
+use crate::storage::models::background::Claim;
+use crate::storage::{BackgroundStatus, FinishedTurn, QueuedTurn, ResponseMetadata, StorageError};
 use crate::tool::{ToolSearchMetadata, ToolSearchState};
 use crate::types::event::ResponseStatus;
 use crate::types::io::InOutItem;
@@ -25,6 +27,8 @@ pub(crate) enum TurnOutput<'a> {
     Empty,
     /// A standalone compaction's window: stored whatever `store` says, so `previous_response_id` can continue it.
     Compaction,
+    /// A background turn's response, finishing the row [`enqueue_background`] stored for its job.
+    Background(&'a ResponsePayload, &'a BackgroundRun),
 }
 
 /// Decides whether a completed turn reaches the storage handlers.
@@ -53,7 +57,7 @@ pub(crate) async fn persist(
     if !matches!(output, TurnOutput::Compaction) && !should_persist(&ctx) {
         return Ok(());
     }
-    if let TurnOutput::Response(payload) = output
+    if let TurnOutput::Response(payload) | TurnOutput::Background(payload, _) = output
         && (payload.id.is_empty()
             || !matches!(
                 payload.status.parse::<ResponseStatus>().unwrap_or_default(),
@@ -63,7 +67,7 @@ pub(crate) async fn persist(
         return Ok(());
     }
     let compaction = matches!(output, TurnOutput::Compaction);
-    let generated = matches!(output, TurnOutput::Response(_));
+    let generated = matches!(output, TurnOutput::Response(_) | TurnOutput::Background(..));
     let timer = exec_ctx.metrics.stage(Stage::Persist);
     let persisted = Box::pin(write_turn(ctx, output, tool_search_metadata, exec_ctx)).await;
     match &persisted {
@@ -76,7 +80,12 @@ pub(crate) async fn persist(
         Err(ExecutorError::Storage(StorageError::NotConfigured)) if compaction => Ok(()),
         // A turn that generated nothing reports the failure to its caller as it is, such as a parent that is gone.
         Err(error) if !generated => Err(error),
-        Err(error @ (ExecutorError::Conflict(_) | ExecutorError::PayloadTooLarge(_))) => Err(error),
+        // A lost background claim means another writer finished the row: expected, not a storage failure.
+        Err(
+            error @ (ExecutorError::Conflict(_)
+            | ExecutorError::PayloadTooLarge(_)
+            | ExecutorError::Storage(StorageError::BackgroundClaimLost { .. })),
+        ) => Err(error),
         Err(source) => {
             error!(error = ?source, "failed to persist response");
             Err(ExecutorError::Persistence(Box::new(source)))
@@ -108,10 +117,17 @@ async fn write_turn(
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<()> {
     let metadata = prepare_metadata(&mut ctx, tool_search_metadata);
+    if let TurnOutput::Background(payload, run) = output {
+        return finish_background(ctx, payload, run, &metadata, exec_ctx).await;
+    }
     let (output_items, snapshot) = match output {
         TurnOutput::Response(payload) => (payload.output.as_slice(), ctx.original_request.store.then_some(payload)),
-        TurnOutput::Empty | TurnOutput::Compaction => (&[][..], None),
+        TurnOutput::Empty | TurnOutput::Compaction | TurnOutput::Background(..) => (&[][..], None),
     };
+    // A standalone compaction stores the window it built.
+    if !matches!(output, TurnOutput::Compaction) {
+        ctx.new_input_items = InOutItem::filter_for_compaction(std::mem::take(&mut ctx.new_input_items));
+    }
     if ctx.original_request.conversation.is_some() {
         let items = turn_items(&mut ctx, output_items, None);
         return exec_ctx.conv_handler.persist(&ctx, items, snapshot, &metadata).await;
@@ -129,22 +145,23 @@ async fn write_turn(
         .as_ref()
         .filter(|lease| lease.parent.as_ref().is_some_and(|parent| !parent.durable));
     // A stored child of a transient parent stores the parent's full history: there is no stored parent to extend.
-    if let Some(lease) = transient_parent {
-        ctx.original_request.previous_response_id = None;
-        if durable {
-            items.splice(0..0, lease.parent_items().cloned().map(InOutItem::Input));
-        }
+    if let Some(lease) = transient_parent
+        && durable
+    {
+        items.splice(0..0, lease.parent_items().cloned().map(InOutItem::Input));
     }
-    if durable {
-        exec_ctx.resp_handler.persist(&ctx, items, snapshot, &metadata).await?;
-    }
+    let history_item_ids = if durable {
+        exec_ctx.resp_handler.persist(&ctx, items, snapshot, &metadata).await?
+    } else {
+        Vec::new()
+    };
     if let Some((lease, checkpoint)) = continuation.zip(checkpoint) {
-        lease.publish(checkpoint)?;
+        lease.publish(checkpoint.with_history_item_ids(history_item_ids))?;
     }
     Ok(())
 }
 
-/// The turn's own history: the request's items, then its public output, less any output an in-turn session
+/// The turn's own history: its input items, then its public output, less any output an in-turn session
 /// compaction already absorbed ([`ResponseContinuation::retains_output`]).
 fn turn_items(
     ctx: &mut RequestContext,
@@ -162,6 +179,82 @@ fn turn_items(
     items
 }
 
+/// Stores a background turn as `queued` before its job runs it: the request's items, as a finished turn would store
+/// them, with the history it continues, so `input_items` and continuation see them while it runs. `queued` is the
+/// retrievable snapshot until the job finishes the row.
+///
+/// # Errors
+/// As [`persist`] for a generated response, with nothing stored.
+pub(crate) async fn enqueue_background(
+    ctx: &mut RequestContext,
+    queued: &ResponsePayload,
+    claim: Claim<'_>,
+    exec_ctx: &ExecutionContext,
+) -> ExecutorResult<()> {
+    // The model request is already built. A conversation turn adds these items to its conversation when it
+    // finishes, under the IDs stored now.
+    for item in ctx.new_input_items.iter_mut().filter(|item| item.id().is_none()) {
+        item.set_id(item.minted_id());
+    }
+    let ctx = &*ctx;
+    let metadata = queued_metadata(ctx);
+    let turn = QueuedTurn {
+        response_id: &ctx.response_id,
+        items: InOutItem::filter_for_compaction(ctx.new_input_items.clone()),
+        snapshot: queued,
+        metadata: &metadata,
+        claim,
+    };
+    if ctx.original_request.conversation.is_some() {
+        exec_ctx.conv_handler.enqueue_background(ctx, turn).await
+    } else {
+        exec_ctx.resp_handler.enqueue_background(ctx, turn).await
+    }
+}
+
+/// Finishes the row a background turn was queued in: the items the turn added to its input (such as file-search
+/// context), then its public output, appended to the history the row holds. A conversation turn also adds its queued
+/// input to the conversation.
+async fn finish_background(
+    mut ctx: RequestContext,
+    payload: &ResponsePayload,
+    run: &BackgroundRun,
+    metadata: &ResponseMetadata,
+    exec_ctx: &ExecutionContext,
+) -> ExecutorResult<()> {
+    let status = if payload.status == BackgroundStatus::Incomplete.as_str() {
+        BackgroundStatus::Incomplete
+    } else {
+        BackgroundStatus::Completed
+    };
+    // The queued row already holds the request's own items.
+    let queued = run.queued_items().min(ctx.new_input_items.len());
+    let queued = InOutItem::filter_for_compaction(ctx.new_input_items.drain(..queued).collect());
+    let turn = FinishedTurn {
+        status,
+        queued,
+        items: turn_items(&mut ctx, &payload.output, None),
+        snapshot: payload,
+        metadata,
+    };
+    exec_ctx.resp_handler.finish_background(&ctx, run.owner(), turn).await?;
+    Ok(())
+}
+
+/// What a continuation of a queued background turn needs until the turn finishes: its effective settings. The turn
+/// has run no tool search yet, and background mode runs no multi-agent tree.
+fn queued_metadata(ctx: &RequestContext) -> ResponseMetadata {
+    ResponseMetadata {
+        multi_agent_tree: None,
+        model: ctx.enriched_request.model.clone(),
+        previous_response_id: ctx.original_request.previous_response_id.clone(),
+        effective_tools: ctx.enriched_request.tools.clone(),
+        tool_search_loaded_tools: None,
+        effective_tool_choice: ctx.public_tool_choice().cloned().unwrap_or_default(),
+        effective_instructions: ctx.enriched_request.instructions.clone(),
+    }
+}
+
 /// The metadata this turn stores for its continuation: the effective settings, the tool-search state, and the
 /// multi-agent tree, moved out of the request context.
 fn prepare_metadata(ctx: &mut RequestContext, tool_search_metadata: Option<ToolSearchMetadata>) -> ResponseMetadata {
@@ -175,12 +268,7 @@ fn prepare_metadata(ctx: &mut RequestContext, tool_search_metadata: Option<ToolS
         previous_response_id: ctx.original_request.previous_response_id.clone(),
         effective_tools,
         tool_search_loaded_tools,
-        effective_tool_choice: ctx
-            .original_request
-            .tool_choice
-            .take()
-            .or_else(|| ctx.enriched_request.tool_choice.take())
-            .unwrap_or_default(),
+        effective_tool_choice: ctx.take_public_tool_choice().unwrap_or_default(),
         effective_instructions: ctx.enriched_request.instructions.take(),
     }
 }
@@ -192,7 +280,7 @@ fn prepare_metadata(ctx: &mut RequestContext, tool_search_metadata: Option<ToolS
 /// [`ExecutorError::InvalidRequest`] for unusable IDs or an unfinished response,
 /// [`ExecutorError::Conflict`] for an id already stored, or a storage error.
 pub async fn commit(
-    ctx: RequestContext,
+    mut ctx: RequestContext,
     payload: ResponsePayload,
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<ResponsePayload> {
@@ -209,6 +297,18 @@ pub async fn commit(
             "upstream response status '{}' is not terminal",
             payload.status
         )));
+    }
+    if matches!(status, ResponseStatus::Completed | ResponseStatus::Incomplete)
+        && ctx.checkpoint.is_none()
+        && ctx.continuation.is_none()
+        && ctx.original_request.previous_response_id.is_some()
+    {
+        // A split context omits the checkpoint. Load the parent with its history, so the turn's history starts where
+        // rehydration starts it: at the latest compaction a turn produced. Only storage keeps the history items.
+        if let Some(mut checkpoint) = exec_ctx.resp_handler.rehydrate(&mut ctx, None).await? {
+            checkpoint.history = Vec::new();
+            ctx.checkpoint = Some(checkpoint);
+        }
     }
 
     Box::pin(persist(ctx, TurnOutput::Response(&payload), None, exec_ctx)).await?;

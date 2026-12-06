@@ -67,7 +67,7 @@ async fn http_code_interpreter_executes_in_isolated_worker() {
     let mut config = test_config(&upstream_url);
     config.db_url = Some(format!("sqlite://{}", db.path().display()));
     config.tools.code_interpreter.enabled = true;
-    let mut state = test_state(&config);
+    let mut state = test_state(&config).await;
     state.exec_ctx = Arc::new(
         ExecutionContext::from_config(&config)
             .await

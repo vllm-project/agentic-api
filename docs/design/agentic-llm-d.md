@@ -28,7 +28,7 @@ caller-authored context. Callers treat it as opaque.
 
 ## Composition
 
-Neither step reimplements the storage flow. `hydrate` calls `rehydrate_conversation` and `upstream_request`; `persist` calls
+Neither step reimplements the storage flow. `hydrate` calls `rehydrate` and `upstream_request`; `persist` calls
 `decode_upstream` and `commit`. All four are core operations the in-process executor already uses or shares, so a change
 to how a turn is rehydrated or stored reaches both paths at once. The llm-d crate contains no storage access or
 request-building logic of its own.
@@ -43,15 +43,17 @@ reserved-identifier and terminal-status validation, atomic duplicate detection d
 persistence. A response still in progress is something an external caller can return but the in-process flow never
 produces; storing it would hand back an identifier that could never be continued, so `commit` rejects it.
 
-`ensure_splittable` reuses `RequestPayload::in_process_feature`, the predicate that already decides whether the gateway
-runs the executor or passes a request through to vLLM. The passthrough proxy and the split boundary have the same
-limits, so sharing one predicate stops them drifting apart as features are added.
+`ensure_splittable` reuses `RequestPayload::in_process_feature` to identify requests that require in-process execution.
+The normal HTTP Responses route always uses the typed executor, including `store: false`; this predicate is not
+an HTTP Responses proxy selector. Split hydration checks both the submitted and rehydrated request.
 
 ## Boundary
 
-`ensure_splittable` names the feature that prevents a request being split: `conversation_id`, gateway-executed built-in tools,
-an async tool or replayed async call, compaction input, or `context_management`. Each needs state that the in-process
-executor keeps between steps; async tools need the executor's extra inference round with the call pending.
+`ensure_splittable` names the feature that prevents a request being split: multi-agent execution, a conversation,
+any non-function tool declaration (including custom, shell, namespace, and built-in tools), an async tool or replayed
+async call, `file_id` references, compaction input, or `context_management`. These need preparation or orchestration
+owned by the in-process executor. Shared admission also rejects `background: true`; only the gateway's HTTP
+Responses driver supports background jobs.
 
 ## The crate
 
@@ -83,7 +85,9 @@ A repeated persist for an already stored response ID returns `409` with code `re
 detection happens atomically at insertion, so concurrent delivery has the same result. The service does not yet prove
 that an identical retry matches the stored payload, so it does not return a prior success response.
 
-## Remaining compatibility point
+## Request extensions
 
-Request fields that `RequestPayload` does not model are dropped rather than forwarded, which narrows what reaches
-vLLM compared with plain pass-through.
+Unmodeled top-level provider fields are retained in `RequestPayload::extra` and forwarded by the shared upstream
+projection. Known fields retain typed validation, and extensions that conflict with gateway history or assembly
+(`previous_input_messages` and `enable_response_messages`) are rejected. The split boundary still requires a
+Responses-compatible HTTP upstream; it is separate from the direct vLLM runtime adapter.

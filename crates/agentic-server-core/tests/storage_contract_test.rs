@@ -2,15 +2,17 @@
 
 mod support;
 
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
 use agentic_core::config::{PostgresConfig, SqliteConfig};
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler, execute};
+use agentic_core::executor::{ConversationHandler, ExecuteRequest, ResponseHandler};
 use agentic_core::storage::{
     ConversationStore, DbPool, ResponseMetadata, ResponseStore, create_pool_with_schema_and_configs,
 };
-use agentic_core::types::conversations::ConversationMetadata;
+use agentic_core::test_support::TestContext;
+use agentic_core::types::conversations::{ConversationMetadata, DEFAULT_TENANT_ID};
 use agentic_core::types::io::{InOutItem, InputItem, OutputItem, ResponsesInput};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use serde_json::{Value, json};
@@ -172,7 +174,13 @@ async fn response_contract(
         input: ResponsesInput::from(InOutItem::into_input_items(restored)),
         ..Default::default()
     };
-    let model_items = Vec::<InputItem>::from(request.to_upstream_request(false).unwrap().input.into_owned());
+    let model_items = Vec::<InputItem>::from(
+        request
+            .to_upstream_request(false, &HashMap::new())
+            .unwrap()
+            .input
+            .into_owned(),
+    );
     for output in outputs {
         assert!(
             model_items.iter().any(
@@ -187,7 +195,7 @@ async fn response_contract(
     responses
         .persist(
             &child,
-            Some(&parent),
+            Some(&stored),
             vec![user("msg_second")],
             Some(&snapshot(&child, &[])),
             metadata,
@@ -225,7 +233,7 @@ async fn conversation_contract(
     let mut continued = history.to_vec();
     continued.push(user("msg_second"));
     let conversation = conversations
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create(DEFAULT_TENANT_ID, &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     queries.reset();
@@ -298,23 +306,28 @@ async fn executor_contract(pool: &Arc<DbPool>, queries: &Queries, postgres: bool
     .await;
     let responses = ResponseStore::new(Arc::clone(pool));
     let conversations = ConversationStore::new(Arc::clone(pool));
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(conversations.clone()),
-        ResponseHandler::new(responses.clone()),
-        Arc::new(reqwest::Client::new()),
-        upstream.url().to_owned(),
-    ));
+    let context = Arc::new(
+        TestContext::new(upstream.url())
+            .handlers(
+                ConversationHandler::new(conversations.clone()),
+                ResponseHandler::new(responses.clone()),
+            )
+            .build()
+            .await,
+    );
     let first = unwrap_blocking(
-        execute(make_request("first", true, false, None, None), Arc::clone(&context))
+        ExecuteRequest::new(make_request("first", true, false, None, None), Arc::clone(&context))
+            .run()
             .await
             .unwrap(),
     );
     queries.reset();
     let child = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request("second", true, false, Some(first.id), None),
             Arc::clone(&context),
         )
+        .run()
         .await
         .unwrap(),
     );
@@ -322,21 +335,23 @@ async fn executor_contract(pool: &Arc<DbPool>, queries: &Queries, postgres: bool
     assert_eq!(responses.get_input_items(&child.id).await.unwrap().unwrap().len(), 3);
 
     let conversation = conversations
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create(DEFAULT_TENANT_ID, &ConversationMetadata::new(), &[])
         .await
         .unwrap();
-    execute(
+    ExecuteRequest::new(
         make_request("first", true, false, None, Some(conversation.conversation_id.clone())),
         Arc::clone(&context),
     )
+    .run()
     .await
     .unwrap();
     queries.reset();
     let child = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request("second", true, false, None, Some(conversation.conversation_id)),
             context,
         )
+        .run()
         .await
         .unwrap(),
     );

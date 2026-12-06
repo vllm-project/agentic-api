@@ -74,10 +74,7 @@ jobs:
       - name: Run clippy
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Verify SQLite history contracts and SQL budgets
-        run: cargo test --locked -p agentic-server-core --test storage_contract_test
-
-      # Includes Dynamo and SGLang cassette replays; no separate provider jobs are needed.
+      # Includes SQLite history/query budgets and Dynamo/SGLang cassette replays.
       - name: Run tests
         run: cargo test
 

@@ -1,16 +1,19 @@
 //! Response storage operations and queries.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
 use std::sync::Arc;
 
-use super::models::{Response as DbResponse, item, response};
+use super::models::background::{Claim, claim_in_tx};
+use super::models::{item, response};
 use super::pool::DbPool;
 use super::types::item::{decode_public, encode};
 use super::types::response::{encode_history, snapshot_output_count};
-use super::types::{ResponseData, ResponseMetadata, StorageError, StoreResult};
+use super::types::{ResponseCheckpoint, ResponseData, ResponseMetadata, StorageError, StoreResult};
 use crate::types::io::InOutItem;
 use crate::types::request_response::ResponsePayload;
+
+mod background;
 
 /// Response storage operations.
 #[derive(Clone, Debug)]
@@ -46,17 +49,8 @@ impl ResponseStore {
         self.pool.as_deref().ok_or(StorageError::NotConfigured)
     }
 
-    /// Retrieves typed continuation metadata and history references, without decoding the retrieval snapshot.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the response is missing, its metadata or history references are invalid, the database query
-    /// fails, or the store is disabled.
-    pub async fn get(&self, response_id: &str) -> StoreResult<ResponseData> {
-        self.get_row(response_id).await?.try_into()
-    }
-
-    async fn get_row(&self, response_id: &str) -> StoreResult<DbResponse> {
+    /// Loads a stored response row or maps absence to [`StorageError::ResponseNotFound`].
+    async fn fetch_row(&self, response_id: &str) -> StoreResult<response::Response> {
         response::get(self.pool()?, response_id)
             .await?
             .ok_or_else(|| StorageError::ResponseNotFound {
@@ -64,7 +58,16 @@ impl ResponseStore {
             })
     }
 
-    /// Retrieves the snapshot of a response: the response exactly as returned, or `None` when it was stored
+    /// Retrieves typed continuation metadata and history references without decoding the response snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the response is missing or invalid, the database query fails, or the store is disabled.
+    pub async fn get(&self, response_id: &str) -> StoreResult<ResponseData> {
+        self.fetch_row(response_id).await.and_then(ResponseData::try_from)
+    }
+
+    /// Retrieves the response snapshot with optional result expansions, or `None` when it was stored
     /// without one (a `store: false` session checkpoint).
     ///
     /// # Errors
@@ -72,7 +75,7 @@ impl ResponseStore {
     /// Returns an error if the response is missing, the snapshot is invalid, the database query fails, or the
     /// store is disabled.
     pub async fn get_snapshot(&self, response_id: &str) -> StoreResult<Option<ResponsePayload>> {
-        self.get_row(response_id)
+        self.fetch_row(response_id)
             .await?
             .snapshot
             .as_deref()
@@ -95,19 +98,19 @@ impl ResponseStore {
         Ok(())
     }
 
-    /// Resolve a supplied public item ID to its stored public item when storage is configured.
+    /// Resolve supplied public item IDs to their stored public items, in one query, when storage is configured.
     ///
     /// # Errors
-    /// Returns an error if the database query fails or the stored item is invalid.
-    pub async fn get_input_item(&self, id: &str) -> StoreResult<Option<InOutItem>> {
-        let Some(pool) = self.pool.as_deref() else {
-            return Ok(None);
+    /// Returns an error if the database query fails or a stored item is invalid.
+    pub async fn get_input_items_by_id(&self, ids: &[String]) -> StoreResult<HashMap<String, InOutItem>> {
+        let Some(pool) = self.pool.as_deref().filter(|_| !ids.is_empty()) else {
+            return Ok(HashMap::new());
         };
-        item::get_by_public_id(pool, id)
-            .await?
-            .as_ref()
-            .map(decode_public)
-            .transpose()
+        let mut items = HashMap::new();
+        for row in item::get_items_by_public_id(pool, ids).await? {
+            items.insert(row.public_id.clone(), decode_public(&row)?);
+        }
+        Ok(items)
     }
 
     /// Loads the public items a response was generated from: its history without its own output, in history
@@ -116,7 +119,7 @@ impl ResponseStore {
     /// # Errors
     /// Returns an error for a missing response, missing or invalid history, unavailable storage, or query failure.
     pub async fn get_input_items(&self, response_id: &str) -> StoreResult<Option<Vec<InOutItem>>> {
-        let row = self.get_row(response_id).await?;
+        let row = self.fetch_row(response_id).await?;
         let Some(output_count) = row.snapshot.as_deref().map(snapshot_output_count).transpose()? else {
             return Ok(None);
         };
@@ -138,13 +141,13 @@ impl ResponseStore {
         Ok(Some(items))
     }
 
-    /// Loads a response together with its full history.
+    /// Loads a response's checkpoint together with its full history.
     ///
     /// # Errors
     ///
     /// Returns an error if the response or a history item is missing or invalid, the database query
     /// fails, or the store is disabled.
-    pub async fn rehydrate(&self, response_id: &str) -> StoreResult<(ResponseData, Vec<InOutItem>)> {
+    pub async fn rehydrate(&self, response_id: &str) -> StoreResult<(ResponseCheckpoint, Vec<InOutItem>)> {
         let response = self.get(response_id).await?;
         let items = self
             .history(&response)
@@ -152,7 +155,7 @@ impl ResponseStore {
             .iter()
             .map(InOutItem::try_from)
             .collect::<StoreResult<_>>()?;
-        Ok((response, items))
+        Ok((response.into(), items))
     }
 
     /// The history rows of a response, in history order; a missing row is invalid history.
@@ -171,8 +174,8 @@ impl ResponseStore {
             .collect()
     }
 
-    /// Persists a response with its new items, snapshot and metadata, extending the history of
-    /// `previous_response_id`.
+    /// Persists a response with its new items, snapshot and metadata, extending the history of its `parent`, the
+    /// checkpoint rehydration captured. Returns the response's history rows, which a child extends.
     ///
     /// # Errors
     ///
@@ -180,17 +183,34 @@ impl ResponseStore {
     pub async fn persist(
         &self,
         response_id: &str,
-        previous_response_id: Option<&str>,
+        parent: Option<&ResponseCheckpoint>,
         new_items: Vec<InOutItem>,
         snapshot: Option<&ResponsePayload>,
         metadata: &ResponseMetadata,
-    ) -> StoreResult<()> {
+    ) -> StoreResult<Vec<String>> {
+        self.insert(response_id, parent, new_items, snapshot, metadata, None)
+            .await
+    }
+
+    /// [`Self::persist`], also marking the row as a `queued` background response for `claim`'s owner.
+    async fn insert(
+        &self,
+        response_id: &str,
+        parent: Option<&ResponseCheckpoint>,
+        new_items: Vec<InOutItem>,
+        snapshot: Option<&ResponsePayload>,
+        metadata: &ResponseMetadata,
+        claim: Option<Claim<'_>>,
+    ) -> StoreResult<Vec<String>> {
         let pool = self.pool()?;
 
-        let mut item_ids: Vec<String> = match previous_response_id {
-            Some(prev_id) => self.get(prev_id).await?.history_item_ids,
-            None => Vec::new(),
-        };
+        let previous_response_id = parent.and_then(|parent| parent.response_id.as_deref());
+        let mut item_ids = parent.map(|parent| parent.history_item_ids.clone()).unwrap_or_default();
+        if let Some(parent_id) = previous_response_id {
+            // Deleting an ancestor since rehydration removed its rows from the parent's history; do not restore them.
+            let current: HashSet<_> = self.get(parent_id).await?.history_item_ids.into_iter().collect();
+            item_ids.retain(|id| current.contains(id));
+        }
         let new_items = new_items.iter().map(encode).collect::<StoreResult<Vec<_>>>()?;
         let snapshot_json = snapshot.map(String::try_from).transpose()?;
         let metadata_json = String::try_from(metadata)?;
@@ -212,9 +232,12 @@ impl ResponseStore {
             Some(&metadata_json),
         )
         .await?;
+        if let Some(claim) = claim {
+            claim_in_tx(&mut tx, response_id, claim).await?;
+        }
         tx.commit().await?;
 
-        Ok(())
+        Ok(item_ids)
     }
 }
 
@@ -283,6 +306,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_an_ancestor_during_a_turn_does_not_restore_its_history() {
+        let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await.unwrap();
+        let store = ResponseStore::new(pool);
+        let metadata = ResponseMetadata::default();
+        let message = |id: &str| {
+            InOutItem::Input(
+                serde_json::from_value(serde_json::json!({"type": "message", "id": id, "role": "user", "content": id}))
+                    .unwrap(),
+            )
+        };
+        store
+            .persist("resp_a", None, vec![message("msg_a")], None, &metadata)
+            .await
+            .unwrap();
+        let (a, _) = store.rehydrate("resp_a").await.unwrap();
+        store
+            .persist("resp_b", Some(&a), vec![message("msg_b")], None, &metadata)
+            .await
+            .unwrap();
+        // C rehydrates B, then A is deleted before C persists.
+        let (b, _) = store.rehydrate("resp_b").await.unwrap();
+        store.delete("resp_a").await.unwrap();
+        store
+            .persist("resp_c", Some(&b), vec![message("msg_c")], None, &metadata)
+            .await
+            .unwrap();
+        let (_, history) = store.rehydrate("resp_c").await.unwrap();
+        let ids: Vec<_> = history.iter().map(InOutItem::id).collect();
+        assert_eq!(ids, [Some("msg_b"), Some("msg_c")]);
+    }
+
+    #[tokio::test]
     async fn response_history_preserves_code_interpreter_public_id() {
         let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await.unwrap();
         let store = ResponseStore::new(pool);
@@ -340,7 +395,7 @@ mod tests {
         let (_, history) = store.rehydrate("resp_items").await.unwrap();
         assert_eq!(history, vec![InOutItem::Output(projection)]);
         let inputs = ResponsesInput::from(InOutItem::into_input_items(history));
-        let model = Vec::<InputItem>::from(inputs.normalized_model_input(&[]).unwrap());
+        let model = Vec::<InputItem>::from(inputs.normalized_model_input(&[], &HashMap::default()).unwrap());
         assert!(
             matches!(&model[..], [InputItem::FunctionCall(call), InputItem::FunctionCallOutput(output)]
             if call.name == "code_interpreter" && call.call_id == "ci_gateway" && output.call_id == "ci_gateway")
@@ -402,6 +457,33 @@ mod tests {
     fn test_response_store_disabled() {
         let store = ResponseStore::disabled();
         assert!(store.pool().is_err());
+    }
+
+    #[tokio::test]
+    async fn missing_response_returns_response_not_found_across_read_methods() {
+        let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await.unwrap();
+        let store = ResponseStore::new(pool);
+
+        assert!(matches!(
+            store.get("resp_missing").await,
+            Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
+        ));
+        assert!(matches!(
+            store.get_snapshot("resp_missing").await,
+            Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
+        ));
+        assert!(matches!(
+            store.get_input_items("resp_missing").await,
+            Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
+        ));
+        assert!(matches!(
+            store.rehydrate("resp_missing").await,
+            Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
+        ));
+        assert!(matches!(
+            ResponseStore::disabled().get_snapshot("resp_missing").await,
+            Err(StorageError::NotConfigured)
+        ));
     }
 
     #[test]

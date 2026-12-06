@@ -1,4 +1,10 @@
+mod annotation;
 mod apply_done;
+pub(crate) mod file_search;
+mod history;
+mod text;
+pub use annotation::OutputAnnotation;
+pub use file_search::{FileCitation, FileSearchCall, FileSearchCallResult, FileSearchCallStatus};
 pub(crate) mod tool_search_call;
 mod web_search_status;
 pub use apply_done::ApplyDone;
@@ -10,17 +16,15 @@ use serde_json::Value;
 
 use crate::events::EventPayload;
 use crate::events::types::ShellCommandUpdate;
-use crate::executor::error::ExecutorError;
-use crate::tool::ToolRegistry;
 use crate::types::event::MessageStatus;
 use crate::types::tools::{ToolSearchExecution, ToolSearchStatus};
 use crate::utils::common::{deserialize_from_value_opt, deserialize_nullable_vec};
 use crate::utils::uuid7_str;
 
 use super::code_interpreter::CodeInterpreterCall;
-use super::input::{
-    CompactionItem, InputFunctionToolCall, InputItem, InputTextContent, InputToolSearchCall, ToolSearchOutputMessage,
-};
+#[cfg(test)]
+use super::input::InputFunctionToolCall;
+use super::input::{CompactionItem, InputTextContent, ToolSearchOutputMessage};
 use super::multi_agent::{AgentAttribution, AgentMessage, MultiAgentCall, MultiAgentCallOutput};
 pub use super::reasoning::ReasoningTextContent;
 use super::reasoning::{OpaqueReasoning, ReasoningStatus, ReasoningSummaryContent};
@@ -32,7 +36,7 @@ use super::shell::ShellCall;
 pub struct OutputTextContent {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub annotations: Option<Vec<Value>>,
+    pub annotations: Option<Vec<OutputAnnotation>>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
     pub logprobs: Vec<OutputTextLogprob>,
 }
@@ -52,16 +56,6 @@ pub struct OutputTextLogprob {
     pub bytes: Vec<u8>,
     pub logprob: f64,
     pub top_logprobs: Vec<TopLogprob>,
-}
-
-impl OutputTextContent {
-    pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            annotations: Some(vec![]),
-            logprobs: Vec::new(),
-        }
-    }
 }
 
 /// Public messages include assistant output and forked user input.
@@ -127,15 +121,20 @@ impl OutputMessage {
     }
 }
 
+/// An output-item lifecycle payload that cannot build the requested output item.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("parse error: {0}")]
+pub struct OutputItemPayloadError(String);
+
 impl TryFrom<&EventPayload> for OutputMessage {
-    type Error = ExecutorError;
+    type Error = OutputItemPayloadError;
 
     fn try_from(payload: &EventPayload) -> Result<Self, Self::Error> {
         let EventPayload::OutputItemAdded {
             item_id, initial_item, ..
         } = payload
         else {
-            return Err(ExecutorError::ParseError("expected OutputItemAdded payload".into()));
+            return Err(OutputItemPayloadError("expected OutputItemAdded payload".into()));
         };
         if let Some(OutputItem::Message(item)) = initial_item.as_deref() {
             return Ok(item.clone());
@@ -235,7 +234,7 @@ where
 }
 
 impl TryFrom<&EventPayload> for FunctionToolCall {
-    type Error = ExecutorError;
+    type Error = OutputItemPayloadError;
 
     fn try_from(payload: &EventPayload) -> Result<Self, Self::Error> {
         let EventPayload::OutputItemAdded {
@@ -247,7 +246,7 @@ impl TryFrom<&EventPayload> for FunctionToolCall {
             ..
         } = payload
         else {
-            return Err(ExecutorError::ParseError("expected OutputItemAdded payload".into()));
+            return Err(OutputItemPayloadError("expected OutputItemAdded payload".into()));
         };
         let id = if item_id.is_empty() {
             uuid7_str("fc_")
@@ -274,18 +273,18 @@ impl TryFrom<&EventPayload> for FunctionToolCall {
 }
 
 impl TryFrom<&EventPayload> for ToolSearchCall {
-    type Error = ExecutorError;
+    type Error = OutputItemPayloadError;
 
     fn try_from(payload: &EventPayload) -> Result<Self, Self::Error> {
         let EventPayload::OutputItemAdded { item_id, call_id, .. } = payload else {
-            return Err(ExecutorError::ParseError("expected OutputItemAdded payload".into()));
+            return Err(OutputItemPayloadError("expected OutputItemAdded payload".into()));
         };
         let call_id = call_id
             .as_deref()
             .filter(|call_id| !call_id.trim().is_empty())
-            .ok_or_else(|| ExecutorError::ParseError("tool_search_call is missing call_id".into()))?;
+            .ok_or_else(|| OutputItemPayloadError("tool_search_call is missing call_id".into()))?;
         if item_id.trim().is_empty() {
-            return Err(ExecutorError::ParseError("tool_search_call is missing id".into()));
+            return Err(OutputItemPayloadError("tool_search_call is missing id".into()));
         }
         Ok(Self {
             agent: None,
@@ -299,14 +298,14 @@ impl TryFrom<&EventPayload> for ToolSearchCall {
 }
 
 impl TryFrom<&EventPayload> for CustomToolCall {
-    type Error = ExecutorError;
+    type Error = OutputItemPayloadError;
 
     fn try_from(payload: &EventPayload) -> Result<Self, Self::Error> {
         let EventPayload::OutputItemAdded {
             item_id, call_id, name, ..
         } = payload
         else {
-            return Err(ExecutorError::ParseError("expected OutputItemAdded payload".into()));
+            return Err(OutputItemPayloadError("expected OutputItemAdded payload".into()));
         };
         let id = if item_id.is_empty() {
             uuid7_str("ctc_")
@@ -326,11 +325,11 @@ impl TryFrom<&EventPayload> for CustomToolCall {
 }
 
 impl TryFrom<&EventPayload> for CompactionItem {
-    type Error = ExecutorError;
+    type Error = OutputItemPayloadError;
 
     fn try_from(payload: &EventPayload) -> Result<Self, Self::Error> {
         let EventPayload::OutputItemAdded { item_id, .. } = payload else {
-            return Err(ExecutorError::ParseError("expected OutputItemAdded payload".into()));
+            return Err(OutputItemPayloadError("expected OutputItemAdded payload".into()));
         };
         let id = if item_id.is_empty() {
             uuid7_str("cmp_")
@@ -346,7 +345,7 @@ impl TryFrom<&EventPayload> for CompactionItem {
 }
 
 impl TryFrom<&EventPayload> for ShellCall {
-    type Error = ExecutorError;
+    type Error = OutputItemPayloadError;
 
     fn try_from(payload: &EventPayload) -> Result<Self, Self::Error> {
         let EventPayload::OutputItemAdded {
@@ -354,10 +353,10 @@ impl TryFrom<&EventPayload> for ShellCall {
             ..
         } = payload
         else {
-            return Err(ExecutorError::ParseError("expected OutputItemAdded payload".into()));
+            return Err(OutputItemPayloadError("expected OutputItemAdded payload".into()));
         };
         let OutputItem::ShellCall(call) = item.as_ref() else {
-            return Err(ExecutorError::ParseError("expected initial shell item".into()));
+            return Err(OutputItemPayloadError("expected initial shell item".into()));
         };
         Ok(call.clone())
     }
@@ -548,14 +547,6 @@ impl WebSearchAction {
             Self::Search(_) => "search",
             Self::OpenPage(_) => "open_page",
             Self::FindInPage(_) => "find_in_page",
-        }
-    }
-
-    #[must_use]
-    pub const fn as_search(&self) -> Option<&WebSearchActionSearch> {
-        match self {
-            Self::Search(action) => Some(action),
-            Self::OpenPage(_) | Self::FindInPage(_) => None,
         }
     }
 }
@@ -756,11 +747,11 @@ impl McpListTools {
 }
 
 impl TryFrom<&EventPayload> for McpListTools {
-    type Error = ExecutorError;
+    type Error = OutputItemPayloadError;
 
     fn try_from(payload: &EventPayload) -> Result<Self, Self::Error> {
         let EventPayload::OutputItemAdded { item_id, .. } = payload else {
-            return Err(ExecutorError::ParseError("expected OutputItemAdded payload".into()));
+            return Err(OutputItemPayloadError("expected OutputItemAdded payload".into()));
         };
         let id = if item_id.is_empty() {
             uuid7_str("mcpl_")
@@ -772,11 +763,11 @@ impl TryFrom<&EventPayload> for McpListTools {
 }
 
 impl TryFrom<&EventPayload> for McpCall {
-    type Error = ExecutorError;
+    type Error = OutputItemPayloadError;
 
     fn try_from(payload: &EventPayload) -> Result<Self, Self::Error> {
         let EventPayload::OutputItemAdded { item_id, name, .. } = payload else {
-            return Err(ExecutorError::ParseError("expected OutputItemAdded payload".into()));
+            return Err(OutputItemPayloadError("expected OutputItemAdded payload".into()));
         };
         let id = if item_id.is_empty() {
             uuid7_str("mcp_")
@@ -829,7 +820,7 @@ impl ReasoningOutput {
 }
 
 impl TryFrom<&EventPayload> for ReasoningOutput {
-    type Error = ExecutorError;
+    type Error = OutputItemPayloadError;
 
     fn try_from(payload: &EventPayload) -> Result<Self, Self::Error> {
         match payload {
@@ -843,18 +834,18 @@ impl TryFrom<&EventPayload> for ReasoningOutput {
             }
             EventPayload::OutputItemDone { item, .. } => {
                 let Some(OutputItem::Reasoning(item)) = deserialize_from_value_opt::<OutputItem>(item.clone()) else {
-                    return Err(ExecutorError::ParseError(
+                    return Err(OutputItemPayloadError(
                         "expected a complete reasoning output item".into(),
                     ));
                 };
                 if item.id.is_empty() {
-                    return Err(ExecutorError::ParseError(
+                    return Err(OutputItemPayloadError(
                         "complete reasoning output item is missing its id".into(),
                     ));
                 }
                 Ok(item)
             }
-            _ => Err(ExecutorError::ParseError(
+            _ => Err(OutputItemPayloadError(
                 "expected a reasoning output-item lifecycle payload".into(),
             )),
         }
@@ -885,6 +876,8 @@ pub enum OutputItem {
     CustomToolCall(CustomToolCall),
     #[serde(rename = "shell_call")]
     ShellCall(ShellCall),
+    #[serde(rename = "file_search_call")]
+    FileSearchCall(FileSearchCall),
     #[serde(rename = "web_search_call")]
     WebSearchCall(WebSearchCall),
     #[serde(rename = "mcp_call")]
@@ -930,6 +923,7 @@ impl utoipa::PartialSchema for OutputItem {
             .item(tagged("tool_search_output", "ToolSearchOutputMessage"))
             .item(tagged("custom_tool_call", "CustomToolCall"))
             .item(tagged("shell_call", "ShellCall"))
+            .item(tagged("file_search_call", "FileSearchCall"))
             .item(tagged("web_search_call", "WebSearchCall"))
             .item(tagged("mcp_call", "McpCall"))
             .item(tagged("mcp_list_tools", "McpListTools"))
@@ -962,6 +956,7 @@ impl OutputItem {
             Self::ToolSearchOutput(item) => item.agent.as_ref(),
             Self::CustomToolCall(item) => item.agent.as_ref(),
             Self::ShellCall(item) => item.agent.as_ref(),
+            Self::FileSearchCall(item) => item.agent.as_ref(),
             Self::WebSearchCall(item) => item.agent.as_ref(),
             Self::McpCall(item) => item.agent.as_ref(),
             Self::McpListTools(item) => item.agent.as_ref(),
@@ -984,6 +979,7 @@ impl OutputItem {
             Self::ToolSearchOutput(item) => &mut item.agent,
             Self::CustomToolCall(item) => &mut item.agent,
             Self::ShellCall(item) => &mut item.agent,
+            Self::FileSearchCall(item) => &mut item.agent,
             Self::WebSearchCall(item) => &mut item.agent,
             Self::McpCall(item) => &mut item.agent,
             Self::McpListTools(item) => &mut item.agent,
@@ -1005,6 +1001,7 @@ impl OutputItem {
             | Self::ShellCall(_)
             | Self::Message(_)
             | Self::CodeInterpreterCall(_)
+            | Self::FileSearchCall(_)
             | Self::WebSearchCall(_)
             | Self::McpCall(_)
             | Self::McpListTools(_)
@@ -1014,55 +1011,6 @@ impl OutputItem {
             | Self::MultiAgentCallOutput(_)
             | Self::AgentMessage(_)
             | Self::Unknown { .. } => false,
-        }
-    }
-
-    #[must_use]
-    pub fn requires_client_action(&self, registry: &ToolRegistry) -> bool {
-        match self {
-            Self::FunctionCall(call) => registry
-                .lookup(&call.name)
-                .is_none_or(|entry| !entry.ownership.is_gateway()),
-            Self::ToolSearchCall(call) => call.execution == ToolSearchExecution::Client,
-            Self::CustomToolCall(_) | Self::ShellCall(_) => true,
-            Self::Message(_)
-            | Self::ToolSearchOutput(_)
-            | Self::CodeInterpreterCall(_)
-            | Self::WebSearchCall(_)
-            | Self::McpCall(_)
-            | Self::McpListTools(_)
-            | Self::Reasoning(_)
-            | Self::Compaction(_)
-            | Self::MultiAgentCall(_)
-            | Self::MultiAgentCallOutput(_)
-            | Self::AgentMessage(_)
-            | Self::Unknown { .. } => false,
-        }
-    }
-
-    /// Shapes a stored output item as continuation input.
-    /// Tool items keep their public types; `ResponsesInput::normalized_model_input` lowers them
-    /// to function calls for the model. MCP list metadata is retained here and removed by
-    /// `ResponsesInput::model_input`.
-    #[must_use]
-    pub fn to_input_item(&self) -> Option<InputItem> {
-        match self {
-            Self::Message(message) => Some(InputItem::Message(message.clone().into())),
-            Self::Reasoning(reasoning) => Some(InputItem::Reasoning(reasoning.clone())),
-            Self::FunctionCall(call) => Some(InputItem::FunctionCall(InputFunctionToolCall::from(call.clone()))),
-            Self::ToolSearchCall(call) => InputToolSearchCall::try_from(call).ok().map(InputItem::ToolSearchCall),
-            Self::ToolSearchOutput(output) => Some(InputItem::ToolSearchOutput(output.clone())),
-            Self::CustomToolCall(call) => Some(InputItem::CustomToolCall(call.clone())),
-            Self::ShellCall(call) => Some(InputItem::ShellCall(call.clone())),
-            Self::WebSearchCall(call) => Some(InputItem::WebSearchCall(call.clone())),
-            Self::McpCall(call) => Some(InputItem::McpCall(call.clone())),
-            Self::CodeInterpreterCall(call) => Some(InputItem::CodeInterpreterCall(call.clone())),
-            Self::McpListTools(list_tools) => Some(InputItem::McpListTools(list_tools.clone())),
-            Self::Compaction(item) => Some(InputItem::Compaction(item.clone())),
-            Self::MultiAgentCall(item) => Some(InputItem::MultiAgentCall(item.clone().into())),
-            Self::MultiAgentCallOutput(item) => Some(InputItem::MultiAgentCallOutput(item.clone().into())),
-            Self::AgentMessage(item) => Some(InputItem::AgentMessage(item.clone().into())),
-            Self::Unknown { .. } => None,
         }
     }
 }
@@ -1288,7 +1236,20 @@ mod tests {
     }
 
     #[test]
-    fn emitted_tool_search_call_is_explicit_and_requires_client_action() {
+    fn file_search_call_preserves_retrieved_identifiers() {
+        let wire = serde_json::json!({
+            "type": "file_search_call", "id": "fs_1", "status": "completed",
+            "queries": ["policy"], "results": [{"file_id": "file_1", "filename": "policy.txt",
+                "score": 0.9, "attributes": {}, "text": "Policy text"}]
+        });
+        let item: OutputItem = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(item.id(), Some("fs_1"));
+        assert_eq!(serde_json::to_value(&item).unwrap(), wire);
+        assert_eq!(serde_json::to_value(item.to_input_item().unwrap()).unwrap(), wire);
+    }
+
+    #[test]
+    fn emitted_tool_search_call_is_explicit() {
         let wire = serde_json::json!({
             "type": "tool_search_call",
             "id": "provider_item_1",
@@ -1300,7 +1261,6 @@ mod tests {
         let item: OutputItem = serde_json::from_value(wire.clone()).expect("valid emitted search call");
 
         assert_eq!(serde_json::to_value(&item).expect("call serializes"), wire);
-        assert!(item.requires_client_action(&ToolRegistry::default()));
         let replay = item.to_input_item().expect("search call must remain public on replay");
         assert_eq!(serde_json::to_value(replay).expect("replay serializes"), wire);
     }
@@ -1368,7 +1328,6 @@ mod tests {
         }))
         .unwrap();
 
-        assert!(!item.requires_client_action(&ToolRegistry::default()));
         let Some(InputItem::Compaction(compaction)) = item.to_input_item() else {
             panic!("compaction should rehydrate as a compaction input item");
         };
@@ -1398,7 +1357,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_tool_call_preserves_freeform_input_and_requires_client_action() {
+    fn custom_tool_call_preserves_freeform_input() {
         let item: OutputItem = serde_json::from_value(serde_json::json!({
             "id": "ctc_1",
             "type": "custom_tool_call",
@@ -1409,7 +1368,6 @@ mod tests {
         }))
         .unwrap();
 
-        assert!(item.requires_client_action(&ToolRegistry::default()));
         let OutputItem::CustomToolCall(call) = &item else {
             panic!("expected custom tool call");
         };
@@ -1438,7 +1396,6 @@ mod tests {
         }))
         .unwrap();
 
-        assert!(item.requires_client_action(&ToolRegistry::default()));
         let Some(InputItem::ShellCall(replayed)) = item.to_input_item() else {
             panic!("shell call should rehydrate as itself");
         };

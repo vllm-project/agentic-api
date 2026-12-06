@@ -6,13 +6,13 @@ use tracing::debug;
 
 use std::sync::Arc;
 
-use agentic_core::executor::{ExecuteRequest, compact_response as execute_compaction};
+use agentic_core::executor::{BackgroundError, ExecuteRequest, compact_response as execute_compaction};
 use agentic_core::proxy::{ProxyAuth, upstream_request_headers};
 use agentic_core::types::io::DeletedResponse;
 use agentic_core::types::request_response::{CompactRequest, RequestPayload};
 
-use super::super::common::{executor_error_response, extract_bearer, read_json, sse_response};
-use super::items::ListItemsQuery;
+use super::super::common::{executor_error_response, read_json, sse_response};
+use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
 
 async fn execute_responses(state: &AppState, parts: Parts, payload: RequestPayload) -> Response {
@@ -85,20 +85,29 @@ pub async fn compact_response(State(state): State<AppState>, req: Request) -> Re
         Ok(request) => request,
         Err(response) => return response,
     };
-    let auth = extract_bearer(&parts.headers, state.openai_api_key.as_deref());
-    match execute_compaction(request, state.exec_ctx.as_ref(), auth.as_deref()).await {
+    let headers = upstream_request_headers(&parts.headers, &state.proxy_state.config, ProxyAuth::OpenAiBearer);
+    match execute_compaction(request, state.exec_ctx.as_ref(), Some(headers)).await {
         Ok(response) => axum::Json(response).into_response(),
         Err(error) => executor_error_response(error),
     }
 }
 
+/// Whether a retrieval asks for an event stream. `starting_after` without it is ignored, as `OpenAI` ignores it.
+fn streamed_retrieval(query: Option<&str>) -> bool {
+    url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .any(|(key, value)| key == "stream" && !matches!(value.as_ref(), "false" | "0"))
+}
+
 /// Return a locally persisted Responses payload without invoking inference.
+///
+/// A background response reports its current status, including `queued` and `in_progress`.
 #[cfg_attr(feature = "openapi", utoipa::path(
     get,
     path = "/v1/responses/{response_id}",
     params(("response_id" = String, Path, description = "Stored response ID")),
     responses(
         (status = 200, description = "Stored response", body = agentic_core::types::request_response::ResponsePayload),
+        (status = 400, description = "`stream=true`: a foreground response cannot be streamed, and streaming a background response is not supported yet", body = crate::openapi::ApiErrorResponse),
         (status = 401, description = "Missing or invalid bearer token", body = crate::openapi::ApiErrorResponse),
         (status = 404, description = "Response not found", body = crate::openapi::ApiErrorResponse),
         (status = 409, description = "Legacy response has no retrievable payload", body = crate::openapi::ApiErrorResponse),
@@ -106,8 +115,38 @@ pub async fn compact_response(State(state): State<AppState>, req: Request) -> Re
     security(("bearer_auth" = [])),
     tag = "responses",
 ))]
-pub async fn retrieve_response(State(state): State<AppState>, Path(response_id): Path<String>) -> Response {
+pub async fn retrieve_response(
+    State(state): State<AppState>,
+    Path(response_id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
     match state.exec_ctx.resp_handler.get_snapshot(&response_id).await {
+        Ok(payload) if streamed_retrieval(query.as_deref()) => {
+            executor_error_response(BackgroundError::streamed_retrieval(&payload).into())
+        }
+        Ok(payload) => IncludeQuery::parse(query.as_deref()).response(payload),
+        Err(error) => executor_error_response(error),
+    }
+}
+
+/// Cancel a background response, on whichever gateway instance runs it.
+///
+/// Cancelling a cancelled response returns it again.
+#[cfg_attr(feature = "openapi", utoipa::path(
+    post,
+    path = "/v1/responses/{response_id}/cancel",
+    params(("response_id" = String, Path, description = "Background response ID")),
+    responses(
+        (status = 200, description = "Cancelled response", body = agentic_core::types::request_response::ResponsePayload),
+        (status = 400, description = "Not a background response, or already completed, incomplete, or failed", body = crate::openapi::ApiErrorResponse),
+        (status = 401, description = "Missing or invalid bearer token", body = crate::openapi::ApiErrorResponse),
+        (status = 404, description = "Response not found", body = crate::openapi::ApiErrorResponse),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "responses",
+))]
+pub async fn cancel_response(State(state): State<AppState>, Path(response_id): Path<String>) -> Response {
+    match state.exec_ctx.background_jobs().cancel(&response_id).await {
         Ok(payload) => axum::Json(payload).into_response(),
         Err(error) => executor_error_response(error),
     }
@@ -131,7 +170,11 @@ pub async fn retrieve_response(State(state): State<AppState>, Path(response_id):
 ))]
 pub async fn delete_response(State(state): State<AppState>, Path(response_id): Path<String>) -> Response {
     match state.exec_ctx.resp_handler.delete(&response_id).await {
-        Ok(()) => axum::Json(DeletedResponse::response(response_id)).into_response(),
+        Ok(()) => {
+            // A job running here stops now; one on another instance stops at its next lease renewal.
+            state.exec_ctx.background_jobs().stop_local(&response_id);
+            axum::Json(DeletedResponse::response(response_id)).into_response()
+        }
         Err(error) => executor_error_response(error),
     }
 }
@@ -173,7 +216,7 @@ pub async fn list_input_items(
         .list_input_items(&response_id, query.page())
         .await
     {
-        Ok(page) => axum::Json(page).into_response(),
+        Ok(page) => IncludeQuery::from(query.include).response(page),
         Err(error) => executor_error_response(error),
     }
 }

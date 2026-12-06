@@ -109,6 +109,9 @@ nav:
   - Guides:
     - Quickstart: guides/quickstart.md
     - Python Installation: guides/python-installation.md
+    - Configuration: guides/configuration.md
+    - Web Search Providers: guides/web-search.md
+    - Messages Server Tools: guides/messages-server-tools.md
     - Claude Code with self-hosted models: guides/harness-cli-testing.md
     - Responses Compaction: guides/responses-compaction.md
     - Codex Desktop: guides/codex-desktop.md
@@ -125,6 +128,7 @@ nav:
     - Codex Integration: design/codex-integration.md
     - llm-d Backend Mode: design/agentic-llm-d.md
     - Core Public API: design/core-public-api.md
+    - Inference and Session Contracts: design/shared-responses-library.md
     - Embedded Code Interpreter: design/embedded-code-interpreter.md
     - MCP Gateway Integration: design/mcp-gateway-integration.md
     - Messages Gateway Tool Classification: design/messages-gateway-tool-classification.md

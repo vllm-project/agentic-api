@@ -5,16 +5,17 @@ use tokio::sync::RwLock;
 
 use super::code_interpreter::CodeInterpreterHandler;
 use super::declaration::ToolDeclaration;
+use super::file_search::handler::{FileSearchExecutor, FileSearchHandler};
 use super::mcp::handler::McpServerToolSet;
-use super::mcp::pool::server_entry_from_param;
-use super::mcp::{McpClientPool, McpDiscoveredHandler, McpHandler};
+use super::mcp::pool::{allowed_hosts_from_env, server_entry_from_param};
+use super::mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpHandler, McpServerEntry};
 use super::normalize::code_interpreter_unavailable_error;
 use super::web_fetch::{WebFetchExecutor, WebFetchHandler};
 use super::web_search::{WebSearchExecutor, WebSearchHandler};
 use super::{GatewayExecutor, ToolError, ToolHandler};
-use crate::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, ToolRuntimeConfig, WebFetchConfig};
+use crate::config::ToolRuntimeConfig;
 use crate::types::io::output::McpListTools;
-use crate::types::tools::{McpToolParam, ResponsesTool};
+use crate::types::tools::{McpToolParam, ResponsesTool, WebSearchToolParam};
 
 use super::code_interpreter::CodeInterpreterExecutor;
 
@@ -24,6 +25,7 @@ const WEB_FETCH_UNAVAILABLE: &str = "web_fetch is disabled by operator configura
 
 pub enum GatewayExecutorRegistration {
     WebSearch(Arc<WebSearchExecutor>),
+    FileSearch(Arc<FileSearchExecutor>),
     WebFetch(Arc<WebFetchExecutor>),
     Mcp {
         server_label: String,
@@ -33,10 +35,7 @@ pub enum GatewayExecutorRegistration {
 
 impl<T> From<Arc<T>> for GatewayExecutorRegistration
 where
-    T: GatewayExecutor<
-            ToolParams = crate::types::tools::WebSearchToolParam,
-            ExecutionParams = crate::types::tools::WebSearchToolParam,
-        >,
+    T: GatewayExecutor<ToolParams = WebSearchToolParam, ExecutionParams = WebSearchToolParam>,
 {
     fn from(executor: Arc<T>) -> Self {
         Self::WebSearch(executor)
@@ -51,17 +50,19 @@ impl From<Arc<WebSearchExecutor>> for GatewayExecutorRegistration {
 
 /// Shared, per-server registry of gateway-owned tool executors.
 ///
-/// Built once at startup ([`GatewayExecutors::from_env`]) and reused across
+/// Built once at startup ([`GatewayExecutors::from_config`]) and reused across
 /// every request. Configured and request-declared MCP servers are discovered
 /// lazily unless handlers were registered with [`Self::insert`].
 #[derive(Clone, Default)]
 pub struct GatewayExecutors {
     mcp: HashMap<String, Vec<McpDiscoveredHandler>>,
-    mcp_configs: HashMap<String, super::mcp::McpServerEntry>,
-    mcp_clients: Arc<RwLock<HashMap<String, Arc<super::mcp::McpClient>>>>,
+    mcp_configs: HashMap<String, McpServerEntry>,
+    mcp_clients: Arc<RwLock<HashMap<String, Arc<McpClient>>>>,
     mcp_discovered: Arc<RwLock<HashMap<String, Vec<McpDiscoveredHandler>>>>,
     mcp_allowed_hosts: Vec<String>,
     web_search: Option<Arc<WebSearchExecutor>>,
+    file_search: Option<Arc<FileSearchExecutor>>,
+    pub(crate) include_file_search_results: bool,
     /// Present unless the operator disabled the built-in `web_fetch` executor.
     web_fetch: Option<Arc<WebFetchExecutor>>,
     /// Present only after an opted-in provider passes startup readiness checks.
@@ -69,23 +70,6 @@ pub struct GatewayExecutors {
 }
 
 impl GatewayExecutors {
-    #[must_use]
-    pub fn from_env(client: Arc<reqwest::Client>) -> Self {
-        Self {
-            mcp: HashMap::new(),
-            mcp_configs: HashMap::new(),
-            mcp_clients: Arc::new(RwLock::new(HashMap::new())),
-            mcp_discovered: Arc::new(RwLock::new(HashMap::new())),
-            mcp_allowed_hosts: super::mcp::pool::allowed_hosts_from_env(),
-            web_search: Some(Arc::new(WebSearchHandler::from_env(client))),
-            web_fetch: Some(Arc::new(WebFetchHandler::from_config(
-                &WebFetchConfig::default(),
-                DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
-            ))),
-            code_interpreter: None,
-        }
-    }
-
     /// Builds the shared executors without contacting configured MCP servers.
     ///
     /// Configured `allowed_tools` are applied during discovery, so the stored
@@ -111,12 +95,14 @@ impl GatewayExecutors {
         #[cfg(not(feature = "embedded-code-interpreter"))]
         let code_interpreter = None;
         let executors = Self {
+            file_search: None,
+            include_file_search_results: false,
             mcp: HashMap::new(),
             mcp_configs: config.mcp_servers.clone(),
             mcp_clients: Arc::new(RwLock::new(HashMap::new())),
             mcp_discovered: Arc::new(RwLock::new(HashMap::new())),
             mcp_allowed_hosts: if config.mcp_allowed_hosts.is_empty() {
-                super::mcp::pool::allowed_hosts_from_env()
+                allowed_hosts_from_env()
             } else {
                 config.mcp_allowed_hosts.clone()
             },
@@ -151,6 +137,7 @@ impl GatewayExecutors {
     pub fn insert(&mut self, registration: impl Into<GatewayExecutorRegistration>) {
         match registration.into() {
             GatewayExecutorRegistration::WebSearch(executor) => self.web_search = Some(executor),
+            GatewayExecutorRegistration::FileSearch(executor) => self.file_search = Some(executor),
             GatewayExecutorRegistration::WebFetch(executor) => self.web_fetch = Some(executor),
             GatewayExecutorRegistration::Mcp { server_label, handlers } => {
                 if handlers.is_empty() {
@@ -172,6 +159,14 @@ impl GatewayExecutors {
         self.web_search
             .clone()
             .unwrap_or_else(|| Arc::new(WebSearchHandler::spec_only()))
+    }
+
+    /// Returns an executable handler or an actionable configuration-error fallback.
+    #[must_use]
+    pub fn file_search_handler(&self) -> Arc<FileSearchExecutor> {
+        self.file_search
+            .clone()
+            .unwrap_or_else(|| Arc::new(FileSearchHandler::spec_only()))
     }
 
     /// The `web_fetch` executor. The one owner of the availability policy: a
@@ -266,9 +261,32 @@ impl GatewayExecutors {
     ///
     /// # Errors
     ///
-    /// Returns a configuration error for an invalid declaration, and an
-    /// execution error when the server cannot connect.
+    /// Returns a configuration error for an invalid declaration or for a discovered tool that the declaration's
+    /// `require_approval` gates, since the gateway has no approval step yet, and an execution error when the server
+    /// cannot connect.
     pub(crate) async fn mcp_server_tools(
+        &mut self,
+        param: &McpToolParam,
+        listing: Option<McpListTools>,
+    ) -> Result<McpServerToolSet, ToolError> {
+        let tool_set = self.discover_mcp_server_tools(param, listing).await?;
+        if let Some(policy) = &param.require_approval
+            && let Some(gated) = tool_set
+                .discovered_handlers
+                .iter()
+                .find(|handler| policy.requires_approval(&handler.param.tool_name))
+        {
+            return Err(ToolError::Config(format!(
+                "MCP server '{}' requires approval for tool '{}'; approval gating is not yet supported, so list the \
+                 tool in require_approval.never.tool_names or leave it out of allowed_tools",
+                param.server_label.trim(),
+                gated.param.tool_name
+            )));
+        }
+        Ok(tool_set)
+    }
+
+    async fn discover_mcp_server_tools(
         &mut self,
         param: &McpToolParam,
         listing: Option<McpListTools>,
@@ -425,7 +443,10 @@ impl std::fmt::Debug for GatewayExecutors {
             .field("mcp_discovered", &Arc::strong_count(&self.mcp_discovered))
             .field("mcp_allowed_hosts", &self.mcp_allowed_hosts)
             .field("web_search", &self.web_search.is_some())
+            .field("file_search", &self.file_search.is_some())
             .field("web_fetch", &self.web_fetch.is_some());
+        debug.field("file_search", &self.file_search.is_some());
+        debug.field("include_file_search_results", &self.include_file_search_results);
         debug.field("code_interpreter", &self.code_interpreter.is_some());
         debug.finish()
     }

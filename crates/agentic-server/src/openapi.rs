@@ -14,6 +14,11 @@ use utoipa::OpenApi;
     ),
     components(schemas(
         FileUploadRequest,
+        agentic_core::types::io::FileSearchCall,
+        agentic_core::types::io::FileSearchCallResult,
+        agentic_core::types::io::FileSearchCallStatus,
+        agentic_core::types::io::FileCitation,
+        agentic_core::types::io::OutputAnnotation,
         agentic_core::types::request_response::PromptCacheOptions,
         agentic_core::types::request_response::PromptCacheMode,
         agentic_core::types::request_response::PromptCacheTtl,
@@ -89,6 +94,7 @@ use utoipa::OpenApi;
         agentic_core::types::io::InputTokenDetails,
         agentic_core::types::io::OutputTokenDetails,
         agentic_core::types::io::FunctionTool,
+        agentic_core::types::io::FunctionToolType,
         agentic_core::types::io::ToolChoice,
         agentic_core::types::io::AllowedTool,
         agentic_core::types::io::AllowedToolsMode,
@@ -107,6 +113,10 @@ use utoipa::OpenApi;
         agentic_core::types::tools::ToolSearchStatus,
         agentic_core::types::tools::CustomToolParam,
         agentic_core::types::tools::McpToolParam,
+        agentic_core::types::tools::McpApprovalPolicy,
+        agentic_core::types::tools::McpApprovalMode,
+        agentic_core::types::tools::McpApprovalFilter,
+        agentic_core::types::tools::McpApprovalToolFilter,
         agentic_core::types::tools::WebSearchToolParam,
         agentic_core::types::tools::WebSearchContextSize,
         agentic_core::types::tools::DomainFilters,
@@ -128,6 +138,9 @@ use utoipa::OpenApi;
         agentic_core::types::messages::SystemPrompt,
         agentic_core::types::messages::SystemBlock,
         agentic_core::types::messages::ToolParam,
+        agentic_core::types::messages::parameters::McpServer,
+        agentic_core::types::messages::mcp::McpToolConfig,
+        agentic_core::types::messages::mcp::MessagesMcpToolset,
         agentic_core::types::messages::ToolResultContent,
         agentic_core::types::messages::ToolResultBlock,
         agentic_core::types::messages::OutputConfig,
@@ -173,6 +186,7 @@ impl OpenApi for ApiDoc {
         let mut spec = ApiDocBase::openapi();
         spec.merge(crate::app::documented_public_routes().into_openapi());
         spec.merge(crate::app::documented_protected_routes().into_openapi());
+        spec.merge(crate::app::documented_upstream_routes().into_openapi());
         spec.merge(crate::app::documented_retrieval_routes().into_openapi());
         spec.merge(crate::app::documented_file_search_routes().into_openapi());
         spec.merge(crate::app::documented_model_wildcard_routes().into_openapi());
@@ -250,6 +264,8 @@ pub struct CountTokensRequest {
     pub system: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_servers: Option<Vec<agentic_core::types::messages::parameters::McpServer>>,
 }
 
 /// Response from Anthropic's `count_tokens` endpoint (proxied from upstream).
@@ -499,9 +515,30 @@ mod tests {
                 .any(|param| param["name"] == "limit" && param["in"] == "query")
         );
         let schemas = &spec["components"]["schemas"];
-        for name in ["FileObject", "VectorStoreObject", "SearchResult"] {
+        for name in [
+            "FileObject",
+            "VectorStoreObject",
+            "SearchResult",
+            "FileSearchCall",
+            "FileSearchCallResult",
+            "FileSearchCallStatus",
+            "FileCitation",
+            "OutputAnnotation",
+        ] {
             assert!(schemas[name].is_object(), "missing file search schema {name}");
         }
+        assert!(
+            schemas["OutputAnnotation"]
+                .to_string()
+                .contains("#/components/schemas/FileCitation"),
+            "output annotations must expose typed file citations"
+        );
+        assert!(
+            schemas["OutputTextContent"]
+                .to_string()
+                .contains("#/components/schemas/OutputAnnotation"),
+            "output text annotations must reference the typed annotation schema"
+        );
     }
 
     #[test]
@@ -562,10 +599,14 @@ mod tests {
     #[test]
     fn messages_tool_schema_preserves_named_provider_declarations() {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let schema = &spec["components"]["schemas"]["ToolParam"];
-        let validator = jsonschema::validator_for(schema).unwrap();
+        let mut schema = spec["components"]["schemas"]["ToolParam"].clone();
+        schema["components"] = spec["components"].clone();
+        let validator = jsonschema::validator_for(&schema).unwrap();
         for value in [
             serde_json::json!({"name":"echo","input_schema":{"type":"object"}}),
+            serde_json::json!({"type":"mcp_toolset","mcp_server_name":"test", "configs":{"echo":{"enabled":true}}}),
+            serde_json::json!({"type":"mcp_toolset","mcp_server_name":"test", "name":"opaque"}),
+            serde_json::json!({"type":"mcp_toolset","mcp_server_name":"test", "default_config":null,"configs":null}),
             serde_json::json!({"name":"echo","input_schema":false,"type":null,"description":null}),
             serde_json::json!({"type":"web_search_20250305","name":"web_search","max_uses":2}),
             serde_json::json!({"type":"web_fetch_20250910","name":"web_fetch","allowed_domains":["example.com"]}),
@@ -576,6 +617,9 @@ mod tests {
         }
         for value in [
             serde_json::json!({"type":"web_search_20250305"}),
+            serde_json::json!({"type":"mcp_toolset"}),
+            serde_json::json!({"type":"mcp_toolset", "name":"not_a_function"}),
+            serde_json::json!({"type":"mcp_toolset","mcp_server_name":42}),
             serde_json::json!({"name":null}),
             serde_json::json!({"name":"echo","type":42}),
             serde_json::json!({"name":"echo","description":false}),
@@ -957,6 +1001,11 @@ mod tests {
         validate("ResponsesTool", &ns_tool);
         let _: agentic_core::types::tools::ResponsesTool =
             serde_json::from_value(ns_tool).expect("serde must accept namespace with tools");
+
+        validate(
+            "ResponsesTool",
+            &serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_abc"]}),
+        );
 
         // -- InputItem: structured custom tool output --
         let structured_output = serde_json::json!({

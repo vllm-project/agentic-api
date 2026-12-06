@@ -1,27 +1,28 @@
 //! Files and vector store routes backed by the core retrieval service.
 
 use agentic_core::executor::ExecutorError;
+use agentic_core::proxy::ProxyAuth;
 use agentic_core::tool::file_search::{FileSearchService, MAX_FILE_BYTES};
 use agentic_core::types::file_search::{
     AttachFileRequest, CreateVectorStoreRequest, FileSearchError, ListParams, SearchRequest,
 };
 use axum::Json;
 use axum::extract::multipart::{MultipartError, MultipartRejection};
-use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Multipart, Path, Query, Request, State};
 use axum::response::{IntoResponse, Response};
 use http::{StatusCode, header};
 use serde::Serialize;
 
 use crate::app::AppState;
-use crate::handler::common::executor_error_response;
+use crate::handler::common::{body_too_large, executor_error_response, read_json};
 
 fn service(state: &AppState) -> Result<&FileSearchService, Box<Response>> {
-    state.exec_ctx.file_search.as_ref().ok_or_else(|| {
-        Box::new(error(FileSearchError::Unavailable(
-            "File search requires configured persistence".into(),
-        )))
-    })
+    state
+        .exec_ctx
+        .file_handler
+        .service()
+        .map_err(|error| Box::new(executor_error_response(error)))
 }
 
 fn error(error: FileSearchError) -> Response {
@@ -32,27 +33,23 @@ fn invalid(message: impl Into<String>) -> Response {
     error(FileSearchError::InvalidRequest(message.into()))
 }
 
-fn payload_too_large() -> Response {
-    executor_error_response(ExecutorError::PayloadTooLarge("Request body exceeds the limit".into()))
+/// A Files API upload rejection, in the recorded envelope: `invalid_request_error`, `code: null`.
+fn rejected(message: impl Into<String>) -> Response {
+    error(FileSearchError::FileRejected {
+        message: message.into(),
+        param: None,
+    })
 }
 
-fn result<T: Serialize>(value: Result<T, FileSearchError>) -> Response {
+fn required(field: &str) -> Response {
+    rejected(format!("'{field}' is a required property"))
+}
+
+fn result<T: Serialize>(value: Result<T, impl Into<ExecutorError>>) -> Response {
     match value {
         Ok(value) => Json(value).into_response(),
-        Err(failure) => error(failure),
+        Err(failure) => executor_error_response(failure.into()),
     }
-}
-
-fn body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Box<Response>> {
-    body.map(|Json(value)| value).map_err(|rejection| {
-        Box::new({
-            if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                payload_too_large()
-            } else {
-                invalid(rejection.body_text())
-            }
-        })
-    })
 }
 
 fn query(params: Result<Query<ListParams>, QueryRejection>) -> Result<ListParams, Box<Response>> {
@@ -71,14 +68,14 @@ pub(crate) async fn upload_file(
     State(state): State<AppState>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
     let mut multipart = match multipart {
         Ok(multipart) => multipart,
-        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => return payload_too_large(),
-        Err(_) => return invalid("Expected multipart/form-data with file and purpose fields"),
+        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return body_too_large(ProxyAuth::OpenAiBearer);
+        }
+        // The recorded missing-file request posts a form without a file part at all; report the
+        // required upload field instead of the transport-level rejection.
+        Err(_) => return required("file"),
     };
     let mut purpose = None;
     let mut uploaded = None;
@@ -94,14 +91,11 @@ pub(crate) async fn upload_file(
                     Ok(value) => value,
                     Err(failure) => return multipart_error(&failure),
                 };
-                if value.len() > 32 {
-                    return invalid("Invalid file purpose");
-                }
                 purpose = Some(value);
             }
             Some("file") if uploaded.is_none() => {
                 let Some(filename) = field.file_name().map(str::to_owned) else {
-                    return invalid("File field requires a filename");
+                    return rejected("File field requires a filename");
                 };
                 let content_type = field.content_type().unwrap_or("application/octet-stream").to_owned();
                 let mut field = field;
@@ -122,26 +116,35 @@ pub(crate) async fn upload_file(
                 }
                 uploaded = Some((filename, content_type, bytes));
             }
-            _ => return invalid("Expected exactly one file and one purpose field"),
+            _ => return rejected("Expected exactly one file and one purpose field"),
         }
     }
-    let (Some(purpose), Some((filename, content_type, bytes))) = (purpose, uploaded) else {
-        return invalid("Both file and purpose are required");
+    let Some(purpose) = purpose else {
+        return required("purpose");
     };
-    result(search.upload_file(&filename, &content_type, &purpose, bytes).await)
+    let Some((filename, content_type, bytes)) = uploaded else {
+        return required("file");
+    };
+    result(
+        state
+            .exec_ctx
+            .file_handler
+            .upload(&filename, &content_type, &purpose, bytes)
+            .await,
+    )
 }
 
 fn multipart_error(failure: &MultipartError) -> Response {
     if failure.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        payload_too_large()
+        body_too_large(ProxyAuth::OpenAiBearer)
     } else {
-        invalid("Malformed multipart upload")
+        rejected("Malformed multipart upload")
     }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
     get, path = "/v1/files",
-    params(("limit" = Option<usize>, Query, description = "Page size, 1 to 100"), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("order" = Option<String>, Query)),
+    params(("limit" = Option<usize>, Query, description = "Page size, 1 to 100"), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("order" = Option<String>, Query), ("purpose" = Option<String>, Query, description = "Filter files by purpose")),
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::ListResponse<agentic_core::types::file_search::FileObject>), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
@@ -149,15 +152,11 @@ pub(crate) async fn list_files(
     State(state): State<AppState>,
     params: Result<Query<ListParams>, QueryRejection>,
 ) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
     let params = match query(params) {
         Ok(params) => params,
         Err(error) => return *error,
     };
-    result(search.list_files(&params).await)
+    result(state.exec_ctx.file_handler.list(&params).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -167,11 +166,7 @@ pub(crate) async fn list_files(
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
 pub(crate) async fn get_file(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    result(search.get_file(&id).await)
+    result(state.exec_ctx.file_handler.retrieve(&id).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -181,11 +176,7 @@ pub(crate) async fn get_file(State(state): State<AppState>, Path(id): Path<Strin
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
 pub(crate) async fn file_content(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    match search.file_content(&id).await {
+    match state.exec_ctx.file_handler.content(&id).await {
         Ok(bytes) => (
             [
                 (header::CONTENT_TYPE, "application/octet-stream"),
@@ -194,7 +185,7 @@ pub(crate) async fn file_content(State(state): State<AppState>, Path(id): Path<S
             bytes,
         )
             .into_response(),
-        Err(failure) => error(failure),
+        Err(failure) => executor_error_response(failure),
     }
 }
 
@@ -205,11 +196,7 @@ pub(crate) async fn file_content(State(state): State<AppState>, Path(id): Path<S
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
 pub(crate) async fn delete_file(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let search = match service(&state) {
-        Ok(service) => service,
-        Err(error) => return *error,
-    };
-    result(search.delete_file(&id).await)
+    result(state.exec_ctx.file_handler.delete(&id).await)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -218,17 +205,14 @@ pub(crate) async fn delete_file(State(state): State<AppState>, Path(id): Path<St
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::VectorStoreObject), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
-pub(crate) async fn create_vector_store(
-    State(state): State<AppState>,
-    request: Result<Json<CreateVectorStoreRequest>, JsonRejection>,
-) -> Response {
+pub(crate) async fn create_vector_store(State(state): State<AppState>, req: Request) -> Response {
     let search = match service(&state) {
         Ok(service) => service,
         Err(error) => return *error,
     };
-    let request = match body(request) {
+    let request: CreateVectorStoreRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(request) => request,
-        Err(error) => return *error,
+        Err(error) => return error,
     };
     result(search.create_vector_store(request).await)
 }
@@ -251,6 +235,9 @@ pub(crate) async fn list_vector_stores(
         Ok(params) => params,
         Err(error) => return *error,
     };
+    if params.purpose.is_some() {
+        return invalid("'purpose' is not supported when listing vector stores");
+    }
     result(search.list_vector_stores(&params).await)
 }
 
@@ -289,18 +276,14 @@ pub(crate) async fn delete_vector_store(State(state): State<AppState>, Path(id):
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::VectorStoreFileObject), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
-pub(crate) async fn attach_file(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    request: Result<Json<AttachFileRequest>, JsonRejection>,
-) -> Response {
+pub(crate) async fn attach_file(State(state): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
     let search = match service(&state) {
         Ok(service) => service,
         Err(error) => return *error,
     };
-    let request = match body(request) {
+    let request: AttachFileRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(request) => request,
-        Err(error) => return *error,
+        Err(error) => return error,
     };
     result(search.attach_file(&id, request).await)
 }
@@ -324,6 +307,9 @@ pub(crate) async fn list_vector_store_files(
         Ok(params) => params,
         Err(error) => return *error,
     };
+    if params.purpose.is_some() {
+        return invalid("'purpose' is not supported when listing vector store files");
+    }
     result(search.list_vector_store_files(&id, &params).await)
 }
 
@@ -368,18 +354,14 @@ pub(crate) async fn detach_file(
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::SearchResponse), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
-pub(crate) async fn search(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    request: Result<Json<SearchRequest>, JsonRejection>,
-) -> Response {
+pub(crate) async fn search(State(state): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
     let search = match service(&state) {
         Ok(service) => service,
         Err(error) => return *error,
     };
-    let request = match body(request) {
+    let request: SearchRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(request) => request,
-        Err(error) => return *error,
+        Err(error) => return error,
     };
     result(search.search(&[id], &request).await)
 }

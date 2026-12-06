@@ -1,3 +1,6 @@
+mod source;
+
+use source::model_list;
 use std::future::Future;
 
 use axum::extract::{Path, Query, State};
@@ -9,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tracing::{debug, info, warn};
 
-use agentic_core::proxy::{ProxyBody, ProxyResponse, error_response, processed_response_headers, proxy_get};
+use agentic_core::proxy::{ProxyBody, ProxyResponse, error_response, processed_response_headers};
 use agentic_core::readiness::{LLM_READINESS_PROBE_TIMEOUT, LlmReadiness, probe_llm_readiness};
 use agentic_core::types::messages::ReasoningEffortLevel;
 
@@ -237,10 +240,11 @@ pub async fn health() -> impl IntoResponse {
 }
 
 async fn upstream_is_ready(state: &AppState) -> bool {
+    let config = &state.proxy_state.config;
     match probe_llm_readiness(
         &state.llm_readiness_client,
-        &state.llm_api_base,
-        state.openai_api_key.as_deref(),
+        &config.llm_api_base,
+        config.openai_api_key.as_deref(),
         LLM_READINESS_PROBE_TIMEOUT,
     )
     .await
@@ -270,7 +274,11 @@ async fn upstream_is_ready(state: &AppState) -> bool {
 }
 
 async fn configured_upstream_is_ready(state: &AppState) -> bool {
-    state.skip_llm_ready_check || upstream_is_ready(state).await
+    if let Some(status) = &state.direct_status {
+        status.is_ready()
+    } else {
+        state.proxy_state.config.skip_llm_ready_check || upstream_is_ready(state).await
+    }
 }
 
 async fn dependencies_are_ready(
@@ -312,6 +320,9 @@ async fn dependencies_are_ready(
     tag = "health",
 ))]
 pub async fn ready(State(state): State<AppState>) -> impl IntoResponse {
+    if state.shutdown_token.is_cancelled() || state.direct_status.as_ref().is_some_and(|status| !status.is_ready()) {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
     let Some(probe) = state.readiness_tracker.try_start_probe() else {
         let cached_ready = state.readiness_tracker.last_result().unwrap_or(false);
         debug!(
@@ -357,9 +368,9 @@ pub struct ModelsParams {
 /// GET /v1/models — Codex-aware model list.
 ///
 /// When `?client_version` is present (Codex CLI), fetches vLLM's model list via
-/// [`proxy_get`] and transforms it into the Codex `ModelsResponse` shape
+/// [`agentic_core::proxy::proxy_get`] and transforms it into the Codex `ModelsResponse` shape
 /// (`{ "models": [...] }` with rich metadata). Without `client_version`, the
-/// upstream response is returned unchanged via [`proxy_get`].
+/// upstream response is returned unchanged via [`agentic_core::proxy::proxy_get`].
 #[cfg_attr(feature = "openapi", utoipa::path(
     get,
     path = "/v1/models",
@@ -377,7 +388,7 @@ pub struct ModelsParams {
     tag = "models",
 ))]
 pub async fn models(State(state): State<AppState>, headers: HeaderMap, Query(params): Query<ModelsParams>) -> Response {
-    let upstream = proxy_get("/v1/models", &headers, &state.proxy_state).await;
+    let upstream = model_list(&state, &headers).await;
 
     if params.client_version.is_none() {
         return convert_response(upstream);
@@ -388,7 +399,7 @@ pub async fn models(State(state): State<AppState>, headers: HeaderMap, Query(par
         Err(response) => return response,
     };
 
-    match build_codex_models_response(&upstream_bytes, &state.model_capabilities) {
+    match build_codex_models_response(&upstream_bytes, &state.exec_ctx.model_capabilities) {
         Ok(response) => axum::Json(response).into_response(),
         Err(error) => invalid_model_list(&error),
     }
@@ -415,7 +426,7 @@ pub async fn models(State(state): State<AppState>, headers: HeaderMap, Query(par
     tag = "models",
 ))]
 pub async fn retrieve_model(State(state): State<AppState>, headers: HeaderMap, Path(model): Path<String>) -> Response {
-    let upstream = proxy_get("/v1/models", &headers, &state.proxy_state).await;
+    let upstream = model_list(&state, &headers).await;
     let mut response_headers = processed_response_headers(&upstream.headers);
     let upstream_bytes = match model_list_body(upstream) {
         Ok(bytes) => bytes,
@@ -479,7 +490,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use agentic_core::types::messages::ReasoningEffortLevel;
+    use agentic_core::types::{ReasoningEffortLevel, ServiceTier};
 
     use super::{build_codex_models_response, dependencies_are_ready, find_upstream_model};
     use crate::app::ReadinessTracker;
@@ -515,7 +526,24 @@ mod tests {
 
     fn configured_capabilities() -> ModelCapabilities {
         ModelCapabilities::new(BTreeMap::from([
-            ("vision-model".to_owned(), modalities(InputModalities::TextAndImage)),
+            (
+                "vision-model".to_owned(),
+                ModelOverride {
+                    sampling_supported: Some(false),
+                    logprobs_supported: Some(false),
+                    service_tiers: Some(vec![ServiceTier::Default]),
+                    prompt_cache_options_supported: Some(true),
+                    prompt_cache_retention_supported: Some(false),
+                    ..modalities(InputModalities::TextAndImage)
+                },
+            ),
+            (
+                "unlisted-model".to_owned(),
+                ModelOverride {
+                    sampling_supported: Some(false),
+                    ..ModelOverride::default()
+                },
+            ),
             ("pinned-text-model".to_owned(), modalities(InputModalities::Text)),
         ]))
     }
@@ -649,6 +677,11 @@ mod tests {
     #[test]
     fn catalog_entries_keep_the_codex_key_set() {
         let models = catalog(UPSTREAM_MODELS, &configured_capabilities());
+        assert_eq!(
+            models.len(),
+            4,
+            "configured capabilities do not advertise unlisted upstream models"
+        );
         let model = entry(&models, "vision-model");
         let mut keys: Vec<&str> = model
             .as_object()

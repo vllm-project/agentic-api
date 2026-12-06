@@ -1,5 +1,6 @@
 """Check storage ownership without compiling Rust (also run by pre-commit)."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -12,9 +13,25 @@ STORAGE = CORE + "storage/"
 STORE_OWNERS = {
     CORE + "executor/modes/response.rs", CORE + "executor/modes/conversation.rs",
     CORE + "lib.rs", CORE + "executor/request.rs",  # Public exports and dependency construction.
+    CORE + "test_support.rs",  # Shared test fixture, not a production request path.
 }
-# These providers own extension-specific SQL, as documented in ARCHITECTURE.md.
-INDEX_SQL = {CORE + "tool/file_search/sqlite_vec/mod.rs", CORE + "tool/file_search/sqlite_vec/search.rs"}
+# #617 moved the SQL out of these service/provider files, not just into a different storage file.
+FILE_SEARCH_SERVICE = STORAGE + "file_search.rs"
+HISTORY_CODEC_OWNERS = {
+    STORAGE + name for name in ("response.rs", "conversation.rs", "models/response.rs",
+                                "models/conversation.rs", "models/item.rs")
+}
+TENANT_OWNER = CORE + "types/conversations.rs"
+RUST_BACKUP = re.compile(r"\.rs(?:\.(?:bak[0-9]*|orig|rej)|~)$")
+
+
+def path_violation(path):
+    # #609 removed tracked .rs.bak/.rs.bakN files, which Cargo and Clippy never see.
+    if RUST_BACKUP.search(path):
+        return "do not commit Rust source backups"
+    return None
+
+
 JSON_READERS = {"serde_json", "serialize_to_string"}
 QUERY_APIS = {b"query", b"query_as", b"query_scalar", b"raw_sql", b"QueryBuilder"}
 
@@ -47,15 +64,17 @@ def violations(path, source):
             text = node.text.decode()
             if text in {"ResponseStore", "ConversationStore"} and not (path.startswith(STORAGE) or path in STORE_OWNERS):
                 errors.add(f"{row}: use executor handlers; response/conversation stores belong to executor/modes")
-            if text in JSON_READERS and path.startswith(STORAGE) and (
-                path in {STORAGE + "response.rs", STORAGE + "conversation.rs"} or path.startswith(STORAGE + "models/")
-            ):
+            if text in JSON_READERS and path in HISTORY_CODEC_OWNERS:
                 errors.add(f"{row}: stored JSON conversions belong in storage/types")
-        if node.type in {"use_declaration", "scoped_identifier", "scoped_type_identifier"} and not (
-                path.startswith(STORAGE) or path in INDEX_SQL):
+        if node.type in {"use_declaration", "scoped_identifier", "scoped_type_identifier"} and (
+                not path.startswith(STORAGE) or path == FILE_SEARCH_SERVICE):
             names = identifiers(node)
             if b"sqlx" in names and names & QUERY_APIS:
                 errors.add(f"{row}: SQL belongs in storage; call the owning typed API")
+        if node.type in {"const_item", "static_item"} and path != TENANT_OWNER:
+            name = node.child_by_field_name("name")
+            if name is not None and name.text == b"DEFAULT_TENANT_ID":
+                errors.add(f"{row}: import the shared DEFAULT_TENANT_ID from core types (#615)")
         if node.type == "struct_item":
             name = node.child_by_field_name("name").text.decode()
             if name == "ResponseCheckpoint" and path != STORAGE + "types/response.rs":
@@ -71,14 +90,25 @@ def violations(path, source):
     return sorted(errors)
 
 
-def main():
-    root = Path(__file__).resolve().parents[1]
-    paths = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "*.rs"], cwd=root)
+def repository_violations(root):
+    paths = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "*.rs", "*.rs.*", "*.rs~"],
+        cwd=root,
+    )
     failures = []
     for path in sorted(set(paths.decode().split("\0")) - {""}):
         file = root / path
-        if file.is_file():
+        if not file.is_file():
+            continue
+        if message := path_violation(path):
+            failures.append(f"{path}: {message}")
+        elif path.endswith(".rs"):
             failures.extend(f"{path}:{message}" for message in violations(path, file.read_bytes()))
+    return failures
+
+
+def main():
+    failures = repository_violations(Path(__file__).resolve().parents[1])
     for failure in failures:
         print(failure, file=sys.stderr)
     return bool(failures)

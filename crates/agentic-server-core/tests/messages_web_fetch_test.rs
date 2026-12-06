@@ -13,14 +13,13 @@ use std::sync::{Arc, Mutex};
 
 use agentic_core::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, WebFetchConfig};
 use agentic_core::executor::{
-    ConversationHandler, ExecutionContext, MessagesRequestContext, MessagesUpstream, ResponseHandler,
-    run_messages_loop, run_messages_stream,
+    ExecutionContext, MessagesRequestContext, MessagesUpstream, run_messages_loop, run_messages_stream,
 };
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{GatewayExecutorRegistration, GatewayExecutors, ToolRegistry, WebFetchHandler};
-use agentic_core::types::messages::GatewayToolMap;
 use agentic_core::types::messages::tool_seam::NATIVE_WEB_FETCH_VERSIONS;
+use agentic_core::types::messages::{GatewayToolMap, UpstreamServerTools};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -202,15 +201,12 @@ async fn harness(config: &WebFetchConfig) -> Harness {
     backend.port.store(addr.port(), Ordering::Relaxed);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let url = format!("http://{addr}");
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        url.clone(),
-    )
-    .with_gateway_executor(GatewayExecutorRegistration::WebFetch(Arc::new(
-        WebFetchHandler::from_config(config, DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS),
-    )));
+    let exec_ctx = TestContext::new(url.clone())
+        .gateway_executor(GatewayExecutorRegistration::WebFetch(Arc::new(
+            WebFetchHandler::from_config(config, DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS),
+        )))
+        .build()
+        .await;
     Harness { backend, url, exec_ctx }
 }
 
@@ -235,7 +231,13 @@ fn native_fetch(extra: &Value) -> Value {
 }
 
 async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegistry {
-    let mut tools = registry_tools(ctx.tools(), &GatewayToolMap::default());
+    let mut tools = registry_tools(
+        ctx.tools(),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = harness.exec_ctx.gateway_executors.clone();
     ToolRegistry::build_with_handlers(&mut tools, &mut executors)
         .await
@@ -801,7 +803,13 @@ async fn a_client_function_named_web_fetch_stays_client_owned() {
 #[tokio::test]
 async fn a_disabled_executor_fails_registry_construction() {
     let ctx = MessagesRequestContext::from_value(request("x", &native_fetch(&json!({})), false)).unwrap();
-    let mut tools = registry_tools(ctx.tools(), &GatewayToolMap::default());
+    let mut tools = registry_tools(
+        ctx.tools(),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let error = ToolRegistry::build_with_handlers(&mut tools, &mut GatewayExecutors::default())
         .await
         .expect_err("a disabled executor must not register a placeholder");

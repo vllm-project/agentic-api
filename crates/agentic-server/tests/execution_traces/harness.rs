@@ -86,10 +86,11 @@ impl Drop for Server {
 }
 
 pub async fn gateway(upstream: &str) -> Server {
-    let state = super::common::test_state(&super::common::test_config(upstream));
-    Server::start(agentic_server::app::build_router(
+    let state = super::common::test_state(&super::common::test_config(upstream)).await;
+    Server::start(agentic_server::app::build_router_with_auth(
         state,
         &agentic_server::app::ServerConfig::from_env(),
+        None,
     ))
     .await
 }

@@ -98,7 +98,7 @@ async fn messages_streaming_error_timeout_preserves_initial_http_error() {
         }),
     ))
     .await;
-    let mut state = common::test_state(&common::test_config(&upstream_url));
+    let mut state = common::test_state(&common::test_config(&upstream_url)).await;
     Arc::make_mut(&mut state.exec_ctx).streaming_timeout = Duration::from_millis(50);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let _gateway = Server(gateway);
@@ -166,7 +166,7 @@ async fn response_recovery(transport: Transport) {
     let mut context = ExecutionContext::from_config(&config).await.unwrap();
     context.streaming_timeout = Duration::from_millis(50);
     let context = Arc::new(context);
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&context);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let mut gateway = Server(gateway);
@@ -240,7 +240,7 @@ async fn response_recovery(transport: Transport) {
     drop(gateway);
     drop(context);
     let context = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&context);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let _gateway = Server(gateway);
@@ -320,7 +320,7 @@ async fn messages_streaming_error_timeout_bounds_a_later_tool_round() {
     let mut context = ExecutionContext::from_config(&config).await.unwrap();
     context.streaming_timeout = Duration::from_millis(50);
     let context = Arc::new(context);
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&context);
     let (gateway_url, gateway) = common::spawn_gateway(state).await;
     let _gateway = Server(gateway);

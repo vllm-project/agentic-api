@@ -37,7 +37,7 @@ opentelemetry_sdk.workspace = true
 reqwest = { workspace = true, default-features = false, features = ["rustls-tls"] }
 serde.workspace = true
 serde_json.workspace = true
-subtle = "2.6"
+subtle.workspace = true
 thiserror.workspace = true
 tempfile = "3"
 tokio.workspace = true
@@ -49,7 +49,12 @@ tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["signal"] }
+
 [dev-dependencies]
+agentic-core = { workspace = true, features = ["mcp-test-support", "test-support"] }
+base64 = "0.22"
 bytes.workspace = true
 flate2 = "1"
 opentelemetry-proto = { version = "0.32", default-features = false, features = ["gen-tonic-messages", "trace", "metrics"] }

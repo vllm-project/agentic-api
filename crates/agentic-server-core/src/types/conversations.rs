@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use super::io::InOutItem;
 
-/// String metadata attached to a conversation.
+/// Fallback tenant identifier used for unscoped local conversations and standalone response items.
+pub const DEFAULT_TENANT_ID: &str = "default_tenant";
+
+/// String key-value metadata, as `OpenAI` defines it for conversations and responses alike.
 pub type ConversationMetadata = BTreeMap<String, String>;
 
 /// Request to create a new conversation.

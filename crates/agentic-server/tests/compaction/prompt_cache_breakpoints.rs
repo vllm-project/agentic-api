@@ -1,26 +1,33 @@
 use super::*;
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
+use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use serde_json::{Value, json};
 
 #[tokio::test]
 async fn breakpoints_follow_retained_parts_through_all_compaction_paths() {
     for path in ["standalone", "automatic", "trigger"] {
-        let (model_url, captured, model) = spawn_sequential_model(vec![("checkpoint", 10), ("answer", 5)]).await;
+        let mut responses = vec![("checkpoint", 10), ("answer", 5)];
+        // Automatic compaction summarizes once more after the answer.
+        if path == "automatic" {
+            responses.push(("checkpoint after the answer", 10));
+        }
+        let (model_url, captured, model) = spawn_sequential_model(responses).await;
         let pool = agentic_core::storage::create_pool_with_schema(Some("sqlite::memory:"))
             .await
             .unwrap();
         let mut config = test_config(&model_url);
         config.responses.prompt_cache_options_supported = true;
-        let mut state = test_state(&config);
+        let mut state = test_state(&config).await;
         state.exec_ctx = Arc::new(
-            agentic_core::executor::ExecutionContext::new(
-                agentic_core::executor::ConversationHandler::new(agentic_core::storage::ConversationStore::new(
-                    pool.clone(),
-                )),
-                agentic_core::executor::ResponseHandler::new(agentic_core::storage::ResponseStore::new(pool)),
-                Arc::new(reqwest::Client::new()),
-                model_url,
-            )
-            .with_responses_config(config.responses),
+            TestContext::new(model_url)
+                .handlers(
+                    ConversationHandler::new(ConversationStore::new(pool.clone())),
+                    ResponseHandler::new(ResponseStore::new(pool)),
+                )
+                .responses_config(config.responses)
+                .build()
+                .await,
         );
         let (url, gateway) = spawn_gateway(state).await;
         let client = reqwest::Client::new();
@@ -82,7 +89,7 @@ async fn breakpoints_follow_retained_parts_through_all_compaction_paths() {
             assert_eq!(status, reqwest::StatusCode::OK, "{body}");
         }
         let requests = captured.lock().await;
-        assert_eq!(requests.len(), 2, "{path}");
+        assert_eq!(requests.len(), if path == "automatic" { 3 } else { 2 }, "{path}");
         // Summary inference receives the original boundaries, before content is replaced.
         assert_eq!(requests[0]["input"][0]["content"], developer_parts, "{path}");
         assert_eq!(requests[0]["input"][1]["content"], parts, "{path}");
@@ -91,6 +98,10 @@ async fn breakpoints_follow_retained_parts_through_all_compaction_paths() {
         assert_eq!(requests[1]["input"][0]["content"], parts, "{path}");
         assert_eq!(requests[1]["input"][1]["role"], "assistant");
         assert_eq!(requests[1]["input"][1]["content"][0]["text"], "checkpoint");
+        if path == "automatic" {
+            // The summary after the answer receives the retained boundaries too.
+            assert_eq!(requests[2]["input"][0]["content"], parts, "{path}");
+        }
         for request in requests.iter() {
             assert_eq!(request["prompt_cache_options"], options);
             // Boundaries are never copied onto the generated summary or summary instruction.

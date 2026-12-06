@@ -1,3 +1,5 @@
+use agentic_core::test_support::TestContext;
+use agentic_core::types::ServiceTier;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -1183,12 +1185,16 @@ async fn build_exec_ctx(llm_url: &str, you_url: String) -> Arc<ExecutionContext>
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
     Arc::new(
-        ExecutionContext::new(conv_handler, resp_handler, Arc::clone(&client), llm_url.to_owned())
-            .with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+        TestContext::new(llm_url.to_owned())
+            .handlers(conv_handler, resp_handler)
+            .client(Arc::clone(&client))
+            .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
                 client,
                 "secret-you-key".to_owned(),
                 &you_url,
-            ))),
+            )))
+            .build()
+            .await,
     )
 }
 
@@ -1299,7 +1305,7 @@ async fn execute_runs_web_search_and_sends_tool_output_back_to_model() {
         max_output_tokens: Some(1024),
         prompt_cache_key: Some("workspace-a".to_owned()),
         prompt_cache_retention: Some(agentic_core::types::request_response::PromptCacheRetention::TwentyFourHours),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -1827,7 +1833,7 @@ async fn execute_relaxes_forced_tool_choice_after_web_search_result() {
         tools: Some(vec![web_search]),
         tool_choice: Some(ToolChoice::Required),
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -1841,13 +1847,158 @@ async fn execute_relaxes_forced_tool_choice_after_web_search_result() {
     assert!(request_bodies[1].get("tool_choice").is_none());
 }
 
+#[tokio::test]
+async fn execute_normalizes_forced_web_search_selector_and_releases_after_search() {
+    let (you_url, mut captured_you, _you_handle) = spawn_mock_you().await;
+    let llm = support::MockServer::start_deque(vec![
+        web_search_function_call_response(),
+        support::text_response("Use async carefully."),
+    ])
+    .await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let web_search: ResponsesTool = serde_json::from_value(serde_json::json!({"type": "web_search_preview"})).unwrap();
+    let selector: ToolChoice = serde_json::from_value(serde_json::json!({"type": "web_search"})).unwrap();
+    let payload = RequestPayload {
+        tools: Some(vec![web_search]),
+        tool_choice: Some(selector),
+        ..base_payload(ResponsesInput::Text("look up rust async".to_owned()))
+    };
+
+    let result = ExecuteRequest::new(payload, Arc::clone(&exec_ctx)).run().await.unwrap();
+    let Either::Left(response) = result else {
+        panic!("expected non-streaming response");
+    };
+    captured_you.recv().await.expect("mock You.com should receive request");
+
+    let request_bodies = llm.request_bodies().await;
+    assert_eq!(request_bodies.len(), 2);
+    assert_eq!(
+        request_bodies[0]["tool_choice"],
+        serde_json::json!({"type": "function", "name": "web_search"}),
+        "the public selector must normalize to the built-in function selector"
+    );
+    assert!(
+        request_bodies[1].get("tool_choice").is_none(),
+        "follow-up inference must be free to answer"
+    );
+    assert_eq!(
+        serde_json::to_value(&response.tool_choice).unwrap(),
+        serde_json::json!({"type": "web_search"}),
+        "the terminal response must preserve the public selector"
+    );
+    let stored = exec_ctx.resp_handler.get_snapshot(&response.id).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&stored.tool_choice).unwrap(),
+        serde_json::json!({"type": "web_search"}),
+        "stored response must preserve the public selector"
+    );
+}
+
+#[tokio::test]
+async fn streamed_forced_web_search_selector_preserves_public_selector_and_relaxes_upstream() {
+    let (you_url, mut captured_you, _you_handle) = spawn_mock_you().await;
+    let llm = support::MockServer::start_deque(vec![
+        web_search_function_call_sse_response("call_search"),
+        text_sse_response("Use async carefully."),
+    ])
+    .await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let web_search: ResponsesTool = serde_json::from_value(serde_json::json!({"type": "web_search_preview"})).unwrap();
+    let selector: ToolChoice = serde_json::from_value(serde_json::json!({"type": "web_search"})).unwrap();
+    let payload = RequestPayload {
+        tools: Some(vec![web_search]),
+        tool_choice: Some(selector),
+        stream: true,
+        ..base_payload(ResponsesInput::Text("look up rust async".to_owned()))
+    };
+
+    let result = ExecuteRequest::new(payload, Arc::clone(&exec_ctx)).run().await.unwrap();
+    let Either::Right(stream) = result else {
+        panic!("expected streaming response");
+    };
+    let chunks: Vec<String> = stream.collect().await;
+    captured_you.recv().await.expect("mock You.com should receive request");
+
+    let request_bodies = llm.request_bodies().await;
+    assert_eq!(request_bodies.len(), 2);
+    assert_eq!(
+        request_bodies[0]["tool_choice"],
+        serde_json::json!({"type": "function", "name": "web_search"}),
+        "the first streaming upstream request must normalize the public selector"
+    );
+    assert!(
+        request_bodies[1].get("tool_choice").is_none(),
+        "follow-up streaming inference must be free to answer"
+    );
+
+    let events = streamed_sse_events(&chunks);
+    let terminal = events
+        .iter()
+        .find(|event| event["type"] == "response.completed")
+        .expect("streaming response should contain response.completed");
+    assert_eq!(
+        terminal["response"]["tool_choice"],
+        serde_json::json!({"type": "web_search"}),
+        "terminal lifecycle event must preserve the public selector"
+    );
+}
+
+#[tokio::test]
+async fn forced_web_search_selector_rejects_missing_declaration_before_inference() {
+    let (you_url, _captured_you, _you_handle) = spawn_mock_you().await;
+    let llm = support::MockServer::start_deque(vec![]).await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let selector: ToolChoice = serde_json::from_value(serde_json::json!({"type": "web_search"})).unwrap();
+    let payload = RequestPayload {
+        tool_choice: Some(selector),
+        ..base_payload(ResponsesInput::Text("look up rust async".to_owned()))
+    };
+
+    let error = ExecuteRequest::new(payload, Arc::clone(&exec_ctx))
+        .run()
+        .await
+        .err()
+        .expect("missing declaration should fail before inference");
+    assert_eq!(error.http_status().as_u16(), 400);
+    assert!(error.error_message().contains("requires a declared web_search tool"));
+    assert!(llm.request_bodies().await.is_empty());
+}
+
+#[tokio::test]
+async fn forced_web_search_selector_rejects_client_function_shadowing() {
+    let (you_url, _captured_you, _you_handle) = spawn_mock_you().await;
+    let llm = support::MockServer::start_deque(vec![]).await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let client_function: ResponsesTool = serde_json::from_value(serde_json::json!({
+        "type": "function",
+        "name": "web_search",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}
+    }))
+    .unwrap();
+    let selector: ToolChoice = serde_json::from_value(serde_json::json!({"type": "web_search"})).unwrap();
+    let payload = RequestPayload {
+        tools: Some(vec![client_function]),
+        tool_choice: Some(selector),
+        ..base_payload(ResponsesInput::Text("look up rust async".to_owned()))
+    };
+
+    let error = ExecuteRequest::new(payload, Arc::clone(&exec_ctx))
+        .run()
+        .await
+        .err()
+        .expect("a client function must not satisfy the built-in selector");
+    assert_eq!(error.http_status().as_u16(), 400);
+    assert!(error.error_message().contains("requires a declared web_search tool"));
+    assert!(llm.request_bodies().await.is_empty());
+}
+
 fn base_payload(input: ResponsesInput) -> RequestPayload {
     RequestPayload {
         model: "test-model".into(),
         input,
         store: true,
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     }
 }
@@ -1931,6 +2082,56 @@ async fn execute_returns_mixed_client_tool_calls_without_followup_model_request(
     assert!(tool_output.contains("https://example.com/rust"));
 }
 
+/// Reasoning that leads to a search keeps its place before the search when a stored response is continued (#482).
+#[tokio::test]
+async fn continuation_keeps_reasoning_before_the_web_search_it_led_to() {
+    let (you_url, _captured_you, _you_handle) = spawn_mock_you().await;
+    let llm = support::MockServer::start_deque(vec![
+        support::MockResponse::Json(
+            serde_json::json!({"id": "resp_search", "object": "response", "created_at": 0, "model": "test-model",
+            "status": "completed", "output": [
+                {"type": "reasoning", "id": "rs_1", "summary": [],
+                    "content": [{"type": "reasoning_text", "text": "look it up"}]},
+                {"id": "fc_search", "type": "function_call", "call_id": "call_search", "name": "web_search",
+                    "arguments": "{\"query\":\"rust async\"}", "status": "completed"}
+            ]})
+            .to_string(),
+        ),
+        support::text_response("searched"),
+        support::text_response("continued"),
+    ])
+    .await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let web_search: ResponsesTool = serde_json::from_value(serde_json::json!({"type": "web_search_preview"})).unwrap();
+    let payload = RequestPayload {
+        tools: Some(vec![web_search.clone()]),
+        ..base_payload(ResponsesInput::Text("look up rust async".to_owned()))
+    };
+    let Either::Left(response) = ExecuteRequest::new(payload, Arc::clone(&exec_ctx)).run().await.unwrap() else {
+        panic!("expected non-streaming response");
+    };
+    let continuation = RequestPayload {
+        tools: Some(vec![web_search]),
+        previous_response_id: Some(response.id),
+        ..base_payload(ResponsesInput::Text("and more".to_owned()))
+    };
+    ExecuteRequest::new(continuation, exec_ctx).run().await.unwrap();
+
+    // The continuation lowers the stored web_search_call from its public form, so the call's id, arguments and
+    // output differ from the live round's; the order must not.
+    let requests = llm.request_bodies().await;
+    assert_eq!(requests.len(), 3);
+    let live = support::input_item_types(&requests[1]);
+    assert_eq!(live, ["message", "reasoning", "function_call", "function_call_output"]);
+    assert_eq!(
+        support::input_item_types(&requests[2])[..live.len()],
+        live[..],
+        "{:#?}",
+        requests[2]["input"]
+    );
+    assert_eq!(requests[2]["input"][1], requests[1]["input"][1], "the same reasoning");
+}
+
 #[tokio::test]
 async fn web_search_rejects_incompatible_domain_filters_before_calling_you() {
     let (base_url, mut captured, _handle) = spawn_mock_you().await;
@@ -1971,7 +2172,7 @@ async fn execute_accumulates_usage_across_web_search_model_rounds() {
         store: true,
         tools: Some(vec![web_search]),
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2006,7 +2207,7 @@ async fn stream_emits_web_search_lifecycle_events_before_final_payload() {
         tools: Some(vec![web_search]),
         stream: true,
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2118,7 +2319,7 @@ async fn multi_round_stream_has_single_lifecycle_and_monotonic_public_sequence()
         max_output_tokens: Some(1024),
         prompt_cache_key: Some("workspace-a".to_owned()),
         prompt_cache_retention: Some(agentic_core::types::request_response::PromptCacheRetention::TwentyFourHours),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2197,7 +2398,7 @@ async fn stream_hides_web_search_function_events_when_name_arrives_on_done() {
         tools: Some(vec![web_search]),
         stream: true,
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2251,7 +2452,7 @@ async fn stream_orders_gateway_lifecycle_before_later_client_function_events() {
         tools: Some(vec![web_search, client_function]),
         stream: true,
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2323,7 +2524,7 @@ async fn execute_runs_multiple_web_search_calls_concurrently() {
         store: true,
         tools: Some(vec![web_search]),
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2362,7 +2563,7 @@ async fn execute_feeds_web_search_execution_errors_back_to_model() {
         store: true,
         tools: Some(vec![web_search]),
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2403,7 +2604,7 @@ async fn execute_returns_incomplete_after_max_gateway_tool_rounds() {
         store: true,
         tools: Some(vec![web_search]),
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2444,7 +2645,7 @@ async fn execute_feeds_invalid_web_search_arguments_back_to_model() {
         store: true,
         tools: Some(vec![web_search]),
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2492,7 +2693,7 @@ async fn execute_runs_large_gateway_fanout_without_hard_cap() {
         store: true,
         tools: Some(vec![web_search]),
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2618,19 +2819,20 @@ async fn stream_error_events_escape_error_messages() {
     let conv_handler = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        conv_handler,
-        resp_handler,
-        client,
-        format!("http://{addr}"),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(format!("http://{addr}"))
+            .handlers(conv_handler, resp_handler)
+            .client(client)
+            .build()
+            .await,
+    );
     let payload = RequestPayload {
         model: "test-model".into(),
         input: ResponsesInput::Text("hi".to_owned()),
         store: true,
         stream: true,
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2693,7 +2895,7 @@ async fn incomplete_turn_persists_a_consistent_conversation_for_continuation() {
         store: true,
         tools: Some(vec![web_search]),
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 
@@ -2710,7 +2912,7 @@ async fn incomplete_turn_persists_a_consistent_conversation_for_continuation() {
         store: true,
         previous_response_id: Some(response.id),
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
     let _ = ExecuteRequest::new(continuation_payload, exec_ctx).run().await.unwrap();
@@ -2772,7 +2974,7 @@ async fn stream_returns_incomplete_after_max_gateway_tool_rounds() {
         tools: Some(vec![web_search]),
         stream: true,
         max_output_tokens: Some(1024),
-        service_tier: Some("priority".to_owned()),
+        service_tier: Some(ServiceTier::Priority),
         ..Default::default()
     };
 

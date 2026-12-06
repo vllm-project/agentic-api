@@ -1,11 +1,15 @@
 """Ensure storage boundaries reject bypasses without mistaking test fixtures for production."""
 
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check_storage_boundaries import CORE, STORAGE, violations
+from check_storage_boundaries import CORE, STORAGE, TENANT_OWNER, path_violation, repository_violations, violations
 
 
 class StorageBoundaryTests(unittest.TestCase):
@@ -36,6 +40,38 @@ class StorageBoundaryTests(unittest.TestCase):
         source = '// sqlx ResponseStore\nfn live() { let text = "ResponseStore"; }\n#[cfg(test)] mod tests { use sqlx::query; }'
         self.assertFalse(self.check(CORE + "executor/prepare.rs", source))
         self.assertFalse(self.check(CORE + "executor/tests/fixture.rs", "use sqlx::query;"))
+
+    def test_cleanup_609_rust_source_backups_never_reenter_the_repository(self):
+        for path in ["src/response.rs.bak", "crates/core/tests/replay.rs.bak3", "src/stream.rs~"]:
+            self.assertIn("Rust source backups", path_violation(path))
+        for path in ["tests/replay.rs", "fixture.bak", "snapshot.rs.expected"]:
+            self.assertIsNone(path_violation(path))
+
+    def test_repository_scan_finds_tracked_backups_without_cargo(self):
+        # A git hook exports its own worktree/index paths; the fixture must use its own repository.
+        local_git_env = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).splitlines()
+        environment = {key: value for key, value in os.environ.items() if key not in local_git_env}
+        with patch.dict(os.environ, environment, clear=True), tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            (root / ".gitignore").write_text("ignored.rs.bak\n")
+            for name in ["main.rs.bak3", "ignored.rs.bak", "recording.rs.expected"]:
+                (root / name).write_text("fixture\n")
+            subprocess.run(["git", "add", "main.rs.bak3"], cwd=root, check=True)
+            self.assertEqual(repository_violations(root), ["main.rs.bak3: do not commit Rust source backups"])
+
+    def test_cleanup_615_rejects_second_default_tenant_definition(self):
+        old = 'const DEFAULT_TENANT_ID: &str = "default_tenant";'
+        caller = "crates/agentic-server/src/handler/http/conversation_items.rs"
+        self.assertTrue(self.check(caller, old))
+        self.assertFalse(self.check(caller, "use agentic_core::types::DEFAULT_TENANT_ID;"))
+        self.assertFalse(self.check(TENANT_OWNER, old))
+
+    def test_cleanup_617_keeps_file_search_sql_in_the_model(self):
+        old = 'fn select() { sqlx::query("SELECT id FROM files"); }'
+        for path in [STORAGE + "file_search.rs", CORE + "tool/file_search/sqlite_vec/search.rs"]:
+            self.assertTrue(self.check(path, old))
+        self.assertFalse(self.check(STORAGE + "models/file_search.rs", old))
 
     def test_malformed_syntax_fails_closed(self):
         self.assertTrue(self.check(CORE + "executor/prepare.rs", "fn broken("))

@@ -1,6 +1,7 @@
 //! `max_tool_calls` admission through the gateway scheduler and its public lifecycle.
 
 use super::*;
+use crate::executor::response_budget::test_support::test_budget;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
+use super::tests::run_round;
 use crate::executor::gateway_accumulator::StreamEvent;
 use crate::executor::relay::{RelayLimits, StreamRelay};
 use crate::tool::web_search;
@@ -21,6 +23,7 @@ use crate::types::tools::{ResponsesTool, WebSearchToolParam};
 #[derive(Default)]
 struct CountingSearch {
     executions: AtomicUsize,
+    hide_call_id: Option<&'static str>,
 }
 
 impl ToolHandler for CountingSearch {
@@ -43,7 +46,9 @@ impl GatewayExecutor for CountingSearch {
     type ExecutionParams = WebSearchToolParam;
 
     fn started_output(&self, call: &FunctionToolCall, _params: &WebSearchToolParam) -> Option<OutputItem> {
-        web_search::started_output_item(call)
+        (self.hide_call_id != Some(call.call_id.as_str()))
+            .then(|| web_search::started_output_item(call))
+            .flatten()
     }
 
     fn public_output(
@@ -112,9 +117,8 @@ async fn plan_and_run(
     registry: &ToolRegistry,
     budget: &mut BuiltInToolCallBudget,
 ) -> (GatewayScheduler, Vec<GatewayCallResult>) {
-    let mut scheduler =
-        GatewayScheduler::plan_with_budget(items, registry, 0, GatewaySchedulerPolicy::default(), budget);
-    let results = scheduler.execute().await.expect("round executes");
+    let scheduler = GatewayScheduler::plan_with_budget(items, registry, 0, GatewaySchedulerPolicy::default(), budget);
+    let results = run_round(&scheduler, &test_budget()).await.expect("round executes");
     (scheduler, results)
 }
 
@@ -215,27 +219,26 @@ async fn client_function_calls_never_consume_the_budget() {
 
 #[tokio::test]
 async fn omitted_refusals_keep_later_public_indexes_contiguous() {
-    let search = Arc::new(CountingSearch::default());
-    let registry = registry(
-        &search,
-        serde_json::json!([{"type": "web_search"}, {"type": "file_search", "vector_store_ids": ["vs"]}]),
-    )
-    .await;
-    // The refused file search has no public item, so the trailing message moves up.
+    let search = Arc::new(CountingSearch {
+        hide_call_id: Some("b"),
+        ..CountingSearch::default()
+    });
+    let registry = registry(&search, serde_json::json!([{"type": "web_search"}])).await;
+    // A refused gateway call without a started item has no public slot, so the trailing message moves up.
     let message: OutputItem = serde_json::from_value(serde_json::json!({
         "type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
         "content": [{"type": "output_text", "text": "done", "annotations": []}]
     }))
     .expect("message item");
-    let items = [call("web_search", "a"), call("file_search", "b"), message];
+    let items = [call("web_search", "a"), call("web_search", "b"), message];
     let mut budget = limit(1);
-    let mut scheduler =
+    let scheduler =
         GatewayScheduler::plan_with_budget(&items, &registry, 5, GatewaySchedulerPolicy::default(), &mut budget);
 
     assert_eq!(scheduler.public_item_index(0), Some(0));
     assert_eq!(scheduler.public_item_index(1), None);
     assert_eq!(scheduler.public_item_index(2), Some(1));
-    let results = scheduler.execute().await.expect("round executes");
+    let results = run_round(&scheduler, &test_budget()).await.expect("round executes");
     assert!(results[1].omitted);
     let public = public_output_items(&items, &registry, &results).expect("public projection");
     assert_eq!(public.len(), 2);
@@ -294,15 +297,14 @@ fn received_events(receiver: &mut mpsc::Receiver<StreamEvent>) -> Vec<Value> {
 
 #[tokio::test]
 async fn an_omitted_refusal_leaves_the_public_slot_for_a_later_one() {
-    let search = Arc::new(CountingSearch::default());
-    let registry = registry(
-        &search,
-        serde_json::json!([{"type": "web_search"}, {"type": "file_search", "vector_store_ids": ["vs"]}]),
-    )
-    .await;
+    let search = Arc::new(CountingSearch {
+        hide_call_id: Some("b"),
+        ..CountingSearch::default()
+    });
+    let registry = registry(&search, serde_json::json!([{"type": "web_search"}])).await;
     let items = [
         call("web_search", "a"),
-        call("file_search", "b"),
+        call("web_search", "b"),
         call("web_search", "c"),
         call("web_search", "d"),
     ];

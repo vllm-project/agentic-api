@@ -1,15 +1,17 @@
 //! Conversation history item stored in the database.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
 use super::super::pool::{DbPool, DbResult, DbTransaction};
 use crate::storage::{StorageError, StoreResult};
+use crate::types::DEFAULT_TENANT_ID;
 use crate::types::io::ItemOrder;
 
 const ITEM_COLUMN_COUNT: usize = 6;
 const SEQUENCE_COLUMN_INDEX: usize = 5;
 const MAX_BIND_PARAMETERS: usize = 999;
-const MAX_ITEMS_PER_INSERT: usize = (MAX_BIND_PARAMETERS - 2) / (ITEM_COLUMN_COUNT + 1);
+const MAX_ITEMS_PER_INSERT: usize = (MAX_BIND_PARAMETERS - 3) / (ITEM_COLUMN_COUNT + 1);
 
 /// Conversation history item stored in the database.
 ///
@@ -77,7 +79,8 @@ fn item_values_clause(row_count: usize, first_bind_index: usize, sequence_from_c
 /// row ID, so a repeated public ID can be stored once per occurrence. Rows are returned in input order.
 ///
 /// # Errors
-/// Returns an error if insertion fails or an item already belongs to the conversation.
+/// Returns an error if insertion fails, an item already belongs to the conversation, or two items reuse one stored
+/// item.
 pub async fn create_in_tx(
     tx: &mut DbTransaction<'_>,
     items: Vec<Item>,
@@ -114,7 +117,7 @@ async fn create_in_tx_without_conversation(tx: &mut DbTransaction<'_>, items: &[
     // Each occurrence has its own row ID; the public ID may repeat.
     let values_clause = (0..items.len())
         .map(|index| {
-            let first = 5 * index + 1;
+            let first = 5 * index + 2;
             format!(
                 "(${first}, ${}, ${}, ${}, ${})",
                 first + 1,
@@ -128,10 +131,10 @@ async fn create_in_tx_without_conversation(tx: &mut DbTransaction<'_>, items: &[
     let sql = format!(
         "WITH incoming (id, public_id, metadata, data, created_at) AS (VALUES {values_clause}) \
          INSERT INTO items (id, public_id, metadata, data, created_at, tenant_id) \
-         SELECT id, public_id, metadata, data, created_at, 'default_tenant' FROM incoming RETURNING *"
+         SELECT id, public_id, metadata, data, created_at, $1 FROM incoming RETURNING *"
     );
 
-    let mut query = sqlx::query_as::<_, Item>(&sql);
+    let mut query = sqlx::query_as::<_, Item>(&sql).bind(DEFAULT_TENANT_ID);
     for item in items {
         query = query
             .bind(&item.id)
@@ -153,7 +156,7 @@ async fn create_in_tx_with_next_conversation_seq(
     conversation_id: &str,
     first_inserted_sequence: Option<i64>,
 ) -> StoreResult<Vec<Item>> {
-    let values_clause = item_values_clause(items.len(), 3, true);
+    let values_clause = item_values_clause(items.len(), 4, true);
     // A repeated public ID resolves to the row whose own ID matches it, else the earliest one.
     let sql = format!(
         "WITH next_seq AS ( \
@@ -161,7 +164,7 @@ async fn create_in_tx_with_next_conversation_seq(
          ), incoming (id, metadata, data, created_at, conversation_id, seq, entry_id) AS ( \
              VALUES {values_clause} \
          ), owner AS ( \
-             SELECT COALESCE(tenant_id, 'default_tenant') AS tenant_id FROM conversations WHERE id = $1 \
+             SELECT COALESCE(tenant_id, $3) AS tenant_id FROM conversations WHERE id = $1 \
          ), source_rows AS ( \
              SELECT incoming.seq AS incoming_seq, \
                     COALESCE(MIN(CASE WHEN source.id = incoming.id THEN source.id END), MIN(source.id)) AS source_id \
@@ -174,8 +177,8 @@ async fn create_in_tx_with_next_conversation_seq(
          ) \
          INSERT INTO items (id, metadata, data, created_at, conversation_id, seq, public_id, tenant_id) \
          SELECT CASE WHEN source.id IS NULL THEN incoming.id ELSE incoming.entry_id END, \
-                CASE WHEN source.id IS NULL THEN incoming.metadata ELSE source.metadata END, \
-                COALESCE(source.data, incoming.data), COALESCE(source.created_at, incoming.created_at), \
+                COALESCE(source.metadata, incoming.metadata), COALESCE(source.data, incoming.data), \
+                COALESCE(source.created_at, incoming.created_at), \
                 incoming.conversation_id, incoming.seq, COALESCE(source.public_id, incoming.id), owner.tenant_id \
          FROM incoming CROSS JOIN owner \
          LEFT JOIN source_rows ON source_rows.incoming_seq = incoming.seq \
@@ -186,13 +189,15 @@ async fn create_in_tx_with_next_conversation_seq(
              WHERE existing.conversation_id = $1 \
                AND (CAST($2 AS BIGINT) IS NULL OR existing.seq < $2) \
          ) \
+         AND NOT EXISTS (SELECT 1 FROM source_rows GROUP BY source_id HAVING COUNT(*) > 1) \
          ORDER BY incoming.seq \
          RETURNING *"
     );
 
     let mut query = sqlx::query_as::<_, Item>(&sql)
         .bind(conversation_id)
-        .bind(first_inserted_sequence);
+        .bind(first_inserted_sequence)
+        .bind(DEFAULT_TENANT_ID);
     #[allow(clippy::cast_possible_wrap)]
     for (idx, item) in items.iter().enumerate() {
         query = query
@@ -207,9 +212,32 @@ async fn create_in_tx_with_next_conversation_seq(
 
     let rows = query.fetch_all(&mut **tx).await?;
     if rows.is_empty() {
-        return Err(StorageError::ItemAlreadyInConversation);
+        // Each guard refuses the whole batch; only a repeated public ID can reuse one stored item twice.
+        let mut seen = HashSet::new();
+        return Err(if items.iter().all(|item| seen.insert(&item.public_id)) {
+            StorageError::ItemAlreadyInConversation
+        } else {
+            StorageError::ItemConflict
+        });
     }
     Ok(rows)
+}
+
+/// The public IDs among `ids` that the tenant has stored.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database query fails.
+pub async fn stored_public_ids(pool: &DbPool, tenant_id: &str, ids: &[String]) -> DbResult<HashSet<String>> {
+    let placeholders = (2..ids.len() + 2)
+        .map(|index| format!("${index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!("SELECT DISTINCT public_id FROM items WHERE tenant_id = $1 AND public_id IN ({placeholders})");
+    let mut query = sqlx::query_scalar::<_, String>(&sql).bind(tenant_id);
+    for id in ids {
+        query = query.bind(id);
+    }
+    Ok(query.fetch_all(pool).await?.into_iter().collect())
 }
 
 /// Get items by IDs.
@@ -236,15 +264,29 @@ pub async fn get_items(pool: &DbPool, ids: &[String]) -> DbResult<Vec<Item>> {
     Ok(rows)
 }
 
-/// Find the original stored item carrying a public identity.
+/// Resolve each public ID to its original stored row, ordered by creation time and then row ID.
 ///
 /// # Errors
-/// Returns an error if the database query fails.
-pub async fn get_by_public_id(pool: &DbPool, id: &str) -> DbResult<Option<Item>> {
-    sqlx::query_as::<_, Item>("SELECT * FROM items WHERE public_id = $1 ORDER BY created_at, id LIMIT 1")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
+/// Returns `DbResult::Err` if the database query fails.
+pub async fn get_items_by_public_id(pool: &DbPool, ids: &[String]) -> DbResult<Vec<Item>> {
+    let mut rows = Vec::with_capacity(ids.len());
+    for batch in ids.chunks(MAX_BIND_PARAMETERS) {
+        let placeholders = (1..=batch.len())
+            .map(|index| format!("(${index})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "WITH requested (public_id) AS (VALUES {placeholders}) \
+             SELECT items.* FROM requested JOIN items ON items.id = \
+             (SELECT id FROM items WHERE public_id = requested.public_id ORDER BY created_at, id LIMIT 1)"
+        );
+        let mut query = sqlx::query_as::<_, Item>(&sql);
+        for id in batch {
+            query = query.bind(id);
+        }
+        rows.extend(query.fetch_all(pool).await?);
+    }
+    Ok(rows)
 }
 
 /// List a page using keyset pagination with (seq, id) ordering.
@@ -350,6 +392,7 @@ pub async fn detach_from_conversation_in_tx(
 mod tests {
     use super::super::conversation;
     use super::*;
+    use crate::storage::create_pool_with_schema;
     use crate::utils::common::{utcnow_str, uuid7_str};
 
     fn row(public_id: String) -> Item {
@@ -424,6 +467,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn public_id_lookup_returns_original_rows_across_batches() {
+        let database_url = std::env::var("TEST_POSTGRES_URL").unwrap_or_else(|_| "sqlite::memory:".into());
+        let pool = create_pool_with_schema(Some(&database_url)).await.unwrap();
+        let prefix = uuid7_str("lookup_");
+        let mut items = (0..=MAX_BIND_PARAMETERS)
+            .map(|index| row(format!("{prefix}_{index}")))
+            .collect::<Vec<_>>();
+        let mut ids = items.iter().map(|item| item.public_id.clone()).collect::<Vec<_>>();
+        // Insert later timestamps first, then tied originals in reverse row-ID order.
+        let public_id = ids[0].clone();
+        items[0].created_at = 2;
+        for _ in 0..1_000 {
+            let mut repeated = row(public_id.clone());
+            repeated.created_at = 2;
+            items.push(repeated);
+        }
+        for suffix in ["b", "a"] {
+            let mut original = row(public_id.clone());
+            original.id = format!("{prefix}_{suffix}");
+            original.created_at = 1;
+            original.data = format!(r#"{{"original":"{suffix}"}}"#);
+            items.push(original);
+        }
+        let mut transaction = pool.begin().await.unwrap();
+        create_in_tx(&mut transaction, items, None).await.unwrap();
+        transaction.commit().await.unwrap();
+        ids.push(format!("{prefix}_missing"));
+
+        let found = get_items_by_public_id(&pool, &ids).await.unwrap();
+        assert_eq!(found.len(), MAX_BIND_PARAMETERS + 1, "one row per found public ID");
+        let original = found.iter().find(|item| item.public_id == public_id).unwrap();
+        assert_eq!(original.id, format!("{prefix}_a"));
+        assert_eq!(original.data, r#"{"original":"a"}"#);
+        assert!(get_items_by_public_id(&pool, &[]).await.unwrap().is_empty());
+        pool.close().await;
+    }
+
+    /// A stored public ID repeated in one batch is refused and nothing is written.
+    #[tokio::test]
+    async fn repeated_stored_public_id_in_one_conversation_batch() {
+        let pool = crate::storage::create_pool_with_schema(Some("sqlite://?mode=memory"))
+            .await
+            .unwrap();
+        let mut transaction = pool.begin().await.unwrap();
+        for conversation_id in ["conv_source", "conv_target"] {
+            conversation::create_in_tx(&mut transaction, conversation_id, None, None)
+                .await
+                .unwrap();
+        }
+        create_in_tx(
+            &mut transaction,
+            vec![row("msg_stored".to_owned())],
+            Some("conv_source"),
+        )
+        .await
+        .unwrap();
+        let repeated = vec![row("msg_stored".to_owned()), row("msg_stored".to_owned())];
+        let refused = create_in_tx(&mut transaction, repeated, Some("conv_target")).await;
+        assert!(matches!(refused, Err(StorageError::ItemConflict)));
+        transaction.commit().await.unwrap();
+        let stored = conversation::get_with_items(&pool, "conv_target")
+            .await
+            .unwrap()
+            .unwrap()
+            .items;
+        assert!(stored.is_empty());
+    }
+
+    #[tokio::test]
     async fn conversation_item_batches_keep_contiguous_sequences() {
         let pool = crate::storage::create_pool_with_schema(Some("sqlite://?mode=memory"))
             .await
@@ -462,5 +574,42 @@ mod tests {
                 .collect::<Vec<_>>(),
             expected_sequences
         );
+    }
+
+    #[tokio::test]
+    async fn create_in_tx_assigns_default_tenant_and_preserves_explicit_conversation_tenant() {
+        let pool = crate::storage::create_pool_with_schema(Some("sqlite://?mode=memory"))
+            .await
+            .expect("create in-memory database");
+        let mut transaction = pool.begin().await.expect("begin transaction");
+        conversation::create_in_tx(&mut transaction, "conv_null_tenant", None, None)
+            .await
+            .expect("create conversation without tenant");
+        conversation::create_in_tx(&mut transaction, "conv_tenant_a", Some("tenant_a"), None)
+            .await
+            .expect("create conversation with explicit tenant");
+
+        let standalone = create_in_tx(&mut transaction, vec![row("msg_standalone".to_owned())], None)
+            .await
+            .expect("insert standalone item");
+        let fallback = create_in_tx(
+            &mut transaction,
+            vec![row("msg_fallback".to_owned())],
+            Some("conv_null_tenant"),
+        )
+        .await
+        .expect("insert fallback-tenant item");
+        let scoped = create_in_tx(
+            &mut transaction,
+            vec![row("msg_scoped".to_owned())],
+            Some("conv_tenant_a"),
+        )
+        .await
+        .expect("insert explicit-tenant item");
+        transaction.commit().await.expect("commit transaction");
+
+        assert_eq!(standalone[0].tenant_id.as_deref(), Some(DEFAULT_TENANT_ID));
+        assert_eq!(fallback[0].tenant_id.as_deref(), Some(DEFAULT_TENANT_ID));
+        assert_eq!(scoped[0].tenant_id.as_deref(), Some("tenant_a"));
     }
 }

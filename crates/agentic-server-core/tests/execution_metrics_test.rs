@@ -14,6 +14,7 @@ use agentic_core::executor::{
     run_messages_loop, run_messages_stream,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::ToolRegistry;
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use either::Either;
@@ -37,7 +38,9 @@ fn request(stream: bool) -> RequestPayload {
 
 /// The fixture's context, recording into `metrics`.
 fn measured(exec_ctx: &Arc<ExecutionContext>, metrics: &Metrics) -> Arc<ExecutionContext> {
-    Arc::new(ExecutionContext::clone(exec_ctx).with_metrics(metrics.executor()))
+    let mut exec_ctx = ExecutionContext::clone(exec_ctx);
+    exec_ctx.metrics = metrics.executor();
+    Arc::new(exec_ctx)
 }
 
 #[allow(clippy::result_large_err)]
@@ -293,13 +296,15 @@ async fn gateway_tool_round_counts_rounds_and_times_the_tool() {
     ));
     let fixture = TestFixture::new(&support::responses_turns(&cassette)).await;
     let search = search_server(Search::Answers).await;
-    let exec_ctx = ExecutionContext::clone(&fixture.exec_ctx)
-        .with_gateway_executor(Arc::new(agentic_core::tool::WebSearchHandler::with_api_key(
+    let mut exec_ctx = ExecutionContext::clone(&fixture.exec_ctx);
+    exec_ctx
+        .gateway_executors
+        .insert(Arc::new(agentic_core::tool::WebSearchHandler::with_api_key(
             Arc::new(reqwest::Client::new()),
             "private-search-key".into(),
             &search.0,
-        )))
-        .with_metrics(metrics.executor());
+        )));
+    exec_ctx.metrics = metrics.executor();
     let mut payload = request(true);
     payload.tools = Some(
         serde_json::from_value(json!([
@@ -392,13 +397,14 @@ struct MessagesFixture {
 async fn messages_fixture(metrics: &Metrics, responses: Vec<MockResponse>) -> MessagesFixture {
     let server = MockServer::start_deque_on("/v1/messages", responses).await;
     let pool = support::setup_pool().await;
-    let exec_ctx = ExecutionContext::new(
-        agentic_core::executor::ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        agentic_core::executor::ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        server.url().to_owned(),
-    )
-    .with_metrics(metrics.executor());
+    let exec_ctx = TestContext::new(server.url().to_owned())
+        .handlers(
+            agentic_core::executor::ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+            agentic_core::executor::ResponseHandler::new(ResponseStore::new(pool)),
+        )
+        .metrics(metrics.executor())
+        .build()
+        .await;
     let upstream = MessagesUpstream::new(server.url(), None, reqwest::header::HeaderMap::new());
     MessagesFixture {
         exec_ctx: Arc::new(exec_ctx),
@@ -427,6 +433,25 @@ fn messages_sse_response() -> MockResponse {
         json!({"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null},
                "usage": {"output_tokens": 2}}),
         json!({"type": "message_stop"}),
+    ];
+    let mut body = String::new();
+    for event in events {
+        writeln!(body, "event: {}\ndata: {event}\n", event["type"].as_str().unwrap()).unwrap();
+    }
+    MockResponse::Sse(body)
+}
+
+/// A well-formed Messages stream that stops after a complete text block,
+/// without the terminal `message_delta`/`message_stop`.
+fn messages_sse_clean_eof() -> MockResponse {
+    let events = [
+        json!({"type": "message_start", "message": {
+            "id": "msg_upstream", "type": "message", "role": "assistant", "model": "test-model",
+            "content": [], "stop_reason": null, "stop_sequence": null,
+            "usage": {"input_tokens": 3, "output_tokens": 0}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hi"}}),
+        json!({"type": "content_block_stop", "index": 0}),
     ];
     let mut body = String::new();
     for event in events {
@@ -570,6 +595,41 @@ async fn messages_stream_rejected_before_headers_is_never_delivered() {
     );
 }
 
+#[tokio::test]
+async fn messages_stream_clean_eof_fails_both_execution_and_inference_stage() {
+    let metrics = Metrics::new();
+    let fixture = messages_fixture(&metrics, vec![messages_sse_clean_eof()]).await;
+
+    let response = run_messages_stream(
+        messages_request(true),
+        Arc::new(ToolRegistry::default()),
+        Arc::clone(&fixture.exec_ctx),
+        fixture.upstream.clone(),
+    )
+    .await
+    .unwrap();
+    let frames: Vec<String> = response.body.collect().await;
+    assert!(frames.iter().any(|frame| frame.contains("event: error")), "{frames:?}");
+
+    let points = metrics.wait_for("finalized execution", finalized).await;
+    assert_messages_finalized_once(&points, "true", "failed", "delivered");
+    // The same incomplete upstream response fails both the execution outcome
+    // and the inference stage that produced it.
+    assert_eq!(
+        total(
+            &points,
+            "agentic.stage.duration",
+            &[("agentic.stage", "inference"), ("error.type", "stream")]
+        ),
+        1
+    );
+    assert_eq!(
+        total(&points, "agentic.stage.duration", &[("agentic.stage", "inference")]),
+        1,
+        "the inference stage is recorded exactly once"
+    );
+}
+
 /// The finalized points of one Messages request through the two-round
 /// search exchange.
 async fn messages_gateway_tool_points(stream: bool, offer: Offer, search: Search) -> Vec<harness::Point> {
@@ -695,21 +755,28 @@ async fn messages_web_fetch_is_a_web_fetch_tool_stage() {
         .to_string(),
     );
     let fixture = messages_fixture(&metrics, vec![tool_round, gateway_tools::final_round(false)]).await;
-    let exec_ctx = ExecutionContext::clone(&fixture.exec_ctx).with_gateway_executor(
-        agentic_core::tool::GatewayExecutorRegistration::WebFetch(Arc::new(
+    let mut exec_ctx = ExecutionContext::clone(&fixture.exec_ctx);
+    exec_ctx
+        .gateway_executors
+        .insert(agentic_core::tool::GatewayExecutorRegistration::WebFetch(Arc::new(
             agentic_core::tool::WebFetchHandler::from_config(
                 &agentic_core::config::WebFetchConfig::default(),
                 agentic_core::config::DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
             ),
-        )),
-    );
+        )));
     let ctx = MessagesRequestContext::from_value(json!({
         "model": "test-model", "max_tokens": 64,
         "messages": [{"role": "user", "content": format!("read {url}")}],
         "tools": [{"type": "web_fetch_20250910", "name": "web_fetch"}]
     }))
     .unwrap();
-    let mut params = agentic_core::tool::registry_tools(ctx.tools(), &exec_ctx.messages_gateway_tools);
+    let mut params = agentic_core::tool::registry_tools(
+        ctx.tools(),
+        &exec_ctx.messages_gateway_tools,
+        &exec_ctx.messages_upstream_server_tools,
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = exec_ctx.gateway_executors.clone();
     let registry = ToolRegistry::build_with_handlers(&mut params, &mut executors)
         .await

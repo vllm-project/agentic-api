@@ -1,7 +1,22 @@
 # Design: Claude Code Integration (Anthropic Messages API)
 
 > **References:** [ROADMAP §4 Messages API](https://github.com/vllm-project/agentic-api/blob/main/ROADMAP.md), [Codex CLI Integration](./codex-integration.md), [Tool Framework](./tool-framework.md), [Anthropic LLM Gateway Protocol](https://code.claude.com/docs/en/llm-gateway-protocol) (the authoritative contract for what Claude Code sends a gateway), [Connect Claude Code to a gateway](https://code.claude.com/docs/en/llm-gateway-connect) (dev-side config and the troubleshooting table), [Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway) (Anthropic's reference gateway), [vLLM Claude Code integration](https://docs.vllm.ai/en/latest/serving/integrations/claude_code/) (the zero-gateway baseline).
-> **Status:** Proposal
+> **Status:** Historical proposal and probe findings. See the implementation status below for current behavior.
+
+## Current implementation
+
+Both `/v1/messages` and `/v1/messages/count_tokens` are implemented. Messages uses HTTP upstream inference;
+direct vLLM mode currently serves Responses only. Gateway execution supports configured client-tool aliases,
+native web search/fetch, and explicit MCP toolsets. Native tools can instead be delegated upstream by exact version.
+Public native-tool and MCP blocks are preserved for clients and continuation; the blanket hiding rule in the
+original probe below describes the earlier client-function path.
+
+Ordinary requests replay client-managed history. Optional `thread` requests now provide durable Messages
+checkpoints and continuation, so the proposal's no-storage scope is historical. See the current
+[Messages API](../api/index.md#messages), [server-tools guide](../guides/messages-server-tools.md),
+[MCP connector](mcp-gateway-integration.md#messages-mcp-connector), and
+[harness setup](../guides/harness-cli-testing.md). The remaining sections retain the original design rationale
+and recorded probe observations rather than claiming current feature coverage.
 
 ---
 
@@ -86,7 +101,7 @@ Per the [Anthropic Gateway Protocol reference](https://code.claude.com/docs/en/l
 
 Forward `anthropic-version` (currently `2023-06-01`) and `anthropic-beta` to vLLM unchanged. Do not allowlist beta values — the set changes per release, so treat it as open.
 
-The gateway may consume rather than forward `Authorization` / `x-api-key` (accept either; Claude Code sends the credential in one or both depending on `ANTHROPIC_AUTH_TOKEN` vs `ANTHROPIC_API_KEY`). Claude Code also sends `x-claude-code-session-id` / `x-claude-code-agent-id` / `x-claude-code-parent-agent-id` attribution headers; the gateway can log them for observability but does not act on them (no session state). Extra headers (`ANTHROPIC_CUSTOM_HEADERS`) should be tolerated.
+The gateway may consume rather than forward `Authorization` / `x-api-key` (accept either; Claude Code sends the credential in one or both depending on `ANTHROPIC_AUTH_TOKEN` vs `ANTHROPIC_API_KEY`). Claude Code also sends `x-claude-code-session-id` / `x-claude-code-agent-id` / `x-claude-code-parent-agent-id` attribution headers. They are forwarded unchanged and the gateway keeps no session state, but it derives one tenant-scoped `X-Session-ID` from `x-claude-code-session-id` for the upstream (see [Messages](../api/index.md#messages)). Extra headers (`ANTHROPIC_CUSTOM_HEADERS`) should be tolerated.
 
 ### Feature pass-through
 

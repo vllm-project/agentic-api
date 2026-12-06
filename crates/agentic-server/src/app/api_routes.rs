@@ -36,7 +36,7 @@ api_route_group!(documented_public_routes {
     "/ready" => [get(crate::handler::http::models::ready)],
 });
 
-api_route_group!(documented_protected_routes {
+api_route_group!(documented_retrieval_routes {
     "/v1/conversations" => [post(crate::handler::http::conversations::create_conversation)],
     "/v1/conversations/{conversation_id}" => [
         get(crate::handler::http::conversations::retrieve_conversation),
@@ -51,14 +51,26 @@ api_route_group!(documented_protected_routes {
         get(crate::handler::http::conversation_items::retrieve_item),
         delete(crate::handler::http::conversation_items::delete_item),
     ],
+    "/v1/responses/{response_id}" => [
+        get(crate::handler::http::responses::retrieve_response),
+        delete(crate::handler::http::responses::delete_response),
+    ],
+    "/v1/responses/{response_id}/input_items" => [get(crate::handler::http::responses::list_input_items)],
+    "/v1/responses/{response_id}/cancel" => [post(crate::handler::http::responses::cancel_response)],
+});
+
+api_route_group!(documented_upstream_routes {
     "/v1/chat/completions" => [post(crate::handler::http::chat_completions::chat_completions)],
     "/v1/completions" => [post(crate::handler::http::chat_completions::completions)],
     "/v1/embeddings" => [post(crate::handler::http::embeddings::embeddings)],
     "/v1/audio/transcriptions" => [post(crate::handler::http::audio::transcriptions)],
     "/v1/audio/translations" => [post(crate::handler::http::audio::translations)],
+    crate::auth::ANTHROPIC_MESSAGES_PATH => [post(crate::handler::http::messages::messages)],
+    crate::auth::ANTHROPIC_COUNT_TOKENS_PATH => [post(crate::handler::http::messages::count_tokens)],
+});
+
+api_route_group!(documented_protected_routes {
     "/v1/models" => [get(crate::handler::http::models::models)],
-    "/v1/messages" => [post(crate::handler::http::messages::messages)],
-    "/v1/messages/count_tokens" => [post(crate::handler::http::messages::count_tokens)],
     "/v1/responses" => [
         post(crate::handler::http::responses::responses),
         get(crate::handler::websocket::responses::responses_ws_with_auth),
@@ -75,14 +87,6 @@ api_route_group!(documented_file_search_routes {
     "/v1/vector_stores/{store_id}/files" => [post(crate::handler::http::file_search::attach_file), get(crate::handler::http::file_search::list_vector_store_files)],
     "/v1/vector_stores/{store_id}/files/{file_id}" => [get(crate::handler::http::file_search::get_vector_store_file), delete(crate::handler::http::file_search::detach_file)],
     "/v1/vector_stores/{store_id}/search" => [post(crate::handler::http::file_search::search)],
-});
-
-api_route_group!(documented_retrieval_routes {
-    "/v1/responses/{response_id}" => [
-        get(crate::handler::http::responses::retrieve_response),
-        delete(crate::handler::http::responses::delete_response),
-    ],
-    "/v1/responses/{response_id}/input_items" => [get(crate::handler::http::responses::list_input_items)],
 });
 
 // Axum needs `{*model}` to capture IDs containing `/`; OpenAPI describes the

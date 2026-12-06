@@ -16,6 +16,7 @@ use utoipa::{
 
 use super::{InputContent, InputItem, InputMessageContent, InputTextContent, InputToolSearchCall, OutputItem};
 use crate::types::event::MessageStatus;
+use crate::types::request_response::ResponsePayload;
 use crate::utils::common::serialize_to_value;
 
 /// An input or output item retained in request, response, or conversation history.
@@ -63,6 +64,44 @@ impl From<OutputItem> for InOutItem {
 }
 
 impl InOutItem {
+    /// What a turn stores of the items a client sent, as on `OpenAI`: history starts at the latest compaction. A
+    /// supplied compaction is used for the turn only, while one resolved from storage stays history. The items before
+    /// it are not stored, except the user messages its window keeps (completed, with an ID, after any earlier
+    /// compaction). A compaction trigger asks for this turn's compaction and is not history.
+    #[must_use]
+    pub(crate) fn filter_for_compaction(items: Vec<Self>) -> Vec<Self> {
+        let is_compaction = |item: &Self| {
+            matches!(
+                item,
+                Self::Input(InputItem::Compaction(_)) | Self::Output(OutputItem::Compaction(_))
+            )
+        };
+        let latest = items.iter().rposition(is_compaction);
+        let retained_start = latest.map_or(0, |latest| {
+            items[..latest]
+                .iter()
+                .rposition(is_compaction)
+                .map_or(0, |index| index + 1)
+        });
+        items
+            .into_iter()
+            .enumerate()
+            .filter(|(index, item)| match item {
+                Self::Input(InputItem::Compaction(_) | InputItem::CompactionTrigger) => false,
+                Self::Output(OutputItem::Compaction(_)) => latest == Some(*index),
+                _ if latest.is_none_or(|latest| *index > latest) => true,
+                Self::Input(InputItem::Message(message)) => {
+                    *index >= retained_start
+                        && message.role == "user"
+                        && message.id.is_some()
+                        && message.status == Some(MessageStatus::Completed)
+                }
+                _ => false,
+            })
+            .map(|(_, item)| item)
+            .collect()
+    }
+
     /// Assign the stored public identity, give an omitted call or output status the one `OpenAI` returns, and expand
     /// shorthand message content. This consumes the returned copy; retained model history is not modified.
     #[must_use]
@@ -251,6 +290,47 @@ impl FromStr for ItemInclude {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::deserialize(value.into_deserializer())
+    }
+}
+
+/// Select optional fields for serialization; retained history keeps the underlying evidence.
+pub trait ApplyInclude {
+    fn apply_include(&mut self, include: &[ItemInclude]);
+}
+
+impl ApplyInclude for OutputItem {
+    fn apply_include(&mut self, include: &[ItemInclude]) {
+        if let Self::FileSearchCall(call) = self {
+            call.omit_results = !include.contains(&ItemInclude::FileSearchCallResults);
+        }
+    }
+}
+
+impl ApplyInclude for InOutItem {
+    fn apply_include(&mut self, include: &[ItemInclude]) {
+        match self {
+            Self::Input(InputItem::FileSearchCall(call)) => {
+                call.omit_results = !include.contains(&ItemInclude::FileSearchCallResults);
+            }
+            Self::Output(item) => item.apply_include(include),
+            Self::Input(_) => {}
+        }
+    }
+}
+
+impl ApplyInclude for ListItemsResponse {
+    fn apply_include(&mut self, include: &[ItemInclude]) {
+        for item in &mut self.data {
+            item.apply_include(include);
+        }
+    }
+}
+
+impl ApplyInclude for ResponsePayload {
+    fn apply_include(&mut self, include: &[ItemInclude]) {
+        for item in &mut self.output {
+            item.apply_include(include);
+        }
     }
 }
 

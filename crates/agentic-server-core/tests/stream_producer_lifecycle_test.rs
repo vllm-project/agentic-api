@@ -1,5 +1,6 @@
 //! Recorded Responses/tool exchanges exercise stream ownership, not provider qualification.
 
+use agentic_core::test_support::TestContext;
 use agentic_core::types::io::InOutItem;
 mod support;
 
@@ -16,7 +17,7 @@ use std::{
 
 use agentic_core::executor::{
     BoxStream, ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler, ResponseSession,
-    ResponseSessionGroup, rehydrate_conversation, rehydrate_in_session,
+    ResponseSessionGroup, rehydrate,
 };
 use agentic_core::storage::{ConversationStore, DbPool, ResponseStore, create_pool_with_schema};
 use agentic_core::tool::web_search;
@@ -68,12 +69,15 @@ impl Fixture {
         )
         .await;
         let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-        let context = Arc::new(ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
-            Arc::new(reqwest::Client::new()),
-            server.url().into(),
-        ));
+        let context = Arc::new(
+            TestContext::new(server.url())
+                .handlers(
+                    ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                    ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
+                )
+                .build()
+                .await,
+        );
         Self { context, pool, server }
     }
 
@@ -205,13 +209,9 @@ async fn tool_fixture(panic: bool) -> (Fixture, Arc<ControlledSearch>, RequestPa
         dropped: Arc::new(AtomicUsize::new(0)),
         panic,
     });
-    fixture.context = Arc::new(
-        fixture
-            .context
-            .as_ref()
-            .clone()
-            .with_gateway_executor(Arc::clone(&handler)),
-    );
+    let mut context = fixture.context.as_ref().clone();
+    context.gateway_executors.insert(Arc::clone(&handler));
+    fixture.context = Arc::new(context);
     let mut request = request(&cassette.turns[0], true);
     request.tools = Some(serde_json::from_value(json!([{"type":"web_search_preview"}])).unwrap());
     (fixture, handler, request)
@@ -295,21 +295,17 @@ async fn terminal_event_still_follows_persistence_and_checkpoint_publication() {
     let id = terminal.expect("recorded response completed");
     // Do not poll DONE first. State must already be usable at terminal delivery.
     let followup = support::make_request("continue", false, false, Some(id.clone()), None);
-    let stored = rehydrate_conversation(followup.clone(), &fixture.context)
-        .await
-        .unwrap();
+    let mut stored = rehydrate(followup.clone(), &fixture.context, None).await.unwrap();
     assert!(
         !fixture
             .context
             .resp_handler
-            .rehydrate(&stored)
+            .rehydrate(&mut stored, None)
             .await
             .unwrap()
-            .is_none_or(|(_, history)| history.is_empty())
+            .is_none_or(|checkpoint| checkpoint.history.is_empty())
     );
-    let checkpoint = rehydrate_in_session(followup, &fixture.context, &session)
-        .await
-        .unwrap();
+    let checkpoint = rehydrate(followup, &fixture.context, Some(&session)).await.unwrap();
     assert!(matches!(checkpoint.enriched_request.input, ResponsesInput::Items(_)));
     drop(checkpoint);
     drop(stream);
@@ -366,7 +362,7 @@ async fn dropping_a_streaming_fork_preserves_the_sources_reasoning_checkpoint() 
     drop(cancelled);
     fixture.assert_idle_now(&fork);
     followup.stream = false;
-    let parent = rehydrate_in_session(followup, &fixture.context, &source).await.unwrap();
+    let parent = rehydrate(followup, &fixture.context, Some(&source)).await.unwrap();
     let ResponsesInput::Items(items) = &parent.enriched_request.input else {
         panic!("parent history")
     };

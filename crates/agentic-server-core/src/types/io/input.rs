@@ -10,19 +10,20 @@ mod window;
 
 pub(crate) use conversions::internal_mcp_tool_name;
 pub use file_text::InputFileError;
+pub(crate) use file_text::kinds::{IMAGE_MEDIA_TYPES, is_image_media_type};
 pub(crate) use history_naming::HistoryNaming;
-pub(crate) use search_history::{
-    SearchHistory, SearchHistoryDefect, TOOL_SEARCH_NAME, hosted_search_output_text, is_search_item,
-};
+pub(crate) use search_history::{SearchHistory, SearchHistoryDefect, hosted_search_output_text, is_search_item};
 pub(super) use tool_search::check_tool_search_call_id;
 pub use tool_search::{InputToolSearchCall, ToolSearchOutputMessage};
 pub use validation::InputValidationError;
+pub(crate) use validation::{FileReference, file_references};
 
 pub(crate) use window::{
-    async_records, latest_compaction_window, model_items, open_async_call_ids, retain_window, retained_async_call,
+    async_records, expand_carried_windows, latest_compaction_window, model_items, open_async_call_ids, retain_window,
+    retained_async_call,
 };
 
-pub use content::{InputContent, InputFileContent, InputImageContent, InputTextContent, RefusalContent};
+pub use content::{InputContent, InputFileContent, InputImageContent, InputTextContent, RefusalContent, ResolvedFiles};
 
 use std::borrow::Cow;
 
@@ -30,13 +31,15 @@ use either::Either;
 use serde::{Deserialize, Serialize};
 
 use crate::types::event::MessageStatus;
+use crate::types::tools::names::SHELL_FUNCTION_NAME;
 
 use super::{InOutItem, OutputItem};
 
 use super::code_interpreter::CodeInterpreterCall;
 use super::multi_agent::{AgentAttribution, InputAgentMessage, InputMultiAgentCall, InputMultiAgentCallOutput};
 use super::output::{
-    CustomToolCall, FunctionToolCall, McpCall, McpListTools, MessagePhase, ReasoningOutput, WebSearchCall,
+    CustomToolCall, FileSearchCall, FunctionToolCall, McpCall, McpListTools, MessagePhase, ReasoningOutput,
+    WebSearchCall,
 };
 use super::shell::{ShellCall, ShellCallOutputMessage, ShellCallStatus};
 
@@ -205,7 +208,7 @@ impl From<ShellCall> for InputFunctionToolCall {
             agent: call.agent,
             id: call.id.as_deref().and_then(function_call_item_id),
             call_id: call.call_id,
-            name: "shell".to_owned(),
+            name: SHELL_FUNCTION_NAME.to_owned(),
             namespace: None,
             // The action contains only JSON-compatible values and string map keys.
             arguments: serde_json::to_string(&call.action).expect("shell action serializes to JSON"),
@@ -300,6 +303,9 @@ pub enum InputItem {
     ShellCallOutput(ShellCallOutputMessage),
     #[serde(rename = "reasoning")]
     Reasoning(ReasoningOutput),
+    /// A public file-search call supplied as request history.
+    #[serde(rename = "file_search_call")]
+    FileSearchCall(FileSearchCall),
     /// A public web-search call supplied as request history.
     #[serde(rename = "web_search_call")]
     WebSearchCall(WebSearchCall),
@@ -432,7 +438,7 @@ impl ResponsesInput {
         {
             return Cow::Borrowed(self);
         }
-        let projected = self.input_items().collect();
+        let projected = expand_carried_windows(self.input_items());
         let model = model_items(projected)
             .map(|item| match item.into_owned() {
                 InputItem::Compaction(compaction) => InputItem::Message(InputMessage {
@@ -470,6 +476,8 @@ fn function_call_item_id(item_id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use serde_json::Value;
 
     use super::*;
@@ -1116,7 +1124,12 @@ mod tests {
         let canonical_value = serde_json::to_value(Vec::<InputItem>::from(&input)).expect("canonical items");
         assert_eq!(canonical_value[0]["type"], "custom_tool_call");
         assert_eq!(canonical_value[1]["type"], "custom_tool_call_output");
-        let model_value = serde_json::to_value(input.normalized_model_input(&[]).expect("model input")).unwrap();
+        let model_value = serde_json::to_value(
+            input
+                .normalized_model_input(&[], &HashMap::default())
+                .expect("model input"),
+        )
+        .unwrap();
         assert_eq!(model_value[0]["type"], "function_call");
         assert_eq!(model_value[0]["id"], "fc_1");
         assert_eq!(model_value[0]["arguments"], r#"{"input":"hello"}"#);
@@ -1162,7 +1175,7 @@ mod tests {
         let owned = serde_json::to_value(Vec::<InputItem>::from(input.clone())).unwrap();
         assert_eq!(borrowed, owned);
         assert_eq!(borrowed[0]["type"], "shell_call");
-        let model = serde_json::to_value(input.normalized_model_input(&[]).unwrap()).unwrap();
+        let model = serde_json::to_value(input.normalized_model_input(&[], &HashMap::default()).unwrap()).unwrap();
         assert_eq!(model[0]["type"], "function_call");
         assert_eq!(model[0]["id"], "fc_1");
         assert_eq!(model[0]["name"], "shell");
@@ -1182,6 +1195,8 @@ mod tests {
 
 #[cfg(test)]
 mod borrowed_history_tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::types::io::InOutItem;
     use crate::types::io::OutputItem;
@@ -1241,7 +1256,7 @@ mod borrowed_history_tests {
             Vec::<InputItem>::from(&input).as_slice(),
             [InputItem::CustomToolCall(_), InputItem::ShellCall(_)]
         ));
-        let model = Vec::<InputItem>::from(input.normalized_model_input(&[]).unwrap());
+        let model = Vec::<InputItem>::from(input.normalized_model_input(&[], &HashMap::default()).unwrap());
         assert!(matches!(
             model.as_slice(),
             [InputItem::FunctionCall(_), InputItem::FunctionCall(_)]

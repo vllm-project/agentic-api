@@ -1,4 +1,6 @@
-use agentic_core::tool::{ToolSearchHandler, ToolSearchState, model_visible_namespace_member_name};
+use std::collections::HashMap;
+
+use agentic_core::tool::{ToolSearchState, model_visible_namespace_member_name};
 use agentic_core::types::io::InOutItem;
 use agentic_core::{InputItem, RequestPayload, ResponsesInput};
 use serde_json::{Value, json};
@@ -253,7 +255,6 @@ fn unsupported_deferred_tool_kinds_are_rejected_during_state_preparation() {
         }]),
         json!("find a weather tool"),
     );
-    assert!(ToolSearchHandler::request_has_state(&mcp));
     let error = ToolSearchState::build(&mcp).expect_err("a deferred MCP server needs tool_search");
     assert!(
         error
@@ -265,10 +266,7 @@ fn unsupported_deferred_tool_kinds_are_rejected_during_state_preparation() {
         json!([{"type": "custom", "name": "raw_weather", "defer_loading": true}]),
         json!("find a weather tool"),
     );
-    assert!(
-        ToolSearchHandler::request_has_state(&custom),
-        "deferred custom must enter preparation instead of raw proxying"
-    );
+    // The error comes from preparation, so a deferred custom tool is not proxied raw.
     let error = ToolSearchState::build(&custom).expect_err("unsupported deferral must fail during preparation");
     assert!(error.to_string().contains("deferred custom tools are not supported"));
 }
@@ -814,8 +812,12 @@ fn namespace_tool_choice_rejects_withheld_member_and_accepts_loaded_member() {
     loaded.tool_choice.clone_from(&withheld.tool_choice);
     let mut state = ToolSearchState::build(&loaded).expect("exact namespace member loads");
     let private = private_request(&mut state, &loaded);
-    let upstream = serde_json::to_value(private.to_upstream_request(false).expect("private request lowers"))
-        .expect("upstream request serializes");
+    let upstream = serde_json::to_value(
+        private
+            .to_upstream_request(false, &HashMap::default())
+            .expect("private request lowers"),
+    )
+    .expect("upstream request serializes");
     assert_eq!(
         upstream["tool_choice"]["name"],
         model_visible_namespace_member_name("weather", "forecast")
@@ -870,8 +872,12 @@ fn namespace_history_rejects_exact_withheld_calls_and_lowers_loaded_calls() {
     );
     let mut state = ToolSearchState::build(&loaded_request).expect("loaded known history call remains valid");
     let private = private_request(&mut state, &loaded_request);
-    let upstream = serde_json::to_value(private.to_upstream_request(false).expect("loaded history lowers"))
-        .expect("upstream request serializes");
+    let upstream = serde_json::to_value(
+        private
+            .to_upstream_request(false, &HashMap::default())
+            .expect("loaded history lowers"),
+    )
+    .expect("upstream request serializes");
     assert_eq!(upstream["input"][2]["name"], flat_name);
     assert!(upstream["input"][2].get("namespace").is_none());
 
@@ -1055,8 +1061,12 @@ fn dynamic_namespace_history_rejects_forward_references_but_accepts_valid_order_
         );
         let mut state = ToolSearchState::build(&valid).expect("output-before-call order is valid");
         let private = private_request(&mut state, &valid);
-        let upstream = serde_json::to_value(private.to_upstream_request(false).expect("valid history lowers"))
-            .expect("upstream request serializes");
+        let upstream = serde_json::to_value(
+            private
+                .to_upstream_request(false, &HashMap::default())
+                .expect("valid history lowers"),
+        )
+        .expect("upstream request serializes");
         assert_eq!(upstream["input"][2]["name"], flat_name);
         assert!(upstream["input"][2].get("namespace").is_none());
     }
@@ -1147,8 +1157,12 @@ fn prepare_inference_request_consumes_prepared_views_without_mutating_public_sou
     assert_eq!(private_value["tools"][1]["name"], "get_weather");
     assert!(private_value["tools"][1].get("defer_loading").is_none());
 
-    let upstream = serde_json::to_value(private.to_upstream_request(false).expect("prepared request lowers"))
-        .expect("upstream request serializes");
+    let upstream = serde_json::to_value(
+        private
+            .to_upstream_request(false, &HashMap::default())
+            .expect("prepared request lowers"),
+    )
+    .expect("upstream request serializes");
     assert_eq!(upstream["tools"][0]["type"], "function");
     assert_eq!(upstream["tools"][0]["name"], "tool_search");
 }

@@ -1,5 +1,7 @@
 //! Root inference tier selection across collaboration, streaming, and persistence.
 use super::*;
+use crate::test_support::TestContext;
+use crate::types::ServiceTier;
 
 async fn tier_model(
     status: &'static str,
@@ -85,16 +87,17 @@ async fn tier_model(
         axum::serve(listener, app).await.unwrap();
     });
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-    let exec = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(pool.clone())),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        format!("http://{address}"),
-    );
-    let exec = exec.with_responses_config(crate::config::ResponsesConfig {
-        prompt_cache_options_supported: cache_options,
-        ..crate::config::ResponsesConfig::default()
-    });
+    let exec = TestContext::new(format!("http://{address}"))
+        .handlers(
+            ConversationHandler::new(ConversationStore::new(pool.clone())),
+            ResponseHandler::new(ResponseStore::new(pool)),
+        )
+        .responses_config(crate::config::ResponsesConfig {
+            prompt_cache_options_supported: cache_options,
+            ..crate::config::ResponsesConfig::default()
+        })
+        .build()
+        .await;
     (Arc::new(exec), server)
 }
 
@@ -115,8 +118,8 @@ async fn final_root_tier_controls_json_sse_and_stored_snapshot() {
                     stream,
                     parallel_tool_calls: Some(true),
                     temperature: Some(0.4),
-                    metadata: Some(json!({"review": "multi-agent"})),
-                    service_tier: Some("priority".into()),
+                    metadata: Some([("review".to_owned(), "multi-agent".to_owned())].into()),
+                    service_tier: Some(ServiceTier::Priority),
                     prompt_cache_retention: Some(crate::types::request_response::PromptCacheRetention::TwentyFourHours),
                     prompt_cache_options: cache_options
                         .then(|| serde_json::from_value(json!({"mode":"explicit","ttl":"30m"})).unwrap()),

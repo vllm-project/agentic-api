@@ -157,14 +157,14 @@ async fn serve(app: Router) -> String {
 }
 
 async fn gateway(upstream_url: &str) -> String {
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(upstream_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(upstream_url)).await).await;
     gateway_url
 }
 
 async fn gateway_with_limit(upstream_url: &str, limit: usize) -> String {
     let limit = NonZeroUsize::new(limit).unwrap();
     let (gateway_url, _gateway) =
-        spawn_gateway(test_state_with_max_request_body_size(&test_config(upstream_url), limit)).await;
+        spawn_gateway(test_state_with_max_request_body_size(&test_config(upstream_url), limit).await).await;
     gateway_url
 }
 

@@ -18,10 +18,14 @@ name = "agentic_core"
 [features]
 default = []
 openapi = ["dep:utoipa"]
+# Scoped certificate trust for HTTPS fixtures; not enabled in production builds.
+mcp-test-support = []
 file-search-pdf = ["dep:lopdf"]
 # Opt-in embedded Eryx runtime. It is additionally operator-gated at startup;
 # default builds retain no Eryx dependency or code-interpreter registration.
 embedded-code-interpreter = ["dep:async-trait", "dep:eryx", "dep:nix"]
+# Test-only construction helpers (`agentic_core::test_support`) for this workspace's integration tests and benches.
+test-support = []
 
 [dependencies]
 utoipa = { workspace = true, optional = true }
@@ -72,6 +76,8 @@ libc = "0.2"
 nix = { version = "0.31.3", default-features = false, features = ["socket", "user"], optional = true }
 
 [dev-dependencies]
+# Path-only, so packaging strips it: this crate's integration tests and benches get `test-support`.
+agentic-core = { package = "agentic-server-core", path = ".", features = ["test-support"] }
 flate2 = "1.1"
 tempfile = "3"
 axum.workspace = true

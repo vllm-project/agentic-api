@@ -19,6 +19,7 @@ use crate::executor::{ExecutorError, ExecutorResult};
 use crate::types::messages::content::KnownContentBlock;
 use crate::types::messages::parameters::RequestField;
 use crate::types::messages::{GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock};
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
 /// A content block the gateway made.
 enum GatewayBlock {
@@ -48,6 +49,14 @@ fn carries_gateway_blocks(message: &Value) -> bool {
             .get("content")
             .and_then(Value::as_array)
             .is_some_and(|content| content.iter().any(|block| gateway_block(block).is_some()))
+}
+
+/// Whether decoded history contains a native server-tool block made by this gateway.
+pub(in crate::executor) fn has_gateway_server_tool_blocks(request: &Value) -> bool {
+    request
+        .get("messages")
+        .and_then(Value::as_array)
+        .is_some_and(|messages| messages.iter().any(carries_gateway_blocks))
 }
 
 /// An assistant message carrying gateway-made blocks, split into its other
@@ -214,7 +223,7 @@ impl Replay<'_> {
     fn call(&mut self, block: Value) -> ExecutorResult<ServerToolUseBlock> {
         let call: ServerToolUseBlock = serde_json::from_value(block)
             .map_err(|error| invalid(format!("invalid gateway server_tool_use block: {error}")))?;
-        if !matches!(call.name.as_str(), "web_search" | "web_fetch") {
+        if !matches!(call.name.as_str(), WEB_SEARCH_TOOL_NAME | WEB_FETCH_TOOL_NAME) {
             return Err(invalid(format!(
                 "server_tool_use `{}` names `{}`, which the gateway does not run",
                 call.id, call.name

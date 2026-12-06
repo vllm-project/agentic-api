@@ -1,9 +1,13 @@
+#[path = "compaction/recordings.rs"]
+mod recordings;
+#[path = "compaction/replay.rs"]
+mod replay;
 mod support;
 
 use agentic_core::types::conversations::ConversationMetadata;
 use std::sync::Arc;
 
-use agentic_core::executor::{compact_response, execute};
+use agentic_core::executor::{ExecuteRequest, compact_response};
 use agentic_core::{CompactRequest, InputItem, RequestPayload};
 use serde_json::{Value, json};
 use support::{
@@ -257,10 +261,11 @@ async fn compacted_window_round_trips_with_recorded_followup() {
         .expect("valid follow-up item"),
     );
     let response = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             response_request(&serde_json::to_value(input).expect("serialize compacted input"), None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("execute recorded follow-up"),
     );
@@ -272,21 +277,25 @@ async fn compacted_window_round_trips_with_recorded_followup() {
 async fn automatic_compaction_replays_both_rounds_and_accumulates_usage() {
     let summary = cassette("compact-basic-gpt-4o-nonstreaming.yaml");
     let followup = cassette("compact-followup-gpt-4o-nonstreaming.yaml");
-    let expected_usage = recorded_total_tokens(&summary.turns[0]) + recorded_total_tokens(&followup.turns[0]);
+    // The answer keeps the history above the threshold, so the turn compacts once more after answering; the
+    // recorded summary stands in for that second summary.
+    let expected_usage = 2 * recorded_total_tokens(&summary.turns[0]) + recorded_total_tokens(&followup.turns[0]);
     let fixture = TestFixture::new_with_responses(vec![
         cassette_response(&summary.turns[0]),
         cassette_response(&followup.turns[0]),
+        cassette_response(&summary.turns[0]),
     ])
     .await;
 
     let response = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             response_request(
                 &basic_source_input(),
                 Some(&json!([{"type": "compaction", "compact_threshold": 1}])),
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("execute automatic compaction"),
     );
@@ -295,9 +304,23 @@ async fn automatic_compaction_replays_both_rounds_and_accumulates_usage() {
         response.usage.as_ref().map(|usage| usage.total_tokens),
         Some(expected_usage)
     );
+    let output_types: Vec<_> = response
+        .output
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap()["type"].clone())
+        .collect();
+    assert_eq!(output_types, ["compaction", "message", "compaction"]);
     let requests = fixture.request_bodies().await;
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     assert_eq!(requests[0]["input"], summary.turns[0].request.body.input);
+    // The end-of-turn summary covers the compacted window and the turn's answer, then asks for the summary.
+    let last_summary = requests[2]["input"].as_array().expect("summary input");
+    let [.., answer, prompt] = last_summary.as_slice() else {
+        panic!("summary input: {last_summary:?}");
+    };
+    assert_eq!(prompt["content"], COMPACTION_PROMPT);
+    assert_eq!(answer["content"][0]["text"], output_text(&response));
+    assert!(requests[2].get("tools").is_none());
     assert!(
         requests
             .iter()
@@ -316,15 +339,16 @@ async fn tool_search_standalone_compaction_lowers_summary_history_and_preserves_
     .await;
 
     let first = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request("find weather", Some(tool_search_declarations()), true, None, None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("stored search call"),
     );
     let second = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(
                 json!([{
                     "type": "tool_search_output",
@@ -338,6 +362,7 @@ async fn tool_search_standalone_compaction_lowers_summary_history_and_preserves_
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("persist loaded state"),
     );
@@ -357,10 +382,11 @@ async fn tool_search_standalone_compaction_lowers_summary_history_and_preserves_
             .all(|item| !matches!(item, InputItem::ToolSearchCall(_) | InputItem::ToolSearchOutput(_)))
     );
     let followup = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request("use the loaded weather tool", None, false, Some(compacted.id), None),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("compacted continuation"),
     );
@@ -400,7 +426,7 @@ async fn tool_search_automatic_compaction_restores_only_loaded_definition_on_con
         .create("default_tenant", &ConversationMetadata::new(), &[])
         .await
         .expect("create compacted conversation")
-        .conversation_id;
+        .id;
     let mut request = tool_search_request(
         completed_tool_search_history(),
         Some(tool_search_declarations()),
@@ -415,13 +441,16 @@ async fn tool_search_automatic_compaction_restores_only_loaded_definition_on_con
     .expect("valid automatic compaction policy");
 
     let first = unwrap_blocking(
-        execute(request, Arc::clone(&fixture.exec_ctx))
+        ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx))
+            .run()
             .await
             .expect("automatic tool-search compaction"),
     );
-    assert_eq!(serde_json::to_value(&first.output[0]).unwrap()["name"], "get_weather");
+    // The compaction item is the round's first output, then the model's call.
+    assert_eq!(serde_json::to_value(&first.output[0]).unwrap()["type"], "compaction");
+    assert_eq!(serde_json::to_value(&first.output[1]).unwrap()["name"], "get_weather");
     let final_response = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             tool_search_request(
                 json!([{
                     "type": "function_call_output",
@@ -435,6 +464,7 @@ async fn tool_search_automatic_compaction_restores_only_loaded_definition_on_con
             ),
             Arc::clone(&fixture.exec_ctx),
         )
+        .run()
         .await
         .expect("continue automatically compacted state"),
     );

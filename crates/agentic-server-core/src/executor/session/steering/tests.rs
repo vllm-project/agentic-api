@@ -1,8 +1,8 @@
 use super::super::tests::{complete, new_checkpoint, session};
 use super::super::{ResponseCheckpointPin, ResponseSession};
 use super::*;
-use crate::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
-use crate::storage::{ConversationStore, ResponseStore};
+use crate::executor::{ExecuteRequest, ExecutionContext};
+use crate::test_support::TestContext;
 use crate::types::io::ResponsesInput;
 use crate::types::request_response::RequestPayload;
 use crate::utils::common::{deserialize_from_value, serialize_to_value};
@@ -21,13 +21,8 @@ fn steering_text(text: &str) -> SteeringInput {
     SteeringInput::try_from(ResponsesInput::Text(text.to_owned())).unwrap()
 }
 
-fn execution_context() -> Arc<ExecutionContext> {
-    Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        "http://127.0.0.1:1".to_owned(),
-    ))
+async fn execution_context() -> Arc<ExecutionContext> {
+    Arc::new(TestContext::new("http://127.0.0.1:1").build().await)
 }
 
 async fn prepare_successor(
@@ -53,7 +48,7 @@ async fn prepare_successor(
 
 #[tokio::test]
 async fn steering_reservation_seals_the_matching_batch_without_refunding_capacity() {
-    let exec = execution_context();
+    let exec = execution_context().await;
     let session = session(10, 10_000);
     complete(&session, "resp_parent");
     let pin = session.pin_response("resp_parent").unwrap().unwrap();
@@ -95,7 +90,7 @@ async fn steering_reservation_seals_the_matching_batch_without_refunding_capacit
 
 #[tokio::test]
 async fn stale_steering_reservation_returns_both_owners_for_fresh_preparation() {
-    let exec = execution_context();
+    let exec = execution_context().await;
     let session = session(10, 10_000);
     complete(&session, "resp_parent");
     let pin = session.pin_response("resp_parent").unwrap().unwrap();
@@ -131,7 +126,7 @@ async fn stale_steering_reservation_returns_both_owners_for_fresh_preparation() 
 
 #[tokio::test]
 async fn unbound_preparation_cannot_reserve_accepted_steering() {
-    let exec = execution_context();
+    let exec = execution_context().await;
     let session = session(10, 10_000);
     complete(&session, "resp_parent");
     let pin = session.pin_response("resp_parent").unwrap().unwrap();
@@ -153,7 +148,7 @@ async fn unbound_preparation_cannot_reserve_accepted_steering() {
 
 #[tokio::test]
 async fn unrelated_batch_cannot_claim_another_batches_prepared_successor() {
-    let exec = execution_context();
+    let exec = execution_context().await;
     let session = session(10, 10_000);
     complete(&session, "resp_parent");
     let pin = session.pin_response("resp_parent").unwrap().unwrap();
@@ -190,11 +185,11 @@ async fn publication_requires_its_exact_sink_and_never_recovers_committed_input(
     let (unrelated, _stream) = ResponseEventSink::channel(4096);
     let response = json!({"id":"resp_next", "previous_response_id":"resp_parent", "status":"in_progress"});
     let mut frame = synthetic_event(SSEEventType::ResponseCreated, [("response".into(), response.clone())]).unwrap();
-    unrelated.emit_frame(&mut frame, 0).await.unwrap();
+    unrelated.emit_frame(&mut frame).await.unwrap();
     let publication = publication.commit(&unrelated.created_receipt().unwrap()).err().unwrap();
     assert_eq!(budget.used.load(Ordering::Acquire), charged);
     let mut frame = synthetic_event(SSEEventType::ResponseCreated, [("response".into(), response)]).unwrap();
-    sink.emit_frame(&mut frame, 0).await.unwrap();
+    sink.emit_frame(&mut frame).await.unwrap();
     sink.mark_failed();
     sink.mark_joined();
     let publication = publication.fail_before_creation().err().unwrap();

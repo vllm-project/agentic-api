@@ -15,13 +15,15 @@ use axum::routing::post;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::web_search;
 use agentic_core::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput, ToolType};
-use agentic_core::types::io::FunctionTool;
 use agentic_core::types::io::OutputItem;
+use agentic_core::types::io::ResponsesInput;
 use agentic_core::types::io::output::{FunctionToolCall, GatewayCallStatus};
+use agentic_core::types::io::{FunctionTool, FunctionToolType};
 use agentic_core::types::tools::WebSearchToolParam;
 
 use common::{spawn_gateway, test_config, test_state};
@@ -44,7 +46,7 @@ impl ToolHandler for TestWebSearchExecutor {
 
     fn normalize(&self, _params: &WebSearchToolParam) -> Vec<FunctionTool> {
         vec![FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: "web_search".to_owned(),
             description: Some("Search the web.".to_owned()),
             parameters: Some(serde_json::json!({
@@ -149,13 +151,17 @@ async fn compact_endpoint_rejects_restored_multi_agent_trees_before_inference() 
     let (model_url, captured, model) = spawn_compaction_model().await;
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
     let client = Arc::new(reqwest::Client::new());
-    let mut state = test_state(&test_config(&model_url));
-    state.exec_ctx = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(pool.clone())),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        client.clone(),
-        model_url,
-    ));
+    let mut state = test_state(&test_config(&model_url)).await;
+    state.exec_ctx = Arc::new(
+        TestContext::new(model_url)
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(pool.clone())),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .client(client.clone())
+            .build()
+            .await,
+    );
     let (url, gateway) = spawn_gateway(state).await;
     for store in [false, true] {
         let response = client
@@ -218,17 +224,18 @@ async fn compact_endpoint_preserves_request_scoped_prompt_cache_options() {
         .unwrap();
     let mut config = test_config(&model_url);
     config.responses.prompt_cache_options_supported = true;
-    let mut state = test_state(&config);
+    let mut state = test_state(&config).await;
     state.exec_ctx = Arc::new(
-        agentic_core::executor::ExecutionContext::new(
-            agentic_core::executor::ConversationHandler::new(agentic_core::storage::ConversationStore::new(
-                pool.clone(),
-            )),
-            agentic_core::executor::ResponseHandler::new(agentic_core::storage::ResponseStore::new(pool)),
-            Arc::new(reqwest::Client::new()),
-            model_url,
-        )
-        .with_responses_config(config.responses),
+        TestContext::new(model_url)
+            .handlers(
+                agentic_core::executor::ConversationHandler::new(agentic_core::storage::ConversationStore::new(
+                    pool.clone(),
+                )),
+                agentic_core::executor::ResponseHandler::new(agentic_core::storage::ResponseStore::new(pool)),
+            )
+            .responses_config(config.responses)
+            .build()
+            .await,
     );
     let (url, gateway) = spawn_gateway(state).await;
     let client = reqwest::Client::new();
@@ -289,7 +296,7 @@ async fn compact_endpoint_preserves_request_scoped_prompt_cache_options() {
 #[tokio::test]
 async fn compact_endpoint_rejects_unqualified_options_before_history_lookup() {
     let (model_url, captured, model) = spawn_compaction_model().await;
-    let (url, gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (url, gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
     let response = reqwest::Client::new()
         .post(format!("{url}/v1/responses/compact"))
         .json(
@@ -411,6 +418,21 @@ async fn spawn_compaction_tool_loop_model() -> (String, Arc<Mutex<Vec<serde_json
             }],
             "usage": {"input_tokens": 4, "output_tokens": 1, "total_tokens": 5}
         }),
+        serde_json::json!({
+            "id": "resp_answer_summary",
+            "object": "response",
+            "created_at": 0,
+            "model": "test-model",
+            "status": "completed",
+            "output": [{
+                "id": "msg_answer_summary",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "summary after the answer", "annotations": []}]
+            }],
+            "usage": {"input_tokens": 12, "output_tokens": 3, "total_tokens": 15}
+        }),
     ])));
     let app = Router::new().route(
         "/v1/responses",
@@ -437,7 +459,7 @@ async fn spawn_compaction_tool_loop_model() -> (String, Arc<Mutex<Vec<serde_json
 #[tokio::test]
 async fn compact_endpoint_returns_reusable_canonical_window() {
     let (model_url, model_requests, _model) = spawn_compaction_model().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses/compact"))
@@ -510,9 +532,13 @@ async fn compact_endpoint_returns_reusable_canonical_window() {
 
 #[tokio::test]
 async fn automatic_compaction_runs_above_threshold_and_accumulates_usage() {
-    let (model_url, requests, _model) =
-        spawn_sequential_model(vec![("automatic summary", 25), ("final answer", 10)]).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (model_url, requests, _model) = spawn_sequential_model(vec![
+        ("automatic summary", 25),
+        ("final answer", 10),
+        ("answer summary", 15),
+    ])
+    .await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -530,9 +556,21 @@ async fn automatic_compaction_runs_above_threshold_and_accumulates_usage() {
 
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let body: serde_json::Value = response.json().await.expect("automatic response JSON");
-    assert_eq!(body["usage"]["total_tokens"], 35);
+    // The retained input still passes the threshold with the answer, so the turn compacts again after answering.
+    assert_eq!(body["usage"]["total_tokens"], 50);
+    let output_types: Vec<_> = body["output"]
+        .as_array()
+        .expect("output")
+        .iter()
+        .map(|item| &item["type"])
+        .collect();
+    assert_eq!(output_types, ["compaction", "message", "compaction"]);
+    let replay: ResponsesInput = serde_json::from_value(body["output"].clone()).expect("replayable output");
+    let projected = serde_json::to_value(replay.model_input()).unwrap();
+    assert_eq!(projected[0]["content"][0]["text"], "x".repeat(200));
+    assert_eq!(projected[1]["content"][0]["text"], "answer summary");
     let requests = requests.lock().await;
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     assert!(
         requests
             .iter()
@@ -543,22 +581,23 @@ async fn automatic_compaction_runs_above_threshold_and_accumulates_usage() {
     assert_eq!(requests[1]["input"][1]["role"], "assistant");
     assert_eq!(requests[1]["input"][1]["content"][0]["text"], "automatic summary");
     assert_eq!(requests[1]["reasoning"], serde_json::json!({"effort": "high"}));
+    let answer_summary = requests[2]["input"].as_array().expect("summary input");
+    assert_eq!(
+        answer_summary[answer_summary.len() - 2]["content"][0]["text"],
+        "final answer"
+    );
 }
 
 #[tokio::test]
 async fn automatic_compaction_accumulates_usage_across_gateway_tool_loop() {
     let (model_url, requests, _model) = spawn_compaction_tool_loop_model().await;
     let tool_calls = Arc::new(AtomicUsize::new(0));
-    let mut state = test_state(&test_config(&model_url));
-    state.exec_ctx = Arc::new(
-        state
-            .exec_ctx
-            .as_ref()
-            .clone()
-            .with_gateway_executor(Arc::new(TestWebSearchExecutor {
-                calls: Arc::clone(&tool_calls),
-            })),
-    );
+    let mut state = test_state(&test_config(&model_url)).await;
+    let mut exec_ctx = state.exec_ctx.as_ref().clone();
+    exec_ctx.gateway_executors.insert(Arc::new(TestWebSearchExecutor {
+        calls: Arc::clone(&tool_calls),
+    }));
+    state.exec_ctx = Arc::new(exec_ctx);
     let (gateway_url, _gateway) = spawn_gateway(state).await;
 
     let response = reqwest::Client::new()
@@ -577,11 +616,12 @@ async fn automatic_compaction_accumulates_usage_across_gateway_tool_loop() {
 
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let body: serde_json::Value = response.json().await.expect("automatic response JSON");
-    assert_eq!(body["usage"]["total_tokens"], 40);
+    // The tool round, its summary, the answer, and the summary after the answer.
+    assert_eq!(body["usage"]["total_tokens"], 55);
     assert_eq!(tool_calls.load(Ordering::Relaxed), 1);
 
     let requests = requests.lock().await;
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert_eq!(requests[0]["input"].as_array().map(Vec::len), Some(1));
     assert!(
         requests[1]["input"]
@@ -594,12 +634,19 @@ async fn automatic_compaction_accumulates_usage_across_gateway_tool_loop() {
     assert_eq!(requests[2]["input"][0]["role"], "user");
     assert_eq!(requests[2]["input"][1]["role"], "assistant");
     assert_eq!(requests[2]["input"][1]["content"][0]["text"], "automatic summary");
+    assert!(
+        requests[3]["input"]
+            .as_array()
+            .and_then(|input| input.last())
+            .and_then(|item| item["content"].as_str())
+            .is_some_and(|content| content.contains("CONTEXT CHECKPOINT COMPACTION"))
+    );
 }
 
 #[tokio::test]
 async fn automatic_compaction_skips_below_threshold() {
     let (model_url, requests, _model) = spawn_sequential_model(vec![("final answer", 10)]).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -623,7 +670,7 @@ async fn automatic_compaction_skips_below_threshold() {
 #[tokio::test]
 async fn compact_endpoint_rejects_missing_context() {
     let (model_url, requests, _model) = spawn_sequential_model(Vec::new()).await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses/compact"))
@@ -652,7 +699,7 @@ fn image_message_content() -> serde_json::Value {
 #[tokio::test]
 async fn compaction_window_retains_image_bearing_user_message() {
     let (model_url, model_requests, _model) = spawn_compaction_model().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
     let content = image_message_content();
 
     let response = reqwest::Client::new()
@@ -695,7 +742,7 @@ async fn compaction_window_retains_image_bearing_user_message() {
 #[tokio::test]
 async fn compact_endpoint_preserves_retained_image_message() {
     let (model_url, model_requests, _model) = spawn_compaction_model().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
     let content = image_message_content();
 
     let response = reqwest::Client::new()
@@ -745,7 +792,7 @@ async fn compact_endpoint_preserves_retained_image_message() {
 async fn compact_endpoint_does_not_fill_missing_tiers() {
     let (model_url, requests, model) =
         spawn_sequential_model(vec![("summary", 3), ("summary", 3), ("summary", 3)]).await;
-    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
     for tier in [None, Some(serde_json::Value::Null), Some(serde_json::json!("priority"))] {
         let mut request = serde_json::json!({"model":"test-model","input":"retain context"});
         if let Some(tier) = tier {
@@ -775,7 +822,7 @@ async fn compact_endpoint_does_not_fill_missing_tiers() {
 #[tokio::test]
 async fn compact_endpoint_forwards_only_explicit_prompt_cache_keys() {
     let (model_url, requests, model) = spawn_compaction_model().await;
-    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
     let client = reqwest::Client::new();
     for key in [
         None,
@@ -813,20 +860,24 @@ async fn compact_endpoint_forwards_only_explicit_prompt_cache_keys() {
 #[tokio::test]
 async fn compact_endpoint_rejects_invalid_prompt_cache_keys_before_inference() {
     let (model_url, requests, model) = spawn_compaction_model().await;
-    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
-    for key in [
-        serde_json::json!(42),
-        serde_json::json!(true),
-        serde_json::json!([]),
-        serde_json::json!({}),
-    ] {
-        let response = reqwest::Client::new()
-            .post(format!("{gateway_url}/v1/responses/compact"))
-            .json(&serde_json::json!({"model":"test-model","input":"retain context","prompt_cache_key":key}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    let (gateway_url, gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
+    for field in ["prompt_cache_key", "cache_salt"] {
+        for value in [
+            serde_json::json!(42),
+            serde_json::json!(true),
+            serde_json::json!([]),
+            serde_json::json!({}),
+        ] {
+            let mut body = serde_json::json!({"model":"test-model","input":"retain context"});
+            body[field] = value;
+            let response = reqwest::Client::new()
+                .post(format!("{gateway_url}/v1/responses/compact"))
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST, "{field}");
+        }
     }
     assert!(requests.lock().await.is_empty());
     model.abort();
@@ -835,25 +886,25 @@ async fn compact_endpoint_rejects_invalid_prompt_cache_keys_before_inference() {
 
 #[tokio::test]
 async fn compact_endpoint_cache_key_is_request_scoped_with_previous_response() {
-    use agentic_core::executor::{
-        ExecutionContext,
-        modes::{ConversationHandler, ResponseHandler},
-    };
+    use agentic_core::executor::modes::{ConversationHandler, ResponseHandler};
     use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
 
     let (model_url, requests, model) = spawn_compaction_model().await;
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-    let mut state = test_state(&test_config(&model_url));
-    state.exec_ctx = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(pool.clone())),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        model_url,
-    ));
+    let mut state = test_state(&test_config(&model_url)).await;
+    state.exec_ctx = Arc::new(
+        TestContext::new(model_url)
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(pool.clone())),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .build()
+            .await,
+    );
     let (gateway_url, gateway) = spawn_gateway(state).await;
     let client = reqwest::Client::new();
     let response = client.post(format!("{gateway_url}/v1/responses"))
-        .json(&serde_json::json!({"model":"test-model","input":"previous context","store":true,"prompt_cache_key":"parent-key"}))
+        .json(&serde_json::json!({"model":"test-model","input":"previous context","store":true,"prompt_cache_key":"parent-key","cache_salt":"tenant-a"}))
         .send().await.unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let parent: serde_json::Value = response.json().await.unwrap();
@@ -865,6 +916,11 @@ async fn compact_endpoint_cache_key_is_request_scoped_with_previous_response() {
         let mut request = serde_json::json!({"model":"test-model","previous_response_id":parent["id"]});
         if let Some(key) = &key {
             request["prompt_cache_key"] = key.clone();
+            request["cache_salt"] = if key.is_null() {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!("compact-salt")
+            };
         }
         let response = client
             .post(format!("{gateway_url}/v1/responses/compact"))
@@ -877,6 +933,10 @@ async fn compact_endpoint_cache_key_is_request_scoped_with_previous_response() {
     let requests = requests.lock().await;
     assert_eq!(requests.len(), 4);
     assert_eq!(requests[0]["prompt_cache_key"], "parent-key");
+    assert_eq!(requests[0]["cache_salt"], "tenant-a");
+    assert!(requests[1].get("cache_salt").is_none());
+    assert!(requests[2].get("cache_salt").is_none());
+    assert_eq!(requests[3]["cache_salt"], "compact-salt");
     assert!(requests[1].get("prompt_cache_key").is_none());
     assert!(requests[2].get("prompt_cache_key").is_none());
     assert_eq!(requests[3]["prompt_cache_key"], "compact-key");
@@ -893,13 +953,18 @@ async fn compact_endpoint_preserves_request_scoped_prompt_cache_retention() {
     let pool = agentic_core::storage::create_pool_with_schema(Some("sqlite::memory:"))
         .await
         .unwrap();
-    let mut state = test_state(&test_config(&model_url));
-    state.exec_ctx = Arc::new(agentic_core::executor::ExecutionContext::new(
-        agentic_core::executor::ConversationHandler::new(agentic_core::storage::ConversationStore::new(pool.clone())),
-        agentic_core::executor::ResponseHandler::new(agentic_core::storage::ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        model_url,
-    ));
+    let mut state = test_state(&test_config(&model_url)).await;
+    state.exec_ctx = Arc::new(
+        TestContext::new(model_url)
+            .handlers(
+                agentic_core::executor::ConversationHandler::new(agentic_core::storage::ConversationStore::new(
+                    pool.clone(),
+                )),
+                agentic_core::executor::ResponseHandler::new(agentic_core::storage::ResponseStore::new(pool)),
+            )
+            .build()
+            .await,
+    );
     let (gateway_url, _gateway) = spawn_gateway(state).await;
     let client = reqwest::Client::new();
     let response = client
@@ -954,7 +1019,7 @@ async fn compact_endpoint_preserves_request_scoped_prompt_cache_retention() {
 #[tokio::test]
 async fn compact_endpoint_rejects_invalid_prompt_cache_retention_before_inference() {
     let (model_url, requests, _model) = spawn_compaction_model().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&model_url)).await).await;
     for retention in [
         serde_json::json!("30m"),
         serde_json::json!(""),

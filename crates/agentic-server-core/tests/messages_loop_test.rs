@@ -18,6 +18,7 @@ use agentic_core::executor::{
     run_messages_loop,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{ToolRegistry, WebSearchHandler};
 use agentic_core::types::messages::tool_seam::NATIVE_WEB_SEARCH_VERSIONS;
@@ -245,13 +246,26 @@ async fn build_exec_ctx(vllm_url: &str, search_url: &str) -> ExecutionContext {
     let conv = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
     let resp = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
-    ExecutionContext::new(conv, resp, Arc::clone(&client), vllm_url.to_owned()).with_gateway_executor(Arc::new(
-        WebSearchHandler::with_api_key(client, "test-key".to_owned(), search_url),
-    ))
+    TestContext::new(vllm_url.to_owned())
+        .handlers(conv, resp)
+        .client(Arc::clone(&client))
+        .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+            client,
+            "test-key".to_owned(),
+            search_url,
+        )))
+        .build()
+        .await
 }
 
 async fn build_tool_registry(tools: &Vec<ToolParam>, exec_ctx: &ExecutionContext) -> ToolRegistry {
-    let mut registry_tool_params = registry_tools(Some(tools), &exec_ctx.messages_gateway_tools);
+    let mut registry_tool_params = registry_tools(
+        Some(tools),
+        &exec_ctx.messages_gateway_tools,
+        &exec_ctx.messages_upstream_server_tools,
+        &[],
+    )
+    .expect("valid declarations");
     let mut gateway_executors = exec_ctx.gateway_executors.clone();
     ToolRegistry::build_with_handlers(&mut registry_tool_params, &mut gateway_executors)
         .await
@@ -1078,6 +1092,30 @@ async fn messages_loop_surfaces_upstream_error_body() {
     assert_eq!(result["error"]["type"], "overloaded_error");
 }
 
+// #315: an upstream error after a hidden gateway round reports the usage already
+// observed as partial, instead of dropping it with the error envelope.
+#[tokio::test]
+async fn messages_loop_reports_partial_usage_on_upstream_error() {
+    let tool_round = serde_json::json!({
+        "id": "m1", "type": "message", "role": "assistant", "model": "qwen3",
+        "content": [{"type": "tool_use", "id": "t1", "name": "web_search", "input": {"query": "rust"}}],
+        "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 4}
+    });
+    let err = serde_json::json!({
+        "type": "error", "error": {"type": "overloaded_error", "message": "busy"},
+        "usage": {"input_tokens": 3, "output_tokens": 1}
+    });
+    let (result, calls) = run_against(vec![tool_round, err], web_search_request()).await;
+    assert_eq!(calls, 2, "the error round is surfaced after the tool round");
+    assert_eq!(result["type"], "error");
+    assert_eq!(result["error"]["type"], "overloaded_error");
+    assert_eq!(
+        result["usage"],
+        serde_json::json!({"input_tokens": 13, "output_tokens": 5}),
+        "the committed tool round plus the failing round's own usage are reported as partial"
+    );
+}
+
 // E4: the loop caps at MAX rounds. Feed an unbounded run of tool_use rounds and
 // assert it terminates with an error rather than looping forever.
 #[tokio::test]
@@ -1104,6 +1142,13 @@ async fn messages_loop_caps_at_max_rounds() {
     assert!(
         result["error"]["message"].as_str().unwrap().contains("rounds"),
         "error mentions the round cap"
+    );
+    // #315: the cost of the committed tool rounds is reported as partial
+    // (10 rounds x 1/1), not dropped with the error envelope.
+    assert_eq!(
+        result["usage"],
+        serde_json::json!({"input_tokens": 10, "output_tokens": 10}),
+        "round-budget exhaustion reports the usage observed so far"
     );
 }
 

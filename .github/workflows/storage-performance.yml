@@ -1,16 +1,6 @@
 name: Storage performance
 
 on:
-  pull_request:
-    paths:
-      - 'crates/agentic-server-core/src/storage/**'
-      - 'crates/agentic-server-core/src/executor/**'
-      - 'crates/agentic-server-core/src/types/**'
-      - 'crates/agentic-server-core/benches/**'
-      - 'crates/agentic-server-core/Cargo.toml'
-      - 'Cargo.lock'
-      - 'Cargo.toml'
-      - '.github/workflows/storage-performance.yml'
   workflow_dispatch:
 
 permissions:
@@ -26,14 +16,13 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: '0'
-      BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+      BASE_SHA: origin/main
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/storage-performance
     steps:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1

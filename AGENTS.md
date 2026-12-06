@@ -38,6 +38,8 @@ This repository is Rust-first under the `vllm-project` GitHub organization.
 ├── crates/agentic-llm-d/        # Split-execution state backend for the llm-d coordinator
 ├── crates/agentic-cli-docs/     # Build-time generator for the CLI reference docs
 ├── crates/agentic-praxis/       # Praxis integration
+├── crates/agentic-vllm/         # Unpublished direct vLLM inference adapter
+├── crates/agentic-server-native/ # Unpublished managed EngineCore composition
 ├── python/agentic_api/          # Python distribution, diagnostics, and launcher
 ├── tests/python/                # Python package and CLI tests
 ├── .agents/skills/              # Engineering, Rust, and focused review skills
@@ -132,13 +134,14 @@ lifecycle, module-by-module walkthrough, and contribution guide.
 
 #### Executor streaming change rules
 
-Read [the target streaming pipeline](ARCHITECTURE.md#target-streaming-pipeline-and-ownership-boundaries) before changing
+Read [the streaming pipeline](ARCHITECTURE.md#responses-pipeline-and-ownership-boundaries) before changing
 streaming code in `events/` or `executor/`. RFC [#241](https://github.com/vllm-project/agentic-api/issues/241) is split
 into synchronous ingestion [#243](https://github.com/vllm-project/agentic-api/issues/243), client delivery
 [#244](https://github.com/vllm-project/agentic-api/issues/244), and execution-placement measurement
 [#245](https://github.com/vllm-project/agentic-api/issues/245). New work must converge on those boundaries:
 
-- Assign every responsibility to one stage: `inference.rs` owns HTTP/SSE framing, `events/` owns normalization, the
+- Assign every responsibility to one stage: `inference/http/` owns HTTP/SSE framing, `inference/direct/` accepts
+  normalized events from an injected runtime, `events/` owns HTTP event normalization, the
   synchronous ingestion state machine owns semantic-event validation and output-item assembly, the stream relay owns
   ordered client delivery, and `engine.rs` owns inference rounds, the tool loop, and persistence.
 - Extend the single ingestion path. Do not add a second parser, lifecycle validator, delta folder, finalizer,
@@ -158,8 +161,10 @@ read-only boundary review while planning or reviewing these changes.
 
 #### Storage change rules
 
-Read [Schema, migrations, and where data goes](ARCHITECTURE.md#schema-migrations-and-where-data-goes) before changing
-the schema, a migration, or what is persisted. Model SQL stays portable across SQLite and PostgreSQL; backend
+Read [What a turn persists](ARCHITECTURE.md#what-a-turn-persists) and
+[Schema, migrations, and where data goes](ARCHITECTURE.md#schema-migrations-and-where-data-goes) before changing
+the schema, a migration, or what is persisted. Stored history holds client-facing items only; model-facing shapes are
+built at the one lowering point for each request and are never stored. Model SQL stays portable across SQLite and PostgreSQL; backend
 differences belong in `storage/pool.rs` and `storage/schema.rs`. Keep `responses.metadata` to what a continuation
 needs, and give data read by another path its own column. Use
 [`.agents/skills/storage-schema-change/SKILL.md`](.agents/skills/storage-schema-change/SKILL.md) as the checklist.
@@ -196,8 +201,7 @@ needs, and give data read by another path its own column. Use
 
 ## Pull Requests
 
-- Target the `main` branch.
-- Include two sections in the PR description:
-  - **Summary** -- what the PR does and why.
-  - **Test Plan** -- how the changes were verified.
+- Target the `main` branch and follow the pull request requirements in the
+  [maintainer standards](.agents/skills/maintainer-standards/SKILL.md), including the open-PR limit and the
+  [PR description](.agents/skills/maintainer-standards/references/pr-description.md) format.
 - Ensure all pre-commit hooks pass before opening the PR.

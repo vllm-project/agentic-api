@@ -19,7 +19,7 @@ use tokio::sync::oneshot;
 impl SteeringState {
     pub(super) fn new(settings: RequestPayload, supported: bool, budget: &Arc<AtomicUsize>) -> Result<Self, WsError> {
         let supported = supported
-            && !settings.multi_agent.as_ref().is_some_and(|config| config.enabled)
+            && !settings.multi_agent_enabled()
             && settings.context_management.as_ref().is_none_or(Vec::is_empty);
         let settings = if supported {
             let fixed_bytes = std::mem::size_of::<SteeringTarget>();
@@ -55,7 +55,7 @@ impl SteeringTarget {
         &self,
         payload: &RequestPayload,
         execution_context: Arc<agentic_core::executor::ExecutionContext>,
-        auth: Option<&str>,
+        upstream_headers: &http::HeaderMap,
         max_event_bytes: usize,
         span: agentic_core::executor::telemetry::ExecutionSpan,
     ) -> Result<
@@ -78,7 +78,7 @@ impl SteeringTarget {
                 })?;
                 let mut builder =
                     agentic_core::executor::ExecuteRequest::new(payload.clone(), Arc::clone(&execution_context))
-                        .with_auth(auth.map(str::to_owned))
+                        .with_upstream_headers(upstream_headers.clone())
                         .with_session(&self.session, Some(pin))?
                         .with_max_stream_event_bytes(max_event_bytes);
                 if let Some(span) = span.take() {

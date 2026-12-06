@@ -19,11 +19,21 @@ mod projection;
 pub(crate) mod replay;
 pub(crate) mod sealing;
 
-use serde_json::Value;
+use std::mem;
+
+use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::executor::messages_tools::is_gateway_call;
 use crate::executor::messages_usage::ServerToolUses;
-use crate::types::messages::{GatewayToolMap, GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock, ToolParam};
+use crate::tool::ToolRegistry;
+use crate::types::messages::content::KnownContentBlock;
+use crate::types::messages::{
+    GatewayToolMap, GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock, ToolParam, UpstreamServerTools,
+};
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
+use crate::utils::common::serialize_to_string;
 pub(super) use model_text::fetch_error_message;
 pub(super) use projection::{project_native_call, replayed_tool_result};
 use sealing::MessagesResultKey;
@@ -67,28 +77,37 @@ pub(super) struct NativeServerTools {
 }
 
 impl NativeServerTools {
-    pub(super) fn from_declarations(tools: Option<&Vec<ToolParam>>) -> Self {
+    pub(super) fn from_declarations(tools: Option<&Vec<ToolParam>>, upstream: &UpstreamServerTools) -> Self {
         tools
             .into_iter()
             .flatten()
             .fold(Self::default(), |native, tool| match tool {
-                ToolParam::WebSearch(tool) if tool.fields.name == "web_search" => Self {
-                    web_search: true,
-                    ..native
-                },
-                ToolParam::WebFetch(_) => Self {
+                ToolParam::WebSearch(tool)
+                    if tool.fields.name == WEB_SEARCH_TOOL_NAME
+                        && !upstream.contains(Some(tool.version().type_name)) =>
+                {
+                    Self {
+                        web_search: true,
+                        ..native
+                    }
+                }
+                ToolParam::WebFetch(tool) if !upstream.contains(Some(tool.version().type_name)) => Self {
                     web_fetch: true,
                     ..native
                 },
-                ToolParam::WebSearch(_) | ToolParam::Function(_) | ToolParam::Provider(_) => native,
+                ToolParam::WebSearch(_)
+                | ToolParam::WebFetch(_)
+                | ToolParam::Function(_)
+                | ToolParam::Provider(_)
+                | ToolParam::McpToolset(_) => native,
             })
     }
 
     /// The native tool a gateway call to `name` runs, if the client declared it natively.
     pub(super) fn tool(self, name: &str) -> Option<NativeTool> {
         match name {
-            "web_search" if self.web_search => Some(NativeTool::WebSearch),
-            "web_fetch" if self.web_fetch => Some(NativeTool::WebFetch),
+            WEB_SEARCH_TOOL_NAME if self.web_search => Some(NativeTool::WebSearch),
+            WEB_FETCH_TOOL_NAME if self.web_fetch => Some(NativeTool::WebFetch),
             _ => None,
         }
     }
@@ -106,6 +125,28 @@ impl NativeServerTools {
         ))
     }
 
+    /// One shared projection for native and MCP calls in JSON and SSE.
+    pub(super) fn client_tool_use(
+        self,
+        block: &Value,
+        registry: &ToolRegistry,
+        show_native: bool,
+    ) -> Option<ClientToolUse> {
+        if block["type"] == "tool_use"
+            && let Some(params) = block["name"].as_str().and_then(|name| registry.mcp_tool(name))
+        {
+            Some(ClientToolUse::Mcp(KnownContentBlock::mcp_tool_use(
+                block["id"].as_str()?.to_owned(),
+                params,
+                block["input"].as_object()?.clone(),
+            )))
+        } else if show_native {
+            self.server_tool_use(block).map(ClientToolUse::Native)
+        } else {
+            None
+        }
+    }
+
     /// What the client sees of one executed round: the model's blocks in
     /// order, each native call as its `server_tool_use` block and any other
     /// gateway call hidden, then the native calls' result blocks.
@@ -115,16 +156,21 @@ impl NativeServerTools {
     pub(super) fn executed_round<'b>(
         self,
         content: &[Value],
-        gateway_map: &GatewayToolMap,
-        results: impl IntoIterator<Item = &'b ServerToolResultBlock>,
+        registry: &ToolRegistry,
+        map: &GatewayToolMap,
+        results: impl IntoIterator<Item = &'b ClientToolResult>,
     ) -> ExecutorResult<Vec<Value>> {
         let mut shown = Vec::with_capacity(content.len());
         for block in content {
             let gateway_call = block.get("type").and_then(Value::as_str) == Some("tool_use")
-                && gateway_map.is_gateway_owned(block.get("name").and_then(Value::as_str).unwrap_or_default());
+                && is_gateway_call(
+                    block.get("name").and_then(Value::as_str).unwrap_or_default(),
+                    registry,
+                    map,
+                );
             if !gateway_call {
                 shown.push(block.clone());
-            } else if let Some(call) = self.server_tool_use(block) {
+            } else if let Some(call) = self.client_tool_use(block, registry, true) {
                 shown.push(serde_json::to_value(call).map_err(ExecutorError::JsonError)?);
             }
         }
@@ -182,3 +228,67 @@ pub(super) enum ReplayFailure {
 
 #[cfg(test)]
 mod tests;
+
+/// Transport-neutral call and result projections shared by JSON and SSE.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum ClientToolUse {
+    Native(ServerToolUseBlock),
+    Mcp(KnownContentBlock),
+}
+
+impl ClientToolUse {
+    /// Split a call into its typed SSE start block and the JSON for its argument delta.
+    pub(super) fn split_for_stream(self) -> ExecutorResult<(Self, String)> {
+        match self {
+            Self::Native(mut call) => {
+                let input = mem::replace(&mut call.input, json!({}));
+                Ok((Self::Native(call), serialize_to_string(&input)?))
+            }
+            Self::Mcp(mut call) => {
+                let KnownContentBlock::McpToolUse { input, .. } = &mut call else {
+                    return Err(ExecutorError::StreamError(
+                        "invalid MCP call projection for Messages stream".to_owned(),
+                    ));
+                };
+                let input = mem::take(input);
+                Ok((Self::Mcp(call), serialize_to_string(&input)?))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(super) enum ClientToolResult {
+    Native(ServerToolResultBlock),
+    Mcp(KnownContentBlock),
+}
+
+/// Keep terminal MCP calls public when their object arguments are complete.
+/// Normal mixed calls must remain executable after the client supplies its outputs.
+pub(super) fn project_pending_mcp(
+    content: &[Value],
+    registry: &ToolRegistry,
+    map: &GatewayToolMap,
+    show_mcp: bool,
+) -> ExecutorResult<Vec<Value>> {
+    let mut shown = Vec::with_capacity(content.len());
+    for block in content {
+        let name = block["name"].as_str().unwrap_or_default();
+        if block["type"] != "tool_use" || !is_gateway_call(name, registry, map) {
+            shown.push(block.clone());
+        } else if show_mcp
+            && let Some(params) = registry.mcp_tool(name)
+            && let Some(input) = block["input"].as_object()
+            && let Some(id) = block["id"].as_str()
+        {
+            shown.push(serde_json::to_value(KnownContentBlock::mcp_tool_use(
+                id.to_owned(),
+                params,
+                input.clone(),
+            ))?);
+        }
+    }
+    Ok(shown)
+}

@@ -339,6 +339,6 @@ async fn serply_handler_reports_other_upstream_failures_with_status() {
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        r#"execution failed: Serply search returned 422 Unprocessable Entity: {"detail":"invalid gl"}"#
+        r#"execution failed: Serply returned 422 Unprocessable Entity: {"detail":"invalid gl"}"#
     );
 }

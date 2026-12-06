@@ -1,0 +1,2517 @@
+turns:
+- filename: t1
+  request:
+    body:
+      background: true
+      input:
+      - content: Write a story of at least 2000 words about a lighthouse keeper. Do
+          not stop early.
+        role: user
+      max_output_tokens: 4000
+      model: gpt-4.1
+      store: true
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-new/create
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: true
+      completed_at: null
+      created_at: 1796109307
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-0d48-7620-8d3c-5254b2274ffc
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output: []
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: queued
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: auto
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t2
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-new/delete
+    method: DELETE
+    path: /v1/responses/resp_01a23075-0d48-7620-8d3c-5254b2274ffc
+    query_params: {}
+  response:
+    body:
+      deleted: true
+      id: resp_01a23075-0d48-7620-8d3c-5254b2274ffc
+      object: response.deleted
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t3
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-new/get
+    method: GET
+    path: /v1/responses/resp_01a23075-0d48-7620-8d3c-5254b2274ffc
+    query_params: {}
+  response:
+    body:
+      error:
+        code: null
+        message: Response with id 'resp_01a23075-0d48-7620-8d3c-5254b2274ffc' not
+          found.
+        param: null
+        type: invalid_request_error
+    headers:
+      content-type: application/json
+    status_code: 404
+- filename: t4
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-new/input-items
+    method: GET
+    path: /v1/responses/resp_01a23075-0d48-7620-8d3c-5254b2274ffc/input_items
+    query_params: {}
+  response:
+    body:
+      error:
+        code: null
+        message: Response with id 'resp_01a23075-0d48-7620-8d3c-5254b2274ffc' not
+          found.
+        param: null
+        type: invalid_request_error
+    headers:
+      content-type: application/json
+    status_code: 404
+- filename: t5
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-new/cancel
+    method: POST
+    path: /v1/responses/resp_01a23075-0d48-7620-8d3c-5254b2274ffc/cancel
+    query_params: {}
+  response:
+    body:
+      error:
+        code: null
+        message: Response with id 'resp_01a23075-0d48-7620-8d3c-5254b2274ffc' not
+          found.
+        param: null
+        type: invalid_request_error
+    headers:
+      content-type: application/json
+    status_code: 404
+- filename: t6
+  request:
+    body:
+      background: true
+      input:
+      - content: Write a story of at least 2000 words about a lighthouse keeper. Do
+          not stop early.
+        role: user
+      max_output_tokens: 4000
+      model: gpt-4.1
+      store: true
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-running/create
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: true
+      completed_at: null
+      created_at: 1796109307
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-0d63-71c2-8332-905c6e747d34
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output: []
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: queued
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: auto
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t7
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-running/delete
+    method: DELETE
+    path: /v1/responses/resp_01a23075-0d63-71c2-8332-905c6e747d34
+    query_params: {}
+  response:
+    body:
+      deleted: true
+      id: resp_01a23075-0d63-71c2-8332-905c6e747d34
+      object: response.deleted
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t8
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-running/get
+    method: GET
+    path: /v1/responses/resp_01a23075-0d63-71c2-8332-905c6e747d34
+    query_params: {}
+  response:
+    body:
+      error:
+        code: null
+        message: Response with id 'resp_01a23075-0d63-71c2-8332-905c6e747d34' not
+          found.
+        param: null
+        type: invalid_request_error
+    headers:
+      content-type: application/json
+    status_code: 404
+- filename: t9
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-running/input-items
+    method: GET
+    path: /v1/responses/resp_01a23075-0d63-71c2-8332-905c6e747d34/input_items
+    query_params: {}
+  response:
+    body:
+      error:
+        code: null
+        message: Response with id 'resp_01a23075-0d63-71c2-8332-905c6e747d34' not
+          found.
+        param: null
+        type: invalid_request_error
+    headers:
+      content-type: application/json
+    status_code: 404
+- filename: t10
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-running/cancel
+    method: POST
+    path: /v1/responses/resp_01a23075-0d63-71c2-8332-905c6e747d34/cancel
+    query_params: {}
+  response:
+    body:
+      error:
+        code: null
+        message: Response with id 'resp_01a23075-0d63-71c2-8332-905c6e747d34' not
+          found.
+        param: null
+        type: invalid_request_error
+    headers:
+      content-type: application/json
+    status_code: 404
+- filename: t11
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: interleave/conversation
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+  response:
+    body:
+      created_at: 1796109307
+      id: conv_01a23075-0d9b-7350-8fb7-7d51717aa326
+      metadata: {}
+      object: conversation
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t12
+  request:
+    body:
+      background: true
+      conversation: conv_01a23075-0d9b-7350-8fb7-7d51717aa326
+      input:
+      - content: Write an 800-word story about a lighthouse keeper.
+        role: user
+      model: gpt-4.1
+      store: true
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: interleave/background
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: true
+      completed_at: null
+      conversation:
+        id: conv_01a23075-0d9b-7350-8fb7-7d51717aa326
+      created_at: 1796109307
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-0da8-7d73-b5a5-b9a218c3894e
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output: []
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: queued
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: auto
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t13
+  request:
+    body:
+      conversation: conv_01a23075-0d9b-7350-8fb7-7d51717aa326
+      input:
+      - content: Reply with only OPAL.
+        role: user
+      model: gpt-4.1
+      store: true
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: interleave/foreground
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: false
+      completed_at: 1796109308
+      conversation:
+        id: conv_01a23075-0d9b-7350-8fb7-7d51717aa326
+      created_at: 1796109308
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-0dba-7390-86f5-1b8e4043d1f1
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: OPAL
+          type: output_text
+        id: msg_03a4a0b1876dc3ed006b0e73fbd88c87d2bad261f8b4324779
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: auto
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 13
+        input_tokens_details:
+          cache_write_tokens: 0
+          cached_tokens: 0
+        output_tokens: 3
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 16
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t14
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: interleave/items-running
+    method: GET
+    path: /v1/conversations/conv_01a23075-0d9b-7350-8fb7-7d51717aa326/items
+    query_params:
+      order: asc
+  response:
+    body:
+      data:
+      - content:
+        - text: Reply with only OPAL.
+          type: input_text
+        id: msg_01a23075-1271-77f0-b4b3-085b58c5602b
+        role: user
+        status: completed
+        type: message
+      - content:
+        - annotations: []
+          logprobs: []
+          text: OPAL
+          type: output_text
+        id: msg_03a4a0b1876dc3ed006b0e73fbd88c87d2bad261f8b4324779
+        role: assistant
+        status: completed
+        type: message
+      first_id: msg_01a23075-1271-77f0-b4b3-085b58c5602b
+      has_more: false
+      last_id: msg_03a4a0b1876dc3ed006b0e73fbd88c87d2bad261f8b4324779
+      object: list
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t15
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: interleave/background-get
+    method: GET
+    path: /v1/responses/resp_01a23075-0da8-7d73-b5a5-b9a218c3894e
+    query_params: {}
+  response:
+    body:
+      background: true
+      completed_at: 1796109315
+      conversation:
+        id: conv_01a23075-0d9b-7350-8fb7-7d51717aa326
+      created_at: 1796109307
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-0da8-7d73-b5a5-b9a218c3894e
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: "After fifty years on the craggy outcrop known to sailors as Widow’s\
+            \ Rock, Henry Collins no longer set the clock by the tides or the sun’s\
+            \ wheeling arc, but by the patient, unwavering rhythm of the lighthouse\
+            \ lamp. Every night, without fail, he would wind the great brass mechanism\
+            \ and tend the flame, feeding it with careful handfuls of oil, until the\
+            \ island’s lonely beacon shone steady and bright. Ships, Henry believed,\
+            \ trusted to its warning through storm and fog as much as they trusted\
+            \ their own eyes.\n\nHis day began before dawn. The rising sun found him\
+            \ already climbing the spiral staircase with a bucket of warm water, scrubbing\
+            \ soot from the glass. The clamor of gulls outside was his only music.\
+            \ When storms battered the lighthouse, Henry thrilled at the thunderous\
+            \ spray on the windows and counted each flash of lightning, his mind measuring\
+            \ distance and danger. Some called his post lonely; Henry found it companionable.\
+            \ The sky, seas, and birds, the click and whir of the clockwork lamp:\
+            \ he had all the company he needed.\n\nEvenings brought their own small\
+            \ rituals. He’d grill his supper on the wood stove, listen to the creaking\
+            \ timbers as the tide receded. In his weather-beaten logbook, he chronicled\
+            \ the goings and comings: wind direction, barometric pressure, the shapes\
+            \ of clouds. On some level, he understood that this strict order held\
+            \ chaos at bay—not just chaos of weather, but the lesser chaos of memory\
+            \ and regret.\n\nNear midnight, Henry would make his rounds, lantern in\
+            \ hand, checking the engine room and fuel tanks, poking into corners where\
+            \ sea-mist seeped through the stones. On stormy nights, waves crashed\
+            \ high enough to rattle the kitchenware, and the salt air turned the floorboards\
+            \ slick. He remembered the terror of his first winter, long ago, when\
+            \ cold and squall battered at the glass all month. With time, the fear\
+            \ became familiar and then comforting, like an old dog’s bark.\n\nSometimes,\
+            \ Henry wrote letters to his late wife, Ruth. He stacked these beside\
+            \ her photograph on the mantel: an elegant woman with laughing eyes, posed\
+            \ in a summer garden just as he liked to remember her. Ruth had loved\
+            \ the mainland, the scent of roses and the warmth of summer sun. She never\
+            \ crossed to the lighthouse—said it was no place for a lively soul—but\
+            \ she said, too, that she admired him for loving it, for loving her. When\
+            \ the wind and the waves grew wild outside his window Henry read her letters\
+            \ aloud, as if she might hear.\n\nOne spring morning, forty-three years\
+            \ after Ruth’s passing, Henry awoke to the shriek of the foghorn. The\
+            \ lamp’s clockwork had jammed in the night. Groggy, uncertain, Henry rushed\
+            \ up the spiraling stairs. The glass was dark, fog pressed thick against\
+            \ the panes. In that blank, endless gray he imagined himself a lone star,\
+            \ burning in endless night.\n\nHe forced the gears with desperate hands,\
+            \ sweat and oil streaking his palms. At last, with a tense groan, the\
+            \ mechanism flared to life; the light returned, a golden lance piercing\
+            \ the mist. Through the silence, he heard the faint hum of a ship’s engine—a\
+            \ fishing trawler, perhaps, nosing cautiously through the channel. When\
+            \ the vessel passed safely by, its deck-lights blinking in thanks, Henry\
+            \ sagged against the damp stone and stared at the lamp until his breath\
+            \ slowed.\n\nHe kept thinking of Ruth that day—the way her hair caught\
+            \ the morning light, how her voice rose above the roar of trains in the\
+            \ city. He knew, suddenly, why she could never come here, to this place\
+            \ of waiting and warning—she was made for streets bursting with life,\
+            \ not the endless hush of waves and rocks. Still, Henry stayed for both\
+            \ of them. Someone must keep watch, and keeping watch, he felt, was his\
+            \ final act of love.\n\nYears rolled on. Fewer ships made the crossing.\
+            \ Satellite beacons and radar shrank the need for lighthouse keepers,\
+            \ and government letters arrived suggesting Henry retire. But he would\
+            \ not leave. “From the day the lamp was lit,” he wrote in his logbook,\
+            \ “until the day it’s not, I’ll remain.”\n\nAt night, he climbed to the\
+            \ lamp room, watching the light swing over dark water. Sometimes he fancied\
+            \ he could see Ruth waiting on the far shore, her white scarf fluttering.\
+            \ He would imagine, too, that the letters he wrote and never sent became\
+            \ little boats afloat in memory, their messages drifting out to sea and\
+            \ back again.\n\nOn the eve of his last birthday, a young man from the\
+            \ coast guard visited, offering Henry a ride to the mainland. He declined\
+            \ gently, instead pouring tea by the kitchen fire. “Someone must tend\
+            \ the flame,” he told the man, gazing out to sea.\n\nWhen he died, they\
+            \ found him at the lamp, one hand resting on Ruth’s photograph, his logbook\
+            \ open to a final entry: “The night is long, and the water wild, but the\
+            \ light will hold.” \n\nFor weeks after, the beacon burned on, sweeping\
+            \ the waves as Henry always had, keeping hope alive in the dark."
+          type: output_text
+        id: msg_0f10b5bfc0a364b9006b0e73fbd19887d28eb178f9e1b0f3bf
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: auto
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 18
+        input_tokens_details:
+          cache_write_tokens: 0
+          cached_tokens: 0
+        output_tokens: 1069
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 1087
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t16
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: interleave/items-finished
+    method: GET
+    path: /v1/conversations/conv_01a23075-0d9b-7350-8fb7-7d51717aa326/items
+    query_params:
+      order: asc
+  response:
+    body:
+      data:
+      - content:
+        - text: Reply with only OPAL.
+          type: input_text
+        id: msg_01a23075-1271-77f0-b4b3-085b58c5602b
+        role: user
+        status: completed
+        type: message
+      - content:
+        - annotations: []
+          logprobs: []
+          text: OPAL
+          type: output_text
+        id: msg_03a4a0b1876dc3ed006b0e73fbd88c87d2bad261f8b4324779
+        role: assistant
+        status: completed
+        type: message
+      - content:
+        - text: Write an 800-word story about a lighthouse keeper.
+          type: input_text
+        id: msg_01a23075-0da9-7fe3-88a9-4f4b36277c35
+        role: user
+        status: completed
+        type: message
+      - content:
+        - annotations: []
+          logprobs: []
+          text: "After fifty years on the craggy outcrop known to sailors as Widow’s\
+            \ Rock, Henry Collins no longer set the clock by the tides or the sun’s\
+            \ wheeling arc, but by the patient, unwavering rhythm of the lighthouse\
+            \ lamp. Every night, without fail, he would wind the great brass mechanism\
+            \ and tend the flame, feeding it with careful handfuls of oil, until the\
+            \ island’s lonely beacon shone steady and bright. Ships, Henry believed,\
+            \ trusted to its warning through storm and fog as much as they trusted\
+            \ their own eyes.\n\nHis day began before dawn. The rising sun found him\
+            \ already climbing the spiral staircase with a bucket of warm water, scrubbing\
+            \ soot from the glass. The clamor of gulls outside was his only music.\
+            \ When storms battered the lighthouse, Henry thrilled at the thunderous\
+            \ spray on the windows and counted each flash of lightning, his mind measuring\
+            \ distance and danger. Some called his post lonely; Henry found it companionable.\
+            \ The sky, seas, and birds, the click and whir of the clockwork lamp:\
+            \ he had all the company he needed.\n\nEvenings brought their own small\
+            \ rituals. He’d grill his supper on the wood stove, listen to the creaking\
+            \ timbers as the tide receded. In his weather-beaten logbook, he chronicled\
+            \ the goings and comings: wind direction, barometric pressure, the shapes\
+            \ of clouds. On some level, he understood that this strict order held\
+            \ chaos at bay—not just chaos of weather, but the lesser chaos of memory\
+            \ and regret.\n\nNear midnight, Henry would make his rounds, lantern in\
+            \ hand, checking the engine room and fuel tanks, poking into corners where\
+            \ sea-mist seeped through the stones. On stormy nights, waves crashed\
+            \ high enough to rattle the kitchenware, and the salt air turned the floorboards\
+            \ slick. He remembered the terror of his first winter, long ago, when\
+            \ cold and squall battered at the glass all month. With time, the fear\
+            \ became familiar and then comforting, like an old dog’s bark.\n\nSometimes,\
+            \ Henry wrote letters to his late wife, Ruth. He stacked these beside\
+            \ her photograph on the mantel: an elegant woman with laughing eyes, posed\
+            \ in a summer garden just as he liked to remember her. Ruth had loved\
+            \ the mainland, the scent of roses and the warmth of summer sun. She never\
+            \ crossed to the lighthouse—said it was no place for a lively soul—but\
+            \ she said, too, that she admired him for loving it, for loving her. When\
+            \ the wind and the waves grew wild outside his window Henry read her letters\
+            \ aloud, as if she might hear.\n\nOne spring morning, forty-three years\
+            \ after Ruth’s passing, Henry awoke to the shriek of the foghorn. The\
+            \ lamp’s clockwork had jammed in the night. Groggy, uncertain, Henry rushed\
+            \ up the spiraling stairs. The glass was dark, fog pressed thick against\
+            \ the panes. In that blank, endless gray he imagined himself a lone star,\
+            \ burning in endless night.\n\nHe forced the gears with desperate hands,\
+            \ sweat and oil streaking his palms. At last, with a tense groan, the\
+            \ mechanism flared to life; the light returned, a golden lance piercing\
+            \ the mist. Through the silence, he heard the faint hum of a ship’s engine—a\
+            \ fishing trawler, perhaps, nosing cautiously through the channel. When\
+            \ the vessel passed safely by, its deck-lights blinking in thanks, Henry\
+            \ sagged against the damp stone and stared at the lamp until his breath\
+            \ slowed.\n\nHe kept thinking of Ruth that day—the way her hair caught\
+            \ the morning light, how her voice rose above the roar of trains in the\
+            \ city. He knew, suddenly, why she could never come here, to this place\
+            \ of waiting and warning—she was made for streets bursting with life,\
+            \ not the endless hush of waves and rocks. Still, Henry stayed for both\
+            \ of them. Someone must keep watch, and keeping watch, he felt, was his\
+            \ final act of love.\n\nYears rolled on. Fewer ships made the crossing.\
+            \ Satellite beacons and radar shrank the need for lighthouse keepers,\
+            \ and government letters arrived suggesting Henry retire. But he would\
+            \ not leave. “From the day the lamp was lit,” he wrote in his logbook,\
+            \ “until the day it’s not, I’ll remain.”\n\nAt night, he climbed to the\
+            \ lamp room, watching the light swing over dark water. Sometimes he fancied\
+            \ he could see Ruth waiting on the far shore, her white scarf fluttering.\
+            \ He would imagine, too, that the letters he wrote and never sent became\
+            \ little boats afloat in memory, their messages drifting out to sea and\
+            \ back again.\n\nOn the eve of his last birthday, a young man from the\
+            \ coast guard visited, offering Henry a ride to the mainland. He declined\
+            \ gently, instead pouring tea by the kitchen fire. “Someone must tend\
+            \ the flame,” he told the man, gazing out to sea.\n\nWhen he died, they\
+            \ found him at the lamp, one hand resting on Ruth’s photograph, his logbook\
+            \ open to a final entry: “The night is long, and the water wild, but the\
+            \ light will hold.” \n\nFor weeks after, the beacon burned on, sweeping\
+            \ the waves as Henry always had, keeping hope alive in the dark."
+          type: output_text
+        id: msg_0f10b5bfc0a364b9006b0e73fbd19887d28eb178f9e1b0f3bf
+        role: assistant
+        status: completed
+        type: message
+      first_id: msg_01a23075-1271-77f0-b4b3-085b58c5602b
+      has_more: false
+      last_id: msg_0f10b5bfc0a364b9006b0e73fbd19887d28eb178f9e1b0f3bf
+      object: list
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t17
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: interleave/background-input
+    method: GET
+    path: /v1/responses/resp_01a23075-0da8-7d73-b5a5-b9a218c3894e/input_items
+    query_params:
+      order: asc
+  response:
+    body:
+      data:
+      - content:
+        - text: Write an 800-word story about a lighthouse keeper.
+          type: input_text
+        id: msg_01a23075-0da9-7fe3-88a9-4f4b36277c35
+        role: user
+        status: completed
+        type: message
+      first_id: msg_01a23075-0da9-7fe3-88a9-4f4b36277c35
+      has_more: false
+      last_id: msg_01a23075-0da9-7fe3-88a9-4f4b36277c35
+      object: list
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t18
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: interleave/foreground-input
+    method: GET
+    path: /v1/responses/resp_01a23075-0dba-7390-86f5-1b8e4043d1f1/input_items
+    query_params:
+      order: asc
+  response:
+    body:
+      data:
+      - content:
+        - text: Reply with only OPAL.
+          type: input_text
+        id: msg_01a23075-1271-77f0-b4b3-085b58c5602b
+        role: user
+        status: completed
+        type: message
+      first_id: msg_01a23075-1271-77f0-b4b3-085b58c5602b
+      has_more: false
+      last_id: msg_01a23075-1271-77f0-b4b3-085b58c5602b
+      object: list
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t19
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-foreground-first/conversation
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+  response:
+    body:
+      created_at: 1796109315
+      id: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      metadata: {}
+      object: conversation
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t20
+  request:
+    body:
+      conversation: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      input:
+      - content: Call get_weather for Paris, then report the temperature.
+        role: user
+      model: gpt-4.1
+      parallel_tool_calls: false
+      store: true
+      tool_choice: required
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-foreground-first/call
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: false
+      completed_at: 1796109316
+      conversation:
+        id: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      created_at: 1796109316
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-2e9a-7213-a17c-a80a11ac59e2
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output:
+      - arguments: '{"city":"Paris"}'
+        call_id: call_RcYWxB7C0Rg46F70zXiprwSR
+        id: fc_0c52c1972cd43e9f006b0e7404426487d2b1e3634d92f9cc58
+        name: get_weather
+        status: completed
+        type: function_call
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: required
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 62
+        input_tokens_details:
+          cache_write_tokens: 0
+          cached_tokens: 0
+        output_tokens: 6
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 68
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t21
+  request:
+    body:
+      background: true
+      conversation: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      input:
+      - call_id: call_RcYWxB7C0Rg46F70zXiprwSR
+        output: '{"temperature_c": 21}'
+        type: function_call_output
+      - content: Then write a 2000-word story about Paris. Do not stop early.
+        role: user
+      max_output_tokens: 4000
+      model: gpt-4.1
+      parallel_tool_calls: false
+      store: true
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-foreground-first/background
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: true
+      completed_at: null
+      conversation:
+        id: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      created_at: 1796109316
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-3333-7770-8875-e78b524e730d
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output: []
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: queued
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t22
+  request:
+    body:
+      conversation: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      input:
+      - call_id: call_RcYWxB7C0Rg46F70zXiprwSR
+        output: '{"temperature_c": 5}'
+        type: function_call_output
+      model: gpt-4.1
+      parallel_tool_calls: false
+      store: true
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-foreground-first/foreground
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: false
+      completed_at: 1796109318
+      conversation:
+        id: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      created_at: 1796109318
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-335e-7531-b3be-b7ad25ffa8a7
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: The current temperature in Paris is 5°C.
+          type: output_text
+        id: msg_0c52c1972cd43e9f006b0e7405a9a887d29b4d499f3e0767c7
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 84
+        input_tokens_details:
+          cache_write_tokens: 0
+          cached_tokens: 0
+        output_tokens: 11
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 95
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t23
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-foreground-first/background-get
+    method: GET
+    path: /v1/responses/resp_01a23075-3333-7770-8875-e78b524e730d
+    query_params: {}
+  response:
+    body:
+      background: true
+      completed_at: 1796109338
+      conversation:
+        id: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      created_at: 1796109316
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-3333-7770-8875-e78b524e730d
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: 'Certainly! Here’s a captivating 2000-word story about Paris, weaving
+            its enchanting atmosphere, rich history, and vibrant present. I will aim
+            for a complete, continuous narrative that unfolds the city’s magic through
+            characters and evocative scenes.
+
+
+            ---
+
+
+            **Whispers of the Seine**
+
+
+            Paris, on a mild spring afternoon, felt as if it belonged to a gentle
+            dream. The temperature hovered at a perfect 21°C, sunlight poured through
+            budding plane trees in lacy patterns, and the Seine sparkled between the
+            arches of Pont Alexandre III. In the city’s heart, generations moved through
+            timeworn streets, breathing in the old and new with every step.
+
+
+            For Amélie Perrault, life in Paris often felt threadbare, pulled between
+            reality and her heart’s longing for something extraordinary. She lived
+            in a tiny attic apartment on Rue de la Montagne Sainte-Geneviève, overlooking
+            the Latin Quarter. Each morning, she awoke with the city—an old woman
+            opening her café, a street sweeper humming chansons, bakery doors swung
+            wide with warm bread fragrance.
+
+
+            On this particular morning, Amélie buttoned her navy trench and descended
+            the spiral stair to the street, eager for adventure. She didn’t work in
+            an office like many; instead, she illustrated children’s books and sent
+            her watercolors to an editor on Rue de Buci. Most days, her worries were
+            modest: the price of butter, the fickle Parisian weather, the wild freedom
+            of pigeons at Place Saint-Michel. But sometimes, wonder crept up and took
+            her by the hand.
+
+
+            Outside her building, a familiar face waited. Henri, the porter, greeted
+            her with a crinkled-eyed smile, “Bonjour mademoiselle! Another fine day
+            to capture the world, oui?”
+
+
+            She grinned. “Always, Henri. The city calls to me.”
+
+
+            Paris was calling louder than usual. Streets shimmered with anticipation.
+            Couples picnicked on the riverbank, backpacks holding philosophy books
+            and a crusty baguette. Tourists shuffled toward Notre Dame, their excited
+            voices swirling in a bouquet of languages.
+
+
+            Amélie wandered past Bouquinistes—booksellers whose green boxes lined
+            the river—and paused before a table of yellowed maps. One caught her eye:
+            a hand-drawn chart of Paris from 1922, lines drawn in ink, monuments and
+            streets labeled in curling script. She thumbed it gently.
+
+
+            “Vous aimez?” said the vendor. He wore a beret, archetypically Parisian,
+            but his gentle eyes softened the stereotype into something real.
+
+
+            “C’est magnifique. How old is this?”
+
+
+            He shrugged, a careful motion. “A hundred years, more or less. Maps remember
+            things people forget.”
+
+
+            She bought it, folding Paris’s memory into her satchel.
+
+
+            Her footsteps took her onto Pont des Arts, where lovers still clamped
+            padlocks to metal grilles despite half the city’s attempts to stop them.
+            She paused at the center, reverent. Looking out over the water, she saw
+            a city reflected—glittering domes, lanterns lining the river, willow trees
+            swaying along Île de la Cité.
+
+
+            But something else caught her attention: a young man, seated along the
+            rail, sketchbook balanced on knees. He looked up and their eyes met, both
+            startled. He gestured toward the empty space beside him and, drawn by
+            curiosity or fate, Amélie sat.
+
+
+            “I sketch the city’s moods,” he said, voice soft. “Today, Paris is contemplative.”
+
+
+            She smiled. “What does that look like?”
+
+
+            He turned the page so she could see. Lines, fluid and rough, described
+            rooftops, riverbanks, sun-stunned faces glancing skyward. The city’s soul
+            in graphite.
+
+
+            “What do you do?” he asked.
+
+
+            “I paint for children—stories of foxes and forests. Sometimes, stories
+            about Paris.”
+
+
+            He laughed. “We are both storytellers, then.”
+
+
+            They exchanged names, stories, and secrets. The breeze carried distant
+            laughter. Passersby became fleeting characters, unnamed but essential
+            to the city’s tapestry.
+
+
+            By afternoon’s golden light, they separated with plans to meet at the
+            Shakespeare and Company bookshop the next day. Amélie, heart buoyant,
+            turned her steps to Montmartre.
+
+
+            The climb up to the basilica was steep, streets zigzagging between cabarets
+            and art studios. She slipped through Place du Tertre, where painters immortalized
+            the city’s chaos in brushstrokes. Children watched a puppeteer perform
+            under the shadow of Sacré-Cœur, marionettes bowing and pirouetting. Pigeons
+            scattered at Amélie’s approach; their wings sent laughter chasing skyward.
+
+
+            Inside the basilica, she found solace. Candles flickered, incense perfumed
+            the air. At a wooden pew, Amélie rested and gazed, not praying, but letting
+            gratitude and longing mingle freely inside her heart.
+
+
+            When evening arrived, the city’s rhythm shifted. Streetlamps glowed warm
+            against the twilight, and jazz saxophones poured golden notes from open
+            windows. Amélie returned to the Latin Quarter, following the hum of conversation
+            to a tiny bistro. Alone, yet surrounded by hundreds, she sipped café crème
+            and wrote in her journal—lines and sketches tumbling into the margins.
+
+
+            She wrote of the map she’d found. At her apartment desk, she spread it
+            before her, fingertips tracing streets that no longer existed, lost alleyways
+            and vanished cafés. She wondered: who had once held this map? What secrets
+            did it keep?
+
+
+            That evening, as rain began to patter rooftops, Amélie’s mind spun a story—a
+            book waiting to be born. A little fox, lost in Paris, searching for a
+            memory.
+
+
+            ---
+
+
+            The following day, Amélie awoke early, Paris stretching beneath the sun,
+            sky rinsed clean. Thirty-two steps led to her door, and soon she was weaving
+            through Rue de la Huchette, her satchel bouncing with excitement. At Shakespeare
+            and Company, she found the young artist—Émile—leafing through a book of
+            poetry.
+
+
+            He looked up and grinned. “I found something for you.” From his coat pocket,
+            he revealed a tiny notebook. Inside, Émile had drawn Amélie on Pont des
+            Arts, brush of hair caught in the wind.
+
+
+            “Merci,” she whispered. In that moment, in the worn glow of the bookstore,
+            the city felt infinite.
+
+
+            They settled in the reading nook, sunlight angling through stained glass,
+            dust dancing midair. Around them, books whispered their own stories. An
+            American student recited Allen Ginsberg to an attentive collie. An old
+            woman critiqued the translation of Baudelaire to her friend. The shopkeeper,
+            whose beard tumbled like ivy, rang the bell for tea.
+
+
+            Amélie and Émile swapped stories between bookstacks, each sentence unspooling
+            new adventures—a shared understanding that in Paris, every meeting might
+            reshape the world.
+
+
+            Days melted into one another, full of cafés and sketches, gardens and
+            rooftops. Amélie introduced Émile to her secret Paris: the quiet crypt
+            of the Pantheon where dust motes danced around Voltaire, the sundial at
+            the Jardin du Luxembourg that glinted gold at noon, the old guard cat
+            at the Musée d''Orsay—whose mere presence comforted the lonely.
+
+
+            Émile showed Amélie his favorite alleyways, bursting with graffiti, where
+            poets left sticky notes of love and rebellion. They watched sunsets from
+            Buttes-Chaumont while sharing pains au chocolat, debating the meaning
+            of life like all good Parisians.
+
+
+            The city magnified the intimacy of little things. A hand brushed across
+            a table. A laugh trapped between cobblestones. Trust built, not in sweeping
+            declarations, but in gestures: Émile walking Amélie home under a veil
+            of rain, Amélie cooking her grandmother’s cassoulet in the tiny apartment,
+            both crowded around the stove. Their lives, once parallel, wound tighter
+            with each passing day.
+
+
+            ---
+
+
+            Summer settled over Paris by degrees. With it, secrets surfaced.
+
+
+            One July evening, as the city buzzed with Bastille Day fireworks, Amélie
+            found herself jittery with nerves. She held the old map, creased and fragile,
+            and realized one corner was scribbled with strange symbols. As the city
+            erupted in color outside her window, she decoded the faint script—directions,
+            perhaps, to something lost.
+
+
+            Amélie shared her discovery with Émile the next morning at Café de Flore.
+            He leaned close as she pointed. “It could be one of the city’s hidden
+            libraries,” he guessed. “A cache, left by an old bookseller—or a riddle.”
+
+
+            Together, in the days that followed, they followed the map’s clues: a
+            mosaic lizard set into a Marais courtyard, a secret phrase inscribed on
+            the fourth step at Théâtre de la Ville, a shadow that, at sunset, pointed
+            to a particular door along Rue des Barrés.
+
+
+            They found themselves in the crypt of an unused church, the air cool,
+            stones echoing. Tucked behind a loose brick, they discovered an old leather
+            valise. Inside, a letter, yellowed and fragile:
+
+
+            _To whomever finds this,_
+
+            _Paris is yours to love anew. The city is not stone, but soul. It will
+            meet you halfway as you seek its wonders._
+
+            _–M. Dubois, 1922_
+
+
+            There were sketches, ticket stubs, pressed flowers—a life memorialized
+            in fragments. Amélie felt tears prick her eyes. She slipped the letter
+            into her journal, a talisman and a reminder.
+
+
+            Later, on a park bench overlooking the Seine, they talked quietly.
+
+
+            “What will you do with it?” Émile asked her.
+
+
+            “I’ll write a story—the city’s story,” she answered. “About how it lives
+            on in all who love it.”
+
+
+            Émile squeezed her hand. “I would like to draw it for you.”
+
+
+            So the summer became an ode. Together, they worked on the book, Amélie’s
+            words and Émile’s sketches. Their evenings blurred into dawn, the streets
+            outside alive with promise. Paris became a tapestry of memories—each one
+            more vivid, more achingly beautiful, because they shared them.
+
+
+            Moments became mosaics: dancing under the lamps at Canal Saint-Martin,
+            watching shadows lengthen atop the Galeries Lafayette rooftop, swapping
+            dreams on the steps of the Palais Royal, each vow unspoken but understood.
+
+
+            As autumn flickered gold across the chestnut trees, Amélie and Émile celebrated
+            the completion of their story at a small fête near Pont Neuf. Friends
+            gathered to toast their book, “Whispers of the Seine.” Bouquinistes displayed
+            the first editions, and children listened wide-eyed as Amélie read aloud,
+            Émile’s illustrations swirling in color behind her.
+
+
+            Paris, that night, gleamed with possibility.
+
+
+            ---
+
+
+            Years passed. The city changed, as all cities do—rooftops rebuilt, cafés
+            shuttered and reborn, generations stepping into sunlight where ancestors
+            once stood. Yet Paris endured, stitched together by the stories of those
+            who loved her.
+
+
+            On a crisp spring afternoon, with the temperature at a perfect 21°C, Amélie
+            walked along the Seine with Émile, their children skipping ahead. She
+            watched the river shimmer and wondered what map, what secret, her children
+            might find in the city she loved.
+
+
+            Because that is Paris—never finished, always waiting for those willing
+            to listen to the whisper of ancient stones, to the laughter of new voices,
+            to the soul of a city alive in every heartbeat.
+
+
+            And as dusk fell and the city’s lights blinked on like stars, Amélie knew
+            the truth: Paris was not a place to visit, but a story to live—again and
+            again, with wonder.'
+          type: output_text
+        id: msg_0c52c1972cd43e9f006b0e7405782c87d29fbc3c2833480265
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 104
+        input_tokens_details:
+          cache_write_tokens: 0
+          cached_tokens: 0
+        output_tokens: 2419
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 2523
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t24
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-foreground-first/items
+    method: GET
+    path: /v1/conversations/conv_01a23075-2e77-7710-91e8-f1df1ccbde2b/items
+    query_params:
+      order: asc
+  response:
+    body:
+      data:
+      - content:
+        - text: Call get_weather for Paris, then report the temperature.
+          type: input_text
+        id: msg_01a23075-3306-7c41-bfab-88011a27dc56
+        role: user
+        status: completed
+        type: message
+      - arguments: '{"city":"Paris"}'
+        call_id: call_RcYWxB7C0Rg46F70zXiprwSR
+        id: fc_0c52c1972cd43e9f006b0e7404426487d2b1e3634d92f9cc58
+        name: get_weather
+        status: completed
+        type: function_call
+      - call_id: call_RcYWxB7C0Rg46F70zXiprwSR
+        id: fc_01a23075-387f-7682-9af8-a52f327476ba
+        output: '{"temperature_c": 5}'
+        status: completed
+        type: function_call_output
+      - content:
+        - annotations: []
+          logprobs: []
+          text: The current temperature in Paris is 5°C.
+          type: output_text
+        id: msg_0c52c1972cd43e9f006b0e7405a9a887d29b4d499f3e0767c7
+        role: assistant
+        status: completed
+        type: message
+      - call_id: call_RcYWxB7C0Rg46F70zXiprwSR
+        id: fc_01a23075-3333-7770-8875-e791264353a8
+        output: '{"temperature_c": 21}'
+        status: completed
+        type: function_call_output
+      - content:
+        - text: Then write a 2000-word story about Paris. Do not stop early.
+          type: input_text
+        id: msg_01a23075-3333-7770-8875-e7a9de22ae46
+        role: user
+        status: completed
+        type: message
+      - content:
+        - annotations: []
+          logprobs: []
+          text: 'Certainly! Here’s a captivating 2000-word story about Paris, weaving
+            its enchanting atmosphere, rich history, and vibrant present. I will aim
+            for a complete, continuous narrative that unfolds the city’s magic through
+            characters and evocative scenes.
+
+
+            ---
+
+
+            **Whispers of the Seine**
+
+
+            Paris, on a mild spring afternoon, felt as if it belonged to a gentle
+            dream. The temperature hovered at a perfect 21°C, sunlight poured through
+            budding plane trees in lacy patterns, and the Seine sparkled between the
+            arches of Pont Alexandre III. In the city’s heart, generations moved through
+            timeworn streets, breathing in the old and new with every step.
+
+
+            For Amélie Perrault, life in Paris often felt threadbare, pulled between
+            reality and her heart’s longing for something extraordinary. She lived
+            in a tiny attic apartment on Rue de la Montagne Sainte-Geneviève, overlooking
+            the Latin Quarter. Each morning, she awoke with the city—an old woman
+            opening her café, a street sweeper humming chansons, bakery doors swung
+            wide with warm bread fragrance.
+
+
+            On this particular morning, Amélie buttoned her navy trench and descended
+            the spiral stair to the street, eager for adventure. She didn’t work in
+            an office like many; instead, she illustrated children’s books and sent
+            her watercolors to an editor on Rue de Buci. Most days, her worries were
+            modest: the price of butter, the fickle Parisian weather, the wild freedom
+            of pigeons at Place Saint-Michel. But sometimes, wonder crept up and took
+            her by the hand.
+
+
+            Outside her building, a familiar face waited. Henri, the porter, greeted
+            her with a crinkled-eyed smile, “Bonjour mademoiselle! Another fine day
+            to capture the world, oui?”
+
+
+            She grinned. “Always, Henri. The city calls to me.”
+
+
+            Paris was calling louder than usual. Streets shimmered with anticipation.
+            Couples picnicked on the riverbank, backpacks holding philosophy books
+            and a crusty baguette. Tourists shuffled toward Notre Dame, their excited
+            voices swirling in a bouquet of languages.
+
+
+            Amélie wandered past Bouquinistes—booksellers whose green boxes lined
+            the river—and paused before a table of yellowed maps. One caught her eye:
+            a hand-drawn chart of Paris from 1922, lines drawn in ink, monuments and
+            streets labeled in curling script. She thumbed it gently.
+
+
+            “Vous aimez?” said the vendor. He wore a beret, archetypically Parisian,
+            but his gentle eyes softened the stereotype into something real.
+
+
+            “C’est magnifique. How old is this?”
+
+
+            He shrugged, a careful motion. “A hundred years, more or less. Maps remember
+            things people forget.”
+
+
+            She bought it, folding Paris’s memory into her satchel.
+
+
+            Her footsteps took her onto Pont des Arts, where lovers still clamped
+            padlocks to metal grilles despite half the city’s attempts to stop them.
+            She paused at the center, reverent. Looking out over the water, she saw
+            a city reflected—glittering domes, lanterns lining the river, willow trees
+            swaying along Île de la Cité.
+
+
+            But something else caught her attention: a young man, seated along the
+            rail, sketchbook balanced on knees. He looked up and their eyes met, both
+            startled. He gestured toward the empty space beside him and, drawn by
+            curiosity or fate, Amélie sat.
+
+
+            “I sketch the city’s moods,” he said, voice soft. “Today, Paris is contemplative.”
+
+
+            She smiled. “What does that look like?”
+
+
+            He turned the page so she could see. Lines, fluid and rough, described
+            rooftops, riverbanks, sun-stunned faces glancing skyward. The city’s soul
+            in graphite.
+
+
+            “What do you do?” he asked.
+
+
+            “I paint for children—stories of foxes and forests. Sometimes, stories
+            about Paris.”
+
+
+            He laughed. “We are both storytellers, then.”
+
+
+            They exchanged names, stories, and secrets. The breeze carried distant
+            laughter. Passersby became fleeting characters, unnamed but essential
+            to the city’s tapestry.
+
+
+            By afternoon’s golden light, they separated with plans to meet at the
+            Shakespeare and Company bookshop the next day. Amélie, heart buoyant,
+            turned her steps to Montmartre.
+
+
+            The climb up to the basilica was steep, streets zigzagging between cabarets
+            and art studios. She slipped through Place du Tertre, where painters immortalized
+            the city’s chaos in brushstrokes. Children watched a puppeteer perform
+            under the shadow of Sacré-Cœur, marionettes bowing and pirouetting. Pigeons
+            scattered at Amélie’s approach; their wings sent laughter chasing skyward.
+
+
+            Inside the basilica, she found solace. Candles flickered, incense perfumed
+            the air. At a wooden pew, Amélie rested and gazed, not praying, but letting
+            gratitude and longing mingle freely inside her heart.
+
+
+            When evening arrived, the city’s rhythm shifted. Streetlamps glowed warm
+            against the twilight, and jazz saxophones poured golden notes from open
+            windows. Amélie returned to the Latin Quarter, following the hum of conversation
+            to a tiny bistro. Alone, yet surrounded by hundreds, she sipped café crème
+            and wrote in her journal—lines and sketches tumbling into the margins.
+
+
+            She wrote of the map she’d found. At her apartment desk, she spread it
+            before her, fingertips tracing streets that no longer existed, lost alleyways
+            and vanished cafés. She wondered: who had once held this map? What secrets
+            did it keep?
+
+
+            That evening, as rain began to patter rooftops, Amélie’s mind spun a story—a
+            book waiting to be born. A little fox, lost in Paris, searching for a
+            memory.
+
+
+            ---
+
+
+            The following day, Amélie awoke early, Paris stretching beneath the sun,
+            sky rinsed clean. Thirty-two steps led to her door, and soon she was weaving
+            through Rue de la Huchette, her satchel bouncing with excitement. At Shakespeare
+            and Company, she found the young artist—Émile—leafing through a book of
+            poetry.
+
+
+            He looked up and grinned. “I found something for you.” From his coat pocket,
+            he revealed a tiny notebook. Inside, Émile had drawn Amélie on Pont des
+            Arts, brush of hair caught in the wind.
+
+
+            “Merci,” she whispered. In that moment, in the worn glow of the bookstore,
+            the city felt infinite.
+
+
+            They settled in the reading nook, sunlight angling through stained glass,
+            dust dancing midair. Around them, books whispered their own stories. An
+            American student recited Allen Ginsberg to an attentive collie. An old
+            woman critiqued the translation of Baudelaire to her friend. The shopkeeper,
+            whose beard tumbled like ivy, rang the bell for tea.
+
+
+            Amélie and Émile swapped stories between bookstacks, each sentence unspooling
+            new adventures—a shared understanding that in Paris, every meeting might
+            reshape the world.
+
+
+            Days melted into one another, full of cafés and sketches, gardens and
+            rooftops. Amélie introduced Émile to her secret Paris: the quiet crypt
+            of the Pantheon where dust motes danced around Voltaire, the sundial at
+            the Jardin du Luxembourg that glinted gold at noon, the old guard cat
+            at the Musée d''Orsay—whose mere presence comforted the lonely.
+
+
+            Émile showed Amélie his favorite alleyways, bursting with graffiti, where
+            poets left sticky notes of love and rebellion. They watched sunsets from
+            Buttes-Chaumont while sharing pains au chocolat, debating the meaning
+            of life like all good Parisians.
+
+
+            The city magnified the intimacy of little things. A hand brushed across
+            a table. A laugh trapped between cobblestones. Trust built, not in sweeping
+            declarations, but in gestures: Émile walking Amélie home under a veil
+            of rain, Amélie cooking her grandmother’s cassoulet in the tiny apartment,
+            both crowded around the stove. Their lives, once parallel, wound tighter
+            with each passing day.
+
+
+            ---
+
+
+            Summer settled over Paris by degrees. With it, secrets surfaced.
+
+
+            One July evening, as the city buzzed with Bastille Day fireworks, Amélie
+            found herself jittery with nerves. She held the old map, creased and fragile,
+            and realized one corner was scribbled with strange symbols. As the city
+            erupted in color outside her window, she decoded the faint script—directions,
+            perhaps, to something lost.
+
+
+            Amélie shared her discovery with Émile the next morning at Café de Flore.
+            He leaned close as she pointed. “It could be one of the city’s hidden
+            libraries,” he guessed. “A cache, left by an old bookseller—or a riddle.”
+
+
+            Together, in the days that followed, they followed the map’s clues: a
+            mosaic lizard set into a Marais courtyard, a secret phrase inscribed on
+            the fourth step at Théâtre de la Ville, a shadow that, at sunset, pointed
+            to a particular door along Rue des Barrés.
+
+
+            They found themselves in the crypt of an unused church, the air cool,
+            stones echoing. Tucked behind a loose brick, they discovered an old leather
+            valise. Inside, a letter, yellowed and fragile:
+
+
+            _To whomever finds this,_
+
+            _Paris is yours to love anew. The city is not stone, but soul. It will
+            meet you halfway as you seek its wonders._
+
+            _–M. Dubois, 1922_
+
+
+            There were sketches, ticket stubs, pressed flowers—a life memorialized
+            in fragments. Amélie felt tears prick her eyes. She slipped the letter
+            into her journal, a talisman and a reminder.
+
+
+            Later, on a park bench overlooking the Seine, they talked quietly.
+
+
+            “What will you do with it?” Émile asked her.
+
+
+            “I’ll write a story—the city’s story,” she answered. “About how it lives
+            on in all who love it.”
+
+
+            Émile squeezed her hand. “I would like to draw it for you.”
+
+
+            So the summer became an ode. Together, they worked on the book, Amélie’s
+            words and Émile’s sketches. Their evenings blurred into dawn, the streets
+            outside alive with promise. Paris became a tapestry of memories—each one
+            more vivid, more achingly beautiful, because they shared them.
+
+
+            Moments became mosaics: dancing under the lamps at Canal Saint-Martin,
+            watching shadows lengthen atop the Galeries Lafayette rooftop, swapping
+            dreams on the steps of the Palais Royal, each vow unspoken but understood.
+
+
+            As autumn flickered gold across the chestnut trees, Amélie and Émile celebrated
+            the completion of their story at a small fête near Pont Neuf. Friends
+            gathered to toast their book, “Whispers of the Seine.” Bouquinistes displayed
+            the first editions, and children listened wide-eyed as Amélie read aloud,
+            Émile’s illustrations swirling in color behind her.
+
+
+            Paris, that night, gleamed with possibility.
+
+
+            ---
+
+
+            Years passed. The city changed, as all cities do—rooftops rebuilt, cafés
+            shuttered and reborn, generations stepping into sunlight where ancestors
+            once stood. Yet Paris endured, stitched together by the stories of those
+            who loved her.
+
+
+            On a crisp spring afternoon, with the temperature at a perfect 21°C, Amélie
+            walked along the Seine with Émile, their children skipping ahead. She
+            watched the river shimmer and wondered what map, what secret, her children
+            might find in the city she loved.
+
+
+            Because that is Paris—never finished, always waiting for those willing
+            to listen to the whisper of ancient stones, to the laughter of new voices,
+            to the soul of a city alive in every heartbeat.
+
+
+            And as dusk fell and the city’s lights blinked on like stars, Amélie knew
+            the truth: Paris was not a place to visit, but a story to live—again and
+            again, with wonder.'
+          type: output_text
+        id: msg_0c52c1972cd43e9f006b0e7405782c87d29fbc3c2833480265
+        role: assistant
+        status: completed
+        type: message
+      first_id: msg_01a23075-3306-7c41-bfab-88011a27dc56
+      has_more: false
+      last_id: msg_0c52c1972cd43e9f006b0e7405782c87d29fbc3c2833480265
+      object: list
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t25
+  request:
+    body:
+      conversation: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      input:
+      - content: What temperature did get_weather report? Reply with only the number.
+        role: user
+      model: gpt-4.1
+      parallel_tool_calls: false
+      store: true
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-foreground-first/follow-up
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: false
+      completed_at: 1796109339
+      conversation:
+        id: conv_01a23075-2e77-7710-91e8-f1df1ccbde2b
+      created_at: 1796109339
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-8775-7502-b7f5-868e12410410
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: '21'
+          type: output_text
+        id: msg_0c52c1972cd43e9f006b0e741b11b487d297c8ee9856dc596b
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 2570
+        input_tokens_details:
+          cache_write_tokens: 0
+          cached_tokens: 0
+        output_tokens: 2
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 2572
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t26
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-background-first/conversation
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+  response:
+    body:
+      created_at: 1796109339
+      id: conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b
+      metadata: {}
+      object: conversation
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t27
+  request:
+    body:
+      conversation: conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b
+      input:
+      - content: Call get_weather for Paris, then report the temperature.
+        role: user
+      model: gpt-4.1
+      parallel_tool_calls: false
+      store: true
+      tool_choice: required
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-background-first/call
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: false
+      completed_at: 1796109340
+      conversation:
+        id: conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b
+      created_at: 1796109340
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-8cbd-74d2-a40b-16140b94238e
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output:
+      - arguments: '{"city":"Paris"}'
+        call_id: call_PLU7nf8br3csnMGxjoGn86lW
+        id: fc_04f5eec6291480dc006b0e741c551487d2b575636ee0931fdb
+        name: get_weather
+        status: completed
+        type: function_call
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: required
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 62
+        input_tokens_details:
+          cache_write_tokens: 0
+          cached_tokens: 0
+        output_tokens: 6
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 68
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t28
+  request:
+    body:
+      background: true
+      conversation: conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b
+      input:
+      - call_id: call_PLU7nf8br3csnMGxjoGn86lW
+        output: '{"temperature_c": 21}'
+        type: function_call_output
+      - content: Then write one sentence about Paris.
+        role: user
+      model: gpt-4.1
+      parallel_tool_calls: false
+      store: true
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-background-first/background
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: true
+      completed_at: null
+      conversation:
+        id: conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b
+      created_at: 1796109340
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-9144-7d52-8949-912d9ceb3451
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output: []
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: queued
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t29
+  request:
+    body:
+      conversation: conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b
+      input:
+      - call_id: call_PLU7nf8br3csnMGxjoGn86lW
+        output: '{"temperature_c": 5}'
+        type: function_call_output
+      - content: Then write a 2000-word story about Paris. Do not stop early.
+        role: user
+      max_output_tokens: 4000
+      model: gpt-4.1
+      parallel_tool_calls: false
+      store: true
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-background-first/foreground
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      error:
+        code: conversation_locked
+        message: conversation changed while the response was being generated; retry
+          the request
+        param: conversation
+        type: invalid_request_error
+    headers:
+      content-type: application/json
+    status_code: 400
+- filename: t30
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-background-first/items-background-done
+    method: GET
+    path: /v1/conversations/conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b/items
+    query_params:
+      order: asc
+  response:
+    body:
+      data:
+      - content:
+        - text: Call get_weather for Paris, then report the temperature.
+          type: input_text
+        id: msg_01a23075-90f6-7f73-9a71-7dfb5f1cfc8f
+        role: user
+        status: completed
+        type: message
+      - arguments: '{"city":"Paris"}'
+        call_id: call_PLU7nf8br3csnMGxjoGn86lW
+        id: fc_04f5eec6291480dc006b0e741c551487d2b575636ee0931fdb
+        name: get_weather
+        status: completed
+        type: function_call
+      - call_id: call_PLU7nf8br3csnMGxjoGn86lW
+        id: fc_01a23075-9145-7480-b102-93407830229f
+        output: '{"temperature_c": 21}'
+        status: completed
+        type: function_call_output
+      - content:
+        - text: Then write one sentence about Paris.
+          type: input_text
+        id: msg_01a23075-9145-7480-b102-9357bcfab9de
+        role: user
+        status: completed
+        type: message
+      - content:
+        - annotations: []
+          logprobs: []
+          text: The current temperature in Paris is 21°C. Paris is renowned for its
+            iconic landmarks, exquisite cuisine, and vibrant cultural scene.
+          type: output_text
+        id: msg_04f5eec6291480dc006b0e741da66887d2a2a8e7f0a6b21423
+        role: assistant
+        status: completed
+        type: message
+      first_id: msg_01a23075-90f6-7f73-9a71-7dfb5f1cfc8f
+      has_more: false
+      last_id: msg_04f5eec6291480dc006b0e741da66887d2a2a8e7f0a6b21423
+      object: list
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t31
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-background-first/background-get
+    method: GET
+    path: /v1/responses/resp_01a23075-9144-7d52-8949-912d9ceb3451
+    query_params: {}
+  response:
+    body:
+      background: true
+      completed_at: 1796109342
+      conversation:
+        id: conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b
+      created_at: 1796109340
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-9144-7d52-8949-912d9ceb3451
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: The current temperature in Paris is 21°C. Paris is renowned for its
+            iconic landmarks, exquisite cuisine, and vibrant cultural scene.
+          type: output_text
+        id: msg_04f5eec6291480dc006b0e741da66887d2a2a8e7f0a6b21423
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 95
+        input_tokens_details:
+          cache_write_tokens: 0
+          cached_tokens: 0
+        output_tokens: 27
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 122
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t32
+  request:
+    body: {}
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-background-first/items
+    method: GET
+    path: /v1/conversations/conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b/items
+    query_params:
+      order: asc
+  response:
+    body:
+      data:
+      - content:
+        - text: Call get_weather for Paris, then report the temperature.
+          type: input_text
+        id: msg_01a23075-90f6-7f73-9a71-7dfb5f1cfc8f
+        role: user
+        status: completed
+        type: message
+      - arguments: '{"city":"Paris"}'
+        call_id: call_PLU7nf8br3csnMGxjoGn86lW
+        id: fc_04f5eec6291480dc006b0e741c551487d2b575636ee0931fdb
+        name: get_weather
+        status: completed
+        type: function_call
+      - call_id: call_PLU7nf8br3csnMGxjoGn86lW
+        id: fc_01a23075-9145-7480-b102-93407830229f
+        output: '{"temperature_c": 21}'
+        status: completed
+        type: function_call_output
+      - content:
+        - text: Then write one sentence about Paris.
+          type: input_text
+        id: msg_01a23075-9145-7480-b102-9357bcfab9de
+        role: user
+        status: completed
+        type: message
+      - content:
+        - annotations: []
+          logprobs: []
+          text: The current temperature in Paris is 21°C. Paris is renowned for its
+            iconic landmarks, exquisite cuisine, and vibrant cultural scene.
+          type: output_text
+        id: msg_04f5eec6291480dc006b0e741da66887d2a2a8e7f0a6b21423
+        role: assistant
+        status: completed
+        type: message
+      first_id: msg_01a23075-90f6-7f73-9a71-7dfb5f1cfc8f
+      has_more: false
+      last_id: msg_04f5eec6291480dc006b0e741da66887d2a2a8e7f0a6b21423
+      object: list
+    headers:
+      content-type: application/json
+    status_code: 200
+- filename: t33
+  request:
+    body:
+      conversation: conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b
+      input:
+      - content: What temperature did get_weather report? Reply with only the number.
+        role: user
+      model: gpt-4.1
+      parallel_tool_calls: false
+      store: true
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+    headers:
+      accept: '*/*'
+      authorization: Bearer ***
+      content-type: application/json
+      user-agent: python-httpx/0.28.1
+      x-run-id: outputs-background-first/follow-up
+    method: POST
+    path: /v1/responses
+    query_params: {}
+  response:
+    body:
+      background: false
+      completed_at: 1796109353
+      conversation:
+        id: conv_01a23075-8c6a-77c3-b3d0-34b9fea56b4b
+      created_at: 1796109353
+      error: null
+      frequency_penalty: 0.0
+      id: resp_01a23075-bde0-79f0-a97d-905d7985b503
+      incomplete_details: null
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      metadata: {}
+      model: gpt-4.1
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: '21'
+          type: output_text
+        id: msg_04f5eec6291480dc006b0e7428f2d087d2ac7593ad6578c024
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: false
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+      tool_choice: none
+      tools:
+      - description: Get the current temperature for a city.
+        name: get_weather
+        parameters:
+          additionalProperties: false
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 142
+        input_tokens_details:
+          cache_write_tokens: 0
+          cached_tokens: 0
+        output_tokens: 2
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 144
+    headers:
+      content-type: application/json
+    status_code: 200

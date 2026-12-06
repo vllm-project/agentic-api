@@ -1,9 +1,9 @@
 mod support;
 
-use agentic_core::config::SqliteConfig;
+use agentic_core::config::{PostgresConfig, SqliteConfig};
 use agentic_core::storage::{
     ConversationData, ConversationStore, ResponseStore, StoreResult, create_pool_with_schema,
-    create_pool_with_schema_and_sqlite_config,
+    create_pool_with_schema_and_configs,
 };
 use agentic_core::storage::{ResponseCheckpoint, ResponseMetadata, StorageError};
 use agentic_core::types::conversations::ConversationMetadata;
@@ -40,7 +40,10 @@ async fn test_conversation_store_create_and_get() {
     let created = create_conversation(&store).await.expect("create failed");
     assert!(created.conversation_id.starts_with("conv_"));
 
-    let retrieved = store.get(&created.conversation_id).await.expect("get failed");
+    let retrieved = store
+        .retrieve("default_tenant", &created.conversation_id)
+        .await
+        .expect("retrieve failed");
 
     assert_eq!(retrieved.conversation_id, created.conversation_id);
 }
@@ -247,7 +250,7 @@ async fn zero_item_turns_record_their_exact_metadata() -> Result<(), Box<dyn std
 
         let snapshot = store.rehydrate(&conversation.conversation_id).await?;
         assert!(snapshot.items.is_empty());
-        assert_eq!(snapshot.checkpoint.metadata.model, model);
+        assert_eq!(Some(snapshot.checkpoint.metadata.model.as_str()), Some(model));
     }
 
     Ok(())
@@ -469,7 +472,7 @@ async fn test_response_store_with_previous_response() {
     store
         .persist(
             "resp_2",
-            Some("resp_1"),
+            Some(&store.get("resp_1").await.expect("parent").into()),
             vec![create_output_item("out_2")],
             None,
             &metadata,
@@ -572,7 +575,11 @@ async fn test_response_store_chaining_respects_foreign_key() {
     let result = store
         .persist(
             "resp_3",
-            Some("resp_2"),
+            Some(&ResponseCheckpoint {
+                response_id: Some("resp_2".to_owned()),
+                durable: true,
+                ..ResponseCheckpoint::default()
+            }),
             vec![create_output_item("out3")],
             None,
             &metadata,
@@ -713,7 +720,7 @@ async fn test_sqlite_same_pool_mixed_read_write_concurrency() {
         max_connections: 4,
         ..SqliteConfig::default()
     };
-    let pool = create_pool_with_schema_and_sqlite_config(Some(&db_url), sqlite_config)
+    let pool = create_pool_with_schema_and_configs(Some(&db_url), sqlite_config, PostgresConfig::default())
         .await
         .expect("failed to create pool");
     assert_eq!(pool.options().get_max_connections(), 4);
@@ -784,11 +791,11 @@ async fn test_sqlite_same_pool_mixed_read_write_concurrency() {
 // Store-level error handling edge cases
 
 #[tokio::test]
-async fn test_conversation_store_get_nonexistent() {
+async fn test_conversation_store_rehydrate_nonexistent() {
     let pool = setup_pool().await;
     let store = ConversationStore::new(pool);
 
-    let result = store.get("nonexistent_conv").await;
+    let result = store.rehydrate("nonexistent_conv").await;
     assert!(result.is_err(), "expected error for non-existent conversation");
 
     // Verify it's a not found error
@@ -834,7 +841,7 @@ async fn test_conversation_store_disabled() {
     assert!(result.is_err(), "expected error from disabled store");
 
     let err = result.unwrap_err();
-    assert!(err.is_not_configured());
+    assert!(matches!(err, StorageError::NotConfigured));
 }
 
 #[tokio::test]
@@ -849,21 +856,7 @@ async fn test_response_store_disabled() {
     assert!(result.is_err(), "expected error from disabled store");
 
     let err = result.unwrap_err();
-    assert!(err.is_not_configured());
-}
-
-#[tokio::test]
-async fn test_conversation_store_get_after_create() {
-    let pool = setup_pool().await;
-    let store = ConversationStore::new(pool);
-
-    let created = create_conversation(&store).await.expect("create failed");
-
-    // Immediately try to get it
-    let retrieved = store.get(&created.conversation_id).await.expect("get should succeed");
-
-    assert_eq!(retrieved.conversation_id, created.conversation_id);
-    assert_eq!(retrieved.created_at, created.created_at);
+    assert!(matches!(err, StorageError::NotConfigured));
 }
 
 #[tokio::test]
@@ -984,20 +977,4 @@ async fn test_tool_search_conversation_metadata_matches_snapshot_version() {
     let metadata = snapshot.checkpoint.metadata;
     assert_eq!(metadata.model, "latest-model");
     assert_eq!(metadata.tool_search_loaded_tools.as_deref().map(<[_]>::len), Some(1));
-}
-
-#[tokio::test]
-async fn test_conversation_get_or_create_same_id() {
-    let pool = setup_pool().await;
-    let store = ConversationStore::new(pool);
-
-    let conv_id = "test_conv_idempotent";
-
-    let first = store.get_or_create(conv_id).await.expect("first get_or_create failed");
-
-    let second = store.get_or_create(conv_id).await.expect("second get_or_create failed");
-
-    // Should return the same conversation
-    assert_eq!(first.conversation_id, second.conversation_id);
-    assert_eq!(first.created_at, second.created_at);
 }

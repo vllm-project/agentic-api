@@ -15,9 +15,10 @@ use indexmap::IndexMap;
 use std::borrow::Cow;
 
 use super::{ExecutorError, ExecutorResult};
-use crate::tool::{ToolError, shell::SHELL_FUNCTION_NAME};
+use crate::tool::ToolError;
 use crate::types::client_calls::{ClientCallId, ClientCallKind};
 use crate::types::io::InputItem;
+use crate::types::tools::names::SHELL_FUNCTION_NAME;
 use crate::types::tools::{ResponsesTool, ToolSearchExecution};
 use crate::types::websocket::SteeringRequiredInput;
 
@@ -143,6 +144,7 @@ impl CallLedger {
                 | InputItem::MultiAgentCall(_)
                 | InputItem::MultiAgentCallOutput(_)
                 | InputItem::AgentMessage(_)
+                | InputItem::FileSearchCall(_)
                 | InputItem::WebSearchCall(_)
                 | InputItem::McpCall(_) => {}
             }
@@ -260,7 +262,7 @@ impl CallLedger {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     use super::*;
     use crate::types::io::input::{async_records, open_async_call_ids};
@@ -602,7 +604,7 @@ mod tests {
                         }
                         let input =
                             ResponsesInput::from(vec![deserialize_from_value::<InputItem>(item.clone()).unwrap()]);
-                        let normalized = input.normalized_model_input(&[]).unwrap();
+                        let normalized = input.normalized_model_input(&[], &HashMap::default()).unwrap();
                         // Only the upstream projection lowers a search call; the session history that steering reads
                         // keeps it public, so its obligation is read from the public history alone.
                         let histories = if output_type == "tool_search_output" {
@@ -798,7 +800,7 @@ mod tests {
         for round in 0..20 {
             history.push(function_call_output("call_poll"));
             history.push(compaction(&format!("cmp_{round}")));
-            history = crate::types::io::input::retain_window(history, |_| false);
+            history = crate::types::io::input::retain_window(history);
         }
         let kinds: Vec<&str> = history
             .iter()

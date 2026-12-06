@@ -244,7 +244,7 @@ pub fn error_response_for_auth(status: StatusCode, code: &str, message: &str, au
 
 /// Proxy a GET request to an arbitrary upstream path.
 ///
-/// Applies the same header filtering and auth injection as [`proxy_request`].
+/// Applies the same header filtering and auth injection as [`proxy_request_with_path`].
 /// Uses the non-streaming client; the response body is returned as a full
 /// [`ProxyBody::Full`] payload.
 pub async fn proxy_get(path: &str, request_headers: &HeaderMap, state: &ProxyState) -> ProxyResponse {
@@ -282,11 +282,6 @@ pub async fn proxy_get(path: &str, request_headers: &HeaderMap, state: &ProxySta
             )
         }
     }
-}
-
-/// Proxy a request to the default `/v1/responses` upstream endpoint.
-pub async fn proxy_request(request: ProxyRequest, state: &ProxyState) -> ProxyResponse {
-    proxy_request_with_path(request, "/v1/responses", ProxyAuth::OpenAiBearer, state).await
 }
 
 /// Proxy a raw request to a selected upstream path.
@@ -404,6 +399,7 @@ async fn relay_upstream_response(sent: Result<reqwest::Response, reqwest::Error>
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::types::model_capabilities::ModelCapabilities;
 
     fn test_config() -> Config {
         Config {
@@ -415,8 +411,10 @@ mod tests {
             db_url: None,
             postgres: crate::config::PostgresConfig::default(),
             sqlite: crate::config::SqliteConfig::default(),
+            max_request_body_size: crate::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
             tools: crate::config::ToolRuntimeConfig::default(),
             responses: crate::config::ResponsesConfig::default(),
+            model_capabilities: ModelCapabilities::default(),
         }
     }
 

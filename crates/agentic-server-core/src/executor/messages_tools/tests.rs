@@ -18,20 +18,58 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::executor::gateway::{GatewaySchedulerPolicy, MAX_CONCURRENT_MATERIALIZATIONS};
+use crate::executor::messages_server_tools::NativeServerTools;
 use crate::executor::{
-    ConversationHandler, ExecutionContext, MessagesRequestContext, MessagesUpstream, ResponseHandler,
-    run_messages_loop, run_messages_stream,
+    ConversationHandler, MessagesRequestContext, MessagesUpstream, ResponseHandler, run_messages_loop,
+    run_messages_stream,
 };
 use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use crate::test_support::TestContext;
 use crate::tool::web_search;
 use crate::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput, ToolRegistry, ToolType, registry_tools};
 use crate::types::io::FunctionTool;
 use crate::types::io::OutputItem;
 use crate::types::io::output::{FunctionToolCall, GatewayCallStatus};
 use crate::types::messages::GatewayToolMap;
+use crate::types::messages::tool_call::MessagesToolCall;
 use crate::types::tools::WebSearchToolParam;
 
 mod lifecycle;
+
+#[test]
+fn discovered_mcp_binding_precedes_an_operator_alias_with_the_same_name() {
+    let name = "mcp__counter__echo";
+    let registry = ToolRegistry::from_mcp_tools(vec![
+        serde_json::from_value(json!({
+            "internal_name": name, "server_label":"counter", "tool_name":"echo",
+            "tool":{"name":"echo", "inputSchema":{"type":"object"}}
+        }))
+        .unwrap(),
+    ]);
+    let map = GatewayToolMap::from_pairs([(name, "web_search")]);
+    let input = json!({"query":"unchanged", "allowed_domains":["example.com"]});
+    let mut ctx = MessagesRequestContext::from_value(json!({
+        "model":"m", "max_tokens":1, "messages":[]
+    }))
+    .unwrap();
+    let admitted = super::admit(
+        MessagesToolCall {
+            id: "call".to_owned(),
+            name: name.to_owned(),
+            input: Ok(input.as_object().unwrap().clone()),
+        },
+        &mut ctx,
+        &map,
+        NativeServerTools::default(),
+        registry.mcp_tool(name),
+    );
+    let super::Admission::Run { call, native, .. } = admitted else {
+        panic!("an enabled discovered MCP call must be admitted");
+    };
+    assert_eq!(call.name, name);
+    assert_eq!(serde_json::from_str::<Value>(&call.arguments).unwrap(), input);
+    assert!(native.is_none());
+}
 
 struct Started {
     id: String,
@@ -198,17 +236,18 @@ impl Harness {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-        let mut exec = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(pool)),
-            Arc::new(reqwest::Client::new()),
-            url.clone(),
-        );
+        let mut exec = TestContext::new(url.clone())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .build()
+            .await;
         exec.gateway_scheduler_policy = policy;
         exec.messages_gateway_tools = GatewayToolMap::from_env_str("WebSearch=web_search");
         let (started_tx, started) = mpsc::channel(64);
         let active = Arc::new(AtomicUsize::new(0));
-        exec = exec.with_gateway_executor(Arc::new(Probe {
+        exec.gateway_executors.insert(Arc::new(Probe {
             started: started_tx,
             active: Arc::clone(&active),
             parallel,
@@ -219,7 +258,13 @@ impl Harness {
             "tools":[{"name":"web_search", "input_schema":{"type":"object"}}]
         }))
         .unwrap();
-        let mut declarations = registry_tools(context.tools(), &exec.messages_gateway_tools);
+        let mut declarations = registry_tools(
+            context.tools(),
+            &exec.messages_gateway_tools,
+            &exec.messages_upstream_server_tools,
+            &[],
+        )
+        .expect("valid declarations");
         let registry = ToolRegistry::build_with_handlers(&mut declarations, &mut exec.gateway_executors)
             .await
             .unwrap();

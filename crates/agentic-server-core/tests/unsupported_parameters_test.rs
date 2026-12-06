@@ -1,11 +1,11 @@
 //! Request members the gateway recognizes but cannot honour are rejected at
 //! admission, before any upstream call or storage work, on every core entry
-//! point: the executor in both stream modes and `rehydrate_conversation`,
+//! point: the executor in both stream modes and `rehydrate`,
 //! which split execution and embedders call directly.
 
 use std::sync::Arc;
 
-use agentic_core::executor::{ExecuteRequest, ExecutorError, rehydrate_conversation};
+use agentic_core::executor::{ExecuteRequest, ExecutorError, rehydrate};
 use agentic_core::types::request_response::{JsonKind, RequestPayload, UnsupportedParameterError};
 use serde_json::{Value, json};
 
@@ -18,7 +18,7 @@ fn request(extra: &Value) -> RequestPayload {
     serde_json::from_value(body).unwrap()
 }
 
-fn cases() -> [(Value, UnsupportedParameterError); 6] {
+fn cases() -> [(Value, UnsupportedParameterError); 9] {
     [
         (json!({"background": true}), UnsupportedParameterError::BackgroundMode),
         (
@@ -40,6 +40,18 @@ fn cases() -> [(Value, UnsupportedParameterError); 6] {
         (
             json!({"prompt": {"id": "pmpt_1"}, "stream": true}),
             UnsupportedParameterError::PromptTemplate,
+        ),
+        (
+            json!({"previous_input_messages": [{"role": "user", "content": "My name is Zedoriah."}]}),
+            UnsupportedParameterError::PreviousInputMessages,
+        ),
+        (
+            json!({"previous_input_messages": [{"role": "user", "content": "My name is Zedoriah."}], "stream": true}),
+            UnsupportedParameterError::PreviousInputMessages,
+        ),
+        (
+            json!({"enable_response_messages": true}),
+            UnsupportedParameterError::EnableResponseMessages,
         ),
     ]
 }
@@ -70,7 +82,7 @@ async fn rehydration_rejects_unsupported_members() {
     for (extra, expected) in cases() {
         let fixture = TestFixture::new_with_responses(Vec::new()).await;
 
-        let result = rehydrate_conversation(request(&extra), &fixture.exec_ctx).await;
+        let result = rehydrate(request(&extra), &fixture.exec_ctx, None).await;
 
         let Err(error) = result else {
             panic!("{extra} was admitted");

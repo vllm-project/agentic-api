@@ -7,10 +7,13 @@ use std::sync::Arc;
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{
     ConversationHandler, ExecutionContext, ExecutorError, ExecutorResult, ResponseHandler, UpstreamBody, commit,
-    decode_upstream, rehydrate_conversation, upstream_request,
+    decode_upstream, rehydrate, upstream_request,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
+use agentic_core::types::model_capabilities::{ModelCapabilities, ModelOverride, SupportedReasoningLevels};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
+use agentic_core::types::{ReasoningEffortLevel, ServiceTier};
 use agentic_llm_d::SigningKey;
 use agentic_llm_d::context::{Hydration, SplitContext, ensure_splittable, seal, unseal};
 use serde_json::value::RawValue;
@@ -20,12 +23,13 @@ async fn exec_ctx() -> ExecutionContext {
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
         .await
         .expect("pool");
-    ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        "http://localhost:8000".to_owned(),
-    )
+    TestContext::new("http://localhost:8000")
+        .handlers(
+            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+            ResponseHandler::new(ResponseStore::new(pool)),
+        )
+        .build()
+        .await
 }
 
 /// Built the way a request actually arrives — through deserialization.
@@ -136,10 +140,11 @@ fn signing_key() -> SigningKey {
 /// What the hydrate handler composes.
 async fn hydrate(request: RequestPayload, ctx: &ExecutionContext) -> ExecutorResult<Hydration> {
     ensure_splittable(&request)?;
-    let live = rehydrate_conversation(request, ctx).await?;
+    let live = rehydrate(request, ctx, None).await?;
     ensure_splittable(&live.enriched_request)?;
     let stream = live.original_request.stream;
-    let body = RawValue::from_string(upstream_request(&live, stream, None, None)?).map_err(ExecutorError::JsonError)?;
+    let body = RawValue::from_string(upstream_request(ctx, &live, stream, None, None).await?)
+        .map_err(ExecutorError::JsonError)?;
     Ok(Hydration {
         request: body,
         context: seal(live.into(), &signing_key())?,
@@ -493,8 +498,8 @@ async fn a_turn_that_cannot_be_stored_is_refused() {
         [
             created,
             in_progress,
-            r#"data: {"type":"response.output_item.added","output_index":0,"item":{"type":"file_search_call","id":"fs_1","status":"in_progress","queries":["rust"]}}"#,
-            r#"data: {"type":"response.output_item.done","output_index":0,"item":{"type":"file_search_call","id":"fs_1","status":"completed","queries":["rust"]}}"#,
+            r#"data: {"type":"response.output_item.added","output_index":0,"item":{"type":"future_tool_call","id":"future_1","status":"in_progress"}}"#,
+            r#"data: {"type":"response.output_item.done","output_index":0,"item":{"type":"future_tool_call","id":"future_1","status":"completed"}}"#,
             completed,
         ]
         .join("\n\n"),
@@ -648,7 +653,7 @@ fn the_boundary_check_names_what_cannot_be_split() {
 #[tokio::test]
 async fn the_wire_context_round_trips_into_an_equal_context() {
     let ctx = exec_ctx().await;
-    let live = rehydrate_conversation(request("What is 2+2?", None), &ctx)
+    let live = rehydrate(request("What is 2+2?", None), &ctx, None)
         .await
         .expect("rehydrate");
     let (id, items) = (live.response_id.clone(), live.new_input_items.len());
@@ -663,6 +668,115 @@ async fn the_wire_context_round_trips_into_an_equal_context() {
         back.enriched_request.previous_response_id.is_none(),
         "upstream stays stateless"
     );
+}
+
+#[tokio::test]
+async fn capability_parameters_survive_hydrate_seal_rebuild_and_persist() {
+    let mut ctx = exec_ctx().await;
+    ctx.model_capabilities = ModelCapabilities::new(
+        [(
+            "test-model".to_owned(),
+            ModelOverride {
+                supported_reasoning_levels: Some(
+                    SupportedReasoningLevels::try_new(&[ReasoningEffortLevel::Minimal]).unwrap(),
+                ),
+                service_tiers: Some(vec![ServiceTier::Flex]),
+                prompt_cache_options_supported: Some(true),
+                ..ModelOverride::default()
+            },
+        )]
+        .into(),
+    );
+    for stream in [false, true] {
+        for value in [None, Some(Value::Null), Some(json!(-1)), Some(json!(21))] {
+            let mut wire = json!({"model":"test-model","input":"remember this","store":true,"stream":stream,
+                "reasoning":{"effort":"minimal"},"service_tier":"flex",
+                "prompt_cache_options":{"mode":"explicit","ttl":"30m"}});
+            if let Some(value) = &value {
+                wire["top_logprobs"] = value.clone();
+            }
+            let hydrated = hydrate(serde_json::from_value(wire.clone()).unwrap(), &ctx)
+                .await
+                .unwrap();
+            let sent: Value = serde_json::from_str(hydrated.request.get()).unwrap();
+            let split = unseal(&hydrated.context, &signing_key()).unwrap();
+            let original = serde_json::to_value(&split.original_request).unwrap();
+            let rebuilt = RequestContext::from(split);
+            let rebuilt_body = upstream_request(&ctx, &rebuilt, stream, None, None).await.unwrap();
+            let rebuilt_request: Value = serde_json::from_str(&rebuilt_body).unwrap();
+            for request in [&sent, &original, &rebuilt_request] {
+                for field in ["top_logprobs", "reasoning", "service_tier", "prompt_cache_options"] {
+                    assert_eq!(request.get(field), wire.get(field), "{field}: {request}");
+                }
+            }
+            assert_eq!(
+                hydrated.request.get().matches("\"top_logprobs\":").count(),
+                usize::from(value.is_some()),
+            );
+            let body = if stream {
+                upstream_sse("remembered")
+            } else {
+                upstream_json("remembered")
+            };
+            let upstream = if stream {
+                UpstreamBody::Sse(&body)
+            } else {
+                UpstreamBody::Json(&body)
+            };
+            let persisted = persist(hydrated.context, upstream, &ctx).await.unwrap();
+            let snapshot = ctx.resp_handler.get_snapshot(&persisted.id).await.unwrap();
+            assert_eq!(
+                snapshot.standard_fields.reasoning.as_ref().unwrap().effort.as_deref(),
+                Some("minimal"),
+            );
+            assert_eq!(
+                serde_json::to_value(snapshot.standard_fields.prompt_cache_options).unwrap(),
+                wire["prompt_cache_options"],
+            );
+            let next = turn("follow-up", Some(&persisted.id), &ctx).await;
+            assert_eq!(replayed(&next).0, 3, "the split turn remains continuable");
+            let next_request: Value = serde_json::from_str(next.request.get()).unwrap();
+            for field in ["top_logprobs", "reasoning", "service_tier", "prompt_cache_options"] {
+                assert!(
+                    next_request.get(field).is_none(),
+                    "{field} was inherited: {next_request}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn split_hydration_applies_explicit_model_capabilities_before_history_lookup() {
+    let mut ctx = exec_ctx().await;
+    ctx.model_capabilities = ModelCapabilities::new(
+        [(
+            "test-model".to_owned(),
+            ModelOverride {
+                supported_reasoning_levels: Some(
+                    SupportedReasoningLevels::try_new(&[ReasoningEffortLevel::Low]).unwrap(),
+                ),
+                service_tiers: Some(vec![ServiceTier::Default]),
+                logprobs_supported: Some(false),
+                ..ModelOverride::default()
+            },
+        )]
+        .into(),
+    );
+    for (param, fields) in [
+        ("reasoning.effort", json!({"reasoning":{"effort":"high"}})),
+        ("service_tier", json!({"service_tier":"priority"})),
+        ("top_logprobs", json!({"top_logprobs":3})),
+    ] {
+        let mut wire = json!({"model":"test-model","input":"hi","previous_response_id":"resp_missing"});
+        wire.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let error = hydrate(serde_json::from_value(wire).unwrap(), &ctx).await.unwrap_err();
+        assert_eq!(error.error_param(), Some(param), "{error}");
+        assert_eq!(error.error_code(), "unsupported_value", "{error}");
+        assert_eq!(status_of(&error), 400);
+    }
 }
 
 /// A context `hydrate` did not issue must not be usable.

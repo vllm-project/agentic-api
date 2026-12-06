@@ -1,5 +1,7 @@
 //! Replay recorded Responses management calls through the gateway.
 //! Only model inference is mocked; storage and management endpoints run locally.
+#[path = "responses_api/background.rs"]
+mod background;
 #[path = "responses_api/recordings.rs"]
 mod recordings;
 
@@ -486,6 +488,16 @@ replay_tests! {
     (replay_replayed_items_stream_gateway, "replayed-items-stream", "gateway"),
     (replay_call_ids_openai, "call-ids", "openai"),
     (replay_call_ids_gateway, "call-ids", "gateway"),
+}
+
+/// Replays the ID-prefix admission turns. The later turns seed stored items and resolve a kind mismatch to them in
+/// both recordings, but only `OpenAI` then rejects the unpaired call at ingress, so they are not replayed.
+#[tokio::test]
+async fn replay_item_id_prefixes() {
+    for provider in ["openai", "gateway"] {
+        let turns = cassette("item-id-prefixes", provider).expect("required Responses recording missing");
+        replay("item-id-prefixes", provider, &turns[..5]).await;
+    }
 }
 
 #[tokio::test]

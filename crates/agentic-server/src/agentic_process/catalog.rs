@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use agentic_core::error::Error;
+use agentic_core::utils::{BoundedBodyError, read_bounded_body};
 use reqwest::Client;
 use serde::Deserialize;
 use tokio::time::{Instant, sleep};
@@ -11,7 +12,7 @@ use crate::agentic_cli::{Harness, SourceOptions};
 use crate::agentic_output::redact_url;
 use crate::model_capabilities::{CodexCatalogCapabilities, CodexModelCapabilities};
 
-use super::{PLACEHOLDER_MODEL, harness_binary};
+use super::{PLACEHOLDER_MODEL, harness::harness_binary};
 
 /// Operator-provided Codex version, used instead of probing the Codex binary.
 const CODEX_CLIENT_VERSION_ENV: &str = "AGENTIC_CODEX_CLIENT_VERSION";
@@ -123,11 +124,6 @@ enum CatalogAttempt {
     ModelMissing(Error),
 }
 
-enum BodyError {
-    TooLarge,
-    Transport(reqwest::Error),
-}
-
 /// Statuses a warming gateway can return before it can serve its catalog.
 fn is_transient_status(status: reqwest::StatusCode) -> bool {
     status.is_server_error()
@@ -150,24 +146,6 @@ fn retry_after(response: &reqwest::Response) -> Option<Duration> {
         .parse::<u64>()
         .ok()
         .map(Duration::from_secs)
-}
-
-/// Read a catalog response without trusting the gateway to bound it.
-async fn read_bounded_body(mut response: reqwest::Response) -> Result<Vec<u8>, BodyError> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_CATALOG_BYTES as u64)
-    {
-        return Err(BodyError::TooLarge);
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(BodyError::Transport)? {
-        if body.len() + chunk.len() > MAX_CATALOG_BYTES {
-            return Err(BodyError::TooLarge);
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
 }
 
 /// The models a catalog advertises, for an error message that names the alternatives.
@@ -288,14 +266,14 @@ async fn catalog_attempt(
         };
     }
 
-    let body = match read_bounded_body(response).await {
+    let body = match read_bounded_body(response, MAX_CATALOG_BYTES).await {
         Ok(body) => body,
-        Err(BodyError::TooLarge) => {
+        Err(BoundedBodyError::TooLarge) => {
             return CatalogAttempt::Permanent(Error::Config(format!(
                 "the gateway model catalog at {display_url} is larger than {MAX_CATALOG_BYTES} bytes"
             )));
         }
-        Err(BodyError::Transport(error)) => {
+        Err(BoundedBodyError::Transport(error)) => {
             return CatalogAttempt::Transient(
                 Error::Config(format!(
                     "failed to read the gateway model catalog at {display_url}: {}",

@@ -2,11 +2,9 @@
   "version": 1,
   "baseline": {
     "crates/agentic-server-core/src/tool/registry.rs": 515,
-    "crates/agentic-server-core/src/tool/tool_search.rs": 1078,
-    "crates/agentic-server-core/src/types/io/output.rs": 1069,
-    "crates/agentic-server-core/src/types/tools/params.rs": 537,
-    "crates/agentic-server/src/agentic_process.rs": 557,
-    "crates/agentic-server/src/auth.rs": 727
+    "crates/agentic-server-core/src/tool/tool_search.rs": 1016,
+    "crates/agentic-server-core/src/types/io/output.rs": 1015,
+    "crates/agentic-server/src/auth.rs": 714
   },
   "exceptions": {
     "crates/agentic-server-core/src/config.rs": {
@@ -16,14 +14,6 @@
     "crates/agentic-server-core/src/tool/registry.rs": {
       "limit": 567,
       "reason": "The web_fetch executor binds through the existing registry validation and executor registration flow, like the code interpreter; async client tools record their marker on the shared catalog entry."
-    },
-    "crates/agentic-server-core/src/types/tools/params.rs": {
-      "limit": 622,
-      "reason": "The shared tagged tool declaration validates the OpenAI auto-container form and exposes its closed public schema; every declaration variant types the async parameter so validation can accept or reject it."
-    },
-    "crates/agentic-server/src/main.rs": {
-      "limit": 644,
-      "reason": "Server configuration resolves the web_fetch settings with the same file and environment precedence as the other tool settings."
     }
   },
   "generated": {}

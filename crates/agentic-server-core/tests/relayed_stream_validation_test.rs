@@ -6,10 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use agentic_core::events::{EventPayload, SSEItemType, normalize_sse_line};
-use agentic_core::executor::accumulator::ResponseAccumulator;
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{UpstreamBody, decode_upstream};
-use agentic_core::types::io::OutputItem;
+use agentic_core::types::io::{OutputAnnotation, OutputItem, OutputMessageContent};
 use agentic_core::types::request_response::RequestPayload;
 use multi_agent_contract::RecordedSession;
 use serde_json::json;
@@ -31,6 +30,45 @@ fn request_context() -> RequestContext {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+    }
+}
+
+#[tokio::test]
+async fn strict_relay_decoder_preserves_public_file_citations_in_json_and_sse() {
+    let annotations = json!([{"type":"file_citation","file_id":"file_public","filename":"policy.txt","index":0}]);
+    let item = json!({
+        "type":"message", "id":"msg_public", "role":"assistant", "status":"completed",
+        "content":[{"type":"output_text","text":"The policy applies.","annotations":annotations}]
+    });
+    let response = json!({"id":"resp_upstream","status":"completed","output":[item]});
+    let json_body = response.to_string();
+    let stream = [
+        json!({"type":"response.created","response":{"id":"resp_upstream","status":"in_progress"}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_upstream","status":"in_progress"}}),
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"message","id":"msg_public","role":"assistant","status":"in_progress","content":[]}}),
+        json!({"type":"response.output_item.done","output_index":0,"item":item}),
+        json!({"type":"response.completed","response":response}),
+    ]
+    .map(|event| format!("data: {event}"))
+    .join("\n");
+
+    for body in [UpstreamBody::Json(&json_body), UpstreamBody::Sse(&stream)] {
+        let (payload, _) = decode_upstream(request_context(), body)
+            .await
+            .expect("valid public response");
+        let OutputItem::Message(message) = &payload.output[0] else {
+            panic!("expected assistant message");
+        };
+        let OutputMessageContent::OutputText(text) = &message.content[0] else {
+            panic!("expected output text");
+        };
+        assert!(matches!(
+            text.annotations.as_deref(),
+            Some([OutputAnnotation::FileCitation(_)])
+        ));
+        let output = serde_json::to_value(payload.output).expect("typed output");
+        assert_eq!(output[0]["content"][0]["annotations"], annotations);
     }
 }
 
@@ -140,47 +178,6 @@ async fn strict_relay_decoder_accepts_data_lines_without_a_space() {
         .await
         .map(|(payload, _)| payload)
         .expect("SSE data fields may omit the optional space after the colon");
-}
-
-#[tokio::test]
-async fn completed_terminal_details_are_preserved_by_both_ingestion_paths() {
-    let error = json!({"code": "upstream_error", "message": "Provider supplied terminal details"});
-    let lines = [
-        json!({"type": "response.created", "response": {"id": "resp_upstream", "status": "in_progress"}}),
-        json!({"type": "response.in_progress", "response": {"id": "resp_upstream", "status": "in_progress"}}),
-        json!({
-            "type": "response.completed",
-            "response": {
-                "id": "resp_upstream",
-                "status": "completed",
-                "output": [],
-                "error": error.clone(),
-                "incomplete_details": {"reason": "upstream_error"}
-            }
-        }),
-    ]
-    .map(|event| format!("data: {event}"));
-
-    let strict = decode_upstream(request_context(), UpstreamBody::Sse(&lines.join("\n")))
-        .await
-        .map(|(payload, _)| payload)
-        .expect("valid completed stream");
-    let lenient = ResponseAccumulator::from_sse_lines(lines, None)
-        .expect("valid completed stream")
-        .finalize("test-model", None, None);
-
-    for (policy, payload) in [("strict", strict), ("lenient", lenient)] {
-        assert_eq!(payload.status, "completed", "{policy}");
-        assert_eq!(payload.error.as_ref(), Some(&error), "{policy}");
-        assert_eq!(
-            payload
-                .incomplete_details
-                .as_ref()
-                .and_then(|details| details.reason.as_deref()),
-            Some("upstream_error"),
-            "{policy}"
-        );
-    }
 }
 
 #[tokio::test]
@@ -307,7 +304,15 @@ async fn strict_relay_decoder_preserves_web_search_item_id_fallback() {
     }
 }
 
-const RECORDED_UPSTREAM_INCOMPATIBILITIES: [(&str, &str, usize, usize); 5] = [
+const RECORDED_UPSTREAM_INCOMPATIBILITIES: [(&str, &str, usize, usize); 6] = [
+    // OpenAI's own streamed background create, dropped by the recorder while the response runs. It begins `queued`, a
+    // status no upstream sends the gateway, which never asks its upstream for background mode.
+    (
+        "responses/response-background-stream-openai.yaml",
+        "invalid request: upstream response is invalid: unknown variant `queued`, expected one of `in_progress`, `completed`, `failed`, `incomplete`",
+        1,
+        0,
+    ),
     (
         "store_false/multi-agent-store-false-model-dependencies-streaming.yaml",
         "invalid request: upstream stream event does not match its active output item: inconsistent item ID, output_index, or kind",

@@ -27,7 +27,7 @@ pub struct Response {
     /// Response metadata as JSON object string.
     pub metadata: Option<String>,
 
-    /// The response exactly as returned, as JSON text; absent for responses that cannot be retrieved.
+    /// The response with optional result expansions, as JSON text; absent when it cannot be retrieved.
     pub snapshot: Option<String>,
 
     /// Creation timestamp as Unix timestamp in seconds.

@@ -3,6 +3,8 @@
 Agentic API stores uploaded file bytes on the local filesystem. File metadata,
 vector stores, chunks, and vectors use its SQLite or PostgreSQL database. The
 Files and vector-store HTTP APIs can ingest and search documents directly.
+The Responses `file_search` built-in tool uses the same service to supply
+retrieved passages to the model.
 
 ## Configure local file storage
 
@@ -75,8 +77,9 @@ filesystem for uploaded bytes. A persistent volume claim (PVC) mounted at the
 configured files directory uses this same local-files implementation.
 
 Rust integrations can instead supply implementations of `FileSearchRepository`
-and `FileBlobStore` through `FileSearchService::with_providers`, then install the
-service with `ExecutionContext::with_file_search_service`. A repository adapter
+and `FileBlobStore` through `FileSearchService::with_providers`, then wrap the
+service with `FileHandler::new` and assign it to `ExecutionContext.file_handler`.
+The HTTP routes and Responses built-in tool use that handler. A repository adapter
 can compose SQL metadata with Milvus or another vector index; a blob-store
 adapter can use S3, GCS, or Azure Blob Storage. This layer provides SQL and
 sqlite-vec repositories and the local blob store. Other adapters and a
@@ -120,7 +123,11 @@ The Files API accepts binary uploads independently of search ingestion. Files
 are limited to 20 MiB, and the configured gateway request-body limit also applies
 to multipart uploads and vector-store JSON requests. The default request-body
 limit is 10 MiB; raise `server.max_request_body_size_bytes` for larger uploads.
-Uploads must use purpose `assistants` or `user_data`. Attaching a
+Uploads accept the OpenAI purposes `fine-tune`, `assistants`, `batch`, `user_data`, `vision`, and
+`evals`. Use `vision` for images referenced from Responses input; a `vision` upload must use an
+image media type (`image/gif`, `image/jpeg`, `image/jpg`, `image/png`, or `image/webp`). The
+`GET /v1/files/{file_id}/content` route serves `vision` uploads only; another purpose returns 400
+`Not allowed to download files of purpose: <purpose>`, matching the recorded OpenAI rows. Attaching a
 file to a vector store validates its format: UTF-8 text, Markdown, CSV, JSON, source
 files, and other supported text formats work in the default build. The default
 chunk size is 800 tokens with a 400-token overlap. Override it with:
@@ -145,11 +152,36 @@ PDF ingestion is an optional build feature:
 cargo build -p agentic-server --features file-search-pdf
 ```
 
-This feature requires Rust 1.88 or newer for the parser's decompression limits.
+Use the workspace's Rust 1.98.1 or newer toolchain; the PDF parser's bounded decompression APIs are available there.
 PDFs must contain extractable text; scanned PDFs require OCR before ingestion.
 Encrypted PDFs and documents exceeding parsing, decompression, or extracted-text
-limits are rejected. The default build can store and download PDFs, but returns
-an actionable error when a PDF is attached for ingestion.
+limits are rejected. The default build can store PDFs, but returns an actionable error when a PDF is attached
+for ingestion. The feature changes ingestion only: `/v1/files/{file_id}/content` still serves only `vision`
+uploads, which accept image media types rather than PDFs.
+
+## Reference uploads from Responses input
+
+A message `input_image` can reference an uploaded image with `file_id` instead of an
+inline `image_url`, and a message `input_file` can reference an uploaded text file with
+`file_id` instead of inline `file_data`. When the gateway builds the model-facing request,
+it reads the file from the same store and substitutes the model-facing content: the text
+for an `input_file`, a base64 data URL for an `input_image`. Stored response
+and conversation history keep the client's reference, so each continuation resolves it
+again; deleting the file makes a later continuation fail with 404. Compaction windows and
+multi-agent tree snapshots keep the same client-facing item, including the reference.
+
+An `input_image` reference must resolve to a stored file whose filename has an accepted
+image extension: `.jpeg`, `.jpg`, `.png`, `.gif`, or `.webp`; upload those files with
+purpose `vision`. An `input_file` reference must resolve to a stored file whose filename
+passes the text filename rules (a stored file carries no client-visible media type), and
+its content must decode as UTF-8; the stored filename supplies the `File: <name>` prefix.
+A part must use `file_id` or its inline field, not both. A missing file returns 404
+`invalid_request_error` with `Files [<id>] were not found`; a wrong file type returns 400
+`invalid_request_error`. `file_url` is never fetched.
+
+Resolved content counts toward the same request body limit
+(`server.max_request_body_size_bytes`) as inline content. Exceeding the configured limit
+returns HTTP 413 with error code `body_too_large`.
 
 ## Search directly
 
@@ -176,6 +208,47 @@ nested `and` and `or` filters. Comparisons use the attribute's actual string,
 number, or boolean type. Result limits range from 1 to 50 and apply globally
 across queries and selected stores.
 
+## Use the Responses built-in tool
+
+```json
+{
+  "model": "your-generation-model",
+  "input": "What is our leave policy?",
+  "tools": [{
+    "type": "file_search",
+    "vector_store_ids": ["vs_REPLACE"],
+    "max_num_results": 5
+  }],
+  "tool_choice": {"type": "file_search"},
+  "include": ["file_search_call.results"]
+}
+```
+
+The model-facing declaration is normalized to a function and executed inside
+Agentic API. Public output contains `file_search_call`; retrieved passages appear
+there only when `file_search_call.results` is included; otherwise `results` is `null`.
+Stored file-search items retain the passages for continuation and retrieval with
+`include`. Continuation reconstructs the model-facing call and result at the item's
+original position, after its reasoning. The tool works alongside client-executed
+functions and supports `previous_response_id` continuation.
+
+Missing or deleted vector stores return HTTP 404 during request preparation,
+before inference or a successful streaming response begins.
+
+When upgrading a deployment with older model-facing file-search call/output pairs
+in its history, configure fresh storage first. That history is unsupported and is
+not migrated or automatically reset. The schema and minimum supported migration
+are unchanged; see [storage upgrade guidance](../deploying/container.md).
+
+Answers may include `【file-id】` citation markers. Valid markers produce typed
+`file_citation` annotations containing the uploaded file ID and filename. A source
+is annotated only when the model cites a retrieved file. Streaming keeps text
+deltas and final text identical, and includes annotations on completed content
+parts, output items, and the terminal response.
+Citation validation applies to gateway-owned `file_search` execution. Native upstream
+annotations are preserved when the gateway does not own that tool, including when a
+client function happens to be named `file_search`.
+
 ## Manage stored data
 
 | Operation | Route |
@@ -189,7 +262,8 @@ across queries and selected stores.
 | Retrieve/detach a store file | `GET` / `DELETE /v1/vector_stores/{store_id}/files/{file_id}` |
 | Search a store | `POST /v1/vector_stores/{store_id}/search` |
 
-Lists accept `limit`, `after`, `before`, and `order`. Detaching a file preserves the
+Lists accept `limit`, `after`, `before`, and `order`; `GET /v1/files` additionally accepts
+`purpose` to return only files uploaded for that purpose. Detaching a file preserves the
 original upload. Deleting an upload removes its metadata, attachments, and chunks
 from all stores, then removes its local file bytes. Deleting a vector store
 preserves uploaded files.
