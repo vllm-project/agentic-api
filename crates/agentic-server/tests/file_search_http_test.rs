@@ -579,7 +579,7 @@ async fn files_stream_larger_uploads_and_vision_downloads() {
     let server = gateway_with(None, NonZeroUsize::new(size + 64 * 1024)).await;
     let client = reqwest::Client::new();
     let files_url = format!("{}/v1/files", server.url);
-    let block = bytes::Bytes::from_static(&[0xa5; 64 * 1024]);
+    let block = bytes::Bytes::from(vec![0xa5; 64 * 1024]);
     let prefix = multipart_with("large.png", "image/png", "vision", b"");
     let split = prefix.len() - b"\r\n--upload--\r\n".len();
     let (prefix, suffix) = prefix.split_at(split);
