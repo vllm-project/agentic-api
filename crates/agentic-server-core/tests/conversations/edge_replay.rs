@@ -2,21 +2,12 @@
 
 use super::{IdPairs, Turn, Value, cassette, compare_value, remap_error_message};
 use agentic_core::executor::{ConversationHandler, ExecutorError};
-use agentic_core::storage::{ConversationData, ConversationStore, create_pool_with_schema};
-use agentic_core::types::conversations::{ConversationResponse, CreateConversationRequest, CreateItemRequest};
-use agentic_core::types::io::{ItemLimit, ItemOrder, ItemPage, ListItemsResponse};
+use agentic_core::storage::{ConversationStore, create_pool_with_schema};
+use agentic_core::types::conversations::{CreateConversationRequest, CreateItemRequest};
+use agentic_core::types::io::{ItemLimit, ItemOrder, ItemPage};
 use serde_json::json;
 
 pub(super) use crate::support::replay::remap_ids;
-
-fn conversation_body(data: ConversationData) -> Value {
-    serde_json::to_value(ConversationResponse::new(
-        data.conversation_id,
-        data.created_at,
-        data.metadata,
-    ))
-    .unwrap()
-}
 
 pub(super) async fn execute_step(
     handler: &ConversationHandler,
@@ -32,21 +23,21 @@ pub(super) async fn execute_step(
     match (turn.request.method.as_str(), segments.len()) {
         ("POST", 2) => {
             let request: CreateConversationRequest = serde_json::from_value(body).unwrap();
-            let data = handler
+            let conversation = handler
                 .create(
                     "default_tenant",
                     &request.metadata.unwrap_or_default(),
                     &request.items.unwrap_or_default(),
                 )
                 .await?;
-            Ok(conversation_body(data))
+            Ok(serde_json::to_value(conversation).unwrap())
         }
         ("POST", 4) => {
             let request: CreateItemRequest = serde_json::from_value(body).unwrap();
             let items = handler
                 .create_items("default_tenant", conversation.unwrap(), request.items)
                 .await?;
-            Ok(serde_json::to_value(ListItemsResponse::new(items, false)).unwrap())
+            Ok(serde_json::to_value(items).unwrap())
         }
         ("GET", 4) => {
             let page = ItemPage {
@@ -65,11 +56,10 @@ pub(super) async fn execute_step(
         }
         ("DELETE", 5) => {
             let item = ids.forward.get(segments[4]).expect("known item");
-            Ok(conversation_body(
-                handler
-                    .delete_item("default_tenant", conversation.unwrap(), item)
-                    .await?,
-            ))
+            let conversation = handler
+                .delete_item("default_tenant", conversation.unwrap(), item)
+                .await?;
+            Ok(serde_json::to_value(conversation).unwrap())
         }
         _ => panic!(
             "unhandled recorded request: {} {}",
