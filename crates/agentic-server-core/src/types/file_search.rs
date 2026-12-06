@@ -2,10 +2,12 @@
 
 mod chunking;
 mod config;
+mod files;
 mod filter;
 mod id;
 pub use chunking::{ChunkingStrategy, ContextualChunking, StaticChunking};
 pub use config::{FileSearchConfig, PgvectorConfig, PgvectorIndex};
+pub use files::{FILE_PURPOSES, FileExpirationAnchor, FileExpiresAfter, FileObject};
 pub(crate) use id::cancelled_upload_error;
 pub use id::validate_file_id;
 
@@ -14,9 +16,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{error::Error, types::vector_stores::Ranker};
-
-/// Upload purposes the Files API accepts, in the order `OpenAI` reports them.
-pub const FILE_PURPOSES: [&str; 6] = ["fine-tune", "assistants", "batch", "user_data", "vision", "evals"];
 
 /// Failures retain diagnostic sources without returning provider or database details to callers.
 #[derive(Debug, thiserror::Error)]
@@ -263,18 +262,6 @@ pub struct SearchContent {
     #[serde(rename = "type")]
     pub type_: String,
     pub text: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct FileObject {
-    pub id: String,
-    pub object: String,
-    pub bytes: i64,
-    pub created_at: i64,
-    pub filename: String,
-    pub purpose: String,
-    pub status: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

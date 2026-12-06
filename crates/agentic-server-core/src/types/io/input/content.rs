@@ -243,6 +243,7 @@ mod tests {
                 filename: filename.to_owned(),
                 purpose: "user_data".to_owned(),
                 status: "processed".to_owned(),
+                expires_at: None,
             },
             bytes.to_vec(),
         )

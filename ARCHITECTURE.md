@@ -2273,6 +2273,12 @@ schema that an operator migrated.
   `REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT`), and the readiness probe in `schema/readiness.rs` if it writes that
   table.
 
+File uploads stream through the blob provider while a leased cleanup intent owns
+their staging bytes. File expiration uses the nullable `file_search_files.expires_at`
+Unix timestamp to exclude expired uploads from metadata, membership and search.
+The file cleanup worker deletes due metadata through the same transaction and
+durable blob queue used by explicit deletion.
+
 **Incompatible data.** When a release changes how existing rows must be read, raise `MINIMUM_SUPPORTED_MIGRATION`
 in `storage/schema/outdated.rs` to the migration that introduces the new format, instead of keeping decoders for the old format.
 On startup, a database whose latest applied migration is older than that and whose persistence tables hold rows is

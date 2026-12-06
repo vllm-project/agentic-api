@@ -142,7 +142,7 @@ async fn fetch_candidates(
         let mut seen = HashSet::new();
         let mut unique_scores = Vec::new();
         for (data, distance) in rows {
-            if let Some(distance) = distance.filter(|distance| distance.is_finite()) {
+            if let (Some(data), Some(distance)) = (data, distance.filter(|distance| distance.is_finite())) {
                 let chunk = serde_json::from_str::<SemanticCandidate>(&data)?;
                 let score = (1.0 - distance).clamp(0.0, 1.0);
                 if seen.insert((chunk.file_id.clone(), chunk.text.clone())) {
@@ -174,17 +174,24 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .unwrap();
-        sqlx::query("CREATE TABLE file_search_chunks (store_id TEXT NOT NULL, data TEXT NOT NULL)")
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE file_search_files (id TEXT PRIMARY KEY, expires_at BIGINT); \
+             CREATE TABLE file_search_chunks (store_id TEXT NOT NULL, file_id TEXT NOT NULL, data TEXT NOT NULL); \
+             INSERT INTO file_search_files (id, expires_at) VALUES ('visible', NULL), ('expired', 1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let data = serde_json::to_string(&serde_json::json!({"text": "🦀"})).unwrap();
         assert!(data.len() > data.chars().count());
-        sqlx::query("INSERT INTO file_search_chunks (store_id, data) VALUES ('vs_unicode', $1)")
-            .bind(&data)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO file_search_chunks (store_id, file_id, data) VALUES \
+             ('vs_unicode', 'visible', $1), ('vs_unicode', 'expired', $1)",
+        )
+        .bind(&data)
+        .execute(&pool)
+        .await
+        .unwrap();
         let (count, bytes) = SqliteVecIndex::new(pool)
             .corpus_stats(&["vs_unicode".into()])
             .await

@@ -392,6 +392,14 @@ async fn replay_turn(
         let actual: Value = response.json().await.expect("error JSON");
         let mut expected_body = expected["body"].clone();
         remap_error_ids(&mut expected_body, file_ids);
+        if method == "GET"
+            && raw_path == "/v1/files"
+            && turn["request"]["query_params"]["limit"] == "0"
+            && expected_body["error"]["message"] == "limit must be between 1 and 100"
+        {
+            // This request still fails with the same envelope and the new page bound.
+            expected_body["error"]["message"] = "limit must be between 1 and 10000".into();
+        }
         assert_eq!(actual, expected_body, "{}", turn["filename"]);
         return;
     }

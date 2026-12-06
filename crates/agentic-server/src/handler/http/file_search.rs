@@ -2,17 +2,21 @@
 
 use agentic_core::executor::ExecutorError;
 use agentic_core::proxy::ProxyAuth;
-use agentic_core::tool::file_search::{FileSearchService, MAX_FILE_BYTES};
+use agentic_core::tool::file_search::{FileSearchService, FileUpload, MAX_FILE_BYTES};
 use agentic_core::types::file_search::{
-    AttachFileRequest, CreateVectorStoreRequest, FileSearchError, ListParams, SearchRequest,
+    AttachFileRequest, CreateVectorStoreRequest, FileExpirationAnchor, FileExpiresAfter, FileSearchError, ListParams,
+    SearchRequest,
 };
-use axum::extract::multipart::{MultipartError, MultipartRejection};
+#[path = "multipart_limits.rs"]
+mod multipart_limits;
+use axum::extract::multipart::{Field, MultipartError};
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use http::{StatusCode, header};
+use multipart_limits::{BoundedMultipart, MultipartLimit};
 use serde::Serialize;
 
 use crate::app::AppState;
@@ -89,85 +93,148 @@ fn query(params: Result<Query<ListParams>, QueryRejection>) -> Result<ListParams
 ))]
 pub(crate) async fn upload_file(
     State(state): State<AppState>,
-    multipart: Result<Multipart, MultipartRejection>,
+    multipart: Result<BoundedMultipart, Response>,
 ) -> Response {
     let mut multipart = match multipart {
-        Ok(multipart) => multipart,
-        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            return body_too_large(ProxyAuth::OpenAiBearer);
-        }
-        // The recorded missing-file request posts a form without a file part at all; report the
-        // required upload field instead of the transport-level rejection.
-        Err(_) => return required("file"),
+        Ok(BoundedMultipart(multipart)) => multipart,
+        Err(rejection) => return rejection,
     };
     let mut purpose = None;
+    let mut anchor = None;
+    let mut seconds = None;
     let mut uploaded = None;
     loop {
-        let field = match multipart.next_field().await {
+        let mut field = match multipart.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => break,
-            Err(failure) => return multipart_error(&failure),
+            Err(failure) => return discard_upload(uploaded, multipart_error(&failure)).await,
         };
         match field.name() {
-            Some("purpose") if purpose.is_none() => {
-                let value = match field.text().await {
-                    Ok(value) => value,
-                    Err(failure) => return multipart_error(&failure),
-                };
-                purpose = Some(value);
-            }
-            Some("file") if uploaded.is_none() => {
-                let Some(filename) = field.file_name().map(str::to_owned) else {
-                    return rejected("File field requires a filename");
-                };
-                let content_type = field.content_type().unwrap_or("application/octet-stream").to_owned();
-                let mut field = field;
-                let mut bytes = Vec::new();
-                loop {
-                    match field.chunk().await {
-                        Ok(Some(chunk)) => {
-                            if bytes.len().saturating_add(chunk.len()) > MAX_FILE_BYTES {
-                                return executor_error_response(ExecutorError::PayloadTooLarge(
-                                    "File exceeds 20 MiB".into(),
-                                ));
-                            }
-                            bytes.extend_from_slice(&chunk);
-                        }
-                        Ok(None) => break,
-                        Err(failure) => return multipart_error(&failure),
+            Some("file") if uploaded.is_none() => match read_file_part(&state, &mut field).await {
+                Ok(part) => uploaded = Some(part),
+                Err(rejection) => return *rejection,
+            },
+            name => {
+                let slot = match name {
+                    Some("purpose") => &mut purpose,
+                    Some("expires_after[anchor]") => &mut anchor,
+                    Some("expires_after[seconds]") => &mut seconds,
+                    _ => {
+                        return discard_upload(
+                            uploaded,
+                            rejected("Expected one file, one purpose, and optional expires_after fields"),
+                        )
+                        .await;
                     }
+                };
+                if slot.is_some() {
+                    return discard_upload(uploaded, rejected("Duplicate multipart field")).await;
                 }
-                uploaded = Some((filename, content_type, bytes));
+                *slot = match multipart_scalar(&mut field).await {
+                    Ok(value) => Some(value),
+                    Err(rejection) => return discard_upload(uploaded, *rejection).await,
+                };
             }
-            _ => return rejected("Expected exactly one file and one purpose field"),
         }
     }
     let Some(purpose) = purpose else {
-        return required("purpose");
+        return discard_upload(uploaded, required("purpose")).await;
     };
-    let Some((filename, content_type, bytes)) = uploaded else {
+    let Some((upload, filename, content_type)) = uploaded else {
         return required("file");
     };
-    result(
-        state
-            .exec_ctx
-            .file_handler
-            .upload(&filename, &content_type, &purpose, bytes)
-            .await,
-    )
+    let expires_after = match (anchor.as_deref(), seconds) {
+        (None, None) => None,
+        (Some("created_at"), Some(seconds)) => {
+            let Ok(seconds) = seconds.parse() else {
+                upload.abort().await;
+                return rejected("expires_after.seconds must be an integer");
+            };
+            Some(FileExpiresAfter {
+                anchor: FileExpirationAnchor::CreatedAt,
+                seconds,
+            })
+        }
+        _ => {
+            upload.abort().await;
+            return rejected("expires_after requires anchor=created_at and seconds");
+        }
+    };
+    result(upload.finish(&filename, &content_type, &purpose, expires_after).await)
+}
+
+async fn read_file_part(
+    state: &AppState,
+    field: &mut Field<'_>,
+) -> Result<(FileUpload, String, String), Box<Response>> {
+    let filename = field
+        .file_name()
+        .map(str::to_owned)
+        .ok_or_else(|| Box::new(rejected("File field requires a filename")))?;
+    let content_type = field.content_type().unwrap_or("application/octet-stream").to_owned();
+    let mut upload = service(state)?
+        .begin_file_upload()
+        .map_err(|failure| Box::new(error(failure)))?;
+    let mut size = 0usize;
+    loop {
+        let chunk = match field.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => return Ok((upload, filename, content_type)),
+            Err(failure) => {
+                upload.abort().await;
+                return Err(Box::new(multipart_error(&failure)));
+            }
+        };
+        size = size.saturating_add(chunk.len());
+        if size > MAX_FILE_BYTES {
+            upload.abort().await;
+            return Err(Box::new(executor_error_response(ExecutorError::PayloadTooLarge(
+                "File exceeds 512 MiB".into(),
+            ))));
+        }
+        if let Err(failure) = upload.write(&chunk).await {
+            upload.abort().await;
+            return Err(Box::new(error(failure)));
+        }
+    }
+}
+
+async fn discard_upload(uploaded: Option<(FileUpload, String, String)>, response: Response) -> Response {
+    if let Some((upload, _, _)) = uploaded {
+        upload.abort().await;
+    }
+    response
+}
+
+async fn multipart_scalar(field: &mut Field<'_>) -> Result<String, Box<Response>> {
+    let mut value = Vec::new();
+    while let Some(chunk) = field
+        .chunk()
+        .await
+        .map_err(|failure| Box::new(multipart_error(&failure)))?
+    {
+        if value.len().saturating_add(chunk.len()) > 32 {
+            return Err(Box::new(rejected("Multipart scalar exceeds 32 bytes")));
+        }
+        value.extend_from_slice(&chunk);
+    }
+    String::from_utf8(value).map_err(|_| Box::new(rejected("Multipart scalar must be UTF-8")))
 }
 
 fn multipart_error(failure: &MultipartError) -> Response {
-    if failure.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        body_too_large(ProxyAuth::OpenAiBearer)
-    } else {
-        rejected("Malformed multipart upload")
+    match multipart_limits::limit_failure(failure) {
+        Some(MultipartLimit::Framing) => {
+            executor_error_response(ExecutorError::PayloadTooLarge("Multipart framing exceeds 8 KiB".into()))
+        }
+        Some(MultipartLimit::Body) => body_too_large(ProxyAuth::OpenAiBearer),
+        None if failure.status() == StatusCode::PAYLOAD_TOO_LARGE => body_too_large(ProxyAuth::OpenAiBearer),
+        None => rejected("Malformed multipart upload"),
     }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
     get, path = "/v1/files",
-    params(("limit" = Option<usize>, Query, description = "Page size, 1 to 100"), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("order" = Option<String>, Query), ("purpose" = Option<String>, Query, description = "Filter files by purpose")),
+    params(("limit" = Option<usize>, Query, description = "Page size, 1 to 10000, defaults to 10000"), ("after" = Option<String>, Query), ("before" = Option<String>, Query), ("order" = Option<String>, Query), ("purpose" = Option<String>, Query, description = "Filter files by purpose")),
     responses((status = 200, description = "Success", body = agentic_core::types::file_search::ListResponse<agentic_core::types::file_search::FileObject>), (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse), (status = 404, description = "Object not found", body = crate::openapi::ApiErrorResponse)),
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
@@ -199,16 +266,21 @@ pub(crate) async fn get_file(State(state): State<AppState>, Path(id): Path<Strin
     security(("bearer_auth" = [])), tag = "file_search",
 ))]
 pub(crate) async fn file_content(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.exec_ctx.file_handler.content(&id).await {
-        Ok(bytes) => (
+    let search = match service(&state) {
+        Ok(service) => service,
+        Err(error) => return *error,
+    };
+    match search.download_file(&id).await {
+        Ok(download) => (
             [
-                (header::CONTENT_TYPE, "application/octet-stream"),
-                (header::CONTENT_DISPOSITION, "attachment"),
+                (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+                (header::CONTENT_DISPOSITION, "attachment".to_owned()),
+                (header::CONTENT_LENGTH, download.bytes.to_string()),
             ],
-            bytes,
+            axum::body::Body::from_stream(download),
         )
             .into_response(),
-        Err(failure) => executor_error_response(failure),
+        Err(failure) => error(failure),
     }
 }
 

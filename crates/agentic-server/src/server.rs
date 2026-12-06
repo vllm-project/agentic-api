@@ -124,8 +124,8 @@ async fn serve_gateway(
                 tokio::select! {
                     () = cleanup_shutdown.cancelled() => break,
                     _ = interval.tick() => {
-                        if let Err(error) = service.reconcile_blob_cleanup().await {
-                            warn!(%error, "file blob reconciliation failed; will retry");
+                        if let Err(error) = service.cleanup_expired_files().await {
+                            warn!(%error, "file expiration or blob reconciliation failed; will retry");
                         }
                     }
                 }

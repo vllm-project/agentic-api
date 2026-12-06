@@ -14,6 +14,8 @@ use crate::storage::{
 };
 use crate::types::file_search::{FileObject, FileSearchError, ListOrder, ListParams};
 
+use crate::utils::common::utcnow_str;
+
 pub(crate) mod blob_cleanup;
 pub(crate) mod pgvector;
 pub(crate) mod sqlite_vec;
@@ -121,6 +123,18 @@ macro_rules! define_store_publication {
                 }
             }
             inserted?;
+            // Check after the store lock and foreign-key work have finished.
+            // A file may expire while publication is queued behind a writer.
+            let visible: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM file_search_files WHERE id = $1 AND (expires_at IS NULL OR expires_at > $2)",
+            )
+            .bind(&object.id)
+            .bind(utcnow_str())
+            .fetch_optional(&mut $($deref)* connection)
+            .await?;
+            if visible.is_none() {
+                return Err(FileSearchError::NotFound("File expired during ingestion".into()));
+            }
             for (chunk, data) in attachment.chunks.iter().zip(chunks) {
                 let index = i64::try_from(chunk.chunk_index)
                     .map_err(|_| FileSearchError::InvalidRequest("Too many chunks".into()))?;
@@ -156,8 +170,8 @@ pub(crate) async fn insert_file_if_owned_in_tx(
     owner_token: &str,
 ) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
-        "INSERT INTO file_search_files (id, created_at, data, content_type, content_base64, purpose) \
-         SELECT $1, $2, $3, $4, '', $6 WHERE EXISTS (SELECT 1 FROM file_search_blob_cleanup \
+        "INSERT INTO file_search_files (id, created_at, data, content_type, content_base64, purpose, expires_at) \
+         SELECT $1, $2, $3, $4, '', $6, $7 WHERE EXISTS (SELECT 1 FROM file_search_blob_cleanup \
          WHERE file_id = $1 AND owner_token = $5 AND intent = 'upload')",
     )
     .bind(&file.id)
@@ -166,21 +180,49 @@ pub(crate) async fn insert_file_if_owned_in_tx(
     .bind(content_type)
     .bind(owner_token)
     .bind(&file.purpose)
+    .bind(file.expires_at)
     .execute(&mut **tx)
     .await?
     .rows_affected())
 }
 
 pub(crate) async fn get_file_row(pool: &DbPool, id: &str) -> Result<Option<(String, String, String)>, sqlx::Error> {
-    sqlx::query_as("SELECT data, content_type, content_base64 FROM file_search_files WHERE id = $1")
+    sqlx::query_as("SELECT data, content_type, content_base64 FROM file_search_files WHERE id = $1 AND (expires_at IS NULL OR expires_at > $2)")
         .bind(id)
+        .bind(utcnow_str())
         .fetch_optional(pool)
         .await
 }
 
 pub(crate) async fn get_data(pool: &DbPool, collection: Collection, id: &str) -> Result<Option<String>, sqlx::Error> {
-    let sql = format!("SELECT data FROM {} WHERE {} = $1", collection.table(), collection.id());
-    sqlx::query_scalar(&sql).bind(id).fetch_optional(pool).await
+    let filter = expiration_filter(collection, 2);
+    let sql = format!(
+        "SELECT data FROM {} WHERE {} = $1{filter}",
+        collection.table(),
+        collection.id()
+    );
+    let mut query = sqlx::query_scalar(&sql).bind(id);
+    if !filter.is_empty() {
+        query = query.bind(utcnow_str());
+    }
+    query.fetch_optional(pool).await
+}
+
+pub(crate) async fn expired_file_ids(pool: &DbPool, limit: i64, now: i64) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM file_search_files WHERE expires_at <= $1 ORDER BY expires_at, id LIMIT $2")
+        .bind(now)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+}
+
+fn expiration_filter(collection: Collection, position: usize) -> String {
+    let deadline = format!("(expires_at IS NULL OR expires_at > ${position})");
+    match collection {
+        Collection::Files => format!(" AND {deadline}"),
+        Collection::Attachments => format!(" AND file_id IN (SELECT id FROM file_search_files WHERE {deadline})"),
+        Collection::Stores => String::new(),
+    }
 }
 
 pub(crate) async fn get_store(pool: &DbPool, id: &str) -> Result<Option<StoredVectorStore>, sqlx::Error> {
@@ -197,13 +239,15 @@ pub(crate) async fn stores_attachment_stats(
     let placeholders = in_placeholders(store_ids.len());
     let sql = format!(
         "SELECT store_id, COUNT(*), CAST(COALESCE(SUM(usage_bytes), 0) AS BIGINT) \
-         FROM file_search_attachments WHERE store_id IN ({placeholders}) GROUP BY store_id"
+         FROM file_search_attachments WHERE store_id IN ({placeholders}){visibility} GROUP BY store_id",
+        visibility = expiration_filter(Collection::Attachments, store_ids.len() + 1),
     );
     let mut query = sqlx::query_as::<_, (String, i64, i64)>(&sql);
     for id in store_ids {
         query = query.bind(id);
     }
     Ok(query
+        .bind(utcnow_str())
         .fetch_all(pool)
         .await?
         .into_iter()
@@ -216,9 +260,12 @@ pub(crate) async fn get_attachment_data(
     store_id: &str,
     file_id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT data FROM file_search_attachments WHERE store_id = $1 AND file_id = $2")
+    let filter = expiration_filter(Collection::Attachments, 3);
+    let sql = format!("SELECT data FROM file_search_attachments WHERE store_id = $1 AND file_id = $2{filter}");
+    sqlx::query_scalar(&sql)
         .bind(store_id)
         .bind(file_id)
+        .bind(utcnow_str())
         .fetch_optional(pool)
         .await
 }
@@ -232,16 +279,21 @@ pub(crate) async fn list_collection_data(
     let ascending = matches!(params.order.unwrap_or_default(), ListOrder::Asc);
     let cursor = params.after.as_deref().or(params.before.as_deref()).unwrap_or("");
     let mut created = 0i64;
+    let now = utcnow_str();
     if !cursor.is_empty() {
         let filter = scope.map_or_else(String::new, |(column, _)| format!(" AND {column} = $2"));
+        let visibility = expiration_filter(collection, if scope.is_some() { 3 } else { 2 });
         let sql = format!(
-            "SELECT created_at FROM {} WHERE {} = $1{filter}",
+            "SELECT created_at FROM {} WHERE {} = $1{filter}{visibility}",
             collection.table(),
             collection.id()
         );
         let mut query = sqlx::query_scalar(&sql).bind(cursor);
         if let Some((_, value)) = scope {
             query = query.bind(value);
+        }
+        if !visibility.is_empty() {
+            query = query.bind(now);
         }
         created = query.fetch_optional(pool).await?.ok_or_else(|| {
             FileSearchError::InvalidRequest("Pagination cursor does not exist in this collection".into())
@@ -250,8 +302,9 @@ pub(crate) async fn list_collection_data(
     let forward = ascending == params.before.is_none();
     let (operator, order) = if forward { (">", "ASC") } else { ("<", "DESC") };
     let filter = scope.map_or_else(String::new, |(column, _)| format!(" AND {column} = $4"));
+    let visibility = expiration_filter(collection, if scope.is_some() { 5 } else { 4 });
     let sql = format!(
-        "SELECT data FROM {table} WHERE ($1 = '' OR created_at {operator} $2 OR (created_at = $2 AND {id} {operator} $1)){filter} ORDER BY created_at {order}, {id} {order} LIMIT $3",
+        "SELECT data FROM {table} WHERE ($1 = '' OR created_at {operator} $2 OR (created_at = $2 AND {id} {operator} $1)){filter}{visibility} ORDER BY created_at {order}, {id} {order} LIMIT $3",
         table = collection.table(),
         id = collection.id()
     );
@@ -261,17 +314,21 @@ pub(crate) async fn list_collection_data(
     if let Some((_, value)) = scope {
         query = query.bind(value);
     }
+    if !visibility.is_empty() {
+        query = query.bind(now);
+    }
     Ok(query.fetch_all(pool).await?)
 }
 
 pub(crate) async fn has_chunks(pool: &DbPool, store_ids: &[String]) -> Result<bool, sqlx::Error> {
     let placeholders = in_placeholders(store_ids.len());
-    let sql = format!("SELECT 1 FROM file_search_chunks WHERE store_id IN ({placeholders}) LIMIT 1");
+    let visibility = expiration_filter(Collection::Attachments, store_ids.len() + 1);
+    let sql = format!("SELECT 1 FROM file_search_chunks WHERE store_id IN ({placeholders}){visibility} LIMIT 1");
     let mut query = sqlx::query_scalar::<_, i64>(&sql);
     for id in store_ids {
         query = query.bind(id);
     }
-    Ok(query.fetch_optional(pool).await?.is_some())
+    Ok(query.bind(utcnow_str()).fetch_optional(pool).await?.is_some())
 }
 
 pub(crate) async fn chunks_with_limit(
@@ -280,15 +337,16 @@ pub(crate) async fn chunks_with_limit(
     max_bytes: i64,
 ) -> Result<Vec<StoredChunk>, FileSearchError> {
     let placeholders = in_placeholders(store_ids.len());
+    let visibility = expiration_filter(Collection::Attachments, store_ids.len() + 1);
     let sql = format!(
-        "SELECT data FROM file_search_chunks WHERE store_id IN ({placeholders}) \
+        "SELECT data FROM file_search_chunks WHERE store_id IN ({placeholders}){visibility} \
          ORDER BY store_id, file_id, chunk_index"
     );
     let mut query = sqlx::query_scalar::<_, String>(&sql);
     for id in store_ids {
         query = query.bind(id);
     }
-    let mut rows = query.fetch(pool);
+    let mut rows = query.bind(utcnow_str()).fetch(pool);
     let mut chunks = Vec::new();
     let mut total_bytes = 0usize;
     while let Some(data) = rows.try_next().await? {
