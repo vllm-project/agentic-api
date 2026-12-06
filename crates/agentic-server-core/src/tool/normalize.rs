@@ -192,18 +192,18 @@ mod tests {
     }
 
     #[test]
-    fn file_search_rejects_empty_stores_and_invalid_limits() {
+    fn file_search_rejects_invalid_declarations() {
         for declaration in [
             serde_json::json!({"type": "file_search"}),
             serde_json::json!({"type": "file_search", "vector_store_ids": []}),
             serde_json::json!({"type": "file_search", "vector_store_ids": [" "]}),
             serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 0}),
             serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 51}),
-            serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_1"], "ranking_options": {"ranker":"neural"}}),
+            serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_1"], "ranking_options": {"ranker":"none","model":"configured-reranker"}}),
             serde_json::json!({"type": "file_search", "vector_store_ids": ["vs_1"], "ranking_options": {"score_threshold":2.0}}),
         ] {
-            let tool: ResponsesTool = serde_json::from_value(declaration).unwrap();
-            assert!(ToolDeclaration::from(tool).validate().is_err());
+            let tool: ResponsesTool = serde_json::from_value(declaration.clone()).unwrap();
+            assert!(ToolDeclaration::from(tool).validate().is_err(), "{declaration}");
         }
     }
 
