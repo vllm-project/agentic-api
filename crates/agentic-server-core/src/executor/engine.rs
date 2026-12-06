@@ -8,6 +8,7 @@ mod agent_turn;
 mod background;
 mod execute;
 mod multi_agent;
+mod non_generating;
 pub(crate) mod retained;
 mod streaming;
 mod usage;
@@ -16,7 +17,8 @@ mod usage;
 pub(crate) use multi_agent::tests::upstream_events;
 
 use crate::executor::inference::UpstreamHeaders;
-pub use execute::{ExecuteRequest, prepare_non_generating_turn};
+pub use execute::ExecuteRequest;
+pub use non_generating::NonGeneratingTurn;
 pub use retained::PreparedRetainedResponse;
 use usage::accumulate_usage;
 
