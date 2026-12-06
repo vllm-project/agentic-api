@@ -655,3 +655,47 @@ async fn files_expiration_form_and_list_limit() {
         StatusCode::BAD_REQUEST,
     );
 }
+
+#[tokio::test]
+async fn vector_store_lifecycle_routes_update_and_list_attachments() {
+    let server = gateway().await;
+    let client = reqwest::Client::new();
+    let file = api_json(
+        client
+            .post(format!("{}/v1/files", server.url))
+            .header("content-type", "multipart/form-data; boundary=upload")
+            .body(multipart("lifecycle.txt", "Original lunar notes 🌓\n")),
+    )
+    .await;
+    let store = api_json(client.post(format!("{}/v1/vector_stores", server.url)).json(&json!({
+        "file_ids": [file["id"]], "metadata": {"project":"lunar"},
+        "expires_after": {"anchor": "last_active_at", "days": 1}
+    })))
+    .await;
+    let route = format!("{}/v1/vector_stores/{}", server.url, store["id"].as_str().unwrap());
+    let updated = api_json(client.post(&route).json(&json!({"name":"lunar"}))).await;
+    assert_eq!(updated["metadata"], json!({"project":"lunar"}));
+    assert_eq!(updated["expires_after"], store["expires_after"]);
+    let cleared = api_json(client.post(&route).json(&json!({"metadata":null,"expires_after":null}))).await;
+    assert!(cleared["metadata"].is_null());
+    assert!(cleared["expires_at"].is_null());
+
+    let attachment = format!("{route}/files/{}", file["id"].as_str().unwrap());
+    let attrs = json!({"project":"moon"});
+    let updated = api_json(client.post(&attachment).json(&json!({"attributes":attrs}))).await;
+    assert_eq!(updated["attributes"], attrs);
+    let results = api_json(client.post(format!("{route}/search")).json(&json!({
+        "query": "lunar", "filters": {"type": "eq", "key": "project", "value": "moon"}
+    })))
+    .await;
+    assert_eq!(results["data"][0]["file_id"], file["id"]);
+    let content = api_json(client.get(format!("{attachment}/content"))).await;
+    assert_eq!(
+        content["data"],
+        json!([{"type":"text","text":"Original lunar notes 🌓\n"}])
+    );
+    let page = api_json(client.get(format!("{route}/files?filter=completed&limit=1"))).await;
+    assert_eq!(page["data"][0]["id"], file["id"]);
+    let no_failures = api_json(client.get(format!("{route}/files?filter=failed"))).await;
+    assert_eq!(no_failures["data"], json!([]));
+}

@@ -13,10 +13,10 @@ use crate::storage::file_search::{
     UploadedFile,
 };
 use crate::storage::local_files::LocalFiles;
-use crate::storage::models::file_search::{self as model, blob_cleanup};
+use crate::storage::models::file_search::{self as model, blob_cleanup, lifecycle};
 use crate::types::file_search::{
-    FileObject, FileSearchError, ListParams, SearchMode, SearchRequest, SearchResult, VectorStoreFileObject,
-    VectorStoreObject, cancelled_upload_error,
+    FileAttributes, FileObject, FileSearchError, ListParams, SearchMode, SearchRequest, SearchResult,
+    UpdateVectorStoreRequest, VectorStoreFileObject, VectorStoreObject, cancelled_upload_error,
 };
 
 /// A durable blob store addressed only by generated file IDs. `publish` must
@@ -136,6 +136,51 @@ pub trait FileSearchRepository: Send + Sync {
     }
     fn store_object<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<VectorStoreObject, FileSearchError>> {
         Box::pin(FileSearchStorage::store_object(self.metadata(), id))
+    }
+
+    fn update_store<'a>(
+        &'a self,
+        id: &'a str,
+        request: UpdateVectorStoreRequest,
+    ) -> BoxFuture<'a, Result<(), FileSearchError>> {
+        Box::pin(lifecycle::update_store(self.metadata().db_pool(), id, request))
+    }
+
+    /// Updates the metadata and any index-relevant attributes atomically.
+    fn update_attachment<'a>(
+        &'a self,
+        store_id: &'a str,
+        file_id: &'a str,
+        attributes: FileAttributes,
+    ) -> BoxFuture<'a, Result<VectorStoreFileObject, FileSearchError>> {
+        Box::pin(lifecycle::update_attachment(
+            self.metadata().db_pool(),
+            store_id,
+            file_id,
+            attributes,
+            MAX_CORPUS_BYTES,
+        ))
+    }
+
+    fn parsed_content<'a>(
+        &'a self,
+        store_id: &'a str,
+        file_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, FileSearchError>> {
+        Box::pin(lifecycle::parsed_content(self.metadata().db_pool(), store_id, file_id))
+    }
+
+    fn refresh_activity<'a>(&'a self, ids: &'a [String]) -> BoxFuture<'a, Result<(), FileSearchError>> {
+        Box::pin(lifecycle::refresh_activity(self.metadata().db_pool(), ids))
+    }
+
+    fn due_store_ids(&self, limit: i64) -> BoxFuture<'_, Result<Vec<String>, FileSearchError>> {
+        Box::pin(lifecycle::due_store_ids(self.metadata().db_pool(), limit))
+    }
+
+    /// Expires a store and deletes its index entries if its deadline is still due.
+    fn expire_store<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<bool, FileSearchError>> {
+        Box::pin(lifecycle::expire_store(self.metadata().db_pool(), id))
     }
 
     fn create_store<'a>(

@@ -21,12 +21,14 @@ use super::{
 mod files;
 mod search;
 mod setup;
+mod stores;
 use crate::{
     storage::file_search::{Collection, PreparedAttachment, StoredChunk, StoredVectorStore},
     types::file_search::{
-        AttachFileRequest, ChunkingStrategy, CreateVectorStoreRequest, DeleteObject, FileAttributes, FileCounts,
-        FileObject, FileSearchError, ListParams, ListResponse, StaticChunking, VectorStoreFileObject,
-        VectorStoreObject, invalid, validate_attributes, validate_file_id,
+        AttachFileRequest, AttachmentStatus, ChunkingStrategy, CreateVectorStoreRequest, DeleteObject, FileAttributes,
+        FileCounts, FileObject, FileSearchError, ListParams, ListResponse, StaticChunking,
+        VectorStoreFileChunkingStrategy, VectorStoreFileObject, VectorStoreObject, VectorStoreStatus, invalid,
+        validate_attributes, validate_file_id,
     },
     types::vector_stores::VectorStoresConfig,
 };
@@ -126,16 +128,17 @@ impl FileSearchService {
         request: CreateVectorStoreRequest,
     ) -> Result<VectorStoreObject, FileSearchError> {
         let permit = self.permit()?;
-        if request.name.as_ref().is_some_and(|name| name.len() > 256) {
-            return invalid("vector store name must not exceed 256 bytes");
-        }
-        if request.metadata.len() > 16
-            || request
-                .metadata
-                .iter()
-                .any(|(key, value)| key.is_empty() || key.len() > 64 || value.len() > 512)
+        stores::validate_store_fields(
+            request.name.as_deref(),
+            Some(&request.metadata),
+            request.expires_after.as_ref(),
+        )?;
+        if request
+            .description
+            .as_ref()
+            .is_some_and(|description| description.len() > 512)
         {
-            return invalid("metadata accepts at most 16 entries, with 1 to 64 byte keys and values up to 512 bytes");
+            return invalid("description must not exceed 512 bytes");
         }
         if request.file_ids.len() > 16
             || request.file_ids.iter().collect::<HashSet<_>>().len() != request.file_ids.len()
@@ -149,10 +152,14 @@ impl FileSearchService {
             object: "vector_store".into(),
             created_at: chrono::Utc::now().timestamp(),
             name: request.name.unwrap_or_default(),
+            description: request.description,
             usage_bytes: 0,
             file_counts: FileCounts::default(),
-            status: "completed".into(),
-            metadata: request.metadata,
+            status: VectorStoreStatus::Completed,
+            metadata: Some(request.metadata),
+            last_active_at: None,
+            expires_at: None,
+            expires_after: request.expires_after,
         };
         let mut attachments = Vec::new();
         let mut dimensions = None;
@@ -196,6 +203,9 @@ impl FileSearchService {
         params: &ListParams,
     ) -> Result<ListResponse<VectorStoreObject>, FileSearchError> {
         validate_list(params)?;
+        if params.filter.is_some() {
+            return invalid("filter applies only to vector store file lists");
+        }
         let stores: Vec<VectorStoreObject> = self.storage.list_stores(params).await?;
         Ok(page(stores, params, |store| &store.id))
     }
@@ -256,6 +266,9 @@ impl FileSearchService {
             .await?;
         let strategy = request.chunking_strategy.unwrap_or_default();
         let chunking = self.chunking_config(&strategy)?;
+        let resolved_chunking = VectorStoreFileChunkingStrategy::Static {
+            config: chunking.clone(),
+        };
         let filename = file.filename.clone();
         let worker_permit = permit.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -307,16 +320,17 @@ impl FileSearchService {
             object: "vector_store.file".into(),
             created_at: chrono::Utc::now().timestamp(),
             vector_store_id: store_id.into(),
-            status: "completed".into(),
+            status: AttachmentStatus::Completed,
             usage_bytes: size_i64(usage_bytes)?,
             attributes: request.attributes,
-            chunking_strategy: strategy,
+            chunking_strategy: resolved_chunking,
             last_error: None,
         };
         Ok(PreparedAttachment {
             object,
             chunks,
             dimensions: size_i64(embedding_dimensions)?,
+            parsed_content: document.text,
         })
     }
 
@@ -329,11 +343,9 @@ impl FileSearchService {
     ) -> Result<ListResponse<VectorStoreFileObject>, FileSearchError> {
         validate_list(params)?;
         self.storage.store(store_id).await?;
-        Ok(page(
-            self.storage.list_attachments(store_id, params).await?,
-            params,
-            |file: &VectorStoreFileObject| &file.id,
-        ))
+        let files = self.storage.list_attachments(store_id, params).await?;
+        self.storage.store(store_id).await?;
+        Ok(page(files, params, |file| &file.id))
     }
 
     /// # Errors

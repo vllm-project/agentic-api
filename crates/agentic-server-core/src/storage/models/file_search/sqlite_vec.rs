@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use sqlx::{SqliteConnection, SqlitePool};
 
-use super::in_placeholders;
+use super::{in_placeholders, lifecycle};
 use crate::storage::file_search::{Collection, PreparedAttachment};
 use crate::types::file_search::FileSearchError;
 use crate::utils::common::utcnow_str;
@@ -209,10 +209,37 @@ impl SqliteVecIndex {
         let rows = query.fetch_all(&mut *tx).await?;
         delete_orphan_rows(&mut tx, rows).await?;
         if matches!(collection, Collection::Stores) {
-            drop_table_if_store_deleted(&mut tx, id, &table_name(id)?).await?;
+            drop_table_if_store_inactive(&mut tx, id, &table_name(id)?).await?;
         }
         tx.commit().await?;
         Ok(())
+    }
+
+    pub(crate) async fn expire_store(&self, id: &str) -> Result<bool, FileSearchError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let expired = sqlx::query(lifecycle::EXPIRE_STORE)
+            .bind(id)
+            .bind(utcnow_str())
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            == 1;
+        if expired {
+            sqlx::query(lifecycle::DELETE_STORE_ATTACHMENTS)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM file_search_vec_map WHERE store_id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            let table = table_name(id)?;
+            sqlx::query(&format!("DROP TABLE IF EXISTS {table}"))
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(expired)
     }
 
     pub(crate) async fn recover_orphans(&self) -> Result<(), FileSearchError> {
@@ -245,7 +272,7 @@ impl SqliteVecIndex {
             if table_name(&store_id)? != table {
                 continue;
             }
-            drop_table_if_store_deleted(&mut tx, &store_id, &table).await?;
+            drop_table_if_store_inactive(&mut tx, &store_id, &table).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -284,15 +311,16 @@ async fn delete_orphan_rows(
     Ok(())
 }
 
-async fn drop_table_if_store_deleted(
+async fn drop_table_if_store_inactive(
     connection: &mut SqliteConnection,
     store_id: &str,
     table: &str,
 ) -> Result<(), FileSearchError> {
-    let live: Option<i64> = sqlx::query_scalar("SELECT 1 FROM file_search_stores WHERE id = $1")
-        .bind(store_id)
-        .fetch_optional(&mut *connection)
-        .await?;
+    let live: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM file_search_stores WHERE id = $1 AND lifecycle_status != 'expired'")
+            .bind(store_id)
+            .fetch_optional(&mut *connection)
+            .await?;
     if live.is_none() {
         sqlx::query(&format!("DROP TABLE IF EXISTS {table}"))
             .execute(&mut *connection)

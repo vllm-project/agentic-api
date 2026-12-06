@@ -330,9 +330,11 @@ client function happens to be named `file_search`.
 | Retrieve/delete file metadata | `GET` / `DELETE /v1/files/{file_id}` |
 | Download original bytes | `GET /v1/files/{file_id}/content` |
 | Create/list vector stores | `POST` / `GET /v1/vector_stores` |
-| Retrieve/delete a vector store | `GET` / `DELETE /v1/vector_stores/{store_id}` |
+| Retrieve/update/delete a vector store | `GET` / `POST` / `DELETE /v1/vector_stores/{store_id}` |
 | Attach/list files in a store | `POST` / `GET /v1/vector_stores/{store_id}/files` |
 | Retrieve/detach a store file | `GET` / `DELETE /v1/vector_stores/{store_id}/files/{file_id}` |
+| Update attachment attributes | `POST /v1/vector_stores/{store_id}/files/{file_id}` |
+| List the attachment’s original parsed text | `GET /v1/vector_stores/{store_id}/files/{file_id}/content` |
 | Search a store | `POST /v1/vector_stores/{store_id}/search` |
 
 Lists accept `limit`, `after`, `before`, and `order`; `GET /v1/files` additionally accepts
@@ -355,6 +357,23 @@ Each store is limited to 10,000 chunks and 64 MiB of serialized chunk data
 with the default exact-search provider, or 256 MiB with sqlite-vec.
 These limits include embeddings; ingestion enforces them before publication.
 Searching multiple stores shares the same aggregate retrieval budget.
+
+### Store expiration and attachments
+
+Set `expires_after` on a store with `{"anchor":"last_active_at","days":7}`.
+The policy accepts 1 to 365 days. A successful attachment or search refreshes
+the activity time. Store updates leave omitted fields at their previous values.
+Pass `null` to clear `metadata` or the expiration policy.
+
+Expired stores remain in vector-store reads and lists with status `expired`.
+Their attachment and search routes return 404. The gateway removes expired
+attachments and search data through its periodic cleanup, preserving the
+underlying upload and store metadata.
+
+List attachments with `filter=in_progress`, `completed`, `failed`, or
+`cancelled`. Filtering occurs before pagination. Updating attributes replaces
+the attachment’s attributes for subsequent searches. The attachment content
+route returns the extracted text in one bounded page.
 
 ## PostgreSQL pgvector index
 

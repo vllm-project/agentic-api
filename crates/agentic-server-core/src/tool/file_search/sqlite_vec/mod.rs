@@ -16,9 +16,12 @@ use crate::{
             Collection, FileSearchStorage, PreparedAttachment, SQLITE_VEC_MAX_CORPUS_BYTES,
             serialize_chunks_with_limit, validate_capacity_with_limit,
         },
-        models::file_search::{insert_store_sqlite, publish_attachment_sqlite, sqlite_vec::SqliteVecIndex},
+        models::file_search::{insert_store_sqlite, lifecycle, publish_attachment_sqlite, sqlite_vec::SqliteVecIndex},
     },
-    types::file_search::{FileSearchError, SearchMode, SearchRequest, SearchResult, VectorStoreObject},
+    types::file_search::{
+        FileAttributes, FileSearchError, SearchMode, SearchRequest, SearchResult, VectorStoreFileObject,
+        VectorStoreObject,
+    },
 };
 
 const INDEX_IDENTITY: &str = "sqlite-vec:cosine-f32:v1";
@@ -84,6 +87,25 @@ impl FileSearchRepository for SqliteVecRepository {
         Some(INDEX_IDENTITY)
     }
 
+    fn update_attachment<'a>(
+        &'a self,
+        store_id: &'a str,
+        file_id: &'a str,
+        attributes: FileAttributes,
+    ) -> BoxFuture<'a, Result<VectorStoreFileObject, FileSearchError>> {
+        Box::pin(lifecycle::update_attachment(
+            self.metadata.db_pool(),
+            store_id,
+            file_id,
+            attributes,
+            SQLITE_VEC_MAX_CORPUS_BYTES,
+        ))
+    }
+
+    fn expire_store<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<bool, FileSearchError>> {
+        Box::pin(self.index.expire_store(id))
+    }
+
     fn create_store<'a>(
         &'a self,
         object: &'a VectorStoreObject,
@@ -100,14 +122,7 @@ impl FileSearchRepository for SqliteVecRepository {
                 encoded.push(chunks);
             }
             let mut tx = self.index.pool().begin_with("BEGIN IMMEDIATE").await?;
-            insert_store_sqlite(
-                &mut tx,
-                &object.id,
-                object.created_at,
-                &serde_json::to_string(object)?,
-                embedding_identity,
-            )
-            .await?;
+            insert_store_sqlite(&mut tx, object, embedding_identity).await?;
             self.index.stage(&mut tx, &object.id, attachments).await?;
             for (attachment, (chunks, storage_bytes)) in attachments.iter().zip(encoded) {
                 publish_attachment_sqlite(

@@ -1,0 +1,615 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS01OTQxODg4MTAzYmZlNjgxMzVmYzI4ZjMzY2NjZWQ0OQ0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLTU5NDE4ODgxMDNiZmU2ODEzNWZjMjhmMzNjY2NlZDQ5DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0ibGlmZWN5Y2xlLWEudHh0Ig0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluDQoNCkRlcGxveW1lbnQgY2hlY2tsaXN0Ci0gUmVnaW9uOiBldS13ZXN0Ci0gUmVsZWFzZSBjb2Rld29yZDogUEFQQVlBLTcKLSBPd25lcjogcGxhdGZvcm0gdGVhbQoNCi0tNTk0MTg4ODEwM2JmZTY4MTM1ZmMyOGYzM2NjY2VkNDktLQ0K
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=5941888103bfe68135fc28f33ccced49
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+      object: file
+      bytes: 91
+      created_at: 1796494041
+      filename: lifecycle-a.txt
+      purpose: assistants
+      status: processed
+- filename: t2
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS0yOTVjNjdhNjg2OGIwYzNjOGEwYTVhNTdkODgzZGM0YQ0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLTI5NWM2N2E2ODY4YjBjM2M4YTBhNWE1N2Q4ODNkYzRhDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0ibGlmZWN5Y2xlLWIudHh0Ig0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluDQoNCkRlcGxveW1lbnQgY2hlY2tsaXN0Ci0gUmVnaW9uOiBldS13ZXN0Ci0gUmVsZWFzZSBjb2Rld29yZDogUEFQQVlBLTcKLSBPd25lcjogcGxhdGZvcm0gdGVhbQoNCi0tMjk1YzY3YTY4NjhiMGMzYzhhMGE1YTU3ZDg4M2RjNGEtLQ0K
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: multipart/form-data; boundary=295c67a6868b0c3c8a0a5a57d883dc4a
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24763-a343-7cf3-a99f-1069881cbe3a
+      object: file
+      bytes: 91
+      created_at: 1796494041
+      filename: lifecycle-b.txt
+      purpose: assistants
+      status: processed
+- filename: t3
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      name: cassette lifecycle
+      metadata:
+        owner: cassette
+      file_ids:
+      - file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+      - file-01a24763-a343-7cf3-a99f-1069881cbe3a
+      expires_after:
+        anchor: last_active_at
+        days: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      object: vector_store
+      created_at: 1796494041
+      name: cassette lifecycle
+      description: null
+      usage_bytes: 182
+      file_counts:
+        in_progress: 0
+        completed: 2
+        failed: 0
+        cancelled: 0
+        total: 2
+      status: completed
+      metadata:
+        owner: cassette
+      last_active_at: 1796494041
+      expires_after:
+        anchor: last_active_at
+        days: 1
+      expires_at: 1796580441
+- filename: t4
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+    query_params: {}
+    body:
+      name: updated
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      object: vector_store
+      created_at: 1796494041
+      name: updated
+      description: null
+      usage_bytes: 182
+      file_counts:
+        in_progress: 0
+        completed: 2
+        failed: 0
+        cancelled: 0
+        total: 2
+      status: completed
+      metadata:
+        owner: cassette
+      last_active_at: 1796494041
+      expires_after:
+        anchor: last_active_at
+        days: 1
+      expires_at: 1796580441
+- filename: t5
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      object: vector_store
+      created_at: 1796494041
+      name: updated
+      description: null
+      usage_bytes: 182
+      file_counts:
+        in_progress: 0
+        completed: 2
+        failed: 0
+        cancelled: 0
+        total: 2
+      status: completed
+      metadata:
+        owner: cassette
+      last_active_at: 1796494041
+      expires_after:
+        anchor: last_active_at
+        days: 1
+      expires_at: 1796580441
+- filename: t6
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+    query_params: {}
+    body:
+      metadata: null
+      expires_after: null
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      object: vector_store
+      created_at: 1796494041
+      name: updated
+      description: null
+      usage_bytes: 182
+      file_counts:
+        in_progress: 0
+        completed: 2
+        failed: 0
+        cancelled: 0
+        total: 2
+      status: completed
+      metadata: null
+      last_active_at: 1796494041
+      expires_after: null
+      expires_at: null
+- filename: t7
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      object: vector_store
+      created_at: 1796494041
+      name: updated
+      description: null
+      usage_bytes: 182
+      file_counts:
+        in_progress: 0
+        completed: 2
+        failed: 0
+        cancelled: 0
+        total: 2
+      status: completed
+      metadata: null
+      last_active_at: 1796494041
+      expires_after: null
+      expires_at: null
+- filename: t8
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+    query_params: {}
+    body:
+      expires_after:
+        anchor: last_active_at
+        days: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      object: vector_store
+      created_at: 1796494041
+      name: updated
+      description: null
+      usage_bytes: 182
+      file_counts:
+        in_progress: 0
+        completed: 2
+        failed: 0
+        cancelled: 0
+        total: 2
+      status: completed
+      metadata: null
+      last_active_at: 1796494041
+      expires_after:
+        anchor: last_active_at
+        days: 1
+      expires_at: 1796580441
+- filename: t9
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      object: vector_store
+      created_at: 1796494041
+      name: updated
+      description: null
+      usage_bytes: 182
+      file_counts:
+        in_progress: 0
+        completed: 2
+        failed: 0
+        cancelled: 0
+        total: 2
+      status: completed
+      metadata: null
+      last_active_at: 1796494041
+      expires_after:
+        anchor: last_active_at
+        days: 1
+      expires_at: 1796580441
+- filename: t10
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b/files/file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+    query_params: {}
+    body:
+      attributes:
+        team: releases
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+      object: vector_store.file
+      created_at: 1796494041
+      vector_store_id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      status: completed
+      usage_bytes: 91
+      attributes:
+        team: releases
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      last_error: null
+- filename: t11
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b/files/file-01a24763-a32f-7c33-adf1-aa9b305ee4f7/content
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.file_content.page
+      data:
+      - type: text
+        text: 'Deployment checklist
+
+          - Region: eu-west
+
+          - Release codeword: PAPAYA-7
+
+          - Owner: platform team
+
+          '
+      has_more: false
+      next_page: null
+- filename: t12
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b/files/file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+    query_params: {}
+    body:
+      attributes: null
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+      object: vector_store.file
+      created_at: 1796494041
+      vector_store_id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      status: completed
+      usage_bytes: 91
+      attributes: {}
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      last_error: null
+- filename: t13
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b/files
+    query_params:
+      filter: completed
+      limit: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a24763-a343-7cf3-a99f-1069881cbe3a
+        object: vector_store.file
+        created_at: 1796494041
+        vector_store_id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+        status: completed
+        usage_bytes: 91
+        attributes: {}
+        chunking_strategy:
+          type: static
+          static:
+            max_chunk_size_tokens: 800
+            chunk_overlap_tokens: 400
+        last_error: null
+      first_id: file-01a24763-a343-7cf3-a99f-1069881cbe3a
+      last_id: file-01a24763-a343-7cf3-a99f-1069881cbe3a
+      has_more: true
+- filename: t14
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b/files
+    query_params:
+      after: file-01a24763-a343-7cf3-a99f-1069881cbe3a
+      filter: completed
+      limit: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+        object: vector_store.file
+        created_at: 1796494041
+        vector_store_id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+        status: completed
+        usage_bytes: 91
+        attributes: {}
+        chunking_strategy:
+          type: static
+          static:
+            max_chunk_size_tokens: 800
+            chunk_overlap_tokens: 400
+        last_error: null
+      first_id: file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+      last_id: file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+      has_more: false
+- filename: t15
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b/files
+    query_params:
+      filter: failed
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data: []
+      first_id: null
+      last_id: null
+      has_more: false
+- filename: t16
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a24763-9c4b-72c2-908a-87a010993a89
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a24763-9c4b-72c2-908a-87a010993a89
+      object: vector_store
+      created_at: 1796494040
+      name: ''
+      description: null
+      usage_bytes: 0
+      file_counts:
+        in_progress: 0
+        completed: 0
+        failed: 0
+        cancelled: 0
+        total: 0
+      status: expired
+      metadata: {}
+      last_active_at: 1796494040
+      expires_after:
+        anchor: last_active_at
+        days: 1
+      expires_at: 1
+- filename: t17
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a24763-9c4b-72c2-908a-87a010993a89/files
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Vector store not found
+        type: not_found
+        code: not_found
+- filename: t18
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a24763-9c4b-72c2-908a-87a010993a89/search
+    query_params: {}
+    body:
+      query: release
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Vector store not found
+        type: not_found
+        code: not_found
+- filename: t19
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a24763-9c4b-72c2-908a-87a010993a89
+    query_params: {}
+    body:
+      expires_after: null
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Vector store not found or expired
+        type: not_found
+        code: not_found
+- filename: t20
+  request:
+    method: DELETE
+    path: /v1/vector_stores/vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a24763-a350-7613-bdc2-e0aa4faeaa2b
+      object: vector_store.deleted
+      deleted: true
+- filename: t21
+  request:
+    method: DELETE
+    path: /v1/files/file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24763-a32f-7c33-adf1-aa9b305ee4f7
+      object: file
+      deleted: true
+- filename: t22
+  request:
+    method: DELETE
+    path: /v1/files/file-01a24763-a343-7cf3-a99f-1069881cbe3a
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a24763-a343-7cf3-a99f-1069881cbe3a
+      object: file
+      deleted: true

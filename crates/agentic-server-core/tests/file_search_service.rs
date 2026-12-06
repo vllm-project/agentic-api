@@ -937,6 +937,7 @@ async fn before_pagination_returns_adjacent_files_stores_and_attachments() {
             order: Some(order),
             after: None,
             purpose: None,
+            filter: None,
         };
         let page = service.list_files(&before(&file_ids[5])).await.unwrap();
         assert!(page.has_more);
