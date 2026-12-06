@@ -3114,6 +3114,78 @@ def _record_files_search_lifecycle(client: httpx.Client, proxy_url: str, target:
             _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
 
 
+def _record_files_batches(client: httpx.Client, proxy_url: str) -> None:
+    """Record batch status, membership, duplicate and existing-attachment behavior."""
+    uploaded: list[str] = []
+    store_id = None
+    notes = FILES_TEXT_FIXTURE.read_bytes()
+
+    def upload(filename: str, content: bytes, media_type: str) -> str:
+        file_id = _payload_id(_files_upload(client, proxy_url, filename, content, media_type, "assistants"))
+        if not file_id:
+            raise click.ClickException(f"Batch probe upload {filename!r} has no ID")
+        uploaded.append(file_id)
+        return file_id
+
+    def wait_for_batch(path: str) -> None:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            response = _files_request(client, proxy_url, "GET", path)
+            response.raise_for_status()
+            if response.json().get("status") != "in_progress":
+                return
+            time.sleep(1)
+        raise click.ClickException("Batch probe did not reach a terminal status within 60 seconds")
+
+    try:
+        first = upload("batch-notes.txt", notes, "text/plain")
+        malformed = upload("batch-malformed.txt", b"\xff\xfe", "text/plain")
+        pending = upload("batch-cancel.txt", notes, "text/plain")
+        store = _files_request(client, proxy_url, "POST", "/v1/vector_stores", json={"name": "batch probe"})
+        store.raise_for_status()
+        store_id = _payload_id(store.json())
+        if not store_id:
+            raise click.ClickException("Batch probe vector store has no ID")
+        batches = f"/v1/vector_stores/{store_id}/file_batches"
+
+        created = _files_request(client, proxy_url, "POST", batches, json={
+            "files": [{"file_id": first, "attributes": {"probe": "first"}}, {"file_id": malformed}],
+        })
+        created.raise_for_status()
+        batch_id = _payload_id(created.json())
+        if not batch_id:
+            raise click.ClickException("Batch probe has no batch ID")
+        batch = f"{batches}/{batch_id}"
+        wait_for_batch(batch)
+        page = _files_request(client, proxy_url, "GET", f"{batch}/files", params={"limit": 1})
+        page.raise_for_status()
+        if page.json().get("has_more") and (cursor := page.json().get("last_id")):
+            _files_request(client, proxy_url, "GET", f"{batch}/files", params={"limit": 1, "after": cursor})
+        for status in ("completed", "failed"):
+            _files_request(client, proxy_url, "GET", f"{batch}/files", params={"filter": status})
+
+        # Record both successful and rejected responses unchanged; attachment policy
+        # can differ between targets. Deleting the store cleans up any extra batches.
+        _files_request(client, proxy_url, "POST", batches, json={"file_ids": [first, first]})
+        _files_request(client, proxy_url, "POST", batches, json={"file_ids": [first]})
+        _files_request(client, proxy_url, "POST", batches, json={"file_ids": [malformed]})
+
+        created = _files_request(client, proxy_url, "POST", batches, json={"file_ids": [pending]})
+        created.raise_for_status()
+        cancel_id = _payload_id(created.json())
+        if not cancel_id:
+            raise click.ClickException("Batch cancellation probe has no batch ID")
+        cancelled_batch = f"{batches}/{cancel_id}"
+        _files_request(client, proxy_url, "POST", f"{cancelled_batch}/cancel")
+        wait_for_batch(cancelled_batch)
+        _files_request(client, proxy_url, "GET", f"{cancelled_batch}/files", params={"filter": "cancelled"})
+    finally:
+        if store_id:
+            _files_request(client, proxy_url, "DELETE", f"/v1/vector_stores/{store_id}")
+        for file_id in uploaded:
+            _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
+
+
 def run_files(
     client: httpx.Client,
     proxy_url: str,
@@ -3144,6 +3216,8 @@ def run_files(
         _record_files_search_deletion(client, proxy_url, target)
     if scenario in {"search-lifecycle", "all"}:
         _record_files_search_lifecycle(client, proxy_url, target)
+    if scenario in {"batches", "all"}:
+        _record_files_batches(client, proxy_url)
     if scenario in {"compact", "all"}:
         _record_files_compact(client, proxy_url, model, max_output_tokens)
 
@@ -3950,7 +4024,7 @@ def run_responses(
 )
 @click.option(
     "--files-scenario",
-    type=click.Choice(["text", "image", "errors", "api", "expiration", "input", "search", "search-ranking", "search-history", "search-deletion", "search-lifecycle", "compact", "all"]),
+    type=click.Choice(["text", "image", "errors", "api", "expiration", "input", "search", "search-ranking", "search-history", "search-deletion", "search-lifecycle", "batches", "compact", "all"]),
     default="all",
     show_default=True,
     help="Fixed Files API scenario (for --mode files).",

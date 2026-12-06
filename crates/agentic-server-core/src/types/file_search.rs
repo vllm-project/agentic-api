@@ -1,11 +1,13 @@
 //! Typed contracts for durable files, vector stores, and retrieval.
 
+mod batches;
 mod chunking;
 mod config;
 mod files;
 mod filter;
 mod id;
 mod lifecycle;
+pub use batches::{BatchStatus, CreateFileBatchRequest, FileBatchObject};
 pub use chunking::{ChunkingStrategy, ContextualChunking, StaticChunking};
 pub use config::{FileSearchConfig, PgvectorConfig, PgvectorIndex};
 pub use files::{FILE_PURPOSES, FileExpirationAnchor, FileExpiresAfter, FileObject};
@@ -28,6 +30,8 @@ use crate::{error::Error, types::vector_stores::Ranker};
 pub enum FileSearchError {
     #[error("{0}")]
     InvalidRequest(String),
+    #[error("{0}")]
+    UnsupportedFile(String),
     #[error("{0}")]
     NotFound(String),
     /// A Files API lookup that matches no stored file, as the recorded response reports it.
@@ -76,7 +80,7 @@ impl FileSearchError {
     #[must_use]
     pub const fn status_code(&self) -> u16 {
         match self {
-            Self::InvalidRequest(_) | Self::FileRejected { .. } => 400,
+            Self::InvalidRequest(_) | Self::UnsupportedFile(_) | Self::FileRejected { .. } => 400,
             #[cfg(feature = "file-search-pdf")]
             Self::PdfParse(_) => 400,
             Self::NotFound(_) | Self::FileNotFound { .. } => 404,
@@ -95,6 +99,7 @@ impl FileSearchError {
     pub fn public_message(&self) -> String {
         match self {
             Self::InvalidRequest(message)
+            | Self::UnsupportedFile(message)
             | Self::NotFound(message)
             | Self::Conflict(message)
             | Self::Unavailable(message) => message.clone(),

@@ -122,7 +122,7 @@ pub(crate) async fn pin_postgres_persistence_schema(connection: &mut sqlx::AnyCo
          AND table_relation.relkind IN ('r', 'p', 'v', 'm', 'f') \
          AND table_relation.relname IN ('_sqlx_migrations', 'conversations', 'items', 'responses', \
               'file_search_files', 'file_search_blob_cleanup', 'file_search_stores', \
-              'file_search_attachments', 'file_search_chunks', 'file_search_vec_map', 'message_threads') \
+              'file_search_attachments', 'file_search_chunks', 'file_search_vec_map', 'message_threads', 'file_search_batches', 'file_search_jobs') \
          ORDER BY table_namespace.nspname::text",
     )
     .fetch_all(&mut *connection)
@@ -441,7 +441,12 @@ mod tests {
             .execute(pool.as_ref())
             .await
             .unwrap();
+        assert!(verify_persistence_ready(pool.as_ref()).await.is_err());
         sqlx::raw_sql(include_str!("../../migrations/0016_vector_store_lifecycle.sql"))
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0017_vector_store_batches.sql"))
             .execute(pool.as_ref())
             .await
             .unwrap();
@@ -556,6 +561,7 @@ mod tests {
             include_str!("../../migrations/0014_background_responses.sql"),
             include_str!("../../migrations/0015_file_expiration.sql"),
             include_str!("../../migrations/0016_vector_store_lifecycle.sql"),
+            include_str!("../../migrations/0017_vector_store_batches.sql"),
         ] {
             sqlx::raw_sql(migration).execute(&mut *connection).await.unwrap();
         }
@@ -611,6 +617,7 @@ mod tests {
             include_str!("../../migrations/0014_background_responses.sql"),
             include_str!("../../migrations/0015_file_expiration.sql"),
             include_str!("../../migrations/0016_vector_store_lifecycle.sql"),
+            include_str!("../../migrations/0017_vector_store_batches.sql"),
         ] {
             sqlx::raw_sql(migration)
                 .execute(&mut *connection)

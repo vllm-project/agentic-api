@@ -21,6 +21,8 @@ pub(crate) const MAX_CORPUS_CHUNKS: i64 = 10_000;
 /// The default SQL-backed file metadata and exact chunk repository.
 #[derive(Clone)]
 pub struct FileSearchStorage {
+    #[cfg(test)]
+    pub(crate) batch_test_hooks: Arc<std::sync::OnceLock<Arc<model::batches::BatchTestHooks>>>,
     pool: Arc<DbPool>,
 }
 
@@ -93,7 +95,11 @@ impl FileSearchStorage {
     /// Creates the default SQL file search repository.
     #[must_use]
     pub fn new(pool: Arc<DbPool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            #[cfg(test)]
+            batch_test_hooks: Arc::default(),
+        }
     }
 
     pub(crate) fn db_pool(&self) -> &DbPool {

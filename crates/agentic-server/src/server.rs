@@ -21,12 +21,12 @@ use agentic_core::executor::ExecutionContext;
 use agentic_core::executor::inference::direct::DirectInferenceBackend;
 use agentic_core::proxy::ProxyState;
 use agentic_core::readiness::{llm_readiness_client, wait_llm_ready};
-use tokio::{net::TcpListener, task::JoinSet};
+use agentic_core::tool::file_search::{FileSearchError, FileSearchRuntime};
+use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 const GATEWAY_DRAIN_TIMEOUT: Duration = Duration::from_secs(8);
-const FILE_BLOB_CLEANUP_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Transport-level gateway settings resolved before the server starts.
 ///
@@ -47,6 +47,8 @@ pub struct GatewayOptions<'a> {
 pub enum ServerError {
     #[error(transparent)]
     Core(#[from] CoreError),
+    #[error(transparent)]
+    FileSearch(#[from] FileSearchError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("failed to initialize OIDC authentication: {0}")]
@@ -105,36 +107,11 @@ async fn serve_gateway(
     let websocket_tracker = state.websocket_tracker.clone();
     let messages_threads = state.exec_ctx.messages_threads.clone();
     let shutdown_on_error = shutdown_token.clone();
-    let cleanup_service = state.exec_ctx.file_handler.service().cloned();
     let background_jobs = state.exec_ctx.background_jobs().clone();
     let router = build_router_with_auth(state, &server_config, authenticator);
     let listener = TcpListener::bind(&addr).await?;
     let addr = listener.local_addr()?;
     info!("gateway listening on {addr}");
-    let mut cleanup_workers = JoinSet::new();
-    if let Ok(service) = cleanup_service {
-        let cleanup_shutdown = shutdown_token.clone();
-        cleanup_workers.spawn(async move {
-            let mut interval = tokio::time::interval_at(
-                tokio::time::Instant::now() + FILE_BLOB_CLEANUP_INTERVAL,
-                FILE_BLOB_CLEANUP_INTERVAL,
-            );
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    () = cleanup_shutdown.cancelled() => break,
-                    _ = interval.tick() => {
-                        if let Err(error) = service.cleanup_expired_vector_stores(100).await {
-                            warn!(%error, "vector store expiration cleanup failed; will retry");
-                        }
-                        if let Err(error) = service.cleanup_expired_files().await {
-                            warn!(%error, "file expiration or blob reconciliation failed; will retry");
-                        }
-                    }
-                }
-            }
-        });
-    }
     // Rate limiting tells callers apart by peer address when OIDC is off.
     let server = axum::serve(
         gateway_listener(listener),
@@ -165,16 +142,6 @@ async fn serve_gateway(
     };
     if result.is_err() {
         shutdown_on_error.cancel();
-    }
-    // JoinSet aborts its tasks if this server future is dropped early. On a
-    // normal exit, abort and join the periodic worker before returning.
-    cleanup_workers.abort_all();
-    while let Some(joined) = cleanup_workers.join_next().await {
-        if let Err(error) = joined
-            && !error.is_cancelled()
-        {
-            warn!(%error, "file blob reconciliation worker failed");
-        }
     }
     websocket_tracker.wait_until_idle().await;
     messages_threads.shutdown().await;
@@ -280,7 +247,32 @@ pub async fn run(config: Config, gateway: GatewayOptions<'_>) -> Result<(), Serv
     };
     wait_until_llm_ready(&config).await?;
     let state = build_state(&config, CancellationToken::new(), max_request_body_size, None).await?;
-    serve_gateway_until_signal(state, host, port, authenticator, rate_limit).await
+    let file_search = start_file_search(&state);
+    let served = serve_gateway_until_signal(state, host, port, authenticator, rate_limit).await;
+    stop_file_search(file_search, served).await
+}
+
+fn start_file_search(state: &AppState) -> Option<FileSearchRuntime> {
+    state
+        .exec_ctx
+        .file_handler
+        .service()
+        .ok()
+        .cloned()
+        .map(|service| FileSearchRuntime::start_with_shutdown(service, state.shutdown_token.child_token()))
+}
+
+async fn stop_file_search(
+    runtime: Option<FileSearchRuntime>,
+    served: Result<(), ServerError>,
+) -> Result<(), ServerError> {
+    let stopped = match runtime {
+        Some(runtime) => runtime.shutdown().await,
+        None => Ok(()),
+    };
+    served?;
+    stopped?;
+    Ok(())
 }
 
 /// Spawn vLLM as a subprocess and run the gateway in the foreground.
@@ -335,22 +327,27 @@ pub async fn run_with_llm(
             } => state?,
         };
 
+        let file_search = start_file_search(&state);
         let gateway = serve_gateway(state, host, port, authenticator, rate_limit);
         tokio::pin!(gateway);
 
-        tokio::select! {
-            gateway = &mut gateway => gateway,
-            status = child.wait() => {
-                shutdown_token.cancel();
-                let status = status?;
-                Err(ServerError::from(CoreError::LlmProcessExited { status: status.to_string() }))
-            },
-            () = &mut shutdown => {
-                info!("shutdown signal received");
-                shutdown_token.cancel();
-                drain_gateway(gateway.as_mut()).await
+        let served = async {
+            tokio::select! {
+                result = &mut gateway => result,
+                status = child.wait() => {
+                    shutdown_token.cancel();
+                    let status = status?;
+                    Err(ServerError::from(CoreError::LlmProcessExited { status: status.to_string() }))
+                },
+                () = &mut shutdown => {
+                    info!("shutdown signal received");
+                    shutdown_token.cancel();
+                    drain_gateway(gateway.as_mut()).await
+                }
             }
         }
+        .await;
+        stop_file_search(file_search, served).await
     }
     .await;
 

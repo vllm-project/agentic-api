@@ -10,6 +10,7 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 use super::{
     embeddings::Embeddings,
@@ -17,6 +18,9 @@ use super::{
     models::Models,
     provider::{FileBlobStore, FileSearchRepository},
 };
+
+mod batches;
+pub use batches::FileSearchRuntime;
 
 mod files;
 mod search;
@@ -37,6 +41,8 @@ pub use files::{FileDownload, FileUpload};
 /// Maximum accepted size for one uploaded file.
 pub const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
 pub(super) const MAX_BUFFERED_FILE_BYTES: usize = 20 * 1024 * 1024;
+
+const INGESTION_WORKERS: usize = 4;
 
 struct CancelIngestionOnDrop(Arc<AtomicBool>);
 
@@ -257,6 +263,18 @@ impl FileSearchService {
         dimensions: Option<usize>,
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Result<PreparedAttachment, FileSearchError> {
+        self.prepare_cancellable(store_id, request, dimensions, permit, &CancellationToken::new())
+            .await
+    }
+
+    async fn prepare_cancellable(
+        &self,
+        store_id: &str,
+        request: AttachFileRequest,
+        dimensions: Option<usize>,
+        permit: Arc<OwnedSemaphorePermit>,
+        cancellation: &CancellationToken,
+    ) -> Result<PreparedAttachment, FileSearchError> {
         validate_attributes(&request.attributes)?;
         validate_file_id(&request.file_id)?;
         let uploaded = self.storage.file(&request.file_id).await?;
@@ -273,25 +291,36 @@ impl FileSearchService {
         let worker_permit = permit.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let _cancel_on_drop = CancelIngestionOnDrop(cancelled.clone());
-        let document = tokio::task::spawn_blocking(move || {
+        let parser_cancelled = cancelled.clone();
+        let mut parser = tokio::task::spawn_blocking(move || {
             let _permit = worker_permit;
             ingest::extract_and_chunk(bytes, &filename, &uploaded.content_type, &chunking, &cancelled)
-        })
-        .await??;
+        });
+        let document = tokio::select! {
+            result = &mut parser => result??,
+            () = cancellation.cancelled() => {
+                parser_cancelled.store(true, Ordering::Relaxed);
+                let _ = parser.await?;
+                return Err(ingestion_stopped());
+            }
+        };
         let contextualized = if let ChunkingStrategy::Contextual { contextual } = &strategy {
-            Some(
+            let contextualization =
                 self.models
-                    .contextualize(&document.text, document.token_count, &document.chunks, contextual)
-                    .await?,
-            )
+                    .contextualize(&document.text, document.token_count, &document.chunks, contextual);
+            Some(tokio::select! {
+                result = contextualization => result?,
+                () = cancellation.cancelled() => return Err(ingestion_stopped()),
+            })
         } else {
             None
         };
         let texts = document.chunks;
         let vectors = if let Some(embeddings) = &self.embeddings {
-            embeddings
-                .embed(contextualized.as_deref().unwrap_or(&texts), dimensions)
-                .await?
+            tokio::select! {
+                result = embeddings.embed(contextualized.as_deref().unwrap_or(&texts), dimensions) => result?,
+                () = cancellation.cancelled() => return Err(ingestion_stopped()),
+            }
         } else {
             Vec::new()
         };
@@ -395,6 +424,10 @@ fn decode_content(encoded: &str) -> Result<Vec<u8>, FileSearchError> {
         .decode(encoded)
         .map_err(|_| FileSearchError::Unavailable("Stored file content could not be decoded".into()))
 }
+fn ingestion_stopped() -> FileSearchError {
+    FileSearchError::Unavailable("Ingestion stopped".into())
+}
+
 fn validate_list(params: &ListParams) -> Result<(), FileSearchError> {
     if !(1..=100).contains(&params.limit.unwrap_or(20)) {
         return invalid("limit must be between 1 and 100");

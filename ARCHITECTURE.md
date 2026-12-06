@@ -2385,6 +2385,10 @@ the operator enables it, and Eryx runtime readiness succeeds.
   repository search, rerank bounded candidates after retrieval, or add embedding context during ingestion.
   They use a deployment allowlist in `types/vector_stores.rs`. Retrieval models never replace original stored passages.
   See [file search](docs/api/file-search.md) for configuration, resource limits, and optional PDF ingestion.
+  The server owns and joins the file search maintenance runtime. Its batch workers prepare attachments using
+  the same service as synchronous ingestion. The storage model persists
+  membership, source generations, and renewable claims, then fences the shared
+  chunk publication transaction against lease loss and parent changes.
 - **`async_execution.rs`** — the model-visible hints for async client tools. A vLLM-served
   model stops at a call, so the gateway continues the response with the call pending.
   `FunctionHandler`, `CustomHandler`, and `CodexNamespaceHandler` normalization append

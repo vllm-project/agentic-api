@@ -14,6 +14,7 @@ pub struct VectorStoresConfig {
     pub chunk_retrieval_params: ChunkRetrievalParams,
     pub contextual_retrieval_params: ContextualRetrievalParams,
     pub rewrite_query_params: Option<RewriteQueryParams>,
+    pub file_batch_params: FileBatchParams,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -140,6 +141,23 @@ impl Default for RewriteQueryParams {
         }
     }
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FileBatchParams {
+    pub max_concurrent_files_per_batch: usize,
+    pub file_batch_chunk_size: usize,
+    pub cleanup_interval_seconds: u64,
+}
+impl Default for FileBatchParams {
+    fn default() -> Self {
+        Self {
+            max_concurrent_files_per_batch: 3,
+            file_batch_chunk_size: 10,
+            cleanup_interval_seconds: 30,
+        }
+    }
+}
+
 impl VectorStoresConfig {
     /// Checks all deployment bounds and registered model references before serving traffic.
     /// # Errors
@@ -219,6 +237,13 @@ impl VectorStoresConfig {
                 || rewrite.prompt.len() > 16384)
         {
             return invalid("invalid query rewrite token limit, temperature, or prompt (requires {query})");
+        }
+        let batch = &self.file_batch_params;
+        if !(1..=32).contains(&batch.max_concurrent_files_per_batch)
+            || !(1..=1000).contains(&batch.file_batch_chunk_size)
+            || !(1..=604_800).contains(&batch.cleanup_interval_seconds)
+        {
+            return invalid("invalid file batch concurrency, chunk size, or cleanup interval");
         }
         Ok(())
     }
