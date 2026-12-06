@@ -47,23 +47,7 @@ impl PgvectorStorage {
             self.schema.maintain_index(pool).await?;
         }
         let mut tx = pool.begin().await?;
-        let settings = match self.schema.index() {
-            PgvectorIndex::Hnsw { ef_search, .. } => [
-                ("hnsw.ef_search", ef_search.to_string()),
-                ("hnsw.iterative_scan", "strict_order".into()),
-            ],
-            PgvectorIndex::Ivfflat { probes, .. } => [
-                ("ivfflat.probes", probes.to_string()),
-                ("ivfflat.iterative_scan", "relaxed_order".into()),
-            ],
-        };
-        for (key, value) in settings {
-            sqlx::query("SELECT set_config($1, $2, true)")
-                .bind(key)
-                .bind(value)
-                .execute(&mut *tx)
-                .await?;
-        }
+        configure_candidate_scan(&mut tx, self.schema.index()).await?;
         let mut seen = HashSet::new();
         let mut chunks = Vec::new();
         let mut candidate_bytes = 0usize;
@@ -149,6 +133,30 @@ impl PgvectorStorage {
         tx.commit().await?;
         Ok(chunks)
     }
+}
+
+async fn configure_candidate_scan(
+    connection: &mut sqlx::AnyConnection,
+    index: PgvectorIndex,
+) -> Result<(), FileSearchError> {
+    let settings = match index {
+        PgvectorIndex::Hnsw { ef_search, .. } => [
+            ("hnsw.ef_search", ef_search.to_string()),
+            ("hnsw.iterative_scan", "strict_order".into()),
+        ],
+        PgvectorIndex::Ivfflat { probes, .. } => [
+            ("ivfflat.probes", probes.to_string()),
+            ("ivfflat.iterative_scan", "relaxed_order".into()),
+        ],
+    };
+    for (key, value) in settings {
+        sqlx::query("SELECT set_config($1, $2, true)")
+            .bind(key)
+            .bind(value)
+            .execute(&mut *connection)
+            .await?;
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_vector(vector: &[f64], dimensions: usize) -> Result<(), FileSearchError> {
