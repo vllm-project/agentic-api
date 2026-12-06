@@ -108,6 +108,76 @@ fn strict_rejects_a_second_created_after_the_terminal_event() {
 }
 
 #[test]
+fn lenient_absorbs_a_post_terminal_frame_with_an_invalid_output_index() {
+    let mut acc = ResponseAccumulator::with_validation(Validation::Lenient);
+    let mut translator = TranslationDispatcher::new(TranslationContext::default());
+    for event in [
+        json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}),
+    ] {
+        RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {event}")), &mut translator).unwrap();
+    }
+    assert_eq!(acc.stream_lifecycle, StreamLifecycle::Terminal);
+
+    // Normalization runs before the terminal guard, so a late frame that the
+    // normalizer rejects must still be absorbed instead of failing the round.
+    let late = json!({"type":"response.output_text.delta","output_index":-1,"item_id":"msg_1","delta":"late"});
+    assert!(
+        RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {late}")), &mut translator)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(acc.stream_lifecycle, StreamLifecycle::Terminal);
+    assert_eq!(acc.response_id, "resp_1");
+    let payload = acc.finish("model", None).unwrap();
+    assert_eq!(payload.status, "completed");
+    assert!(payload.output.is_empty());
+}
+
+#[test]
+fn strict_rejects_a_post_terminal_frame_with_an_invalid_output_index() {
+    let mut acc = ResponseAccumulator::with_validation(Validation::Strict);
+    let mut translator = TranslationDispatcher::new(TranslationContext::default());
+    for event in [
+        json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}),
+    ] {
+        RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {event}")), &mut translator).unwrap();
+    }
+    assert_eq!(acc.stream_lifecycle, StreamLifecycle::Terminal);
+
+    let late = json!({"type":"response.output_text.delta","output_index":-1,"item_id":"msg_1","delta":"late"});
+    let error = RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {late}")), &mut translator)
+        .unwrap_err();
+    assert!(error.to_string().contains("invalid 'output_index'"));
+}
+
+#[test]
+fn an_invalid_output_index_before_the_terminal_event_is_rejected_by_both_policies() {
+    for validation in [Validation::Strict, Validation::Lenient] {
+        let mut acc = ResponseAccumulator::with_validation(validation);
+        let mut translator = TranslationDispatcher::new(TranslationContext::default());
+        for event in [
+            json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
+            json!({"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress"}}),
+        ] {
+            RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {event}")), &mut translator)
+                .unwrap();
+        }
+        assert_eq!(acc.stream_lifecycle, StreamLifecycle::InProgress);
+
+        let invalid = json!({"type":"response.output_text.delta","output_index":-1,"item_id":"msg_1","delta":"late"});
+        let error =
+            RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {invalid}")), &mut translator)
+                .unwrap_err();
+        assert!(error.to_string().contains("invalid 'output_index'"));
+        assert_eq!(acc.stream_lifecycle, StreamLifecycle::InProgress);
+    }
+}
+
+#[test]
 fn malformed_data_is_rejected_or_skipped_without_affecting_translation() {
     for validation in [Validation::Strict, Validation::Lenient] {
         let mut acc = ResponseAccumulator::with_validation(validation);
