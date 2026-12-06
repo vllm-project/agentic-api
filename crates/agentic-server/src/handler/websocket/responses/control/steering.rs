@@ -278,12 +278,12 @@ impl Controls {
         if !target.close_unprepared_successor()? {
             return Ok(());
         }
-        self.tasks.spawn(async move {
+        let handle = self.tasks.spawn(async move {
             ControlCompletion {
-                bytes: 0,
                 result: target.fail_successor().await,
             }
         });
+        self.control_bytes.insert(handle.id(), 0);
         Ok(())
     }
 

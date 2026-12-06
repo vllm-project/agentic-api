@@ -94,7 +94,7 @@ pub(super) async fn responses_ws_loop(
                     if draining { multiplexer.controls.cancel_live_controls(); }
                 }
             }
-            completion = multiplexer.controls.tasks.join_next(), if !multiplexer.controls.tasks.is_empty() => {
+            completion = multiplexer.controls.tasks.join_next_with_id(), if !multiplexer.controls.tasks.is_empty() => {
                 if let Some(completion) = completion
                     && !multiplexer.controls.finish(completion) { client_disconnected = true; break; }
             }

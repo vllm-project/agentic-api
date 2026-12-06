@@ -29,7 +29,7 @@ use std::{
 };
 use tokio::{
     sync::{mpsc, oneshot},
-    task::JoinSet,
+    task::{Id, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -60,7 +60,6 @@ struct RetainedRoute {
     completed: Option<Instant>,
 }
 pub(super) struct ControlCompletion {
-    bytes: usize,
     pub(super) result: Result<(), WsError>,
 }
 
@@ -79,6 +78,9 @@ pub(super) struct Controls {
     steering_rejection_bytes: Arc<AtomicUsize>,
     next_ordinal: usize,
     bytes: usize,
+    // Reservation per admitted control task, keyed by its JoinSet id. Kept
+    // outside the task so a panic can still refund what `dispatch` charged.
+    control_bytes: HashMap<Id, usize>,
     rejected_owner: Option<ResponseRunOwner>,
     outbound: mpsc::Sender<WsOutboundEvent>,
     limit: WsEventLimit,
@@ -102,6 +104,7 @@ impl Controls {
             steering_rejection_bytes: Arc::new(AtomicUsize::new(0)),
             next_ordinal: 0,
             bytes: 0,
+            control_bytes: HashMap::new(),
             rejected_owner: None,
             outbound,
             limit,
@@ -259,12 +262,11 @@ impl Controls {
         let outbound = self.outbound.clone();
         let limit = self.limit;
         self.bytes += bytes;
-        self.tasks.spawn(async move {
+        let handle = self.tasks.spawn(async move {
             let lane = route.as_ref().and_then(|route| route.lane.clone());
             if let Some(event) = super::websocket_identity_error_event(principal.as_deref()) {
                 let _ = super::queue_ws_json(&outbound, event, lane.as_ref(), limit).await;
                 return ControlCompletion {
-                    bytes,
                     result: Err(WsError::SendFailed),
                 };
             }
@@ -283,26 +285,33 @@ impl Controls {
                     let _ = super::queue_ws_json(&outbound, frame, lane.as_ref(), limit).await;
                 }
             }
-            ControlCompletion { bytes, result }
+            ControlCompletion { result }
         });
+        self.control_bytes.insert(handle.id(), bytes);
         Ok(())
     }
-    pub(super) fn finish(&mut self, completion: Result<ControlCompletion, tokio::task::JoinError>) -> bool {
-        match completion {
-            Ok(completion) => {
-                self.bytes -= completion.bytes;
-                match completion.result {
-                    Ok(()) => true,
-                    Err(error) => {
-                        tracing::debug!(%error, "responses websocket control ended with a transport failure");
-                        false
-                    }
-                }
-            }
+    pub(super) fn finish(&mut self, completion: Result<(Id, ControlCompletion), tokio::task::JoinError>) -> bool {
+        // The reservation is keyed outside the task so a panic still refunds it.
+        let (id, completion) = match completion {
+            Ok((id, completion)) => (id, Some(completion)),
             Err(error) => {
+                let id = error.id();
                 tracing::warn!(%error, "responses websocket control task failed");
-                false
+                (id, None)
             }
+        };
+        if let Some(bytes) = self.control_bytes.remove(&id) {
+            self.bytes = self.bytes.saturating_sub(bytes);
+        }
+        match completion {
+            Some(completion) => match completion.result {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::debug!(%error, "responses websocket control ended with a transport failure");
+                    false
+                }
+            },
+            None => false,
         }
     }
     pub(super) async fn shutdown(&mut self) {
@@ -577,7 +586,7 @@ mod steering_tests {
         assert_eq!(target.state.lock().unwrap().phase, SteeringPhase::Closed);
         assert!(target.state.lock().unwrap().phase.require_ready().is_err());
         assert!(target.automatic_request().unwrap().is_none());
-        let completion = controls.tasks.join_next().await.unwrap();
+        let completion = controls.tasks.join_next_with_id().await.unwrap();
         assert!(controls.finish(completion));
         let failure = receive.recv().await.unwrap();
         let wire: serde_json::Value = agentic_core::utils::common::deserialize_from_str(&failure.0).unwrap();
@@ -603,7 +612,7 @@ mod steering_tests {
         assert_eq!(target.state.lock().unwrap().phase, SteeringPhase::Closed);
         assert!(target.state.lock().unwrap().phase.require_ready().is_err());
         assert!(target.automatic_request().unwrap().is_none());
-        let completion = controls.tasks.join_next().await.unwrap();
+        let completion = controls.tasks.join_next_with_id().await.unwrap();
         assert!(controls.finish(completion));
         {
             let mut state = target.state.lock().unwrap();
@@ -670,5 +679,25 @@ mod steering_tests {
         controls.shutdown().await;
         assert!(controls.steering_workers.is_empty());
         assert!(controls.relays.is_empty());
+    }
+
+    #[tokio::test]
+    async fn panicking_control_task_refunds_reserved_bytes() {
+        let (outbound, _receive) = mpsc::channel(8);
+        let mut controls = Controls::new(outbound, WsEventLimit(4096));
+        // Mirror what `dispatch` records: spawn via the same JoinSet and key
+        // the reservation by the handle id that `finish` will see again.
+        let handle = controls.tasks.spawn(async {
+            panic!("control task failed");
+        });
+        let id = handle.id();
+        controls.bytes = 128;
+        controls.control_bytes.insert(id, 128);
+
+        let completion = controls.tasks.join_next_with_id().await.unwrap();
+        assert!(!controls.finish(completion));
+        assert_eq!(controls.bytes, 0, "a failed control task must release its reservation");
+        assert!(controls.control_bytes.is_empty());
+        controls.shutdown().await;
     }
 }

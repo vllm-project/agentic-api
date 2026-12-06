@@ -95,7 +95,7 @@ impl Controls {
             return Err(WsError::TooManyRequests);
         }
         let sink = self.unrouted.clone();
-        self.tasks.spawn(async move {
+        let handle = self.tasks.spawn(async move {
             let result = async {
                 sink.emit_steering(event).await?;
                 sink.flush().await?;
@@ -103,8 +103,9 @@ impl Controls {
             }
             .await;
             drop(charge);
-            ControlCompletion { bytes: 0, result }
+            ControlCompletion { result }
         });
+        self.control_bytes.insert(handle.id(), 0);
         Ok(())
     }
 }
