@@ -45,6 +45,69 @@ fn non_data_lines_do_not_change_lifecycle_or_satisfy_strict_finalization() {
 }
 
 #[test]
+fn lenient_terminal_is_absorbing_and_the_first_terminal_stays_authoritative() {
+    let mut acc = ResponseAccumulator::with_validation(Validation::Lenient);
+    let mut translator = TranslationDispatcher::new(TranslationContext::default());
+    let opening = json!({"type": "message", "id": "msg_1", "role": "assistant",
+        "status": "in_progress", "content": []});
+    let part = json!({"type": "output_text", "text": "HELLO", "annotations": [], "logprobs": []});
+    let mut done = opening.clone();
+    done["status"] = json!("completed");
+    done["content"] = json!([part]);
+    for event in [
+        json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.output_item.added","output_index":0,"item":opening}),
+        json!({"type":"response.output_item.done","output_index":0,"item":done}),
+        json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[done]}}),
+    ] {
+        RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {event}")), &mut translator).unwrap();
+    }
+    assert_eq!(acc.stream_lifecycle, StreamLifecycle::Terminal);
+
+    // A late upstream event must not resurrect the stream, change the response
+    // identity, append output, overwrite the terminal status, or emit a frame.
+    let late_item = json!({"type": "message", "id": "msg_2", "role": "assistant",
+        "status": "completed", "content": [part]});
+    for event in [
+        json!({"type":"response.created","response":{"id":"resp_2","status":"in_progress"}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_2","status":"in_progress"}}),
+        json!({"type":"response.output_item.added","output_index":0,"item":late_item}),
+        json!({"type":"response.output_item.done","output_index":0,"item":late_item}),
+        json!({"type":"response.failed","response":{"id":"resp_2","status":"failed"}}),
+        json!({"type":"response.incomplete","response":{"id":"resp_2","status":"incomplete"}}),
+    ] {
+        assert!(
+            RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {event}")), &mut translator)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(acc.stream_lifecycle, StreamLifecycle::Terminal);
+    assert_eq!(acc.response_id, "resp_1");
+    let payload = acc.finish("model", None).unwrap();
+    assert_eq!(payload.status, "completed");
+    assert_eq!(serde_json::to_value(&payload.output).unwrap(), json!([done]));
+}
+
+#[test]
+fn strict_rejects_a_second_created_after_the_terminal_event() {
+    let mut acc = ResponseAccumulator::with_validation(Validation::Strict);
+    let mut translator = TranslationDispatcher::new(TranslationContext::default());
+    for event in [
+        json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}),
+    ] {
+        RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {event}")), &mut translator).unwrap();
+    }
+    let late = json!({"type":"response.created","response":{"id":"resp_2","status":"in_progress"}});
+    let error = RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {late}")), &mut translator)
+        .unwrap_err();
+    assert!(error.to_string().contains("after its terminal event"));
+}
+
+#[test]
 fn malformed_data_is_rejected_or_skipped_without_affecting_translation() {
     for validation in [Validation::Strict, Validation::Lenient] {
         let mut acc = ResponseAccumulator::with_validation(validation);

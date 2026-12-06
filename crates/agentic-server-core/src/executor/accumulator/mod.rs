@@ -188,6 +188,23 @@ impl ResponseAccumulator {
     }
 
     fn process_normalized_event(&mut self, frame: &EventFrame) -> ExecutorResult<EventDisposition> {
+        if self.stream_lifecycle == StreamLifecycle::Terminal {
+            if self.validation == Validation::Strict {
+                return Err(invalid_stream(
+                    "upstream stream contains an event after its terminal event",
+                ));
+            }
+            let repeated_terminal = matches!(frame.payload, EventPayload::Response { .. })
+                && match frame.event_type {
+                    SSEEventType::ResponseCompleted => self.status == ResponseStatus::Completed,
+                    SSEEventType::ResponseFailed => self.status == ResponseStatus::Error,
+                    SSEEventType::ResponseIncomplete => self.status == ResponseStatus::Incomplete,
+                    _ => false,
+                };
+            if !repeated_terminal {
+                return Ok(EventDisposition::Ignore);
+            }
+        }
         let validated = match self.validation {
             Validation::Strict => {
                 let validated = validate_frame(frame).map_err(|error| invalid_stream(error.to_string()))?;
@@ -202,12 +219,6 @@ impl ResponseAccumulator {
 
     fn validate_strict_transition(&mut self, frame: &EventFrame) -> ExecutorResult<()> {
         let event_name = frame.wire.event_type.as_deref().unwrap_or("streaming event");
-        if self.stream_lifecycle == StreamLifecycle::Terminal {
-            return Err(invalid_stream(
-                "upstream stream contains an event after its terminal event",
-            ));
-        }
-
         match (&frame.event_type, &frame.payload) {
             (SSEEventType::ResponseCreated, EventPayload::Response { .. }) => {
                 if self.stream_lifecycle != StreamLifecycle::AwaitingCreated {
