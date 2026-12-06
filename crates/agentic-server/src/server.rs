@@ -13,7 +13,6 @@ use crate::app::{
     AppState, ReadinessTracker, ServerConfig, WebSocketTracker, build_router_with_auth, gateway_listener,
 };
 use crate::auth::{OidcAuthError, OidcAuthenticator, OidcConfig};
-use crate::rate_limit::RateLimitConfig;
 use crate::telemetry::TelemetryError;
 use agentic_core::config::Config;
 use agentic_core::error::Error as CoreError;
@@ -38,8 +37,8 @@ pub struct GatewayOptions<'a> {
     /// Ceiling on serialized inbound request bytes for HTTP bodies and
     /// WebSocket messages and frames.
     pub max_request_body_size: NonZeroUsize,
-    /// Per-caller request rate; `None` disables rate limiting.
-    pub rate_limit: Option<RateLimitConfig>,
+    /// Resolved HTTP transport configuration (CORS, optional `OpenAPI` docs, and rate limiting).
+    pub server_config: ServerConfig,
     pub oidc: Option<OidcConfig>,
 }
 
@@ -94,13 +93,9 @@ async fn serve_gateway(
     host: &str,
     port: u16,
     authenticator: Option<OidcAuthenticator>,
-    rate_limit: Option<RateLimitConfig>,
+    server_config: ServerConfig,
 ) -> Result<(), ServerError> {
     let addr = format!("{host}:{port}");
-    let server_config = ServerConfig {
-        rate_limit,
-        ..ServerConfig::from_env()
-    };
     let shutdown_token = state.shutdown_token.clone();
     let websocket_tracker = state.websocket_tracker.clone();
     let messages_threads = state.exec_ctx.messages_threads.clone();
@@ -186,10 +181,10 @@ async fn serve_gateway_until_signal(
     host: &str,
     port: u16,
     authenticator: Option<OidcAuthenticator>,
-    rate_limit: Option<RateLimitConfig>,
+    server_config: ServerConfig,
 ) -> Result<(), ServerError> {
     let shutdown_token = state.shutdown_token.clone();
-    let gateway = serve_gateway(state, host, port, authenticator, rate_limit);
+    let gateway = serve_gateway(state, host, port, authenticator, server_config);
     tokio::pin!(gateway);
 
     tokio::select! {
@@ -268,7 +263,7 @@ pub async fn run(config: Config, gateway: GatewayOptions<'_>) -> Result<(), Serv
         host,
         port,
         max_request_body_size,
-        rate_limit,
+        server_config,
         oidc,
     } = gateway;
     let authenticator = match oidc {
@@ -277,7 +272,7 @@ pub async fn run(config: Config, gateway: GatewayOptions<'_>) -> Result<(), Serv
     };
     wait_until_llm_ready(&config).await?;
     let state = build_state(&config, CancellationToken::new(), max_request_body_size, None).await?;
-    serve_gateway_until_signal(state, host, port, authenticator, rate_limit).await
+    serve_gateway_until_signal(state, host, port, authenticator, server_config).await
 }
 
 /// Spawn vLLM as a subprocess and run the gateway in the foreground.
@@ -295,7 +290,7 @@ pub async fn run_with_llm(
         host,
         port,
         max_request_body_size,
-        rate_limit,
+        server_config,
         oidc,
     } = gateway;
     let authenticator = match oidc {
@@ -332,7 +327,7 @@ pub async fn run_with_llm(
             } => state?,
         };
 
-        let gateway = serve_gateway(state, host, port, authenticator, rate_limit);
+        let gateway = serve_gateway(state, host, port, authenticator, server_config);
         tokio::pin!(gateway);
 
         tokio::select! {

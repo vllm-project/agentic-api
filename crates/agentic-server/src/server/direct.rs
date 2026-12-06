@@ -58,7 +58,7 @@ pub async fn run_direct(
         () = shutdown.cancelled() => return Ok(()),
         result = startup => result?,
     };
-    let serving = serve_gateway(state, gateway.host, gateway.port, authenticator, gateway.rate_limit);
+    let serving = serve_gateway(state, gateway.host, gateway.port, authenticator, gateway.server_config);
     tokio::pin!(serving);
     tokio::select! {
         result = &mut serving => result,

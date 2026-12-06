@@ -100,6 +100,7 @@ mod tests {
             llm_ready_interval_s: 0.0,
             skip_llm_ready_check: true,
             db_url: Some("sqlite://?mode=memory".to_owned()),
+            schema_ready: false,
             postgres: PostgresConfig::default(),
             sqlite: SqliteConfig::default(),
             max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,

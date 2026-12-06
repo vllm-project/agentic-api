@@ -5,7 +5,11 @@ use agentic_core::types::model_capabilities::ModelCapabilities;
 use clap::Parser;
 use tokio_util::sync::CancellationToken;
 
-use agentic_core::config::{Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig};
+use agentic_core::config::{
+    Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig, default_database_url_in,
+    ensure_agentic_api_home,
+};
+use agentic_core::types::file_search::FileSearchConfig;
 use agentic_llm_d::runner;
 
 #[derive(Parser)]
@@ -19,6 +23,10 @@ struct Cli {
     /// Defaults to the local database under the agentic-api home.
     #[arg(long, env = "DATABASE_URL")]
     db_url: Option<String>,
+
+    /// Treat the database schema as supervisor-managed, skipping migrations.
+    #[arg(long, env = "AGENTIC_API_SCHEMA_READY", default_value_t = false)]
+    schema_ready: bool,
 
     /// Seals the context passed between hydrate and persist. Without it a caller
     /// could forge one and write turns under any id. 32+ characters of
@@ -37,6 +45,17 @@ async fn main() -> Result<(), runner::Error> {
     tracing_subscriber::fmt::init();
     let cli = Cli::parse();
 
+    let (db_url, sqlite, files_storage_dir) = if let Some(url) = cli.db_url {
+        (Some(url), SqliteConfig::default(), None)
+    } else {
+        let home = ensure_agentic_api_home()?;
+        let sqlite = SqliteConfig {
+            recreate_outdated_schema: true,
+            ..SqliteConfig::default()
+        };
+        (Some(default_database_url_in(&home)?), sqlite, Some(home.join("files")))
+    };
+
     // Every model-facing field is inert here; llm-d owns the fleet.
     let config = Config {
         llm_api_base: String::new(),
@@ -44,11 +63,18 @@ async fn main() -> Result<(), runner::Error> {
         llm_ready_timeout_s: 0.0,
         llm_ready_interval_s: 0.0,
         skip_llm_ready_check: true,
-        db_url: cli.db_url,
+        db_url,
+        schema_ready: cli.schema_ready,
         postgres: PostgresConfig::default(),
-        sqlite: SqliteConfig::default(),
+        sqlite,
         max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
-        tools: ToolRuntimeConfig::default(),
+        tools: ToolRuntimeConfig {
+            file_search: FileSearchConfig {
+                files_storage_dir,
+                ..FileSearchConfig::default()
+            },
+            ..ToolRuntimeConfig::default()
+        },
         responses: ResponsesConfig::default(),
         model_capabilities: ModelCapabilities::default(),
     };

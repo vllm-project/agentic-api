@@ -33,6 +33,7 @@ fn bench_config(llm_url: &str) -> Config {
         llm_ready_interval_s: 0.1,
         skip_llm_ready_check: false,
         db_url: None,
+        schema_ready: false,
         postgres: agentic_core::config::PostgresConfig::default(),
         sqlite: agentic_core::config::SqliteConfig::default(),
         tools: agentic_core::config::ToolRuntimeConfig::default(),
@@ -101,7 +102,7 @@ async fn spawn_gateway(config: Config) -> String {
         websocket_tracker: WebSocketTracker::default(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
-    let server_config = ServerConfig::from_env();
+    let server_config = ServerConfig::default();
     let router = build_router_with_auth(state, &server_config, None);
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

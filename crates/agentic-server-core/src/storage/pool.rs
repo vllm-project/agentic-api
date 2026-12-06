@@ -249,10 +249,26 @@ pub async fn create_pool_with_schema_and_configs(
     sqlite_config: SqliteConfig,
     postgres_config: PostgresConfig,
 ) -> DbResult<Arc<DbPool>> {
+    create_pool_with_schema_and_options(db_url, sqlite_config, postgres_config, false).await
+}
+
+/// Creates a connection pool with explicit database-specific tuning and initializes
+/// (or verifies, when `schema_ready` is true) the database schema.
+///
+/// # Errors
+///
+/// Returns error if pool creation or schema initialization fails.
+pub async fn create_pool_with_schema_and_options(
+    db_url: Option<&str>,
+    sqlite_config: SqliteConfig,
+    postgres_config: PostgresConfig,
+    schema_ready: bool,
+) -> DbResult<Arc<DbPool>> {
     use crate::storage::PoolWithSchema;
 
     let pool = create_pool_with_configs(db_url, sqlite_config, postgres_config).await?;
-    let pool_with_schema = PoolWithSchema::configured(pool, &postgres_config, &sqlite_config);
+    let pool_with_schema =
+        PoolWithSchema::configured(pool, &postgres_config, &sqlite_config).with_supervisor_managed_schema(schema_ready);
     pool_with_schema.ensure_schema_ready().await?;
 
     Ok(pool_with_schema.pool().clone())

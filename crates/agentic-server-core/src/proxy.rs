@@ -409,6 +409,7 @@ mod tests {
             llm_ready_interval_s: 0.1,
             skip_llm_ready_check: false,
             db_url: None,
+            schema_ready: false,
             postgres: crate::config::PostgresConfig::default(),
             sqlite: crate::config::SqliteConfig::default(),
             max_request_body_size: crate::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,

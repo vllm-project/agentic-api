@@ -161,6 +161,7 @@ async fn spawn_gateway(llm_url: &str) -> (Arc<reqwest::Client>, String) {
         llm_ready_interval_s: 0.1,
         skip_llm_ready_check: false,
         db_url: Some(format!("sqlite://{}", db_path.display())),
+        schema_ready: false,
         postgres: agentic_core::config::PostgresConfig::default(),
         sqlite: agentic_core::config::SqliteConfig::default(),
         tools: agentic_core::config::ToolRuntimeConfig::default(),
@@ -190,7 +191,7 @@ async fn spawn_gateway(llm_url: &str) -> (Arc<reqwest::Client>, String) {
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
 
-    let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
+    let router = build_router_with_auth(state, &ServerConfig::default(), None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { serve(listener, router).await.unwrap() });

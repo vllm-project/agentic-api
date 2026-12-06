@@ -7,7 +7,8 @@ use agentic_core::config::{
     BACKGROUND_MAX_CONCURRENT_ENV, BACKGROUND_MAX_QUEUED_ENV, BACKGROUND_TIMEOUT_SECONDS_ENV, BackgroundConfig,
     DEFAULT_MAX_RETAINED_RESPONSE_BYTES, DEFAULT_MAX_STREAM_EVENT_BYTES, DEFAULT_MAX_UPSTREAM_JSON_BYTES,
     DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, MAX_RETAINED_RESPONSE_BYTES_ENV, MAX_STREAM_EVENT_BYTES_ENV,
-    MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, ResponsesConfig,
+    MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, ResponsesConfig, STREAMING_CHUNK_TIMEOUT_S_ENV,
+    parse_streaming_timeout,
 };
 use agentic_core::error::Error;
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -55,35 +56,43 @@ pub(crate) fn resolve_responses_config(file: &ResponsesFileConfig) -> Result<Res
         .unwrap_or_else(|| NonZeroUsize::new(DEFAULT_MAX_STREAM_EVENT_BYTES).expect("nonzero default"));
     let max_stream_event_bytes =
         parse_env_nonzero_usize(MAX_STREAM_EVENT_BYTES_ENV, max_stream_event_bytes_default)?.get();
+    let streaming_timeout = parse_streaming_timeout(environment_value(STREAMING_CHUNK_TIMEOUT_S_ENV).as_deref());
     let responses_config = ResponsesConfig {
         prompt_cache_options_supported: file.prompt_cache_options_supported.unwrap_or(false),
         max_retained_bytes,
         max_upstream_json_bytes,
         max_upstream_sse_line_bytes,
         max_stream_event_bytes,
+        streaming_timeout,
         background: resolve_background_config(file, environment_value)?,
     };
     responses_config.validate()?;
     Ok(responses_config)
 }
 
-pub(crate) fn generated_responses_file_config() -> ResponsesFileConfig {
+pub(crate) fn generated_responses_file_config(config: &ResponsesConfig) -> ResponsesFileConfig {
+    let defaults = ResponsesConfig::default();
     ResponsesFileConfig {
         prompt_cache_options_supported: None,
-        max_retained_bytes: environment_value(MAX_RETAINED_RESPONSE_BYTES_ENV)
-            .and_then(|value| value.parse::<NonZeroUsize>().ok()),
-        max_upstream_json_bytes: environment_value(MAX_UPSTREAM_JSON_BYTES_ENV)
-            .and_then(|value| value.parse::<NonZeroUsize>().ok()),
-        max_upstream_sse_line_bytes: environment_value(MAX_UPSTREAM_SSE_LINE_BYTES_ENV)
-            .and_then(|value| value.parse::<NonZeroUsize>().ok()),
-        max_stream_event_bytes: environment_value(MAX_STREAM_EVENT_BYTES_ENV)
-            .and_then(|value| value.parse::<NonZeroUsize>().ok()),
-        background_max_concurrent: environment_value(BACKGROUND_MAX_CONCURRENT_ENV)
-            .and_then(|value| value.parse::<NonZeroUsize>().ok()),
-        background_max_queued: environment_value(BACKGROUND_MAX_QUEUED_ENV)
-            .and_then(|value| value.parse::<usize>().ok()),
-        background_timeout_seconds: environment_value(BACKGROUND_TIMEOUT_SECONDS_ENV)
-            .and_then(|value| value.parse::<NonZeroU64>().ok()),
+        max_retained_bytes: (config.max_retained_bytes != defaults.max_retained_bytes)
+            .then(|| NonZeroUsize::new(config.max_retained_bytes))
+            .flatten(),
+        max_upstream_json_bytes: (config.max_upstream_json_bytes != defaults.max_upstream_json_bytes)
+            .then(|| NonZeroUsize::new(config.max_upstream_json_bytes))
+            .flatten(),
+        max_upstream_sse_line_bytes: (config.max_upstream_sse_line_bytes != defaults.max_upstream_sse_line_bytes)
+            .then(|| NonZeroUsize::new(config.max_upstream_sse_line_bytes))
+            .flatten(),
+        max_stream_event_bytes: (config.max_stream_event_bytes != defaults.max_stream_event_bytes)
+            .then(|| NonZeroUsize::new(config.max_stream_event_bytes))
+            .flatten(),
+        background_max_concurrent: (config.background.max_concurrent != defaults.background.max_concurrent)
+            .then_some(config.background.max_concurrent),
+        background_max_queued: (config.background.max_queued != defaults.background.max_queued)
+            .then_some(config.background.max_queued),
+        background_timeout_seconds: (config.background.timeout != defaults.background.timeout)
+            .then(|| NonZeroU64::new(config.background.timeout.as_secs()))
+            .flatten(),
     }
 }
 

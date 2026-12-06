@@ -304,6 +304,7 @@ pub async fn start(
         llm_ready_interval_s: 0.1,
         skip_llm_ready_check: false,
         db_url: Some("sqlite::memory:".into()),
+        schema_ready: false,
         postgres: PostgresConfig::default(),
         sqlite: SqliteConfig::default(),
         tools: ToolRuntimeConfig {
@@ -338,7 +339,7 @@ pub async fn start(
         websocket_tracker: WebSocketTracker::default(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
-    let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
+    let router = build_router_with_auth(state, &ServerConfig::default(), None);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move {

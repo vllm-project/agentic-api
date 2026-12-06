@@ -32,6 +32,7 @@ pub fn test_config(llm_url: &str) -> Config {
         llm_ready_interval_s: 0.1,
         skip_llm_ready_check: false,
         db_url: None,
+        schema_ready: false,
         postgres: agentic_core::config::PostgresConfig::default(),
         sqlite: agentic_core::config::SqliteConfig::default(),
         max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
@@ -81,7 +82,7 @@ pub async fn spawn_mock_llm() -> (String, tokio::task::JoinHandle<()>) {
 /// Spawn the gateway router bound to a random port.
 #[allow(dead_code)]
 pub async fn spawn_gateway(state: AppState) -> (String, tokio::task::JoinHandle<()>) {
-    let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
+    let router = build_router_with_auth(state, &ServerConfig::default(), None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

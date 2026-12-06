@@ -159,7 +159,7 @@ impl MultiAgentRun {
             tasks: RunOwner::new(limit),
             interrupted: HashSet::new(),
             budget,
-            sealer: TranscriptSealer::new()?,
+            sealer: exec.transcript_sealer()?,
             payload,
             rounds: 0,
             round_counter: exec.metrics.rounds(Api::Responses),

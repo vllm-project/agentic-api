@@ -1406,7 +1406,7 @@ async fn retrieval_uses_oidc_instead_of_the_configured_upstream_key() {
     state.exec_ctx = std::sync::Arc::clone(&exec);
     let gateway = spawn_router(build_router_with_auth(
         state,
-        &ServerConfig::from_env(),
+        &ServerConfig::default(),
         Some(authenticator),
     ))
     .await;

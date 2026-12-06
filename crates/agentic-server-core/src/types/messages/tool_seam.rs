@@ -30,6 +30,11 @@ pub use super::tools::{NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS, Na
 /// gateway executes is listed in [`NATIVE_WEB_SEARCH_VERSIONS`].
 pub use super::tools::NATIVE_WEB_SEARCH_TYPE;
 
+/// Env var configuring client-tool → gateway-executor aliases for `/v1/messages`
+/// (e.g. `WebSearch=web_search`). Empty/unset means no aliases — client
+/// functions stay client-owned (the ownership doctrine's default).
+pub const GATEWAY_TOOL_ALIASES_ENV: &str = "MESSAGES_GATEWAY_TOOL_ALIASES";
+
 /// Env var naming the native server-tool versions the upstream endpoint runs
 /// itself, e.g. `MESSAGES_UPSTREAM_SERVER_TOOLS=web_search_20250305`. Empty by
 /// default: every supported native declaration is rewritten into a function

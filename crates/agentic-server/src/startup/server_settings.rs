@@ -115,13 +115,33 @@ fn resolve_nonzero_u32(
     }
 }
 
-/// The `[server]` table a generated configuration file records from the environment.
-pub(crate) fn generated_server_file_config(environment: impl Fn(&str) -> Option<String>) -> ServerFileConfig {
+/// The `[server]` table a generated configuration file records from the
+/// validated startup settings (omitting defaults and one-shot CLI overrides).
+pub(crate) fn generated_server_file_config(
+    cli_max_body: Option<NonZeroUsize>,
+    cli_rate_limit: &RateLimitArgs,
+    max_request_body_size: NonZeroUsize,
+    rate_limit: Option<RateLimitConfig>,
+) -> ServerFileConfig {
     ServerFileConfig {
-        max_request_body_size_bytes: environment(MAX_REQUEST_BODY_SIZE_ENV).and_then(|value| value.parse().ok()),
-        rate_limit_requests_per_minute: environment(RATE_LIMIT_REQUESTS_PER_MINUTE_ENV)
-            .and_then(|value| value.parse().ok()),
-        rate_limit_burst: environment(RATE_LIMIT_BURST_ENV).and_then(|value| value.parse().ok()),
+        max_request_body_size_bytes: cli_max_body
+            .is_none()
+            .then_some(max_request_body_size)
+            .filter(|&size| size != DEFAULT_MAX_REQUEST_BODY_SIZE),
+        rate_limit_requests_per_minute: cli_rate_limit
+            .rate_limit_requests_per_minute
+            .is_none()
+            .then(|| rate_limit.map(RateLimitConfig::requests_per_minute))
+            .flatten(),
+        rate_limit_burst: cli_rate_limit
+            .rate_limit_burst
+            .is_none()
+            .then(|| {
+                rate_limit
+                    .filter(|cfg| cfg.burst() != cfg.requests_per_minute())
+                    .map(RateLimitConfig::burst)
+            })
+            .flatten(),
     }
 }
 
@@ -237,13 +257,11 @@ mod tests {
 
     #[test]
     fn a_generated_configuration_records_the_environment() {
-        let environment = |name: &str| match name {
-            RATE_LIMIT_REQUESTS_PER_MINUTE_ENV => Some("60".to_owned()),
-            RATE_LIMIT_BURST_ENV => Some("4".to_owned()),
-            MAX_REQUEST_BODY_SIZE_ENV => Some("2048".to_owned()),
-            _ => None,
-        };
-        let server = generated_server_file_config(environment);
+        let none = RateLimitArgs::default();
+        let empty = ServerFileConfig::default();
+        let max_body = resolve_max_request_body_size_value(None, None, Ok("2048".to_owned())).unwrap();
+        let rate_limit = resolve_rate_limit_values(&none, &empty, Ok("60".to_owned()), Ok("4".to_owned())).unwrap();
+        let server = generated_server_file_config(None, &none, max_body, rate_limit);
         assert_eq!(server.rate_limit_requests_per_minute, rate(60));
         assert_eq!(server.rate_limit_burst, rate(4));
         assert_eq!(server.max_request_body_size_bytes, NonZeroUsize::new(2048));

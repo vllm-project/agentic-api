@@ -20,7 +20,8 @@ use crate::tool::handler::ToolError;
 use crate::types::tools::WebSearchToolParam;
 
 pub(crate) const YOU_API_KEY: &str = WebSearchProviderKind::You.default_api_key_env();
-pub(crate) const YOU_API_BASE_URL: &str = "YOU_API_BASE_URL";
+/// Legacy You.com endpoint override, honored only when You.com is selected.
+pub const YOU_API_BASE_URL: &str = "YOU_API_BASE_URL";
 
 #[derive(Debug, Clone)]
 pub(crate) struct YouSearchProvider {

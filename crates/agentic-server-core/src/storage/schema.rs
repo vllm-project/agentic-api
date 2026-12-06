@@ -11,6 +11,7 @@ use postgres::{
 use readiness::postgres_sequence_index_ready;
 pub(crate) use readiness::{verify_persistence_ready, verify_persistence_writable};
 
+#[cfg(test)]
 use std::env;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -180,13 +181,6 @@ async fn run_embedded_migrations(pool: &DbPool, postgres_migration_timeout: Dura
     close_result
 }
 
-fn is_marked_ready() -> bool {
-    matches!(
-        env::var("AGENTIC_API_SCHEMA_READY").as_deref(),
-        Ok("1" | "true" | "t" | "yes" | "y" | "on")
-    )
-}
-
 /// Database pool with per-pool schema readiness tracking.
 ///
 /// Wraps `DbPool` and adds an `AtomicBool` flag to track schema initialization
@@ -197,6 +191,7 @@ pub struct PoolWithSchema {
     schema_ready: AtomicBool,
     postgres_migration_timeout: Duration,
     recreate_outdated_sqlite: bool,
+    supervisor_managed_schema: bool,
 }
 
 impl PoolWithSchema {
@@ -214,7 +209,16 @@ impl PoolWithSchema {
             schema_ready: AtomicBool::new(false),
             postgres_migration_timeout: postgres.migration_timeout,
             recreate_outdated_sqlite: sqlite.recreate_outdated_schema,
+            supervisor_managed_schema: false,
         }
+    }
+
+    /// Marks the schema as supervisor-managed, skipping migrations in favor of
+    /// read-only compatibility checks.
+    #[must_use]
+    pub const fn with_supervisor_managed_schema(mut self, supervisor_managed: bool) -> Self {
+        self.supervisor_managed_schema = supervisor_managed;
+        self
     }
 
     /// Returns a reference to the underlying database pool.
@@ -226,7 +230,7 @@ impl PoolWithSchema {
     ///
     /// Checks if migrations have already been applied via one of:
     /// 1. Per-pool flag (`schema_ready`)
-    /// 2. `AGENTIC_API_SCHEMA_READY` environment variable
+    /// 2. Configured supervisor-managed schema readiness (`with_supervisor_managed_schema`)
     ///
     /// If none of the above, runs all pending migrations from the `migrations/` directory.
     /// Supervisor-managed `PostgreSQL` schemas still verify required compatibility upgrades.
@@ -235,7 +239,8 @@ impl PoolWithSchema {
     ///
     /// Returns a [`sqlx::Error`] if migrations fail.
     pub async fn ensure_schema_ready(&self) -> DbResult<()> {
-        self.ensure_schema_ready_with_marker(is_marked_ready()).await
+        self.ensure_schema_ready_with_marker(self.supervisor_managed_schema)
+            .await
     }
 
     async fn ensure_schema_ready_with_marker(&self, supervisor_managed: bool) -> DbResult<()> {

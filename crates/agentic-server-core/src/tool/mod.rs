@@ -32,7 +32,10 @@ pub use declaration::{
 pub use executors::{GatewayExecutorRegistration, GatewayExecutors};
 pub use function::FunctionHandler;
 pub use handler::{GatewayExecutor, GatewayToolEventPlan, ToolError, ToolHandler, ToolOutput, ToolOutputStatus};
-pub use mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpError, McpHandler, McpOperation, McpServerEntry};
+pub use mcp::{
+    MCP_ALLOWED_HOSTS_ENV, McpClient, McpClientPool, McpDiscoveredHandler, McpError, McpHandler, McpOperation,
+    McpServerEntry,
+};
 pub use ownership::{GatewayBinding, ToolOwnership};
 pub use registry::{GatewayDispatchResult, ToolEntry, ToolRegistry, ToolType};
 pub use shell::ShellHandler;
@@ -41,6 +44,7 @@ pub use tool_search::{ToolSearchHandler, ToolSearchState};
 pub use web_fetch::WebFetchHandler;
 pub use web_search::WebSearchHandler;
 pub use web_search::searxng::{SEARXNG_BASE_URL_HINT, validate_searxng_base_url};
+pub use web_search::you::YOU_API_BASE_URL;
 
 use crate::types::io::ToolChoice;
 

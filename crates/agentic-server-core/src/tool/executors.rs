@@ -7,7 +7,7 @@ use super::code_interpreter::CodeInterpreterHandler;
 use super::declaration::ToolDeclaration;
 use super::file_search::handler::{FileSearchExecutor, FileSearchHandler};
 use super::mcp::handler::McpServerToolSet;
-use super::mcp::pool::{allowed_hosts_from_env, server_entry_from_param};
+use super::mcp::pool::server_entry_from_param;
 use super::mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpHandler, McpServerEntry};
 use super::normalize::code_interpreter_unavailable_error;
 use super::web_fetch::{WebFetchExecutor, WebFetchHandler};
@@ -101,11 +101,7 @@ impl GatewayExecutors {
             mcp_configs: config.mcp_servers.clone(),
             mcp_clients: Arc::new(RwLock::new(HashMap::new())),
             mcp_discovered: Arc::new(RwLock::new(HashMap::new())),
-            mcp_allowed_hosts: if config.mcp_allowed_hosts.is_empty() {
-                allowed_hosts_from_env()
-            } else {
-                config.mcp_allowed_hosts.clone()
-            },
+            mcp_allowed_hosts: config.mcp_allowed_hosts.clone(),
             web_search: Some(Arc::new(WebSearchHandler::from_config(
                 client,
                 &config.web_search,

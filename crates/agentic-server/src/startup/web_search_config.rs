@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use agentic_core::config::{WebSearchProviderConfig, WebSearchProviderKind};
 use agentic_core::error::Error;
-use agentic_core::tool::validate_searxng_base_url;
+use agentic_core::tool::{YOU_API_BASE_URL, validate_searxng_base_url};
 
 use crate::startup::config_file::WebSearchFileConfig;
 
@@ -13,8 +13,6 @@ use crate::startup::config_file::WebSearchFileConfig;
 const WEB_SEARCH_PROVIDER_ENV: &str = "AGENTIC_WEB_SEARCH_PROVIDER";
 /// Provider-neutral environment override for the `web_search` endpoint.
 const WEB_SEARCH_BASE_URL_ENV: &str = "AGENTIC_WEB_SEARCH_BASE_URL";
-/// Legacy You.com endpoint override, honored only when You.com is selected.
-const YOU_API_BASE_URL_ENV: &str = "YOU_API_BASE_URL";
 /// Environment override for the concurrent-query ceiling of one batched search.
 const WEB_SEARCH_MAX_CONCURRENT_QUERIES_ENV: &str = "AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES";
 
@@ -49,7 +47,7 @@ pub(crate) fn resolve_web_search_config(
         .unwrap_or_else(|| provider.default_api_key_env());
     let api_key = env(api_key_env);
     let base_url = env(WEB_SEARCH_BASE_URL_ENV)
-        .or_else(|| provider.is_you().then(|| env(YOU_API_BASE_URL_ENV)).flatten())
+        .or_else(|| provider.is_you().then(|| env(YOU_API_BASE_URL)).flatten())
         .or_else(|| file.base_url.clone())
         .or_else(|| provider.default_base_url().map(str::to_owned));
     let max_concurrent_queries = match env(WEB_SEARCH_MAX_CONCURRENT_QUERIES_ENV) {
@@ -69,22 +67,20 @@ pub(crate) fn resolve_web_search_config(
         .with_max_concurrent_queries(max_concurrent_queries))
 }
 
-/// Seeds `[web_search]` in a generated configuration file from the current
-/// environment. Credentials stay unpinned so changing providers selects the
-/// corresponding default key variable; a malformed
-/// provider value is ignored here and rejected at startup by
-/// [`resolve_web_search_config`].
-pub(crate) fn generated_web_search_file_config(env: impl Fn(&str) -> Option<String>) -> WebSearchFileConfig {
-    let provider = env(WEB_SEARCH_PROVIDER_ENV)
-        .and_then(|value| value.parse::<WebSearchProviderKind>().ok())
-        .unwrap_or_default();
+/// Projects a validated [`WebSearchProviderConfig`] into the `[web_search]`
+/// table of a generated configuration file. Credentials stay unpinned and a
+/// provider's built-in default endpoint is omitted so switching providers later
+/// keeps selecting the right defaults.
+pub(crate) fn generated_web_search_file_config(config: &WebSearchProviderConfig) -> WebSearchFileConfig {
+    let base_url = config
+        .base_url
+        .clone()
+        .filter(|url| config.provider.default_base_url() != Some(url.as_str()));
     WebSearchFileConfig {
-        provider: Some(provider),
-        base_url: env(WEB_SEARCH_BASE_URL_ENV)
-            .or_else(|| provider.is_you().then(|| env(YOU_API_BASE_URL_ENV)).flatten()),
+        provider: Some(config.provider),
+        base_url,
         api_key_env: None,
-        max_concurrent_queries: env(WEB_SEARCH_MAX_CONCURRENT_QUERIES_ENV)
-            .and_then(|value| value.parse::<NonZeroUsize>().ok()),
+        max_concurrent_queries: config.max_concurrent_queries,
     }
 }
 
@@ -409,17 +405,25 @@ mod tests {
 
     #[test]
     fn generated_web_search_config_documents_the_selected_provider() {
-        let generated = generated_web_search_file_config(env_from(&[("YOU_API_BASE_URL", "https://you.example")]));
+        let empty = WebSearchFileConfig::default();
+        let resolved = resolve_web_search_config(&empty, env_from(&[("YOU_API_BASE_URL", "https://you.example")]))
+            .expect("you config");
+        let generated = generated_web_search_file_config(&resolved);
         assert_eq!(generated.provider, Some(WebSearchProviderKind::You));
         assert_eq!(generated.api_key_env, None);
         assert_eq!(generated.base_url.as_deref(), Some("https://you.example"));
         assert_eq!(generated.max_concurrent_queries, None);
 
-        let generated = generated_web_search_file_config(env_from(&[
-            ("AGENTIC_WEB_SEARCH_PROVIDER", "brave"),
-            ("YOU_API_BASE_URL", "https://you.example"),
-            ("AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES", "3"),
-        ]));
+        let resolved = resolve_web_search_config(
+            &empty,
+            env_from(&[
+                ("AGENTIC_WEB_SEARCH_PROVIDER", "brave"),
+                ("YOU_API_BASE_URL", "https://you.example"),
+                ("AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES", "3"),
+            ]),
+        )
+        .expect("brave config");
+        let generated = generated_web_search_file_config(&resolved);
         assert_eq!(generated.provider, Some(WebSearchProviderKind::Brave));
         assert_eq!(generated.api_key_env, None);
         assert_eq!(
@@ -428,13 +432,15 @@ mod tests {
         );
         assert_eq!(generated.max_concurrent_queries.map(NonZeroUsize::get), Some(3));
 
-        let generated = generated_web_search_file_config(env_from(&[("AGENTIC_WEB_SEARCH_PROVIDER", "bing")]));
-        assert_eq!(generated.provider, Some(WebSearchProviderKind::You));
-
-        let generated = generated_web_search_file_config(env_from(&[
-            ("AGENTIC_WEB_SEARCH_PROVIDER", "searxng"),
-            ("AGENTIC_WEB_SEARCH_BASE_URL", "http://searxng:8080"),
-        ]));
+        let resolved = resolve_web_search_config(
+            &empty,
+            env_from(&[
+                ("AGENTIC_WEB_SEARCH_PROVIDER", "searxng"),
+                ("AGENTIC_WEB_SEARCH_BASE_URL", "http://searxng:8080"),
+            ]),
+        )
+        .expect("searxng config");
+        let generated = generated_web_search_file_config(&resolved);
         assert_eq!(generated.provider, Some(WebSearchProviderKind::Searxng));
         assert_eq!(
             generated.base_url.as_deref(),
@@ -446,6 +452,7 @@ mod tests {
 
     #[test]
     fn generated_web_search_config_can_switch_provider_without_pinning_credentials() {
+        let empty = WebSearchFileConfig::default();
         for (initial, next, key) in [
             ("you", "brave", "BRAVE_API_KEY"),
             ("brave", "you", "YOU_API_KEY"),
@@ -457,7 +464,9 @@ mod tests {
             ("serply", "keenable", "KEENABLE_API_KEY"),
             ("keenable", "sofya", "SOFYA_API_KEY"),
         ] {
-            let generated = generated_web_search_file_config(env_from(&[("AGENTIC_WEB_SEARCH_PROVIDER", initial)]));
+            let resolved = resolve_web_search_config(&empty, env_from(&[("AGENTIC_WEB_SEARCH_PROVIDER", initial)]))
+                .expect("resolve initial provider");
+            let generated = generated_web_search_file_config(&resolved);
             let config = resolve_web_search_config(
                 &generated,
                 env_from(&[

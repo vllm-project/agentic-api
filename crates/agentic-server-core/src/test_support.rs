@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use crate::config::{Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig};
 use crate::executor::messages_threads::MessagesThreadStore;
-use crate::executor::request::{DEFAULT_STREAMING_TIMEOUT, EnvironmentSettings};
 use crate::executor::telemetry::ExecutorMetrics;
 use crate::executor::{
     ConversationHandler, DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES, ExecutionContext, FileHandler, MessagesResultKey,
@@ -16,15 +15,14 @@ use crate::executor::{
 use crate::storage::{ConversationStore, ResponseStore};
 use crate::tool::{GatewayExecutorRegistration, GatewayExecutors};
 use crate::types::file_search::FileSearchConfig;
-use crate::types::messages::{GatewayToolMap, UpstreamServerTools};
 use crate::types::model_capabilities::ModelCapabilities;
 
-/// Builds an [`ExecutionContext`] for a test through the constructor [`ExecutionContext::from_config`] uses.
+/// Builds an [`ExecutionContext`] for a test through [`ExecutionContext::from_config`].
 ///
 /// Unless a test asks otherwise, the context has disabled conversation and response stores, no storage pool, a
 /// disabled Messages thread store, no file store, the default gateway executors, and default Messages settings and
-/// streaming timeout. `build` passes those settings itself, so the environment variables `from_config` reads for them
-/// are neither read nor validated; the MCP allowed hosts still come from `AGENTIC_MCP_ALLOWED_HOSTS`.
+/// streaming timeout. Neither `build` nor `ExecutionContext::from_config` reads execution settings from the
+/// environment.
 #[must_use = "call `build` to construct the execution context"]
 pub struct TestContext {
     config: Config,
@@ -47,6 +45,7 @@ impl TestContext {
                 llm_ready_interval_s: 0.1,
                 skip_llm_ready_check: true,
                 db_url: Some("sqlite://?mode=memory".to_owned()),
+                schema_ready: false,
                 postgres: PostgresConfig::default(),
                 sqlite: SqliteConfig::default(),
                 max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
@@ -115,14 +114,9 @@ impl TestContext {
     /// # Panics
     ///
     /// Panics when the in-memory database cannot be opened.
-    pub async fn build(self) -> ExecutionContext {
-        let settings = EnvironmentSettings {
-            messages_gateway_tools: GatewayToolMap::default(),
-            messages_upstream_server_tools: UpstreamServerTools::default(),
-            messages_result_key: self.messages_result_key,
-            streaming_timeout: DEFAULT_STREAMING_TIMEOUT,
-        };
-        let mut context = ExecutionContext::from_config_and_settings(&self.config, settings)
+    pub async fn build(mut self) -> ExecutionContext {
+        self.config.tools.messages_result_key = self.messages_result_key.map(Arc::new);
+        let mut context = ExecutionContext::from_config(&self.config)
             .await
             .expect("test execution context");
         if let Some(client) = self.client {

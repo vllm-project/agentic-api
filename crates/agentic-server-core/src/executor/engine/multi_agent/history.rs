@@ -30,13 +30,13 @@ impl RestoredAgents {
         request: &RequestContext,
         budget: &ExecutorResponseBudget,
         max_bytes: usize,
+        sealer: &TranscriptSealer,
     ) -> ExecutorResult<()> {
         let settings = &request.enriched_request;
         let bytes = serialized_size_up_to(&settings.input, max_bytes)
             .map_err(ExecutorError::JsonError)?
             .ok_or_else(|| invalid("multi-agent input exceeds the retained-byte limit"))?;
         budget.consume(bytes)?;
-        let sealer = TranscriptSealer::new()?;
         let input: Vec<_> = settings.input.input_items().collect();
         let mut calls = HashMap::new();
         let mut outputs = HashMap::new();
@@ -81,7 +81,7 @@ impl RestoredAgents {
                             Ok(CollaborationResult::Error { .. })
                         )
                     });
-                    self.collaboration_history(call, successful, &sealer, settings, budget, max_bytes)?;
+                    self.collaboration_history(call, successful, sealer, settings, budget, max_bytes)?;
                 }
                 InputItem::MultiAgentCallOutput(output) => {
                     let call = calls
@@ -113,7 +113,7 @@ impl RestoredAgents {
                         InputItem::MultiAgentCall(call) => Some(call),
                         _ => None,
                     });
-                    self.message_history(message, preceding, &sealer)?;
+                    self.message_history(message, preceding, sealer)?;
                 }
                 other => self.model_history(other.clone())?,
             }

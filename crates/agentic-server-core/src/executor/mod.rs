@@ -51,6 +51,7 @@ pub use messages_server_tools::replay::replay_server_tool_blocks;
 pub use messages_server_tools::sealing::{MESSAGES_RESULT_KEY_ENV, MessagesResultKey, MessagesResultKeyError};
 pub use messages_stream::run_messages_stream;
 pub use modes::{ConversationHandler, FileHandler, ResponseHandler};
+pub use multi_agent::collaboration::{MULTI_AGENT_TRANSCRIPT_KEY_ENV, TranscriptSealer};
 pub use persist::{commit, persist_turn};
 pub use rehydrate::rehydrate;
 pub use request::{DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES, ExecutionContext, RequestContext};

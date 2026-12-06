@@ -90,20 +90,15 @@ impl MessagesResultKey {
         Self::derive(secret)
     }
 
-    /// The key configured through [`MESSAGES_RESULT_KEY_ENV`], if it is set.
+    /// The key a value of [`MESSAGES_RESULT_KEY_ENV`] configures; surrounding
+    /// whitespace is ignored, and a blank value configures none.
     ///
     /// # Errors
     /// Returns [`MessagesResultKeyError::TooShort`] for a secret that is set but
     /// too short.
-    pub fn from_env() -> Result<Option<Self>, MessagesResultKeyError> {
-        Self::from_env_value(std::env::var(MESSAGES_RESULT_KEY_ENV).ok())
-    }
-
-    /// The key a value of [`MESSAGES_RESULT_KEY_ENV`] configures; surrounding
-    /// whitespace is ignored, and a blank value configures none.
-    fn from_env_value(value: Option<String>) -> Result<Option<Self>, MessagesResultKeyError> {
+    pub fn from_env_value(value: Option<&str>) -> Result<Option<Self>, MessagesResultKeyError> {
         value
-            .map(|secret| secret.trim().to_owned())
+            .map(str::trim)
             .filter(|secret| !secret.is_empty())
             .map(|secret| Self::from_secret(secret.as_bytes()))
             .transpose()
@@ -279,18 +274,13 @@ mod tests {
     #[test]
     fn the_environment_value_configures_the_key() {
         assert!(MessagesResultKey::from_env_value(None).unwrap().is_none());
-        assert!(
-            MessagesResultKey::from_env_value(Some(" \n".to_owned()))
-                .unwrap()
-                .is_none()
-        );
+        assert!(MessagesResultKey::from_env_value(Some(" \n")).unwrap().is_none());
         assert!(matches!(
-            MessagesResultKey::from_env_value(Some("short".to_owned())),
+            MessagesResultKey::from_env_value(Some("short")),
             Err(MessagesResultKeyError::TooShort)
         ));
-        let configured = MessagesResultKey::from_env_value(Some(format!(" {SECRET}\n")))
-            .unwrap()
-            .unwrap();
+        let padded = format!(" {SECRET}\n");
+        let configured = MessagesResultKey::from_env_value(Some(&padded)).unwrap().unwrap();
         let sealed = key_from(SECRET).seal(b"aad", b"x".to_vec()).unwrap();
         assert_eq!(
             configured.open(b"aad", &sealed).unwrap(),

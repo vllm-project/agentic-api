@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::messages_threads::MessagesThreadStore;
+pub use crate::config::DEFAULT_STREAMING_TIMEOUT;
 use crate::config::{Config, ResponsesConfig, SqliteConfig, default_database_url};
 use crate::error::Error;
 use crate::executor::background::BackgroundJobs;
@@ -13,13 +14,13 @@ use crate::executor::gateway::GatewaySchedulerPolicy;
 use crate::executor::inference::direct::DirectInferenceBackend;
 use crate::executor::messages_server_tools::sealing::{MessagesResultKey, process_result_key};
 use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
-use crate::executor::multi_agent::ValidatedTreeCheckpoint;
+use crate::executor::multi_agent::{ValidatedTreeCheckpoint, collaboration::TranscriptSealer};
 use crate::executor::session::ResponseContinuation;
 use crate::executor::telemetry::ExecutorMetrics;
 use crate::storage::backend::redact_database_urls;
 use crate::storage::schema::verify_persistence_ready;
 use crate::storage::{
-    ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore, create_pool_with_schema_and_configs,
+    ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore, create_pool_with_schema_and_options,
 };
 use crate::tool::{GatewayExecutorRegistration, GatewayExecutors, file_search::FileSearchService};
 use crate::types::io::{InOutItem, ToolChoice};
@@ -28,14 +29,6 @@ use crate::types::model_capabilities::ModelCapabilities;
 use crate::types::request_response::RequestPayload;
 
 mod identity;
-
-/// Env var configuring client-tool → gateway-executor aliases for `/v1/messages`
-/// (e.g. `WebSearch=web_search`). Empty/unset means no aliases — client
-/// functions stay client-owned (the ownership doctrine's default).
-const GATEWAY_TOOL_ALIASES_ENV: &str = "MESSAGES_GATEWAY_TOOL_ALIASES";
-/// Env var naming native server tools the upstream runs itself; the constant
-/// is the typed policy's own so docs and parsing share one spelling.
-const UPSTREAM_SERVER_TOOLS_ENV: &str = crate::types::messages::UPSTREAM_SERVER_TOOLS_ENV;
 
 /// Context built by `rehydrate`, threaded through the execute pipeline.
 #[derive(Debug)]
@@ -141,6 +134,9 @@ pub struct ExecutionContext {
     /// The operator's key for search results returned to Messages clients;
     /// without one, a key generated once per process is used.
     messages_result_key: Option<Arc<MessagesResultKey>>,
+    /// The operator's key for sealing inter-agent transcripts; without one, a
+    /// key generated once per process is used.
+    multi_agent_transcript_sealer: Option<TranscriptSealer>,
     /// Durable Anthropic message threads, independent of Responses objects.
     pub messages_threads: MessagesThreadStore,
     /// Base URL for the LLM backend, e.g. `"http://localhost:8000"`.
@@ -200,6 +196,14 @@ impl ExecutionContext {
         match &self.messages_result_key {
             Some(key) => Ok(key),
             None => process_result_key().map_err(|error| ExecutorError::StreamError(error.to_string())),
+        }
+    }
+
+    /// The sealer for inter-agent multi-agent transcripts.
+    pub(crate) fn transcript_sealer(&self) -> ExecutorResult<TranscriptSealer> {
+        match &self.multi_agent_transcript_sealer {
+            Some(sealer) => Ok(sealer.clone()),
+            None => TranscriptSealer::process_default(),
         }
     }
 
@@ -264,21 +268,23 @@ impl ExecutionContext {
     ///
     /// Creates the database pool, both storage handlers, and an HTTP client
     /// internally so callers don't need to depend on the storage layer.
-    ///
-    /// First reads `MESSAGES_GATEWAY_TOOL_ALIASES` and `MESSAGES_UPSTREAM_SERVER_TOOLS` (each before its value in
-    /// `cfg`), `AGENTIC_MESSAGES_RESULT_KEY` and `STREAMING_CHUNK_TIMEOUT_S`.
+    /// Reads all execution settings from `cfg` without consulting environment variables.
     ///
     /// # Errors
     ///
-    /// Returns an error if an environment setting is malformed, the database pool
+    /// Returns an error if a configuration setting is malformed, the database pool
     /// cannot be opened, or the schema migration fails.
     pub async fn from_config(cfg: &Config) -> Result<Self, Error> {
-        Self::from_config_and_settings(cfg, EnvironmentSettings::from_env(cfg)?).await
-    }
-
-    /// Builds the context from `cfg` and `settings` already resolved, reading none of those settings from the
-    /// environment.
-    pub(crate) async fn from_config_and_settings(cfg: &Config, settings: EnvironmentSettings) -> Result<Self, Error> {
+        let messages_gateway_tools = cfg
+            .tools
+            .messages_gateway_tool_aliases
+            .as_deref()
+            .map(GatewayToolMap::from_env_str)
+            .unwrap_or_default();
+        let messages_upstream_server_tools = match cfg.tools.messages_upstream_server_tools.as_deref() {
+            Some(raw) => UpstreamServerTools::parse(raw).map_err(Error::Config)?,
+            None => UpstreamServerTools::default(),
+        };
         let default_db_url = cfg.db_url.is_none().then(default_database_url).transpose()?;
         let db_url = cfg
             .db_url
@@ -290,10 +296,10 @@ impl ExecutionContext {
         // Only the default database in the Agentic API home is recreated when it holds data from an earlier release;
         // a configured URL is never recreated, even one naming the same file.
         let sqlite = SqliteConfig {
-            recreate_outdated_schema: default_db_url.is_some(),
+            recreate_outdated_schema: cfg.sqlite.recreate_outdated_schema || default_db_url.is_some(),
             ..cfg.sqlite
         };
-        let pool = create_pool_with_schema_and_configs(Some(db_url), sqlite, cfg.postgres)
+        let pool = create_pool_with_schema_and_options(Some(db_url), sqlite, cfg.postgres, cfg.schema_ready)
             .await
             .map_err(|error| database_open_error(database_backend, &error))?;
         crate::storage::schema::verify_persistence_writable(pool.as_ref())
@@ -342,12 +348,13 @@ impl ExecutionContext {
             resp_handler,
             client,
             gateway_executors,
-            messages_gateway_tools: settings.messages_gateway_tools,
-            messages_upstream_server_tools: settings.messages_upstream_server_tools,
-            messages_result_key: settings.messages_result_key.map(Arc::new),
+            messages_gateway_tools,
+            messages_upstream_server_tools,
+            messages_result_key: cfg.tools.messages_result_key.clone(),
+            multi_agent_transcript_sealer: cfg.tools.multi_agent_transcript_key.clone(),
             llm_base_url: cfg.llm_api_base.clone(),
             messages_threads,
-            streaming_timeout: settings.streaming_timeout,
+            streaming_timeout: cfg.responses.streaming_timeout,
             gateway_scheduler_policy: GatewaySchedulerPolicy::new(cfg.tools.max_concurrent_gateway_calls),
             responses_config: cfg.responses,
             direct_inference: None,
@@ -359,62 +366,9 @@ impl ExecutionContext {
     }
 }
 
-/// The execution settings a deployment's environment can set, resolved before [`ExecutionContext`] is built.
-#[derive(Debug)]
-pub(crate) struct EnvironmentSettings {
-    pub(crate) messages_gateway_tools: GatewayToolMap,
-    pub(crate) messages_upstream_server_tools: UpstreamServerTools,
-    pub(crate) messages_result_key: Option<MessagesResultKey>,
-    pub(crate) streaming_timeout: Duration,
-}
-
-impl EnvironmentSettings {
-    /// Reads `MESSAGES_GATEWAY_TOOL_ALIASES` and `MESSAGES_UPSTREAM_SERVER_TOOLS`, each before its value in `cfg`,
-    /// then `AGENTIC_MESSAGES_RESULT_KEY` and `STREAMING_CHUNK_TIMEOUT_S`.
-    fn from_env(cfg: &Config) -> Result<Self, Error> {
-        let upstream_server_tools = std::env::var(UPSTREAM_SERVER_TOOLS_ENV).ok();
-        Ok(Self {
-            messages_gateway_tools: std::env::var(GATEWAY_TOOL_ALIASES_ENV)
-                .ok()
-                .as_deref()
-                .or(cfg.tools.messages_gateway_tool_aliases.as_deref())
-                .map(GatewayToolMap::from_env_str)
-                .unwrap_or_default(),
-            messages_upstream_server_tools: match upstream_server_tools
-                .as_deref()
-                .or(cfg.tools.messages_upstream_server_tools.as_deref())
-            {
-                Some(raw) => UpstreamServerTools::parse(raw).map_err(Error::Config)?,
-                None => UpstreamServerTools::default(),
-            },
-            messages_result_key: MessagesResultKey::from_env().map_err(|error| Error::Config(error.to_string()))?,
-            streaming_timeout: streaming_timeout_from_env(),
-        })
-    }
-}
-
 /// Default ceiling on serialized inbound request bytes, used for resolved file content when the
 /// server does not supply its own limit.
 pub const DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES: usize = 10 * 1024 * 1024;
-
-/// Default streaming chunk timeout when `STREAMING_CHUNK_TIMEOUT_S` is unset or
-/// unparseable. Generous to accommodate long-prefill / high-TTFT workloads.
-pub const DEFAULT_STREAMING_TIMEOUT: Duration = Duration::from_secs(600);
-
-fn streaming_timeout_from_env() -> Duration {
-    parse_streaming_timeout(std::env::var("STREAMING_CHUNK_TIMEOUT_S").ok().as_deref())
-}
-
-/// Parse a `STREAMING_CHUNK_TIMEOUT_S` value into a chunk timeout.
-///
-/// Falls back to [`DEFAULT_STREAMING_TIMEOUT`] when the value is absent or not a
-/// valid non-negative integer. A value of `0` yields `Duration::ZERO`, which
-/// disables the per-chunk timeout.
-fn parse_streaming_timeout(value: Option<&str>) -> Duration {
-    value
-        .and_then(|v| v.parse::<u64>().ok())
-        .map_or(DEFAULT_STREAMING_TIMEOUT, Duration::from_secs)
-}
 
 fn database_open_error(database_backend: DatabaseBackend, error: &sqlx::Error) -> Error {
     let category = match error {
@@ -447,7 +401,8 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::{DEFAULT_STREAMING_TIMEOUT, database_open_error, parse_streaming_timeout};
+    use super::{DEFAULT_STREAMING_TIMEOUT, database_open_error};
+    use crate::config::parse_streaming_timeout;
     use crate::executor::messages_threads::MessagesThreadStore;
     use crate::storage::{DatabaseBackend, create_pool_with_schema};
     use crate::test_support::TestContext;

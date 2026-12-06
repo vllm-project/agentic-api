@@ -244,6 +244,7 @@ mod tests {
             llm_ready_interval_s: 0.1,
             skip_llm_ready_check: false,
             db_url: None,
+            schema_ready: false,
             postgres: agentic_core::config::PostgresConfig::default(),
             sqlite: agentic_core::config::SqliteConfig::default(),
             max_request_body_size: agentic_core::executor::DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,

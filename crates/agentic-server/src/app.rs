@@ -220,7 +220,8 @@ impl Drop for WebSocketGuard {
     }
 }
 
-/// Server-level configuration read from environment variables.
+/// Server-level transport configuration resolved at startup.
+#[derive(Debug, Clone, Default)]
 pub struct ServerConfig {
     pub cors_allowed_origins: Vec<String>,
     /// Serve `/openapi.json` and `/swagger-ui` on the public router.
@@ -232,24 +233,6 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    #[must_use]
-    pub fn from_env() -> Self {
-        let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS")
-            .ok()
-            .as_deref()
-            .map(agentic_core::utils::parse_comma_list)
-            .unwrap_or_default();
-        #[cfg(feature = "openapi")]
-        let enable_openapi_docs =
-            std::env::var("ENABLE_OPENAPI_DOCS").is_ok_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
-        Self {
-            cors_allowed_origins,
-            #[cfg(feature = "openapi")]
-            enable_openapi_docs,
-            rate_limit: None,
-        }
-    }
-
     fn cors_layer(&self) -> CorsLayer {
         // A lone `*` is the conventional spelling for "allow any origin". It
         // cannot be passed to `AllowOrigin::list` (tower-http panics on it), so

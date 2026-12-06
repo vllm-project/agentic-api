@@ -66,7 +66,7 @@ async fn gateway_with_server_key(
         state,
         &ServerConfig {
             rate_limit,
-            ..ServerConfig::from_env()
+            ..ServerConfig::default()
         },
         None,
     );
@@ -245,7 +245,7 @@ async fn separate_peer_addresses_have_separate_buckets() {
         test_state(&test_config(&upstream)).await,
         &ServerConfig {
             rate_limit: Some(per_minute(1)),
-            ..ServerConfig::from_env()
+            ..ServerConfig::default()
         },
         None,
     );

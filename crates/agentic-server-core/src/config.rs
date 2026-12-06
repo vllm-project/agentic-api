@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+use crate::executor::{MessagesResultKey, TranscriptSealer};
 use crate::tool::McpServerEntry;
 use crate::types::file_search::FileSearchConfig;
 use crate::types::model_capabilities::ModelCapabilities;
@@ -16,6 +18,7 @@ pub use web_fetch::{
 };
 
 pub const AGENTIC_API_HOME_ENV: &str = "AGENTIC_API_HOME";
+pub const SCHEMA_READY_ENV: &str = "AGENTIC_API_SCHEMA_READY";
 pub const CONFIG_FILE_NAME: &str = "config.toml";
 pub const DATABASE_FILE_NAME: &str = "agentic_api.db";
 
@@ -41,8 +44,9 @@ pub use background::{
 mod responses;
 pub use responses::{
     DEFAULT_MAX_RETAINED_RESPONSE_BYTES, DEFAULT_MAX_STREAM_EVENT_BYTES, DEFAULT_MAX_UPSTREAM_JSON_BYTES,
-    DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, MAX_RETAINED_RESPONSE_BYTES_ENV, MAX_STREAM_EVENT_BYTES_ENV,
-    MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, MIN_WIRE_HEADROOM_BYTES, ResponsesConfig,
+    DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, DEFAULT_STREAMING_TIMEOUT, MAX_RETAINED_RESPONSE_BYTES_ENV,
+    MAX_STREAM_EVENT_BYTES_ENV, MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, MIN_WIRE_HEADROOM_BYTES,
+    ResponsesConfig, STREAMING_CHUNK_TIMEOUT_S_ENV, parse_streaming_timeout,
 };
 
 /// Conservative operator-owned defaults for the opt-in code interpreter.
@@ -534,6 +538,8 @@ pub struct ToolRuntimeConfig {
     /// comma-separated list (e.g. `web_search_20250305`); `None` runs every
     /// supported native server tool in the gateway.
     pub messages_upstream_server_tools: Option<String>,
+    pub messages_result_key: Option<Arc<MessagesResultKey>>,
+    pub multi_agent_transcript_key: Option<TranscriptSealer>,
     /// Operator-only limits for the opt-in code interpreter. A default config
     /// is disabled and does not make the tool available.
     pub code_interpreter: CodeInterpreterRuntimeConfig,
@@ -556,6 +562,8 @@ impl Default for ToolRuntimeConfig {
             mcp_allowed_hosts: Vec::default(),
             messages_gateway_tool_aliases: None,
             messages_upstream_server_tools: None,
+            messages_result_key: None,
+            multi_agent_transcript_key: None,
             code_interpreter: CodeInterpreterRuntimeConfig::default(),
             max_concurrent_gateway_calls: DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
         }
@@ -572,6 +580,7 @@ pub struct Config {
     /// Database URL for conversation and response storage.
     /// `None` uses the local database in the Agentic API home directory.
     pub db_url: Option<String>,
+    pub schema_ready: bool,
     pub postgres: PostgresConfig,
     pub sqlite: SqliteConfig,
     /// Ceiling on serialized inbound request bytes. Resolved `file_id` content counts
@@ -650,7 +659,12 @@ pub fn default_database_url() -> Result<String, Error> {
     default_database_url_in(&ensure_agentic_api_home()?)
 }
 
-fn default_database_url_in(home: &Path) -> Result<String, Error> {
+/// Returns the default `SQLite` URL inside `home`.
+///
+/// # Errors
+///
+/// Returns an error when `home` is not valid UTF-8.
+pub fn default_database_url_in(home: &Path) -> Result<String, Error> {
     const SQLITE_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
         .add(b' ')
         .add(b'"')

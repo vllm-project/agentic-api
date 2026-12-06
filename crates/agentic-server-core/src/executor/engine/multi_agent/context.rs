@@ -256,7 +256,8 @@ pub(super) fn restore_agents(
         interrupted: HashSet::new(),
     };
     if supplied_agents {
-        restored.apply_responses(request, budget, exec.responses_config.max_retained_bytes)?;
+        let sealer = exec.transcript_sealer()?;
+        restored.apply_responses(request, budget, exec.responses_config.max_retained_bytes, &sealer)?;
     }
     Ok(restored)
 }

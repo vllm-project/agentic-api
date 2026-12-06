@@ -1,19 +1,26 @@
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 use futures::future::LocalBoxFuture;
 
+use crate::app::ServerConfig;
 use crate::auth::OidcConfig;
 use crate::telemetry::{self, DEFAULT_SHUTDOWN_TIMEOUT, TelemetryConfig, TelemetryError, TelemetryGuard};
 use agentic_core::config::{
-    Config, DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, PostgresConfig, ToolRuntimeConfig, ensure_agentic_api_home,
-    normalize_base_url,
+    Config, DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, PostgresConfig, SCHEMA_READY_ENV, ToolRuntimeConfig,
+    default_database_url_in, ensure_agentic_api_home, normalize_base_url,
 };
 use agentic_core::error::Error;
+use agentic_core::executor::{
+    MESSAGES_RESULT_KEY_ENV, MULTI_AGENT_TRANSCRIPT_KEY_ENV, MessagesResultKey, TranscriptSealer,
+};
+use agentic_core::tool::MCP_ALLOWED_HOSTS_ENV;
 use agentic_core::types::file_search::FileSearchConfig;
+use agentic_core::types::messages::{GATEWAY_TOOL_ALIASES_ENV, UPSTREAM_SERVER_TOOLS_ENV, UpstreamServerTools};
 use agentic_core::utils::{parse_comma_list, trim_non_empty};
 use tracing::warn;
 
@@ -25,7 +32,7 @@ use crate::server;
 mod environment;
 use environment::{
     CodeInterpreterEnvironmentValues, code_interpreter_config_from_operator_values, database_configs_from_env,
-    parse_env_nonzero_usize, parse_env_nonzero_usize_value, sqlite_config_from_env,
+    parse_env_bool_value, parse_env_nonzero_usize, parse_env_nonzero_usize_value, sqlite_config_from_env,
 };
 mod server_settings;
 mod web_fetch_config;
@@ -147,17 +154,55 @@ enum Commands {
     },
 }
 
-fn build_config(llm_api_base: String, common: &CommonArgs, file: &FileConfig) -> Result<Config, Error> {
-    // `None` selects the default SQLite database in the Agentic API home: only it may be recreated at startup.
-    let db_url = common.db_url.clone().or_else(|| file.database_url.clone());
-    let (postgres, sqlite) = match &db_url {
-        Some(url) => database_configs_from_env(url)?,
-        None => (PostgresConfig::default(), sqlite_config_from_env()?),
+fn resolve_messages_result_key(
+    value: Result<String, std::env::VarError>,
+) -> Result<Option<Arc<MessagesResultKey>>, Error> {
+    match value {
+        Ok(value) => MessagesResultKey::from_env_value(Some(&value))
+            .map(|key| key.map(Arc::new))
+            .map_err(|error| Error::Config(error.to_string())),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(Error::Config(format!(
+            "failed to read {MESSAGES_RESULT_KEY_ENV}: {error}"
+        ))),
+    }
+}
+
+fn build_config(
+    llm_api_base: String,
+    agentic_home: &Path,
+    common: &CommonArgs,
+    file: &FileConfig,
+) -> Result<Config, Error> {
+    // Only the default SQLite database in the Agentic API home may be recreated at startup;
+    // an explicit DATABASE_URL or `database_url` in config.toml is never recreated.
+    let configured_db_url = common.db_url.clone().or_else(|| file.database_url.clone());
+    let (db_url, postgres, sqlite) = if let Some(url) = configured_db_url {
+        let (postgres, sqlite) = database_configs_from_env(&url)?;
+        (Some(url), postgres, sqlite)
+    } else {
+        let mut sqlite = sqlite_config_from_env()?;
+        sqlite.recreate_outdated_schema = true;
+        (
+            Some(default_database_url_in(agentic_home)?),
+            PostgresConfig::default(),
+            sqlite,
+        )
     };
+    let schema_ready = parse_env_bool_value(SCHEMA_READY_ENV, std::env::var(SCHEMA_READY_ENV), false)?;
     let web_search = resolve_web_search_config(&file.web_search, environment_value)?;
     let web_fetch = resolve_web_fetch_config(&file.web_fetch, environment_value)?;
-    let mcp_allowed_hosts = environment_value("AGENTIC_MCP_ALLOWED_HOSTS")
+    let mcp_allowed_hosts = environment_value(MCP_ALLOWED_HOSTS_ENV)
         .map_or_else(|| file.mcp.allowed_hosts.clone(), |value| parse_comma_list(&value));
+    let messages_gateway_tool_aliases =
+        environment_value(GATEWAY_TOOL_ALIASES_ENV).or_else(|| file.messages_gateway.tool_aliases.clone());
+    let messages_upstream_server_tools =
+        environment_value(UPSTREAM_SERVER_TOOLS_ENV).or_else(|| file.messages_gateway.upstream_server_tools.clone());
+    if let Some(raw) = &messages_upstream_server_tools {
+        UpstreamServerTools::parse(raw).map_err(Error::Config)?;
+    }
+    let messages_result_key = resolve_messages_result_key(std::env::var(MESSAGES_RESULT_KEY_ENV))?;
+    let multi_agent_transcript_key = TranscriptSealer::from_env_value(std::env::var(MULTI_AGENT_TRANSCRIPT_KEY_ENV))?;
     let max_concurrent_gateway_calls_default = file
         .tools
         .max_concurrent_gateway_calls
@@ -178,6 +223,7 @@ fn build_config(llm_api_base: String, common: &CommonArgs, file: &FileConfig) ->
         llm_ready_interval_s: common.llm_ready_interval_s,
         skip_llm_ready_check: common.skip_llm_ready_check,
         db_url,
+        schema_ready,
         postgres,
         sqlite,
         max_request_body_size: resolve_max_request_body_size(
@@ -192,7 +238,8 @@ fn build_config(llm_api_base: String, common: &CommonArgs, file: &FileConfig) ->
                     .or_else(|| file.file_search.sqlite_vec_extension_path.clone()),
                 files_storage_dir: std::env::var_os("AGENTIC_FILES_STORAGE_DIR")
                     .map(PathBuf::from)
-                    .or_else(|| file.files.storage_dir.clone()),
+                    .or_else(|| file.files.storage_dir.clone())
+                    .or_else(|| Some(agentic_home.join("files"))),
                 embedding_base_url: environment_value("AGENTIC_FILE_SEARCH_EMBEDDING_BASE_URL")
                     .or_else(|| file.file_search.embedding_base_url.clone()),
                 embedding_model: environment_value("AGENTIC_FILE_SEARCH_EMBEDDING_MODEL")
@@ -204,8 +251,10 @@ fn build_config(llm_api_base: String, common: &CommonArgs, file: &FileConfig) ->
             web_fetch,
             mcp_servers: file.mcp_servers.clone(),
             mcp_allowed_hosts,
-            messages_gateway_tool_aliases: file.messages_gateway.tool_aliases.clone(),
-            messages_upstream_server_tools: file.messages_gateway.upstream_server_tools.clone(),
+            messages_gateway_tool_aliases,
+            messages_upstream_server_tools,
+            messages_result_key,
+            multi_agent_transcript_key,
             code_interpreter,
             max_concurrent_gateway_calls,
         },
@@ -219,6 +268,12 @@ fn gateway_options<'a>(
     file: &FileConfig,
     oidc: Option<OidcConfig>,
 ) -> Result<GatewayOptions<'a>, Error> {
+    let cors_allowed_origins = environment_value("CORS_ALLOWED_ORIGINS")
+        .map(|value| parse_comma_list(&value))
+        .unwrap_or_default();
+    #[cfg(feature = "openapi")]
+    let enable_openapi_docs = parse_env_bool_value("ENABLE_OPENAPI_DOCS", std::env::var("ENABLE_OPENAPI_DOCS"), false)?;
+    let rate_limit = resolve_rate_limit(&common.rate_limit, &file.server)?;
     Ok(GatewayOptions {
         host: &common.gateway_host,
         port: common.gateway_port,
@@ -226,33 +281,73 @@ fn gateway_options<'a>(
             common.max_request_body_size_bytes,
             file.server.max_request_body_size_bytes,
         )?,
-        rate_limit: resolve_rate_limit(&common.rate_limit, &file.server)?,
+        server_config: ServerConfig {
+            cors_allowed_origins,
+            #[cfg(feature = "openapi")]
+            enable_openapi_docs,
+            rate_limit,
+        },
         oidc,
     })
 }
 
-fn generated_file_config(llm_api_base: String) -> FileConfig {
+fn generated_file_config(
+    llm_api_base: String,
+    common: &CommonArgs,
+    config: &Config,
+    gateway: &GatewayOptions<'_>,
+) -> FileConfig {
     FileConfig {
         llm_api_base: Some(llm_api_base),
-        web_search: generated_web_search_file_config(environment_value),
+        web_search: generated_web_search_file_config(&config.tools.web_search),
         mcp: McpFileConfig {
-            allowed_hosts: environment_value("AGENTIC_MCP_ALLOWED_HOSTS")
-                .map_or_else(Vec::new, |value| parse_comma_list(&value)),
+            allowed_hosts: config.tools.mcp_allowed_hosts.clone(),
         },
-        server: generated_server_file_config(environment_value),
+        server: generated_server_file_config(
+            common.max_request_body_size_bytes,
+            &common.rate_limit,
+            gateway.max_request_body_size,
+            gateway.server_config.rate_limit,
+        ),
         tools: ToolsFileConfig {
-            max_concurrent_gateway_calls: environment_value("AGENTIC_MAX_CONCURRENT_GATEWAY_CALLS")
-                .and_then(|value| value.parse::<NonZeroUsize>().ok()),
+            max_concurrent_gateway_calls: (config.tools.max_concurrent_gateway_calls
+                != DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS)
+                .then_some(config.tools.max_concurrent_gateway_calls),
         },
         code_interpreter: CodeInterpreterFileConfig::default(),
         messages_gateway: MessagesGatewayFileConfig {
-            tool_aliases: environment_value("MESSAGES_GATEWAY_TOOL_ALIASES"),
-            upstream_server_tools: environment_value("MESSAGES_UPSTREAM_SERVER_TOOLS"),
+            tool_aliases: config.tools.messages_gateway_tool_aliases.clone(),
+            upstream_server_tools: config.tools.messages_upstream_server_tools.clone(),
         },
-        responses: generated_responses_file_config(),
+        responses: generated_responses_file_config(&config.responses),
         mcp_servers: HashMap::new(),
         ..FileConfig::default()
     }
+}
+
+fn resolve_startup_config<'a>(
+    raw_llm_api_base: String,
+    agentic_home: &Path,
+    common: &'a CommonArgs,
+    loaded_file_config: Option<FileConfig>,
+    oidc_config: Option<OidcConfig>,
+) -> Result<(Config, GatewayOptions<'a>), Error> {
+    let normalized_base = normalize_base_url(&raw_llm_api_base);
+    if let Some(file_config) = loaded_file_config {
+        let config = build_config(normalized_base, agentic_home, common, &file_config)?;
+        let gateway = gateway_options(common, &file_config, oidc_config)?;
+        return Ok((config, gateway));
+    }
+    let empty = FileConfig::default();
+    let config = build_config(normalized_base.clone(), agentic_home, common, &empty)?;
+    let gateway = gateway_options(common, &empty, oidc_config)?;
+    let generated = generated_file_config(raw_llm_api_base, common, &config, &gateway);
+    if let Some(existing) = generated.create_if_missing(agentic_home)? {
+        let config = build_config(normalized_base, agentic_home, common, &existing)?;
+        let gateway = gateway_options(common, &existing, gateway.oidc)?;
+        return Ok((config, gateway));
+    }
+    Ok((config, gateway))
 }
 
 fn environment_value(name: &str) -> Option<String> {
@@ -313,15 +408,14 @@ async fn run(
         model,
         common,
     } = cli;
-    let config_file_missing = loaded_file_config.is_none();
-    let mut file_config = loaded_file_config.unwrap_or_default();
     let oidc_config = oidc_config_from_values(common.oidc_issuer.as_deref(), common.oidc_audience.as_deref())?;
 
     if command.is_none()
         && llm_api_base.is_none()
         && let Some(run_direct) = direct
     {
-        let config = build_config(String::new(), &common, &file_config)?;
+        let file_config = loaded_file_config.unwrap_or_default();
+        let config = build_config(String::new(), &agentic_home, &common, &file_config)?;
         let gateway = gateway_options(&common, &file_config, oidc_config)?;
         return run_direct(config, gateway, agentic_home, model).await;
     }
@@ -331,18 +425,15 @@ async fn run(
                 return Err(Error::Config("--model requires agentic-server-native".to_owned()).into());
             }
             let base = llm_api_base
-                .or_else(|| file_config.llm_api_base.clone())
+                .or_else(|| loaded_file_config.as_ref().and_then(|file| file.llm_api_base.clone()))
                 .ok_or_else(|| {
-                Error::Config(
-                    "standalone mode requires llm_api_base in config.toml, LLM_API_BASE, or --llm-api-base; use `agentic-server serve <model>` for integrated mode"
-                        .to_owned(),
-                )
-            })?;
-            if config_file_missing {
-                file_config = generated_file_config(base.clone()).create_or_load(&agentic_home)?;
-            }
-            let config = build_config(normalize_base_url(&base), &common, &file_config)?;
-            let gateway = gateway_options(&common, &file_config, oidc_config)?;
+                    Error::Config(
+                        "standalone mode requires llm_api_base in config.toml, LLM_API_BASE, or --llm-api-base; use `agentic-server serve <model>` for integrated mode"
+                            .to_owned(),
+                    )
+                })?;
+            let (config, gateway) =
+                resolve_startup_config(base, &agentic_home, &common, loaded_file_config, oidc_config)?;
             server::run(config, gateway).await
         }
         Some(Commands::Serve { model, port, llm_args }) => {
@@ -352,20 +443,17 @@ async fn run(
                 )
                 .into());
             }
-            if config_file_missing {
-                file_config =
-                    generated_file_config(format!("http://127.0.0.1:{port}")).create_or_load(&agentic_home)?;
-            }
-            let config = build_config(
-                normalize_base_url(&format!("http://127.0.0.1:{port}")),
+            let (config, gateway) = resolve_startup_config(
+                format!("http://127.0.0.1:{port}"),
+                &agentic_home,
                 &common,
-                &file_config,
+                loaded_file_config,
+                oidc_config,
             )?;
             let mut args = vec!["--model".to_owned(), model];
             args.push("--port".to_owned());
             args.push(port.to_string());
             args.extend(llm_args);
-            let gateway = gateway_options(&common, &file_config, oidc_config)?;
             server::run_with_llm(config, gateway, args).await
         }
     }
@@ -832,5 +920,86 @@ mod tests {
     fn database_config_rejects_an_invalid_url() {
         let error = database_configs_from_env("not a database URL").expect_err("invalid URL must be rejected");
         assert!(error.to_string().contains("invalid DATABASE_URL"));
+    }
+
+    #[test]
+    fn build_config_resolves_default_home_paths_and_recreation_flag() {
+        let home = tempfile::tempdir().unwrap();
+        let cli = Cli::parse_from(["agentic-server", "--llm-api-base", "http://localhost:8000"]);
+        let config = super::build_config(
+            "http://localhost:8000".to_owned(),
+            home.path(),
+            &cli.common,
+            &FileConfig::default(),
+        )
+        .expect("default config");
+        assert!(config.sqlite.recreate_outdated_schema);
+        assert_eq!(
+            config.db_url.as_deref(),
+            Some(
+                agentic_core::config::default_database_url_in(home.path())
+                    .unwrap()
+                    .as_str()
+            )
+        );
+        assert_eq!(
+            config.tools.file_search.files_storage_dir.as_deref(),
+            Some(home.path().join("files").as_path())
+        );
+
+        let explicit_file = FileConfig {
+            database_url: Some("sqlite://?mode=memory".to_owned()),
+            ..FileConfig::default()
+        };
+        let explicit = super::build_config(
+            "http://localhost:8000".to_owned(),
+            home.path(),
+            &cli.common,
+            &explicit_file,
+        )
+        .expect("explicit db config");
+        assert!(!explicit.sqlite.recreate_outdated_schema);
+        assert_eq!(explicit.db_url.as_deref(), Some("sqlite://?mode=memory"));
+    }
+
+    #[test]
+    fn resolve_startup_config_validates_before_generating_config_file() {
+        let home = tempfile::tempdir().unwrap();
+        let cli = Cli::parse_from([
+            "agentic-server",
+            "--llm-api-base",
+            "http://localhost:8000",
+            "--rate-limit-burst",
+            "5",
+        ]);
+        let error =
+            super::resolve_startup_config("http://localhost:8000".to_owned(), home.path(), &cli.common, None, None)
+                .err()
+                .expect("burst without rate limit must fail");
+        assert!(error.to_string().contains("AGENTIC_RATE_LIMIT_BURST"), "{error}");
+        assert!(
+            !home.path().join(agentic_core::config::CONFIG_FILE_NAME).exists(),
+            "invalid startup configuration must not write config.toml"
+        );
+    }
+
+    #[test]
+    fn resolve_messages_result_key_validates_values() {
+        assert!(
+            super::resolve_messages_result_key(Err(std::env::VarError::NotPresent))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            super::resolve_messages_result_key(Ok("   ".to_owned()))
+                .unwrap()
+                .is_none()
+        );
+        assert!(super::resolve_messages_result_key(Ok("short".to_owned())).is_err());
+        assert!(
+            super::resolve_messages_result_key(Ok("0123456789abcdef0123456789abcdef".to_owned()))
+                .unwrap()
+                .is_some()
+        );
     }
 }

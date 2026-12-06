@@ -145,7 +145,7 @@ async fn gateway_state(upstream: &str, metrics: &Metrics) -> AppState {
 }
 
 async fn gateway(state: AppState) -> Server {
-    Server::start(build_router_with_auth(state, &ServerConfig::from_env(), None)).await
+    Server::start(build_router_with_auth(state, &ServerConfig::default(), None)).await
 }
 
 fn request(prompt: &str, stream: bool, store: bool) -> Value {

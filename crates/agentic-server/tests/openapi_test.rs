@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinHandle<()>) {
     let config = ServerConfig {
         enable_openapi_docs: true,
-        ..ServerConfig::from_env()
+        ..ServerConfig::default()
     };
     let router = build_router_with_auth(state, &config, None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

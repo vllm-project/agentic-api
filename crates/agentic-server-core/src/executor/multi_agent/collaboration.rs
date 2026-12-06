@@ -5,8 +5,9 @@ use ring::{
     aead,
     rand::{SecureRandom, SystemRandom},
 };
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
+use crate::error::Error;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::types::agent::AgentIdentity;
 use crate::types::agent_commands::AgentCommand;
@@ -140,35 +141,71 @@ pub(in crate::executor) fn tools() -> Vec<UpstreamTool> {
     .collect()
 }
 
+/// Environment variable holding the base64-encoded 32-byte key for sealing
+/// inter-agent messages in multi-agent transcripts.
+pub const MULTI_AGENT_TRANSCRIPT_KEY_ENV: &str = "AGENTIC_MULTI_AGENT_TRANSCRIPT_KEY";
+
 /// Protects inter-agent message text. The key is shared across requests so a
 /// client can return the gateway's encrypted messages in ordinary input history.
-pub(in crate::executor) struct TranscriptSealer(aead::LessSafeKey);
+#[derive(Clone)]
+pub struct TranscriptSealer(Arc<aead::LessSafeKey>);
+
+impl std::fmt::Debug for TranscriptSealer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("TranscriptSealer").finish_non_exhaustive()
+    }
+}
 
 impl TranscriptSealer {
-    pub(in crate::executor) fn new() -> ExecutorResult<Self> {
-        static KEY: OnceLock<Result<[u8; 32], &'static str>> = OnceLock::new();
-        let key = KEY
-            .get_or_init(|| match std::env::var("AGENTIC_MULTI_AGENT_TRANSCRIPT_KEY") {
-                Ok(value) => base64::engine::general_purpose::STANDARD
-                    .decode(value)
-                    .ok()
-                    .and_then(|bytes| bytes.try_into().ok())
-                    .ok_or("AGENTIC_MULTI_AGENT_TRANSCRIPT_KEY must be a base64-encoded 32-byte key"),
-                Err(std::env::VarError::NotPresent) => {
-                    let mut key = [0; 32];
-                    SystemRandom::new()
-                        .fill(&mut key)
-                        .map_err(|_| "could not generate multi-agent transcript key")?;
-                    Ok(key)
-                }
-                Err(std::env::VarError::NotUnicode(_)) => {
-                    Err("AGENTIC_MULTI_AGENT_TRANSCRIPT_KEY must be valid base64")
-                }
-            })
-            .as_ref()
-            .map_err(|message| ExecutorError::StreamError((*message).into()))?;
-        let key = aead::UnboundKey::new(&aead::AES_256_GCM, key).map_err(|_| crypto_error())?;
-        Ok(Self(aead::LessSafeKey::new(key)))
+    fn from_key_bytes(key: &[u8; 32]) -> Result<Self, Error> {
+        let key = aead::UnboundKey::new(&aead::AES_256_GCM, key)
+            .map_err(|_| Error::Config("could not initialize multi-agent transcript key".to_owned()))?;
+        Ok(Self(Arc::new(aead::LessSafeKey::new(key))))
+    }
+
+    /// Parses a base64-encoded 32-byte key for sealing inter-agent messages.
+    ///
+    /// # Errors
+    /// Returns [`Error::Config`] when `value` is not valid standard base64 decoding to 32 bytes.
+    pub fn from_base64(value: &str) -> Result<Self, Error> {
+        let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
+            .decode(value)
+            .ok()
+            .and_then(|bytes| bytes.try_into().ok())
+            .ok_or_else(|| {
+                Error::Config(format!(
+                    "{MULTI_AGENT_TRANSCRIPT_KEY_ENV} must be a base64-encoded 32-byte key"
+                ))
+            })?;
+        Self::from_key_bytes(&bytes)
+    }
+
+    /// Resolves an optional operator key from an environment lookup result.
+    ///
+    /// # Errors
+    /// Returns [`Error::Config`] when the variable is set to non-UTF-8 data or not a 32-byte base64 key.
+    pub fn from_env_value(value: Result<String, std::env::VarError>) -> Result<Option<Self>, Error> {
+        match value {
+            Ok(value) => Self::from_base64(&value).map(Some),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => Err(Error::Config(format!(
+                "{MULTI_AGENT_TRANSCRIPT_KEY_ENV} must be valid base64"
+            ))),
+        }
+    }
+
+    /// Process-wide random fallback key used when no operator key is configured.
+    pub(crate) fn process_default() -> ExecutorResult<Self> {
+        static KEY: OnceLock<Result<TranscriptSealer, &'static str>> = OnceLock::new();
+        KEY.get_or_init(|| {
+            let mut key = [0; 32];
+            SystemRandom::new()
+                .fill(&mut key)
+                .map_err(|_| "could not generate multi-agent transcript key")?;
+            Self::from_key_bytes(&key).map_err(|_| "could not seal the multi-agent transcript")
+        })
+        .clone()
+        .map_err(|message| ExecutorError::StreamError(message.into()))
     }
 
     pub(in crate::executor) fn open(&self, text: &str) -> ExecutorResult<String> {
@@ -273,7 +310,7 @@ mod tests {
 
     #[test]
     fn public_arguments_hide_task_text_and_use_distinct_nonces() {
-        let sealer = TranscriptSealer::new().unwrap();
+        let sealer = TranscriptSealer::process_default().unwrap();
         let command = AgentCommand::Spawn(SpawnAgent {
             task_name: "review".into(),
             message: "private task".into(),
@@ -284,5 +321,25 @@ mod tests {
         assert!(!first.contains("private task"));
         assert!(first.contains("review"));
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn transcript_key_env_value_validates_and_round_trips() {
+        assert!(
+            TranscriptSealer::from_env_value(Err(std::env::VarError::NotPresent))
+                .unwrap()
+                .is_none()
+        );
+        assert!(TranscriptSealer::from_env_value(Ok("not-base64".to_owned())).is_err());
+        assert!(TranscriptSealer::from_env_value(Ok(String::new())).is_err());
+        let encoded = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+        let sealer = TranscriptSealer::from_env_value(Ok(encoded.clone()))
+            .unwrap()
+            .expect("configured sealer");
+        let ciphertext = sealer.seal("secret note").unwrap();
+        assert_eq!(sealer.open(&ciphertext).unwrap(), "secret note");
+        let debug = format!("{sealer:?}");
+        assert!(debug.starts_with("TranscriptSealer"));
+        assert!(!debug.contains(&encoded));
     }
 }

@@ -6,13 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use super::client::McpClient;
 use crate::types::tools::McpToolParam;
-use crate::utils::{parse_comma_list, trim_non_empty};
+use crate::utils::trim_non_empty;
 
 // Hostnames configured here are a trust boundary. The HTTP client resolves a
 // configured name once per connection and pins all returned addresses for that
 // transport. Only add names whose DNS records are controlled by a trusted
 // administrator.
-const MCP_ALLOWED_HOSTS_ENV: &str = "AGENTIC_MCP_ALLOWED_HOSTS";
+pub const MCP_ALLOWED_HOSTS_ENV: &str = "AGENTIC_MCP_ALLOWED_HOSTS";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum McpServerEntry {
@@ -240,16 +240,11 @@ fn host_allowed(host: &str, allowed_hosts: &[String]) -> bool {
         .any(|allowed_host| allowed_host.eq_ignore_ascii_case(host))
 }
 
-pub(crate) fn allowed_hosts_from_env() -> Vec<String> {
-    parse_comma_list(&std::env::var(MCP_ALLOWED_HOSTS_ENV).unwrap_or_default())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        McpServerEntry, parse_comma_list, server_entry_from_param, validate_request_server_url_with_allowed_hosts,
-    };
+    use super::{McpServerEntry, server_entry_from_param, validate_request_server_url_with_allowed_hosts};
     use crate::types::tools::McpToolParam;
+    use crate::utils::parse_comma_list;
 
     #[test]
     fn mcp_server_entry_deserializes_http_config() {
