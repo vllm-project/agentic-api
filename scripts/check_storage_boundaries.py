@@ -17,10 +17,11 @@ STORE_OWNERS = {
 }
 # #617 moved the SQL out of these service/provider files, not just into a different storage file.
 FILE_SEARCH_SERVICE = STORAGE + "file_search.rs"
-HISTORY_CODEC_OWNERS = {
-    STORAGE + name for name in ("response.rs", "conversation.rs", "models/response.rs",
-                                "models/conversation.rs", "models/item.rs")
-}
+HISTORY_CODEC_MODULES = tuple(
+    STORAGE + name for name in ("response", "conversation", "models/response", "models/conversation", "models/item")
+)
+HISTORY_CODEC_FILES = {module + ".rs" for module in HISTORY_CODEC_MODULES}
+HISTORY_CODEC_SUBMODULES = tuple(module + "/" for module in HISTORY_CODEC_MODULES)
 TENANT_OWNER = CORE + "types/conversations.rs"
 RUST_BACKUP = re.compile(r"\.rs(?:\.(?:bak[0-9]*|orig|rej)|~)$")
 
@@ -53,6 +54,7 @@ def violations(path, source):
         return ["cannot parse Rust; fix syntax or update the pinned grammar"]
     tests = list(test_ranges(tree.root_node))
     errors = set()
+    check_history_codec = path in HISTORY_CODEC_FILES or path.startswith(HISTORY_CODEC_SUBMODULES)
 
     def visit(node):
         if any(start <= node.start_byte and node.end_byte <= end for start, end in tests):
@@ -64,7 +66,7 @@ def violations(path, source):
             text = node.text.decode()
             if text in {"ResponseStore", "ConversationStore"} and not (path.startswith(STORAGE) or path in STORE_OWNERS):
                 errors.add(f"{row}: use executor handlers; response/conversation stores belong to executor/modes")
-            if text in JSON_READERS and path in HISTORY_CODEC_OWNERS:
+            if text in JSON_READERS and check_history_codec:
                 errors.add(f"{row}: stored JSON conversions belong in storage/types")
         if node.type in {"use_declaration", "scoped_identifier", "scoped_type_identifier"} and (
                 not path.startswith(STORAGE) or path == FILE_SEARCH_SERVICE):

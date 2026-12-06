@@ -31,6 +31,14 @@ class StorageBoundaryTests(unittest.TestCase):
         self.assertFalse(self.check(CORE + "types/error.rs", "use sqlx::Error;"))
         self.assertTrue(self.check(CORE + "executor/prepare.rs", "use sqlx::{ /* alias */ query as run };"))
 
+    def test_history_codec_check_includes_nested_modules(self):
+        for path in ["response/background.rs", "conversation/nested/write.rs", "models/item/history.rs"]:
+            with self.subTest(path=path):
+                owner = STORAGE + path
+                self.assertTrue(self.check(owner, "use crate::utils::common::serialize_to_string;"))
+                self.assertFalse(self.check(owner, "use crate::storage::types::response::encode_history;"))
+        self.assertFalse(self.check(STORAGE + "models/file_search/sqlite_vec.rs", "use serde_json::to_string;"))
+
     def test_parallel_checkpoint_and_store_operations_are_rejected(self):
         self.assertTrue(self.check(CORE + "executor/session.rs", "struct ResponseCheckpoint {}"))
         for method in ["persist_if_version", "rehydrate_snapshot"]:
