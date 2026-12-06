@@ -169,11 +169,10 @@ impl FileSearchStorage {
             .batch_test_hooks
             .get()
             .and_then(|hooks| hooks.after_commit.as_ref())
+            && !barrier.used.swap(true, std::sync::atomic::Ordering::SeqCst)
         {
-            if !barrier.used.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                barrier.reached.notify_one();
-                barrier.resume.notified().await;
-            }
+            barrier.reached.notify_one();
+            barrier.resume.notified().await;
         }
         Ok(object)
     }
@@ -366,7 +365,9 @@ pub(super) async fn invalidate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::file_search::{FileSearchConfig, VectorStoreFileError, VectorStoreFileErrorCode};
+    use crate::types::file_search::{
+        CreateVectorStoreRequest, FileSearchConfig, VectorStoreFileError, VectorStoreFileErrorCode,
+    };
     use crate::{
         storage::{
             create_pool_with_schema,
@@ -526,7 +527,10 @@ mod tests {
         )
         .unwrap();
         let storage = FileSearchStorage::new(pool);
-        let store = service.create_vector_store(Default::default()).await.unwrap();
+        let store = service
+            .create_vector_store(CreateVectorStoreRequest::default())
+            .await
+            .unwrap();
         let mut ids = Vec::new();
         for name in ["active.txt", "waiting.txt", "new.txt"] {
             ids.push(
