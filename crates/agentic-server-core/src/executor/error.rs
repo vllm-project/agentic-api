@@ -2,6 +2,7 @@ use http::StatusCode;
 use thiserror::Error;
 
 use crate::StorageError;
+use crate::error_envelope::OpenAiErrorBody;
 use crate::executor::background::BackgroundError;
 use crate::tool::ToolError;
 use crate::types::file_search::FileSearchError;
@@ -11,7 +12,6 @@ use crate::types::io::output::McpListTools;
 use crate::types::request_response::{
     MAX_TOOL_CALLS_PARAM, MaxToolCallsError, UnsupportedParameterError, UpstreamRequestError,
 };
-use crate::utils::common::serialize_to_vec_or_default;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceLimit {
@@ -417,10 +417,10 @@ impl ExecutorError {
         }
     }
 
-    /// Builds the OpenAI-compatible error object shared by HTTP and SSE.
-    pub(crate) fn response_error(&self) -> serde_json::Value {
-        let code = if matches!(
-            self.client_visible_error(),
+    fn response_error_body<'a>(&'a self, message: &'a str) -> OpenAiErrorBody<'a> {
+        let visible = self.client_visible_error();
+        let null_code = matches!(
+            visible,
             Self::Tool(
                 ToolError::MissingOutput { .. }
                     | ToolError::UnknownCallOutput { .. }
@@ -435,42 +435,42 @@ impl ExecutorError {
                 | Self::FileReferencesNotFound { .. }
                 | Self::FileSearch(FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. })
                 | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
-        ) {
-            serde_json::Value::Null
-        } else {
-            serde_json::json!(self.error_code())
-        };
-        let mut error = serde_json::Map::new();
-        error.insert("message".to_owned(), serde_json::json!(self.error_message()));
-        error.insert("type".to_owned(), serde_json::json!(self.error_type()));
-        error.insert("code".to_owned(), code);
-        if let Some(param) = self.error_param() {
-            error.insert("param".to_owned(), serde_json::json!(param));
-        } else if matches!(
-            self.client_visible_error(),
+        );
+        let null_param = matches!(
+            visible,
             Self::Storage(StorageError::ResponseNotFound { .. } | StorageError::ConversationNotFound { .. })
                 | Self::UnsupportedValue { param: None, .. }
                 | Self::FileReferencesNotFound { .. }
                 | Self::FileSearch(FileSearchError::FileRejected { param: None, .. })
                 | Self::Tool(ToolError::FileSearch(FileSearchError::FileRejected { param: None, .. }))
                 | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
-        ) {
-            error.insert("param".to_owned(), serde_json::Value::Null);
-        }
-        serde_json::Value::Object(error)
+        );
+        let param = self.error_param().map(Some).or_else(|| null_param.then_some(None));
+        OpenAiErrorBody::new(
+            message,
+            self.error_type(),
+            param,
+            (!null_code).then(|| self.error_code()),
+        )
     }
 
-    /// The `error` object of a `failed` response: its message, type, code, and parameter when it has one.
-    pub(crate) fn failed_response_error(&self) -> serde_json::Value {
-        let mut details = serde_json::json!({
-            "message": self.error_message(),
-            "type": self.error_type(),
-            "code": self.error_code(),
-        });
-        if let Some(param) = self.error_param() {
-            details["param"] = serde_json::json!(param);
-        }
-        details
+    /// Builds the `OpenAI`-compatible error object shared by HTTP and SSE.
+    #[must_use]
+    pub fn response_error(&self) -> serde_json::Value {
+        self.response_error_body(&self.error_message()).to_value()
+    }
+
+    /// The `error` object of a `failed` response or WebSocket error frame: its
+    /// message, type, code, and parameter when it has one.
+    #[must_use]
+    pub fn failed_response_error(&self) -> serde_json::Value {
+        OpenAiErrorBody::new(
+            &self.error_message(),
+            self.error_type(),
+            self.error_param().map(Some),
+            Some(self.error_code()),
+        )
+        .to_value()
     }
 
     /// Serialise the error into the HTTP response body bytes.
@@ -481,7 +481,7 @@ impl ExecutorError {
     pub fn into_response_body(self) -> Vec<u8> {
         match self {
             Self::LLMRequest { body, .. } => body.into_bytes(),
-            other => serialize_to_vec_or_default(&serde_json::json!({ "error": other.response_error() })),
+            other => other.response_error_body(&other.error_message()).to_envelope_bytes(),
         }
     }
 }

@@ -229,21 +229,6 @@ pub(super) fn extract_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Respo
     serde_json::from_slice::<T>(bytes).map_err(|error| executor_error_response(ExecutorError::from(error)))
 }
 
-pub(super) fn error_response(status: StatusCode, error_type: &str, message: &str) -> Response {
-    let body = serde_json::json!({
-        "type": "error",
-        "error": {
-            "type": error_type,
-            "message": message
-        }
-    });
-    Response::builder()
-        .status(status)
-        .header("Content-Type", "application/json")
-        .body(Body::from(body.to_string()))
-        .expect("valid error response")
-}
-
 pub(super) fn sse_response(stream: BoxStream) -> Response {
     sse_response_with_headers(stream, HeaderMap::new())
 }

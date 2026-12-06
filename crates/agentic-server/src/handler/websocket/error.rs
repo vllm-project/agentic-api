@@ -1,8 +1,37 @@
 use http::StatusCode;
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use thiserror::Error;
 
+use agentic_core::error_envelope::OpenAiErrorBody;
 use agentic_core::executor::ExecutorError;
+use agentic_core::utils::common::serialize_to_value;
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename = "error")]
+struct WsErrorFrame<T: Serialize> {
+    status: u16,
+    error: T,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename = "error")]
+struct WsIdentityErrorFrame<'a> {
+    code: &'a str,
+    message: &'a str,
+    param: Option<&'a str>,
+    sequence_number: u64,
+}
+
+pub(super) fn identity_expired_frame() -> Value {
+    serialize_to_value(&WsIdentityErrorFrame {
+        code: "invalid_token",
+        message: "OIDC bearer token expired",
+        param: None,
+        sequence_number: 0,
+    })
+    .unwrap_or_default()
+}
 
 #[derive(Debug, Error)]
 pub(super) enum WsError {
@@ -71,42 +100,32 @@ impl WsError {
         }
     }
 
-    fn param(&self) -> Option<&str> {
-        match self {
-            Self::Executor(err) => err.error_param(),
-            _ => None,
-        }
-    }
-
-    fn message(&self) -> String {
-        match self {
-            Self::Executor(err) => err.error_message(),
-            _ => self.to_string(),
-        }
-    }
-
     pub(super) fn to_ws_frame(&self) -> Option<Value> {
         if matches!(self, Self::SerializeJson(_) | Self::SendFailed | Self::TaskFailed(_)) {
             return None;
         }
 
-        let mut error = serde_json::Map::new();
-        error.insert("message".to_owned(), Value::String(self.message()));
-        error.insert("type".to_owned(), Value::String(self.error_type().to_owned()));
-        error.insert("code".to_owned(), Value::String(self.code().to_owned()));
-        if let Some(param) = self.param() {
-            error.insert("param".to_owned(), Value::String(param.to_owned()));
-        }
-        Some(json!({
-            "type": "error",
-            "status": self.status().as_u16(),
-            "error": error
-        }))
+        let status = self.status().as_u16();
+        let frame = if let Self::Executor(err) = self {
+            serialize_to_value(&WsErrorFrame {
+                status,
+                error: err.failed_response_error(),
+            })
+        } else {
+            let message = self.to_string();
+            serialize_to_value(&WsErrorFrame {
+                status,
+                error: OpenAiErrorBody::new(&message, self.error_type(), None, Some(self.code())),
+            })
+        };
+        frame.ok()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use agentic_core::StorageError;
 

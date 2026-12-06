@@ -9,12 +9,13 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use subtle::ConstantTimeEq;
 use tracing::warn;
 
+use agentic_core::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use agentic_core::executor::request::RequestContext;
 
 use agentic_core::executor::{ExecutorError, UpstreamBody, commit, decode_upstream, rehydrate, upstream_request};
@@ -166,28 +167,16 @@ async fn read_json<T: DeserializeOwned>(body: Body, limit: usize) -> Result<T, R
     serde_json::from_slice(&bytes).map_err(|error| error_response(ExecutorError::from(error)))
 }
 
-#[derive(Serialize)]
-struct ApiErrorEnvelope<'a> {
-    error: ApiErrorBody<'a>,
-}
-
-#[derive(Serialize)]
-struct ApiErrorBody<'a> {
-    message: &'a str,
-    #[serde(rename = "type")]
-    error_type: &'a str,
-    code: &'a str,
-}
-
 fn api_error(status: StatusCode, error_type: &str, code: &str, message: &str) -> Response {
-    let body = serde_json::to_vec(&ApiErrorEnvelope {
-        error: ApiErrorBody {
+    let body = OpenAiErrorEnvelope {
+        error: OpenAiErrorBody {
             message,
             error_type,
-            code,
+            param: None,
+            code: Some(code),
         },
-    })
-    .expect("static API error serializes");
+    }
+    .to_json_bytes();
     json(status, body)
 }
 

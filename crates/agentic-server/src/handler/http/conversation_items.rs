@@ -1,15 +1,15 @@
 //! HTTP transport for conversation item CRUD.
 
 use axum::extract::{Path, RawQuery, Request, State};
-use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+use agentic_core::executor::ExecutorError;
 use agentic_core::types::io::ItemInclude;
 #[cfg(feature = "openapi")]
 use agentic_core::types::{ConversationResponse, InOutItem, ListItemsResponse};
 use agentic_core::types::{CreateItemRequest, DEFAULT_TENANT_ID};
 
-use super::super::common::{error_response, executor_error_response, read_json};
+use super::super::common::{executor_error_response, read_json};
 use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
 
@@ -71,11 +71,7 @@ pub async fn list_items(
     };
     // ItemLimit validates the upper bound; conversations also require a nonzero limit.
     if query.limit.get() == 0 {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "limit must be between 1 and 100",
-        );
+        return executor_error_response(ExecutorError::InvalidRequest("limit must be between 1 and 100".into()));
     }
     // These expansions are present in the stored public items.
     if query.include.is_some_and(|include| {
@@ -84,7 +80,7 @@ pub async fn list_items(
             ItemInclude::MessageOutputTextLogprobs | ItemInclude::FileSearchCallResults
         )
     }) {
-        return error_response(StatusCode::BAD_REQUEST, "invalid_request", "unsupported include value");
+        return executor_error_response(ExecutorError::InvalidRequest("unsupported include value".into()));
     }
 
     match state

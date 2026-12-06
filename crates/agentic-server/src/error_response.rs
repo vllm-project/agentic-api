@@ -4,11 +4,11 @@
 //! The response carries the envelope and content type; callers add their own
 //! headers, such as `WWW-Authenticate` or retry hints.
 
-use agentic_core::utils::common::{serialize_to_vec_or_default, uuid7_str};
+use agentic_core::error_envelope::{AnthropicErrorBody, AnthropicErrorEnvelope, OpenAiErrorBody, OpenAiErrorEnvelope};
+use agentic_core::utils::common::uuid7_str;
 use axum::body::Body;
 use axum::http::{StatusCode, header};
 use axum::response::Response;
-use serde::Serialize;
 
 use crate::auth::{ANTHROPIC_COUNT_TOKENS_PATH, ANTHROPIC_MESSAGES_PATH};
 
@@ -43,35 +43,6 @@ pub(crate) struct GatewayError<'a> {
     pub(crate) message: &'a str,
 }
 
-#[derive(Serialize)]
-struct OpenAiErrorEnvelope<'a> {
-    error: OpenAiError<'a>,
-}
-
-#[derive(Serialize)]
-struct OpenAiError<'a> {
-    message: &'a str,
-    #[serde(rename = "type")]
-    error_type: &'a str,
-    /// Always `null`: these errors are not about one request parameter.
-    param: Option<&'a str>,
-    code: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "type", rename = "error")]
-struct AnthropicErrorEnvelope<'a> {
-    error: AnthropicError<'a>,
-    request_id: &'a str,
-}
-
-#[derive(Serialize)]
-struct AnthropicError<'a> {
-    #[serde(rename = "type")]
-    error_type: &'a str,
-    message: &'a str,
-}
-
 impl GatewayError<'_> {
     /// The error as a JSON response in `format`'s envelope. An Anthropic
     /// response repeats its `request_id` in the `request-id` header.
@@ -81,24 +52,26 @@ impl GatewayError<'_> {
             .header(header::CONTENT_TYPE, "application/json");
         let (builder, body) = match format {
             ErrorFormat::OpenAi => {
-                let error = OpenAiError {
-                    message: self.message,
-                    error_type: self.openai_type,
-                    param: None,
-                    code: self.code,
+                let envelope = OpenAiErrorEnvelope {
+                    error: OpenAiErrorBody {
+                        message: self.message,
+                        error_type: self.openai_type,
+                        param: Some(None),
+                        code: Some(self.code),
+                    },
                 };
-                (builder, serialize_to_vec_or_default(&OpenAiErrorEnvelope { error }))
+                (builder, envelope.to_json_bytes())
             }
             ErrorFormat::Anthropic => {
                 let request_id = uuid7_str("req_");
-                let error = AnthropicError {
-                    error_type: self.anthropic_type,
-                    message: self.message,
+                let envelope = AnthropicErrorEnvelope {
+                    error: AnthropicErrorBody {
+                        error_type: self.anthropic_type,
+                        message: self.message,
+                    },
+                    request_id: Some(&request_id),
                 };
-                let body = serialize_to_vec_or_default(&AnthropicErrorEnvelope {
-                    error,
-                    request_id: &request_id,
-                });
+                let body = envelope.to_json_bytes();
                 (builder.header("request-id", request_id), body)
             }
         };

@@ -194,15 +194,9 @@ fn handle_ws_client_message(
 }
 
 fn websocket_identity_error_event(principal: Option<&AuthenticatedPrincipal>) -> Option<Value> {
-    principal.is_some_and(AuthenticatedPrincipal::is_expired).then(|| {
-        serde_json::json!({
-            "type": "error",
-            "code": "invalid_token",
-            "message": "OIDC bearer token expired",
-            "param": null,
-            "sequence_number": 0,
-        })
-    })
+    principal
+        .is_some_and(AuthenticatedPrincipal::is_expired)
+        .then(super::error::identity_expired_frame)
 }
 
 #[cfg(test)]
