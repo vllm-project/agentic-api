@@ -82,8 +82,8 @@ async fn assert_semantic_searches(
         .await
         .unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].content[0].text, "coral reef");
-    assert!(results[0].score > 0.99);
+    assert_eq!(results[0].result.content[0].text, "coral reef");
+    assert!(results[0].result.score > 0.99);
 
     let top_one = SearchRequest {
         max_num_results: Some(1),
@@ -101,7 +101,7 @@ async fn assert_semantic_searches(
         .await
         .unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].content[0].text, "mountain trail");
+    assert_eq!(results[0].result.content[0].text, "mountain trail");
 
     let top_two = SearchRequest {
         max_num_results: Some(2),
@@ -119,8 +119,8 @@ async fn assert_semantic_searches(
         .await
         .unwrap();
     assert_eq!(results.len(), 2);
-    assert_eq!(results[0].content[0].text, "coral reef");
-    assert_eq!(results[1].content[0].text, "mountain trail");
+    assert_eq!(results[0].result.content[0].text, "coral reef");
+    assert_eq!(results[1].result.content[0].text, "mountain trail");
 
     let filtered = SearchRequest {
         max_num_results: Some(1),
@@ -143,7 +143,7 @@ async fn assert_semantic_searches(
         .await
         .unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].content[0].text, "mountain trail");
+    assert_eq!(results[0].result.content[0].text, "mountain trail");
 }
 
 async fn assert_recovery(
@@ -179,8 +179,8 @@ async fn assert_recovery(
         .await
         .unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].content[0].text, "coral reef");
-    assert!(results[0].score > 0.99);
+    assert_eq!(results[0].result.content[0].text, "coral reef");
+    assert!(results[0].result.score > 0.99);
     assert!(
         reopened
             .search(&[], &["reef".into()], &[], Some(2), SearchMode::Semantic, request)
@@ -252,7 +252,7 @@ async fn assert_orphan_recovery(
         .await
         .unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].file_id, file.id);
+    assert_eq!(results[0].result.file_id, file.id);
     // A crash after metadata deletion can leave the per-store virtual table.
     sqlx::query("DELETE FROM file_search_stores WHERE id = $1")
         .bind(&store.id)
@@ -464,7 +464,7 @@ async fn sqlite_vec_fences_concurrent_publication_and_skips_unpublished_rows() {
         .await
         .unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].file_id, file.id);
+    assert_eq!(results[0].result.file_id, file.id);
 
     assert_orphan_recovery(pool, &path, &index, orphan_id, &store, &file, &request).await;
 }
@@ -538,7 +538,7 @@ async fn sqlite_vec_uses_exact_fallback_above_candidate_limit() {
         .await
         .unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].content[0].text, "chunk 4096");
+    assert_eq!(results[0].result.content[0].text, "chunk 4096");
 }
 
 #[tokio::test]
@@ -598,7 +598,7 @@ async fn sqlite_vec_exact_searches_use_the_indexed_provider_capacity() {
             .await
             .unwrap();
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].file_id, file.id);
+        assert_eq!(results[0].result.file_id, file.id);
     }
 
     let filtered = SearchRequest {
@@ -623,7 +623,7 @@ async fn sqlite_vec_exact_searches_use_the_indexed_provider_capacity() {
         .await
         .unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].file_id, file.id);
+    assert_eq!(results[0].result.file_id, file.id);
 }
 
 #[tokio::test]
