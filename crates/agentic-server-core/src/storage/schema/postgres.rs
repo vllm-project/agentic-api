@@ -6,12 +6,7 @@ pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 89;
 pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 26;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
-pub(super) async fn postgres_required_schema_column_count<'e, E>(executor: E) -> DbResult<i64>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Any>,
-{
-    sqlx::query_scalar(
-        "WITH required(table_name, column_name, data_type, is_nullable) AS ( \
+const REQUIRED_SCHEMA_COLUMNS_SQL: &str = "WITH required(table_name, column_name, data_type, is_nullable) AS ( \
              VALUES \
                  ('conversations', 'id', 'text', 'NO'), \
                  ('conversations', 'created_at', 'integer', 'NO'), \
@@ -117,10 +112,15 @@ where
           AND pg_table_is_visible(table_relation.oid) \
          JOIN pg_namespace table_namespace \
            ON table_namespace.oid = table_relation.relnamespace \
-          AND table_namespace.nspname = actual.table_schema",
-    )
-    .fetch_one(executor)
-    .await
+          AND table_namespace.nspname = actual.table_schema";
+
+pub(super) async fn postgres_required_schema_column_count<'e, E>(executor: E) -> DbResult<i64>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Any>,
+{
+    sqlx::query_scalar(REQUIRED_SCHEMA_COLUMNS_SQL)
+        .fetch_one(executor)
+        .await
 }
 
 pub(super) async fn postgres_required_constraint_count<'e, E>(executor: E) -> DbResult<i64>
