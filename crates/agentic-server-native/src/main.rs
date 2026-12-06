@@ -42,7 +42,7 @@ fn launch(
         let signal = shutdown_signal()?;
         tokio::pin!(signal);
         let mut engine = Engine::spawn(&engine_config)?;
-        let result = async {
+        let result = Box::pin(async {
             let backend = tokio::select! {
                 biased;
                 () = &mut signal => return Ok(()),
@@ -87,7 +87,7 @@ fn launch(
                 warn!("native requests remained after the gateway drain deadline");
             }
             result
-        }.await;
+        }).await;
         let stopped = engine
             .shutdown(ENGINE_SHUTDOWN_TIMEOUT)
             .await

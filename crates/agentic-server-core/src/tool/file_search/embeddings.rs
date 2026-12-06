@@ -1,6 +1,6 @@
 //! Bounded OpenAI-compatible embedding calls with strict response validation.
 
-use std::{sync::Arc, time::Duration};
+use std::{fmt::Write as _, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,7 @@ pub(super) struct Embeddings {
     endpoint: reqwest::Url,
     model: String,
     api_key: Option<String>,
+    dimensions: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -24,6 +25,8 @@ struct EmbeddingRequest<'a> {
     model: &'a str,
     input: &'a [String],
     encoding_format: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dimensions: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +45,24 @@ impl Embeddings {
         client: Arc<reqwest::Client>,
         config: &FileSearchConfig,
     ) -> Result<Option<Self>, FileSearchError> {
+        if let Some(model) = &config.vector_stores.default_embedding_model {
+            if config.embedding_base_url.is_some()
+                || config.embedding_model.is_some()
+                || config.embedding_api_key.is_some()
+            {
+                return Err(FileSearchError::InvalidRequest(
+                    "Configure embeddings through either file_search or vector_stores".into(),
+                ));
+            }
+            let (provider, model_id) = config.vector_stores.resolve(None, Some(model))?;
+            return Ok(Some(Self {
+                client,
+                endpoint: provider.endpoint("embeddings")?,
+                model: model_id.to_owned(),
+                api_key: provider.api_key.clone(),
+                dimensions: model.embedding_dimensions,
+            }));
+        }
         let (Some(base_url), Some(model)) = (&config.embedding_base_url, &config.embedding_model) else {
             if config.embedding_base_url.is_some()
                 || config.embedding_model.is_some()
@@ -77,11 +98,16 @@ impl Embeddings {
             endpoint,
             model: model.clone(),
             api_key: config.embedding_api_key.clone(),
+            dimensions: None,
         }))
     }
 
     pub(super) fn identity(&self) -> String {
-        format!("{}\n{}", self.endpoint, self.model)
+        let mut identity = format!("{}\n{}", self.endpoint, self.model);
+        if let Some(dimensions) = self.dimensions {
+            let _ = write!(identity, "\ndimensions={dimensions}");
+        }
+        identity
     }
 
     pub(super) async fn embed(
@@ -90,7 +116,12 @@ impl Embeddings {
         expected_dimensions: Option<usize>,
     ) -> Result<Vec<Vec<f64>>, FileSearchError> {
         let mut embeddings = Vec::with_capacity(texts.len());
-        let mut dimensions = expected_dimensions;
+        if let (Some(expected), Some(configured)) = (expected_dimensions, self.dimensions)
+            && expected != configured
+        {
+            return Err(FileSearchError::ProviderProtocol);
+        }
+        let mut dimensions = expected_dimensions.or(self.dimensions);
         for input in texts.chunks(BATCH_SIZE) {
             let mut request = self
                 .client
@@ -101,6 +132,7 @@ impl Embeddings {
                     model: &self.model,
                     input,
                     encoding_format: "float",
+                    dimensions: self.dimensions,
                 })?);
             if let Some(key) = &self.api_key {
                 request = request.bearer_auth(key);

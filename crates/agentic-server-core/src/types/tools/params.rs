@@ -745,7 +745,7 @@ mod tests {
     #[test]
     fn file_search_preserves_typed_options_and_rejects_unsupported_fields() {
         let wire = serde_json::json!({
-            "type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 3,
+            "type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 3, "rewrite_query": true,
             "filters": {"type":"eq","key":"category","value":"policy"},
             "ranking_options": {"ranker":"auto","score_threshold":0.4,"hybrid_search":null}
         });
@@ -753,7 +753,7 @@ mod tests {
         assert_eq!(serde_json::to_value(tool).unwrap(), wire);
         assert!(
             serde_json::from_value::<ResponsesTool>(serde_json::json!({
-                "type":"file_search","vector_store_ids":["vs_1"],"rewrite_query":true
+                "type":"file_search","vector_store_ids":["vs_1"],"unsupported_option":true
             }))
             .is_err()
         );

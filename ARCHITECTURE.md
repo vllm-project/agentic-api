@@ -654,7 +654,7 @@ there when the policy is reused. Direct `serde_json` use is fine in tests, fixtu
 and cassette tooling. Keep Serde wire-format attributes on the owning type.
 
 `utils::http::read_bounded_body` is the shared bounded HTTP body reader used by OIDC discovery/JWKS,
-the Codex model catalog, web-search providers, and file-search embeddings. It checks both `Content-Length`
+the Codex model catalog, web-search providers, and file-search model requests. It checks both `Content-Length`
 and bytes actually received. Callers own decoding and translate `BoundedBodyError::{TooLarge, Transport}`
 into their existing errors; inference retains its separate streaming framing and progress-timeout policy.
 
@@ -2370,8 +2370,10 @@ the operator enables it, and Eryx runtime readiness succeeds.
   repository uses `storage::file_search`, while the default blob store uses local
   files. `ExecutionContext::from_config` initializes these defaults; embedders may
   install a service with alternate providers. Files HTTP handlers delegate through `FileHandler`; vector
-  store HTTP handlers access that handler's same service. See [file search](docs/api/file-search.md) for configuration,
-  resource limits, and optional PDF ingestion.
+  store HTTP handlers access that handler's same service. Configured retrieval models rewrite queries before
+  repository search, rerank bounded candidates after retrieval, or add embedding context during ingestion.
+  They use a deployment allowlist in `types/vector_stores.rs`. Retrieval models never replace original stored passages.
+  See [file search](docs/api/file-search.md) for configuration, resource limits, and optional PDF ingestion.
 - **`async_execution.rs`** — the model-visible hints for async client tools. A vLLM-served
   model stops at a call, so the gateway continues the response with the call pending.
   `FunctionHandler`, `CustomHandler`, and `CodexNamespaceHandler` normalization append

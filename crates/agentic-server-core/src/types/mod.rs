@@ -7,6 +7,8 @@ pub mod io;
 pub mod messages;
 pub mod model_capabilities;
 mod parameters;
+pub(crate) mod retrieval_models;
+pub mod vector_stores;
 pub use parameters::{ReasoningEffortLevel, RequestField, ServiceTier};
 pub mod request_response;
 pub mod tools;

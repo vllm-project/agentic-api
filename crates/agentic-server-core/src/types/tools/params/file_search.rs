@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::file_search::{RankingOptions, SearchFilter};
+use crate::types::file_search::{RankingOptions, SearchFilter, SearchMode};
 
 /// Parameters for a file search tool.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -17,6 +17,10 @@ pub struct FileSearchToolParam {
     pub filters: Option<SearchFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ranking_options: Option<RankingOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_mode: Option<SearchMode>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewrite_query: bool,
     /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
     #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(ignore))]
