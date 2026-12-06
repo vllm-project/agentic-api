@@ -9,7 +9,8 @@ use super::DbPool;
 pub use super::models::file_search::StoredVectorStore;
 use super::models::file_search::{self as model, blob_cleanup, lifecycle};
 use crate::types::file_search::{
-    FileObject, FileSearchError, ListParams, VectorStoreFileObject, VectorStoreObject, cancelled_upload_error,
+    FileAttributes, FileObject, FileSearchError, ListParams, SearchFilter, VectorStoreFileObject, VectorStoreObject,
+    cancelled_upload_error,
 };
 use crate::utils::common::utcnow_str;
 
@@ -57,6 +58,20 @@ pub struct StoredChunk {
     pub text: String,
     pub embedding: Option<Vec<f64>>,
     pub attributes: crate::types::file_search::FileAttributes,
+}
+
+/// Identifies the attachment revision that contributed a ranked passage.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, sqlx::FromRow)]
+pub struct ChunkOrigin {
+    pub store_id: String,
+    pub file_id: String,
+    pub chunk_index: i64,
+    pub generation: String,
+}
+
+pub(crate) struct RetrievedChunk {
+    pub origin: ChunkOrigin,
+    pub chunk: StoredChunk,
 }
 
 pub struct PreparedAttachment {
@@ -284,8 +299,16 @@ impl FileSearchStorage {
         &self,
         store_ids: &[String],
         max_bytes: i64,
-    ) -> Result<Vec<StoredChunk>, FileSearchError> {
+    ) -> Result<Vec<RetrievedChunk>, FileSearchError> {
         model::chunks_with_limit(&self.pool, store_ids, max_bytes).await
+    }
+
+    pub(crate) async fn visible_chunk_origins(
+        &self,
+        origins: &[&ChunkOrigin],
+        filter: Option<&SearchFilter>,
+    ) -> Result<std::collections::HashMap<ChunkOrigin, FileAttributes>, FileSearchError> {
+        model::visible_chunk_origins(&self.pool, origins, filter).await
     }
 }
 

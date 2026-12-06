@@ -1,5 +1,6 @@
 //! Typed contracts for durable files, vector stores, and retrieval.
 
+mod attributes;
 mod batches;
 mod chunking;
 mod config;
@@ -7,6 +8,7 @@ mod files;
 mod filter;
 mod id;
 mod lifecycle;
+pub(crate) use attributes::validate_attributes;
 pub use batches::{BatchStatus, CreateFileBatchRequest, FileBatchObject};
 pub use chunking::{ChunkingStrategy, ContextualChunking, StaticChunking};
 pub use config::{FileSearchConfig, PgvectorConfig, PgvectorIndex};
@@ -471,25 +473,4 @@ impl RankingOptions {
 
 pub(crate) fn invalid<T>(message: &str) -> Result<T, FileSearchError> {
     Err(FileSearchError::InvalidRequest(message.into()))
-}
-
-pub(crate) fn validate_attributes(attributes: &FileAttributes) -> Result<(), FileSearchError> {
-    if attributes.len() > 16 {
-        return invalid("attributes accepts at most 16 keys");
-    }
-    for (key, value) in attributes {
-        if key.is_empty() || key.len() > 64 {
-            return invalid("attribute keys must contain 1 to 64 bytes");
-        }
-        validate_attribute_value(value)?;
-    }
-    Ok(())
-}
-
-fn validate_attribute_value(value: &AttributeValue) -> Result<(), FileSearchError> {
-    match value {
-        AttributeValue::String(value) if value.len() > 512 => invalid("attribute values must not exceed 512 bytes"),
-        AttributeValue::Number(value) if !value.is_finite() => invalid("attribute numbers must be finite"),
-        _ => Ok(()),
-    }
 }

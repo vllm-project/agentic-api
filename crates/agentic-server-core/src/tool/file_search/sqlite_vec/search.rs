@@ -3,13 +3,15 @@
 use std::collections::HashSet;
 
 use super::SqliteVecRepository;
-use crate::tool::file_search::ranking::{self, SemanticCandidate, SemanticCandidateAccumulator};
+use crate::tool::file_search::ranking::{
+    self, RankedOrigin, RankedSearchResult, ScoredSemanticCandidate, SemanticCandidate, SemanticCandidateAccumulator,
+};
 use crate::{
     storage::{
         file_search::{MAX_CORPUS_CHUNKS, SQLITE_VEC_MAX_CORPUS_BYTES},
         models::file_search::sqlite_vec::{SqliteVecIndex, normalized_vector, table_name},
     },
-    types::file_search::{FileSearchError, SearchMode, SearchRequest, SearchResult},
+    types::file_search::{FileSearchError, SearchMode, SearchRequest},
 };
 use sqlx::SqliteConnection;
 
@@ -23,7 +25,7 @@ impl SqliteVecRepository {
         query_embeddings: &[Vec<f64>],
         expected_dimensions: Option<usize>,
         request: &SearchRequest,
-    ) -> Result<Vec<SearchResult>, FileSearchError> {
+    ) -> Result<Vec<RankedSearchResult>, FileSearchError> {
         let mut seen_stores = HashSet::new();
         let store_ids: Vec<String> = store_ids
             .iter()
@@ -118,7 +120,7 @@ async fn fetch_candidates(
     index_rows: i64,
     published_rows: i64,
     request: &SearchRequest,
-) -> Result<Option<Vec<(SemanticCandidate, f64)>>, FileSearchError> {
+) -> Result<Option<Vec<ScoredSemanticCandidate>>, FileSearchError> {
     let target = request.max_num_results.unwrap_or(10).max(1);
     let mut k = i64::try_from(target.saturating_add(1))
         .unwrap_or(i64::MAX)
@@ -135,20 +137,26 @@ async fn fetch_candidates(
         }
         let last_score = rows
             .last()
-            .and_then(|(_, distance)| *distance)
+            .and_then(|row| row.distance)
             .filter(|distance| distance.is_finite())
             .map_or(0.0, |distance| (1.0 - distance).clamp(0.0, 1.0));
         let mut candidates = Vec::with_capacity(rows.len());
         let mut seen = HashSet::new();
         let mut unique_scores = Vec::new();
-        for (data, distance) in rows {
-            if let (Some(data), Some(distance)) = (data, distance.filter(|distance| distance.is_finite())) {
+        for row in rows {
+            if let (Some(data), Some(distance)) = (row.data, row.distance.filter(|distance| distance.is_finite())) {
                 let chunk = serde_json::from_str::<SemanticCandidate>(&data)?;
                 let score = (1.0 - distance).clamp(0.0, 1.0);
                 if seen.insert((chunk.file_id.clone(), chunk.text.clone())) {
                     unique_scores.push(score);
                 }
-                candidates.push((chunk, score));
+                candidates.push(ScoredSemanticCandidate {
+                    source: RankedOrigin {
+                        origin: row.origin,
+                        score,
+                    },
+                    chunk,
+                });
             }
         }
         if k == index_rows {

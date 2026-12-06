@@ -11,13 +11,14 @@ mod service;
 mod sqlite_vec;
 
 pub use crate::storage::file_search::{
-    Collection, FilePublicationFailure, FileSearchStorage as SqlFileSearchRepository, PreparedAttachment, StoredChunk,
-    StoredFileContent, StoredVectorStore, UploadedFile,
+    ChunkOrigin, Collection, FilePublicationFailure, FileSearchStorage as SqlFileSearchRepository, PreparedAttachment,
+    StoredChunk, StoredFileContent, StoredVectorStore, UploadedFile,
 };
 pub use crate::storage::local_files::LocalFiles as LocalFileBlobStore;
 pub use crate::types::file_search::FileSearchError;
 pub use handler::{FileSearchExecutionParams, FileSearchExecutor, FileSearchHandler};
 pub use pgvector::PgvectorRepository;
 pub use provider::{FileBlobStore, FileSearchRepository};
+pub use ranking::{RankedOrigin, RankedSearchResult};
 pub use service::{FileDownload, FileSearchRuntime, FileSearchService, FileUpload, MAX_FILE_BYTES};
 pub use sqlite_vec::SqliteVecRepository;

@@ -1242,6 +1242,7 @@ bytes and boundary.
 | `files-search-deletion` | no inference | upload and ingest a file, delete the upload, poll its vector-store attachment for up to 60 seconds, then inspect listing and search before cleanup; captures eventual deletion without assuming immediate disappearance |
 | `files-search-ranking` | text model | vector store search with query rewriting enabled and disabled, query lists, rankers, result limits, and score thresholds |
 | `files-search-lifecycle` | no inference | update store name, metadata, and expiration policy; send omitted and null fields; update attachment attributes; retrieve parsed content; page completed attachments and list failed ones |
+| `files-search-attributes` | no Responses generation | update an attachment at the 64-character key and 512-character value limits, try longer metadata, and record `eq` and `in` filter behavior with multibyte characters |
 | `files-compact` | text model | client-facing `/v1/responses/compact` over a file by `file_id`, inline `file_data`, `previous_response_id`, and a conversation, a turn continuing each window, then the window and compaction again after the files are deleted |
 
 The `files-search-deletion` captures preserve a timing difference: OpenAI still returned the attachment and its
@@ -1316,6 +1317,10 @@ rows and compares them with the `OpenAI` reference rows: upload rules, download-
 listing, unknown IDs, and the deleted object must match. Other list-parameter validation messages stay
 gateway-specific. Vector store ingestion is polled directly against the provider, outside the cassette, so the recorded turns stay fixed. Error status, code, and message are recorded verbatim as the evidence;
 only successful answers are checked against the fixture content.
+
+Set `TEXT_FILE_SCENARIOS=files-search-attributes` in the same commands to record the Unicode boundary on each
+provider. The gateway must be configured for vector-store ingestion and search. The recorder keeps each provider's
+statuses and response bodies for comparison.
 
 ### Custom tool (gateway and OpenAI)
 

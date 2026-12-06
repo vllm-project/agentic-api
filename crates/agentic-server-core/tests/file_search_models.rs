@@ -3,18 +3,24 @@ use agentic_core::{
     storage::create_pool_with_schema,
     tool::file_search::FileSearchService,
     types::file_search::{
-        AttachFileRequest, ChunkingStrategy, CreateVectorStoreRequest, FileSearchConfig, SearchMode, SearchQuery,
-        SearchRequest,
+        AttachFileRequest, AttributeValue, ChunkingStrategy, CreateVectorStoreRequest, FileSearchConfig, SearchMode,
+        SearchQuery, SearchRequest,
     },
 };
 use axum::{Json, extract::State, http::StatusCode};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::Notify;
 
 #[derive(Clone, Default)]
 struct Fixture {
     requests: Arc<Mutex<Vec<(String, Value)>>>,
     rerank_response: Arc<Mutex<Option<Value>>>,
+    block_next_rerank: Arc<AtomicBool>,
+    rerank_started: Arc<Notify>,
+    rerank_continue: Arc<Notify>,
     chat_fail: Arc<Mutex<bool>>,
 }
 async fn chat(State(state): State<Fixture>, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
@@ -46,6 +52,10 @@ async fn embed(State(state): State<Fixture>, Json(input): Json<Value>) -> Json<V
 }
 async fn rerank(State(state): State<Fixture>, Json(input): Json<Value>) -> Json<Value> {
     state.requests.lock().unwrap().push(("rerank".into(), input.clone()));
+    if state.block_next_rerank.swap(false, Ordering::Relaxed) {
+        state.rerank_started.notify_one();
+        state.rerank_continue.notified().await;
+    }
     if let Some(output) = state.rerank_response.lock().unwrap().clone() {
         return Json(output);
     }
@@ -53,6 +63,70 @@ async fn rerank(State(state): State<Fixture>, Json(input): Json<Value>) -> Json<
         json!({"index":index,"relevance_score": if text.as_str().unwrap().contains("preferred") {0.95} else {0.1}})
     }).collect();
     Json(json!({"results":data}))
+}
+
+#[tokio::test]
+async fn rerank_rechecks_attachment_revisions_and_keeps_live_duplicates() {
+    for keep_duplicate in [false, true] {
+        let setup = setup(false).await;
+        let store = setup
+            .service
+            .create_vector_store(CreateVectorStoreRequest::default())
+            .await
+            .unwrap();
+        let file_id = attach(&setup.service, &store.id, "coral preferred text", None).await;
+        let mut stores = vec![store.id.clone()];
+        if keep_duplicate {
+            let duplicate = setup
+                .service
+                .create_vector_store(CreateVectorStoreRequest::default())
+                .await
+                .unwrap();
+            setup
+                .service
+                .attach_file(
+                    &duplicate.id,
+                    AttachFileRequest {
+                        file_id: file_id.clone(),
+                        attributes: [("source".into(), AttributeValue::String("live".into()))].into(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            stores.push(duplicate.id);
+        }
+        setup.state.block_next_rerank.store(true, Ordering::Relaxed);
+        let service = setup.service.clone();
+        let task = tokio::spawn(async move {
+            let request =
+                serde_json::from_value(json!({"query":"coral","ranking_options":{"ranker":"neural"}})).unwrap();
+            service.search(&stores, &request).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), setup.state.rerank_started.notified())
+            .await
+            .unwrap();
+        setup.service.detach_file(&store.id, &file_id).await.unwrap();
+        setup
+            .service
+            .attach_file(
+                &store.id,
+                AttachFileRequest {
+                    file_id: file_id.clone(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        setup.state.rerank_continue.notify_one();
+        let data = task.await.unwrap().unwrap().data;
+        assert_eq!(data.len(), usize::from(keep_duplicate));
+        if let Some(result) = data.first() {
+            assert_eq!(result.file_id, file_id);
+            assert_eq!(result.attributes["source"], AttributeValue::String("live".into()));
+            assert!((result.score - 0.95).abs() < f64::EPSILON);
+        }
+    }
 }
 struct Setup {
     service: FileSearchService,

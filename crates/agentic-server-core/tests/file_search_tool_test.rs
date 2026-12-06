@@ -76,6 +76,16 @@ fn upstream(items: Vec<Value>, streaming: bool) -> support::MockResponse {
 }
 
 fn upstream_with_deltas(items: Vec<Value>, streaming: bool, deltas: &[String]) -> support::MockResponse {
+    upstream_with_message_events(items, streaming, deltas, 0, true)
+}
+
+fn upstream_with_message_events(
+    items: Vec<Value>,
+    streaming: bool,
+    deltas: &[String],
+    content_index: u32,
+    part_done: bool,
+) -> support::MockResponse {
     let response = json!({"id":"resp_upstream","object":"response","created_at":0,"model":"test-model","status":"completed","output":items});
     if !streaming {
         return support::MockResponse::Json(response.to_string());
@@ -93,15 +103,22 @@ fn upstream_with_deltas(items: Vec<Value>, streaming: bool, deltas: &[String]) -
         events.push(json!({"type":"response.output_item.added","output_index":index,"item":started}));
         if item["type"] == "message" {
             let text = item["content"][0]["text"].as_str().unwrap();
-            events.push(json!({"type":"response.content_part.added","output_index":index,"content_index":0,"item_id":item["id"],"part":{"type":"output_text","text":"","annotations":[]}}));
+            events.push(json!({"type":"response.content_part.added","output_index":index,"content_index":content_index,"item_id":item["id"],"part":{"type":"output_text","text":"","annotations":[]}}));
             let default_delta = [text.to_owned()];
             let deltas = if deltas.is_empty() { &default_delta } else { deltas };
             assert_eq!(deltas.concat(), text);
             for delta in deltas {
-                events.push(json!({"type":"response.output_text.delta","output_index":index,"content_index":0,"item_id":item["id"],"delta":delta}));
+                events.push(json!({"type":"response.output_text.delta","output_index":index,"content_index":content_index,"item_id":item["id"],"delta":delta}));
             }
-            events.push(json!({"type":"response.output_text.done","output_index":index,"content_index":0,"item_id":item["id"],"text":text}));
-            events.push(json!({"type":"response.content_part.done","output_index":index,"content_index":0,"item_id":item["id"],"part":item["content"][0]}));
+            if let Some(annotations) = item["content"][0]["annotations"].as_array() {
+                for (annotation_index, annotation) in annotations.iter().enumerate() {
+                    events.push(json!({"type":"response.output_text.annotation.added","output_index":index,"content_index":content_index,"item_id":item["id"],"annotation_index":annotation_index,"annotation":annotation}));
+                }
+            }
+            events.push(json!({"type":"response.output_text.done","output_index":index,"content_index":content_index,"item_id":item["id"],"text":text}));
+            if part_done {
+                events.push(json!({"type":"response.content_part.done","output_index":index,"content_index":content_index,"item_id":item["id"],"part":item["content"][0]}));
+            }
         }
         events.push(json!({"type":"response.output_item.done","output_index":index,"item":item}));
     }
@@ -169,6 +186,28 @@ fn assert_file_search_stream(events: &[Value], output: &Value) {
         .find(|event| event["type"] == "response.content_part.done")
         .unwrap();
     assert_eq!(content_done["part"], output[1]["content"][0]);
+    let expected_citations: Vec<_> = content_done["part"]["annotations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, annotation)| annotation["type"] == "file_citation")
+        .collect();
+    let citation_events: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event["type"] == "response.output_text.annotation.added" && event["annotation"]["type"] == "file_citation"
+        })
+        .collect();
+    assert_eq!(citation_events.len(), expected_citations.len());
+    for (event, (index, annotation)) in citation_events.into_iter().zip(expected_citations) {
+        assert_eq!(event["annotation"], *annotation);
+        assert_eq!(event["annotation_index"], index);
+        assert_eq!(event["content_index"], content_done["content_index"]);
+        assert_eq!(event["output_index"], content_done["output_index"]);
+        assert_eq!(event["item_id"], content_done["item_id"]);
+        assert!(event["sequence_number"].as_u64() < content_done["sequence_number"].as_u64());
+    }
     assert_eq!(
         events
             .iter()
@@ -247,6 +286,50 @@ async fn file_search_blocking_and_streaming_preserve_context_include_and_citatio
             );
         }
     }
+}
+
+#[tokio::test]
+async fn file_search_stream_projects_citations_when_the_provider_only_completes_the_item() {
+    let (service, store_id, file_id, _files) = fixture().await;
+    let link = json!({"type":"url_citation","url":"https://example.invalid/policy","title":"Policy","start_index":0,"end_index":10});
+    let mut message = answer(&file_id);
+    message["content"][0]["annotations"] = json!([
+        {"type":"file_citation","file_id":"file_unretrieved","filename":"untrusted.txt","index":0},
+        link,
+    ]);
+    let llm = support::MockServer::start_deque(vec![
+        upstream(vec![search_call()], true),
+        upstream_with_message_events(vec![message], true, &[], 1, false),
+    ])
+    .await;
+    let ctx = context(service, llm.url()).await;
+    let mut request = support::make_request("What does the coral policy protect?", false, true, None, None);
+    request.tools =
+        Some(serde_json::from_value(json!([{"type":"file_search","vector_store_ids":[store_id]}])).unwrap());
+    let (response, events) = collect(ExecuteRequest::new(request, ctx).run().await.unwrap()).await;
+    let output = serde_json::to_value(&response.output).unwrap();
+    let citations: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "response.output_text.annotation.added")
+        .collect();
+    assert_eq!(citations.len(), 2);
+    let link_event = citations[0];
+    let citation = citations[1];
+    let message_done = events
+        .iter()
+        .find(|event| event["type"] == "response.output_item.done" && event["item"]["type"] == "message")
+        .unwrap();
+    assert_eq!(citation["item_id"], message_done["item"]["id"]);
+    assert_eq!(citation["output_index"], message_done["output_index"]);
+    assert_eq!(citation["content_index"], 1);
+    assert_eq!(link_event["annotation_index"], 0);
+    assert_eq!(link_event["annotation"], link);
+    assert_eq!(link_event["annotation"], output[1]["content"][0]["annotations"][0]);
+    assert_eq!(citation["annotation_index"], 1);
+    assert_eq!(citation["annotation"]["file_id"], file_id);
+    assert_eq!(citation["annotation"], output[1]["content"][0]["annotations"][1]);
+    assert!(link_event["sequence_number"].as_u64() < citation["sequence_number"].as_u64());
+    assert!(citation["sequence_number"].as_u64() < message_done["sequence_number"].as_u64());
 }
 
 fn assert_search_continuation(live: &[Value], continued: &[Value], output: &[Value]) {

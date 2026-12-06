@@ -137,6 +137,9 @@ async fn search(
         )
         .await
         .unwrap()
+        .into_iter()
+        .map(|ranked| ranked.result)
+        .collect()
 }
 
 async fn fixture(pool: Arc<DbPool>, options: &PgvectorConfig) -> (PgvectorRepository, VectorStoreObject, FileObject) {
@@ -701,7 +704,7 @@ async fn postgres_pgvector_normalizes_extreme_vectors_and_serializes_replica_set
             .await
             .unwrap();
         assert_eq!(result.len(), 1);
-        assert!((result[0].score - 1.0).abs() < f64::EPSILON);
+        assert!((result[0].result.score - 1.0).abs() < f64::EPSILON);
     }
     let norms: Vec<f64> =
         sqlx::query_scalar("SELECT vector_norm(embedding) FROM file_search_pgvector_chunks WHERE store_id = $1")
