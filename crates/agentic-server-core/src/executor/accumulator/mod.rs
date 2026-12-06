@@ -151,11 +151,29 @@ impl ResponseAccumulator {
         self.process_event_frame(frame)
     }
 
+    /// Whether this round has already settled on its first terminal event and
+    /// can discard everything that follows.
+    fn absorbs_post_terminal_input(&self) -> bool {
+        self.validation == Validation::Lenient && self.stream_lifecycle == StreamLifecycle::Terminal
+    }
+
     pub(super) fn normalize_line(&self, line: ClassifiedSseLine) -> ExecutorResult<Option<EventFrame>> {
         let ClassifiedSseLine::Data(data) = line else {
             return Ok(None);
         };
-        let Some(frame) = normalize_sse_data_checked(&data).map_err(|error| invalid_stream(error.to_string()))? else {
+        let frame = match normalize_sse_data_checked(&data) {
+            Ok(frame) => frame,
+            Err(error) => {
+                // A lenient round keeps its first terminal outcome even when a
+                // late frame cannot be normalized, such as an invalid
+                // `output_index`. Strict rounds still reject the frame.
+                if self.absorbs_post_terminal_input() {
+                    return Ok(None);
+                }
+                return Err(invalid_stream(error.to_string()));
+            }
+        };
+        let Some(frame) = frame else {
             if self.validation == Validation::Strict {
                 return Err(invalid_stream("upstream stream contains a malformed data frame"));
             }
