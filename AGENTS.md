@@ -10,6 +10,8 @@ points, Rust design and Clippy expectations, provider documentation/parity evide
 Apply its shared preparation once. For Rust changes, use the bundled
 [Rust skill](.agents/skills/rust-skills/SKILL.md); use the focused review skills where relevant.
 
+For storage and history changes, review the [storage ownership checks and SQL budgets](ARCHITECTURE.md#enforcing-storage-ownership).
+
 ## Project Overview
 
 This repository is Rust-first under the `vllm-project` GitHub organization.
