@@ -171,6 +171,27 @@ differences belong in `storage/pool.rs` and `storage/schema.rs`. Keep `responses
 needs, and give data read by another path its own column. Use
 [`.agents/skills/storage-schema-change/SKILL.md`](.agents/skills/storage-schema-change/SKILL.md) as the checklist.
 
+#### Recurring regressions
+
+Read [`.agents/skills/regression-prevention/SKILL.md`](.agents/skills/regression-prevention/SKILL.md) before fixing a
+bug or changing a wire field, validation, tool policy, resource accounting, or one protocol path. It records the failure
+modes this repository has already paid for. The non-negotiable rules:
+
+- A new or renamed request/response field is traced through every request-path stage (rehydrate, request, compaction,
+  upstream, engine, persist) and has a round-trip test that fails when any stage drops it.
+- New validation rejects at the boundary with a typed client error and a negative test; unsupported typed input must
+  not silently disappear.
+- URL, host, IP, domain, and freshness policy lives in one normalizer used by every tool, with canonical and
+  non-canonical test cases.
+- A resource reservation is released on success, error, panic, cancellation, and early return; the regression
+  exercises the non-happy exit.
+- A behavior change names and tests every applicable path: Responses HTTP, Responses WebSocket, Messages, streaming
+  vs non-streaming, `store: true` vs `store: false`, first round vs continuation.
+- A contract change updates `ARCHITECTURE.md`, the OpenAPI surface, the capability matrix, and generated docs in the
+  same change.
+- Before opening a PR, verify the premise against a real client or recording, search open and closed issues/PRs for the
+  same behavior, and respect the three-open-PR limit.
+
 ## Rust Best Practices
 
 - Do not use loose/untyped JSON signatures (`serde_json::Value` and similar) at a public API boundary. Request,
