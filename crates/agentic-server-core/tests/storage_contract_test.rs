@@ -355,7 +355,8 @@ async fn executor_contract(pool: &Arc<DbPool>, queries: &Queries, postgres: bool
         .await
         .unwrap(),
     );
-    queries.budget("complete conversation turn", if postgres { 6 } else { 7 });
+    // One rehydration statement plus four (PostgreSQL) or five (SQLite) persistence statements.
+    queries.budget("complete conversation turn", if postgres { 5 } else { 6 });
     assert_eq!(responses.get_input_items(&child.id).await.unwrap().unwrap().len(), 3);
     let requests = upstream.request_bodies().await;
     for index in [1, 3] {

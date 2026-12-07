@@ -2196,9 +2196,10 @@ observes SQLx query events and calibrates itself before assertions; a disabled l
 transaction control and connection housekeeping. They currently allow two statements for response rehydration, one
 for conversation rehydration, three for persisting a continued response, and five/four for a SQLite/PostgreSQL
 conversation persist. Complete executor turns are also measured: a `previous_response_id` turn allows five statements;
-a conversation turn allows seven/six on SQLite/PostgreSQL. These baselines include the parent read still present in
-response persistence and the extra conversation lookup; RFC #500's checkpoint follow-up can lower them. A lower
-count is allowed. Increase a budget only with an explicit owner-reviewed explanation.
+a plain-text conversation turn allows six/five on SQLite/PostgreSQL: one rehydration statement plus the five/four
+persistence statements above. The response baseline includes the parent read still present in response persistence.
+RFC #500's checkpoint follow-up can lower these budgets. A lower count is allowed. Increase a budget only with an
+explicit owner-reviewed explanation.
 
 The storage paths and the checks have explicit `.github/CODEOWNERS` entries. For merge enforcement, a repository
 administrator must enable **Require review from Code Owners**, **Dismiss stale pull request approvals when new commits

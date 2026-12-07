@@ -17,11 +17,10 @@ STORE_OWNERS = {
 }
 # #617 moved the SQL out of these service/provider files, not just into a different storage file.
 FILE_SEARCH_SERVICE = STORAGE + "file_search.rs"
-HISTORY_CODEC_MODULES = tuple(
-    STORAGE + name for name in ("response", "conversation", "models/response", "models/conversation", "models/item")
+HISTORY_STORE_MODULES = (STORAGE + "response", STORAGE + "conversation")
+HISTORY_CODEC_MODULES = HISTORY_STORE_MODULES + tuple(
+    STORAGE + name for name in ("models/response", "models/conversation", "models/item")
 )
-HISTORY_CODEC_FILES = {module + ".rs" for module in HISTORY_CODEC_MODULES}
-HISTORY_CODEC_SUBMODULES = tuple(module + "/" for module in HISTORY_CODEC_MODULES)
 TENANT_OWNER = CORE + "types/conversations.rs"
 RUST_BACKUP = re.compile(r"\.rs(?:\.(?:bak[0-9]*|orig|rej)|~)$")
 
@@ -43,6 +42,10 @@ def identifiers(node):
     return {name for child in node.named_children for name in identifiers(child)}
 
 
+def in_modules(path, modules):
+    return any(path == module + ".rs" or path.startswith(module + "/") for module in modules)
+
+
 def violations(path, source):
     """Return diagnostics for executable syntax, excluding complete test-only items."""
     parts = Path(path).parts
@@ -54,7 +57,8 @@ def violations(path, source):
         return ["cannot parse Rust; fix syntax or update the pinned grammar"]
     tests = list(test_ranges(tree.root_node))
     errors = set()
-    check_history_codec = path in HISTORY_CODEC_FILES or path.startswith(HISTORY_CODEC_SUBMODULES)
+    check_history_codec = in_modules(path, HISTORY_CODEC_MODULES)
+    check_history_entry_points = in_modules(path, HISTORY_STORE_MODULES)
 
     def visit(node):
         if any(start <= node.start_byte and node.end_byte <= end for start, end in tests):
@@ -81,7 +85,7 @@ def violations(path, source):
             name = node.child_by_field_name("name").text.decode()
             if name == "ResponseCheckpoint" and path != STORAGE + "types/response.rs":
                 errors.add(f"{row}: extend storage/types::ResponseCheckpoint instead of defining another checkpoint")
-        if node.type == "function_item" and path in {STORAGE + "response.rs", STORAGE + "conversation.rs"}:
+        if node.type == "function_item" and check_history_entry_points:
             name = node.child_by_field_name("name").text.decode()
             if (name.startswith("persist") and name != "persist") or (name.startswith("rehydrate") and name != "rehydrate"):
                 errors.add(f"{row}: extend the existing persist/rehydrate operation instead of adding {name}")

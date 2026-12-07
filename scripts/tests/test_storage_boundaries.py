@@ -44,6 +44,24 @@ class StorageBoundaryTests(unittest.TestCase):
         for method in ["persist_if_version", "rehydrate_snapshot"]:
             self.assertTrue(self.check(STORAGE + "response.rs", f"fn {method}() {{}}"))
 
+    def test_nested_store_operations_cannot_add_parallel_entry_points(self):
+        for path, owner in [
+            ("response/background.rs", "ResponseStore"),
+            ("conversation/nested/write.rs", "ConversationStore"),
+        ]:
+            for method in ("persist_if_version", "rehydrate_snapshot"):
+                with self.subTest(path=path, method=method):
+                    source = f"impl {owner} {{ fn {method}(&self) {{}} }}"
+                    self.assertEqual(
+                        self.check(STORAGE + path, source),
+                        [f"1: extend the existing persist/rehydrate operation instead of adding {method}"],
+                    )
+            canonical = f"impl {owner} {{ fn persist(&self) {{}} fn rehydrate(&self) {{}} }}"
+            self.assertFalse(self.check(STORAGE + path, canonical))
+        unrelated = "fn rehydrate_snapshot() {}"
+        self.assertFalse(self.check(STORAGE + "models/response/nested.rs", unrelated))
+        self.assertFalse(self.check(STORAGE + "response_cache/read.rs", unrelated))
+
     def test_comments_strings_and_test_fixtures_are_excluded(self):
         source = '// sqlx ResponseStore\nfn live() { let text = "ResponseStore"; }\n#[cfg(test)] mod tests { use sqlx::query; }'
         self.assertFalse(self.check(CORE + "executor/prepare.rs", source))

@@ -14,13 +14,20 @@ macro_rules! api_route_group {
         #[cfg(feature = "openapi")]
         pub(crate) fn $name() -> OpenApiRouter<AppState> {
             let mut router = OpenApiRouter::new();
-            $(
-                let route = routes!($($handler),+);
-                assert_eq!(route.1.paths.len(), 1, "route group must declare one path");
+            $($(
+                // Check the handler before its operations merge with other handlers on this path.
+                let route = routes!($handler);
+                assert_eq!(route.1.paths.len(), 1, "route handler must declare one path");
                 let item = route.1.paths.get($path).expect("route annotation differs from registered path");
-                $(assert!(item.$method.is_some(), "route annotation differs from registered method");)+
+                assert!(
+                    item.$method.is_some(),
+                    "route annotation differs from registered method: {} {} ({})",
+                    stringify!($method),
+                    $path,
+                    stringify!($handler),
+                );
                 router = router.routes(route);
-            )+
+            )+)+
             router
         }
 
@@ -121,4 +128,33 @@ pub(crate) fn documented_model_wildcard_routes() -> Router<AppState> {
         "/v1/models/{*model}",
         axum::routing::get(crate::handler::http::models::retrieve_model),
     )
+}
+
+#[cfg(all(test, feature = "openapi"))]
+mod tests {
+    use std::future::{Ready, ready};
+
+    use super::{AppState, OpenApiRouter, routes};
+
+    #[utoipa::path(get, path = "/method-check", responses((status = 200)))]
+    fn annotated_get() -> Ready<()> {
+        ready(())
+    }
+
+    #[utoipa::path(post, path = "/method-check", responses((status = 200)))]
+    fn annotated_post() -> Ready<()> {
+        ready(())
+    }
+
+    // Both annotations share a path; the merged operation set cannot identify
+    // that the declared methods are paired with the wrong handlers.
+    api_route_group!(transposed_methods {
+        "/method-check" => [get(annotated_post), post(annotated_get)],
+    });
+
+    #[test]
+    #[should_panic(expected = "route annotation differs from registered method")]
+    fn route_group_rejects_transposed_method_annotations() {
+        transposed_methods();
+    }
 }
