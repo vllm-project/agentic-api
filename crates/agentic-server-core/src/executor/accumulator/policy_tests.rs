@@ -107,6 +107,75 @@ fn strict_rejects_a_second_created_after_the_terminal_event() {
     assert!(error.to_string().contains("after its terminal event"));
 }
 
+/// A terminal frame from a different response id is not a repeated terminal:
+/// a second response leaking into the stream must not overwrite the first
+/// response's usage, service tier, or error.
+#[test]
+fn lenient_absorbs_a_repeated_terminal_from_another_response_id() {
+    let mut acc = ResponseAccumulator::with_validation(Validation::Lenient);
+    let mut translator = TranslationDispatcher::new(TranslationContext::default());
+    let terminal = |id: &str, tokens: i64, tier: &str, code: &str| {
+        json!({"type": "response.failed", "response": {
+            "id": id, "status": "failed", "output": [],
+            "usage": {"input_tokens": tokens, "output_tokens": tokens, "total_tokens": tokens * 2},
+            "service_tier": tier,
+            "error": {"code": code, "message": code}
+        }})
+    };
+    for event in [
+        json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress"}}),
+        terminal("resp_1", 1, "default", "first"),
+    ] {
+        RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {event}")), &mut translator).unwrap();
+    }
+    assert_eq!(acc.stream_lifecycle, StreamLifecycle::Terminal);
+
+    let late = terminal("resp_2", 99, "scale", "second");
+    assert!(
+        RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {late}")), &mut translator)
+            .unwrap()
+            .is_none(),
+        "a terminal from another response id must be absorbed"
+    );
+
+    let payload = acc.finish("model", None).unwrap();
+    assert_eq!(payload.id, "resp_1");
+    assert_eq!(payload.status, "error");
+    assert_eq!(payload.usage.as_ref().unwrap().input_tokens, 1);
+    assert_eq!(payload.service_tier.as_deref(), Some("default"));
+    assert_eq!(payload.error.as_ref().unwrap()["code"], "first");
+}
+
+/// The existing contract: a repeated terminal for the same response refreshes
+/// usage, service tier, and terminal details rather than being dropped.
+#[test]
+fn lenient_repeated_terminal_from_the_same_response_id_refreshes_terminal_fields() {
+    let mut acc = ResponseAccumulator::with_validation(Validation::Lenient);
+    let mut translator = TranslationDispatcher::new(TranslationContext::default());
+    let terminal = |tokens: i64, tier: &str, code: &str| {
+        json!({"type": "response.failed", "response": {
+            "id": "resp_1", "status": "failed", "output": [],
+            "usage": {"input_tokens": tokens, "output_tokens": tokens, "total_tokens": tokens * 2},
+            "service_tier": tier,
+            "error": {"code": code, "message": code}
+        }})
+    };
+    for event in [
+        json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress"}}),
+        terminal(1, "default", "first"),
+        terminal(2, "scale", "second"),
+    ] {
+        RoundIngestion::translate_line(&mut acc, SseLine::parse(&format!("data: {event}")), &mut translator).unwrap();
+    }
+
+    let payload = acc.finish("model", None).unwrap();
+    assert_eq!(payload.usage.as_ref().unwrap().input_tokens, 2);
+    assert_eq!(payload.service_tier.as_deref(), Some("scale"));
+    assert_eq!(payload.error.as_ref().unwrap()["code"], "second");
+}
+
 #[test]
 fn lenient_absorbs_a_post_terminal_frame_with_an_invalid_output_index() {
     let mut acc = ResponseAccumulator::with_validation(Validation::Lenient);
