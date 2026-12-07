@@ -5,14 +5,12 @@
 //! execution, the fed-back `tool_result`s, and the result blocks a client sees
 //! for its native server tool calls cannot differ between them.
 
-use std::time::Duration;
-
 use futures::future::join_all;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use crate::executor::error::ExecutorResult;
-use crate::executor::gateway::GatewaySchedulerPolicy;
+use crate::executor::gateway::{GATEWAY_TOOL_TIMEOUT, GatewaySchedulerPolicy, execute_gateway_call};
 use crate::executor::messages_context::MessagesRequestContext;
 use crate::executor::messages_request::{
     web_fetch_budget_exhausted_result, web_fetch_refused_result, web_search_budget_exhausted_result,
@@ -25,23 +23,19 @@ use crate::executor::messages_server_tools::{
 use crate::executor::messages_usage::ServerToolUses;
 use crate::executor::telemetry::FailureCategory;
 use crate::executor::telemetry::metrics::{ExecutorMetrics, Stage};
+use crate::tool::messages::{GatewayToolMap, tool_use_to_call};
 use crate::tool::web_fetch::{WebFetchArguments, WebFetchErrorCode};
 use crate::tool::web_search::args::{WebSearchArguments, requested_searches};
 use crate::tool::{ToolOwnership, ToolRegistry, ToolType};
 use crate::types::io::output::FunctionToolCall;
+use crate::types::messages::GatewayToolResult;
 use crate::types::messages::content::KnownContentBlock;
 use crate::types::messages::tool_call::MessagesToolCall;
-use crate::types::messages::{GatewayToolResult, tool_seam};
 use crate::types::tools::McpDiscoveredToolParam;
 use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
 #[cfg(test)]
 mod tests;
-
-/// Per gateway-tool-call timeout — a hung tool becomes an error `tool_result`
-/// fed back to the model, never a whole-request failure (edge E5). Matches the
-/// Responses loop's `gateway::GATEWAY_TOOL_TIMEOUT`.
-const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// One executed gateway call: the `tool_result` fed back to the model and, for
 /// a native server tool call, the result block the client sees.
@@ -101,20 +95,6 @@ enum Dispatched {
     Failed(String),
 }
 
-/// The ownership map for one request: the operator's aliases plus the gateway
-/// tools the request-scoped registry resolved. `web_fetch` is gateway-owned
-/// exactly when the registry bound it to the gateway executor, so the loop's
-/// classification cannot drift from the registry.
-pub(super) fn request_gateway_map(
-    operator: &tool_seam::GatewayToolMap,
-    registry: &ToolRegistry,
-) -> tool_seam::GatewayToolMap {
-    let web_fetch_owned = registry
-        .lookup(WEB_FETCH_TOOL_NAME)
-        .is_some_and(|entry| entry.tool_type == ToolType::WebFetch && entry.ownership.is_gateway());
-    operator.clone().with_web_fetch_owned(web_fetch_owned)
-}
-
 /// Execute one round's gateway calls under the shared scheduling policy. The
 /// per-call timeout starts after permit acquisition. A failure or timeout
 /// becomes an error `tool_result` (E5). Each call that runs is traced and
@@ -129,7 +109,7 @@ pub(super) async fn execute_gateway_calls(
     tool_uses: Vec<MessagesToolCall>,
     ctx: &mut MessagesRequestContext,
     registry: &ToolRegistry,
-    gateway_map: &tool_seam::GatewayToolMap,
+    gateway_map: &GatewayToolMap,
     view: ServerToolView<'_>,
     policy: &GatewaySchedulerPolicy,
     metrics: &ExecutorMetrics,
@@ -167,7 +147,7 @@ pub(super) async fn execute_gateway_calls(
 fn admit(
     tool_use: MessagesToolCall,
     ctx: &mut MessagesRequestContext,
-    gateway_map: &tool_seam::GatewayToolMap,
+    gateway_map: &GatewayToolMap,
     native_tools: NativeServerTools,
     mcp: Option<&McpDiscoveredToolParam>,
 ) -> Admission {
@@ -181,7 +161,7 @@ fn admit(
                 tool,
                 input: Value::Null,
             });
-            let result = tool_seam::tool_result_block(&id, format!("{reason}; tool was not run"), true);
+            let result = GatewayToolResult::new(&id, format!("{reason}; tool was not run"), true);
             return Admission::refused(id, native, Refusal::InvalidInput, result);
         }
     };
@@ -189,9 +169,9 @@ fn admit(
     let call = if mcp.is_some() {
         // A discovered binding takes precedence over an operator alias with
         // the same internal name.
-        tool_seam::tool_use_to_call(&id, &name, &input, &tool_seam::GatewayToolMap::default())
+        tool_use_to_call(&id, &name, &input, &GatewayToolMap::default())
     } else {
-        tool_seam::tool_use_to_call(&id, &name, &input, gateway_map)
+        tool_use_to_call(&id, &name, &input, gateway_map)
     };
     let native = match native_tool.map(|tool| NativeCall { tool, input }) {
         Some(native)
@@ -299,11 +279,9 @@ async fn run(
             shown(project_native_call(tool, &call.call_id, &input, outcome, key))
         }
         (None, Dispatched::Output { text, failed }) => {
-            ExecutedCall::hidden(tool_seam::tool_result_block(&call.call_id, text, failed))
+            ExecutedCall::hidden(GatewayToolResult::new(&call.call_id, text, failed))
         }
-        (None, Dispatched::Failed(reason)) => {
-            ExecutedCall::hidden(tool_seam::tool_result_block(&call.call_id, reason, true))
-        }
+        (None, Dispatched::Failed(reason)) => ExecutedCall::hidden(GatewayToolResult::new(&call.call_id, reason, true)),
     }
 }
 
@@ -335,13 +313,8 @@ async fn dispatch(
     let Some(binding) = binding else {
         return Dispatched::Failed(format!("no handler for tool '{name}'"));
     };
-    let _permits = policy.acquire_execution_permits(binding, execution_slots).await;
-    match tokio::time::timeout(
-        GATEWAY_TOOL_TIMEOUT,
-        binding.execute(&call.call_id, &call.name, &call.arguments),
-    )
-    .await
-    {
+    let (_permits, result) = execute_gateway_call(policy, binding, execution_slots, call, GATEWAY_TOOL_TIMEOUT).await;
+    match result {
         // A documented failure is the tool's answer, carried with the
         // output's status so the model knows the call did not succeed.
         Ok(Ok(tool_output)) => {
@@ -363,7 +336,7 @@ async fn dispatch(
 pub(super) async fn resume_pending_mcp(
     ctx: &mut MessagesRequestContext,
     registry: &ToolRegistry,
-    map: &tool_seam::GatewayToolMap,
+    map: &GatewayToolMap,
     view: ServerToolView<'_>,
     policy: &GatewaySchedulerPolicy,
     metrics: &ExecutorMetrics,

@@ -2,6 +2,9 @@
 //!
 //! Behavioral logic (registry, handler trait, normalization) lives in [`crate::tool`].
 
+use serde_json::{Map, Value};
+use thiserror::Error;
+
 /// This module contains validated model-call argument types.
 pub mod code_interpreter;
 /// Domain lists shared by the web tools' declarations.
@@ -31,3 +34,21 @@ pub use params::{
     ToolSearchToolParam, WebSearchContextSize, WebSearchToolParam, WebSearchUserLocation,
 };
 pub use web_fetch::WebFetchToolParam;
+
+#[derive(Debug, Error)]
+pub(crate) enum ToolInputError {
+    #[error("invalid tool arguments (not a JSON object)")]
+    MissingObject,
+    #[error("could not parse tool arguments as JSON: {0}")]
+    InvalidJson(#[source] serde_json::Error),
+    #[error("tool arguments must be a JSON object")]
+    NonObject,
+}
+
+/// Decode object arguments once, distinguishing malformed JSON from a valid non-object.
+pub(crate) fn parse_input(input: &str) -> Result<Map<String, Value>, ToolInputError> {
+    match serde_json::from_str(input).map_err(ToolInputError::InvalidJson)? {
+        Value::Object(object) => Ok(object),
+        _ => Err(ToolInputError::NonObject),
+    }
+}

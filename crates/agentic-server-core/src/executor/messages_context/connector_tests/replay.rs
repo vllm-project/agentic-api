@@ -23,16 +23,19 @@ async fn disabled_tools_replay_without_becoming_executable() {
     ctx.replay_server_tool_blocks(&key, &registry).unwrap();
     assert!(registry.lookup("mcp__counter__echo").is_none());
     assert!(registry.mcp_tool("mcp__counter__echo").is_none());
-    assert_eq!(ctx.raw["messages"][0]["content"][2]["name"], "mcp__counter__echo");
     assert_eq!(
-        ctx.raw["messages"][0]["content"][1]["content"]["tool_references"],
+        upstream_json(&ctx)["messages"][0]["content"][2]["name"],
+        "mcp__counter__echo"
+    );
+    assert_eq!(
+        upstream_json(&ctx)["messages"][0]["content"][1]["content"]["tool_references"],
         json!([
             {"type":"tool_reference", "tool_name":"mcp__counter__fail"}
         ])
     );
-    assert_eq!(ctx.raw["messages"][1]["content"][0]["type"], "tool_result");
+    assert_eq!(upstream_json(&ctx)["messages"][1]["content"][0]["type"], "tool_result");
     assert!(
-        !ctx.raw["tools"]
+        !ctx.input.options["tools"]
             .as_array()
             .unwrap()
             .iter()
@@ -43,24 +46,24 @@ async fn disabled_tools_replay_without_becoming_executable() {
     raw.as_object_mut().unwrap().remove("tools");
     let body = serde_json::to_vec(&raw).unwrap();
     let map = GatewayToolMap::default();
-    let parsed = ParsedMessagesRequest::parse_for_gateway(&body, &map, &UpstreamServerTools::default())
+    let parsed = DecodedMessagesBody::new(&body)
+        .parse_for_gateway(&map, &UpstreamServerTools::default())
         .unwrap()
         .unwrap();
     let mut ctx = MessagesRequestContext::new(parsed, &UpstreamServerTools::default()).unwrap();
     let registry = ctx.prepare_registry(&execution_context().await).await.unwrap();
     ctx.replay_server_tool_blocks(&key, &registry).unwrap();
     assert!(registry.is_empty());
-    assert_eq!(ctx.raw["messages"][0]["content"][2]["type"], "tool_use");
+    assert_eq!(upstream_json(&ctx)["messages"][0]["content"][2]["type"], "tool_use");
     assert_eq!(
-        ctx.raw["messages"][0]["content"][1]["content"]["tool_references"],
+        upstream_json(&ctx)["messages"][0]["content"][1]["content"]["tool_references"],
         json!([])
     );
     raw.as_object_mut().unwrap().remove("max_tokens");
-    let count =
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
-            .await
-            .unwrap()
-            .unwrap();
+    let count = crate::executor::prepare_messages_count_tokens(decode_body(&raw), &execution_context().await)
+        .await
+        .unwrap()
+        .unwrap();
     let count: Value = serde_json::from_slice(&count).unwrap();
     assert_eq!(count["messages"][1]["content"][0]["tool_use_id"], "old");
 }
@@ -97,7 +100,9 @@ async fn parallel_calls_project_before_results_and_replay_in_order() {
     assert_eq!(projected[2]["tool_use_id"], "a");
     assert_eq!(projected[3]["tool_use_id"], "b");
     let mut raw = json!({"tools":[], "messages":[{"role":"assistant", "content":projected}]});
-    normalize_replayed_mcp(&mut raw, &registry).unwrap();
+    let mut history: Vec<MessageParam> = serde_json::from_value(raw["messages"].take()).unwrap();
+    normalize_replayed_mcp(&mut history, raw["tools"].as_array(), &registry).unwrap();
+    raw["messages"] = serde_json::to_value(history).unwrap();
     assert_eq!(raw["messages"].as_array().unwrap().len(), 2);
     assert_eq!(raw["messages"][0]["content"].as_array().unwrap().len(), 2);
     assert_eq!(raw["messages"][1]["role"], "user");
@@ -113,7 +118,9 @@ async fn historical_names_reuse_shared_collision_handling_without_execution_gran
         {"type":"mcp_tool_use", "id":"c", "server_name":"counter", "name":"echo.", "input":{}},
         {"type":"mcp_tool_use", "id":"d", "server_name":"counter", "name":"echo", "input":{}}
     ]}]});
-    normalize_replayed_mcp(&mut raw, &registry).unwrap();
+    let mut history: Vec<MessageParam> = serde_json::from_value(raw["messages"].take()).unwrap();
+    normalize_replayed_mcp(&mut history, raw["tools"].as_array(), &registry).unwrap();
+    raw["messages"] = serde_json::to_value(history).unwrap();
     let blocks = raw["messages"][0]["content"].as_array().unwrap();
     assert_eq!(blocks[0]["name"], blocks[2]["name"]);
     assert_ne!(blocks[0]["name"], blocks[1]["name"]);
@@ -130,7 +137,7 @@ async fn connector_cache_boundaries_preserve_tool_order() {
         {"name":"after", "input_schema":{"type":"object"}, "cache_control":{"type":"ephemeral"}}
     ]);
     let (ctx, _) = prepare_fixture(raw).await;
-    let tools = ctx.raw["tools"].as_array().unwrap();
+    let tools = ctx.input.options["tools"].as_array().unwrap();
     assert_eq!(
         tools
             .iter()
@@ -201,9 +208,10 @@ async fn declaration_normalization_does_not_split_combined_server_tool_history()
     let mut raw = request(false);
     raw["messages"] = history.clone();
     let (ctx, _) = prepare_fixture(raw).await;
-    assert!(ctx.raw.get("mcp_servers").is_none());
+    assert!(ctx.input.options.get("mcp_servers").is_none());
     assert_eq!(
-        ctx.raw["messages"], history,
+        upstream_json(&ctx)["messages"],
+        history,
         "native replay must see the intact assistant call/result group"
     );
 }
@@ -225,7 +233,8 @@ async fn pending_mcp_uses_the_same_gateway_alias_classification_as_live_calls() 
         {"role":"user", "content":[{"type":"tool_result", "tool_use_id":"client", "content":"ok"}]}
     ]);
     let map = GatewayToolMap::from_pairs([("WebSearch", "web_search")]);
-    let calls = pending_mcp_calls(&raw, &registry, &map).unwrap();
+    let history: Vec<MessageParam> = serde_json::from_value(raw["messages"].clone()).unwrap();
+    let calls = pending_mcp_calls(&history, &registry, &map).unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].id, "pending");
     assert_eq!(calls[0].name, "mcp__counter__echo");

@@ -16,8 +16,10 @@ use crate::types::io::output::{
     FunctionToolCall, GatewayCallStatus, McpCall, McpCallError, McpCallStatus, McpListTool, McpListTools, OutputItem,
 };
 use crate::types::io::{FunctionTool, FunctionToolType, ResponsesInput};
-use crate::types::tools::{McpApprovalMode, McpApprovalPolicy, McpDiscoveredToolParam, McpToolParam};
-use crate::utils::common::{deserialize_from_str, deserialize_from_str_opt, serialize_to_string, stable_name_hash};
+use crate::types::tools::{
+    McpApprovalMode, McpApprovalPolicy, McpDiscoveredToolParam, McpToolParam, ToolInputError, parse_input,
+};
+use crate::utils::common::{deserialize_from_str_opt, serialize_to_string, stable_name_hash};
 use crate::utils::uuid7_str;
 
 use super::{McpClient, McpError};
@@ -385,14 +387,12 @@ async fn execute_tool_call(
 }
 
 fn parse_tool_arguments(arguments: &str) -> Result<Map<String, Value>, ToolError> {
-    let Value::Object(arguments) = deserialize_from_str::<Value>(arguments)
-        .map_err(|error| ToolError::Execution(format!("invalid MCP tool arguments: {error}")))?
-    else {
-        return Err(ToolError::Execution(
-            "MCP tool arguments must be a JSON object".to_owned(),
-        ));
-    };
-    Ok(arguments)
+    parse_input(arguments).map_err(|error| match error {
+        ToolInputError::InvalidJson(error) => ToolError::Execution(format!("invalid MCP tool arguments: {error}")),
+        ToolInputError::MissingObject | ToolInputError::NonObject => {
+            ToolError::Execution("MCP tool arguments must be a JSON object".to_owned())
+        }
+    })
 }
 
 fn mcp_tool_result_text(result: &rmcp::model::CallToolResult) -> Result<String, ToolError> {

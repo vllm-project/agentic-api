@@ -13,35 +13,31 @@
 //!
 //! This never touches `RequestPayload`/`ResponsePayload`; it reuses only the
 //! protocol-neutral tool bindings and scheduling policy via
-//! [`crate::types::messages::tool_seam`]. Non-streaming only; streaming lives in
+//! [`crate::tool::messages`]. Non-streaming only; streaming lives in
 //! `messages_stream`.
 
 use serde_json::{Value, json};
 use tracing::Instrument as _;
 
+use crate::executor::engine::MAX_GATEWAY_TOOL_ROUNDS;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::{UpstreamHeaders, fetch_response_json};
 use crate::executor::messages_context::MessagesRequestContext;
-use crate::executor::messages_round::{MessagesRoundDecision, RoundBlockKind, ThreadRetention, decide_round};
+use crate::executor::messages_round::{MessagesRoundDecision, decide_round, round_budget_message};
 use crate::executor::messages_server_tools::{
     ClientToolResult, NativeServerTools, ServerToolView, project_pending_mcp,
 };
-use crate::executor::messages_tools::{ExecutedCall, execute_gateway_calls, request_gateway_map, resume_pending_mcp};
+use crate::executor::messages_tools::{ExecutedCall, execute_gateway_calls, resume_pending_mcp};
 use crate::executor::messages_usage::{MessagesUsageTotals, has_fallback};
 use crate::executor::request::ExecutionContext;
-use crate::executor::telemetry::metrics::{ExecutorMetrics, Stage};
+use crate::executor::telemetry::metrics::Stage;
 use crate::executor::telemetry::{Api, ExecutionSpan, FailureCategory, Route};
 use crate::tool::ToolRegistry;
+use crate::tool::messages::GatewayToolMap;
+use crate::tool::messages::RoundBlockKind;
 use crate::types::messages::GatewayToolResult;
 use crate::types::messages::tool_call::{MessagesToolCall, MessagesToolInputError};
-use crate::types::messages::tool_seam;
 use crate::utils::common::deserialize_from_str;
-
-/// Max gateway rounds before the loop gives up. Each round is one upstream
-/// `/v1/messages` call. Shared with the streaming loop (`messages_stream`).
-/// Kept in sync with the Responses loop's `engine::MAX_GATEWAY_TOOL_ROUNDS`
-/// (a future Layering-ADR consolidation would unify these).
-pub(super) const MAX_GATEWAY_TOOL_ROUNDS: usize = 10;
 
 /// Per-request transport data reused for every upstream Messages round.
 #[derive(Clone, Debug)]
@@ -125,7 +121,7 @@ async fn run_messages_loop_traced(
     // The loop drives turns itself; force non-streaming upstream regardless of
     // what the client asked (the handler routes streaming elsewhere).
     ctx.force_stream(false);
-    let key = exec_ctx.messages_result_key()?;
+    let key = exec_ctx.messages.result_key()?;
     ctx.replay_server_tool_blocks(key, registry)?;
     let view = ServerToolView {
         native: ctx.native_server_tools(),
@@ -134,7 +130,7 @@ async fn run_messages_loop_traced(
     let mut turn = ClientTurn::default();
     // Gateway ownership is request-scoped: the operator aliases plus the
     // gateway tools this request's registry resolved.
-    let gateway_map = request_gateway_map(&exec_ctx.messages_gateway_tools, registry);
+    let gateway_map = exec_ctx.messages.gateway_tools.for_registry(registry);
     let resumed = resume_pending_mcp(
         &mut ctx,
         registry,
@@ -147,7 +143,7 @@ async fn run_messages_loop_traced(
     turn.record_resumed(resumed)?;
     let mut rounds = exec_ctx.metrics.rounds(Api::Messages);
 
-    for round in 0..MAX_GATEWAY_TOOL_ROUNDS {
+    for round in 0..MAX_GATEWAY_TOOL_ROUNDS.get() {
         let body = ctx.upstream_body()?;
         rounds.begin_round();
         let timer = exec_ctx.metrics.stage(Stage::Inference);
@@ -164,7 +160,8 @@ async fn run_messages_loop_traced(
         let (resp_text, response_headers) = fetched?;
         // A reply that is not a JSON object is refused like malformed JSON.
         let mut message = Value::Object(deserialize_from_str(&resp_text).map_err(ExecutorError::JsonError)?);
-        record_message_usage(&exec_ctx.metrics, message.get("usage"));
+        turn.usage.observe(message.get("usage"));
+        turn.usage.record_metrics(&exec_ctx.metrics);
         turn.fallback |= has_fallback(message.get("usage"));
 
         // Any error body from upstream is surfaced verbatim (handler maps it to
@@ -207,7 +204,7 @@ async fn run_messages_loop_traced(
         // assistant turn (thinking/text/tool_use, order preserved — F3) plus the
         // tool_results back for the next round. The client is shown the round
         // with its native calls and their results.
-        turn.usage.record(message.get("usage"));
+        turn.usage.commit();
         let executed = execute_gateway_calls(
             gateway_calls,
             &mut ctx,
@@ -219,7 +216,7 @@ async fn run_messages_loop_traced(
         )
         .await;
         let tool_results = turn.record_round(view.native, content, registry, &gateway_map, executed)?;
-        ctx.append_round(content, tool_results)?;
+        ctx.append_round(content, tool_results);
     }
 
     // Round budget exhausted — re-run once more is not attempted; return the
@@ -236,7 +233,7 @@ fn completed_round(
     content: &[Value],
     stop_reason: Option<&str>,
     registry: &ToolRegistry,
-    gateway_map: &tool_seam::GatewayToolMap,
+    gateway_map: &GatewayToolMap,
 ) -> ExecutorResult<(MessagesRoundDecision, Vec<MessagesToolCall>)> {
     let tools: Vec<_> = content
         .iter()
@@ -284,7 +281,7 @@ fn round_budget_error(mut usage: MessagesUsageTotals) -> MessagesResponse<Value>
         "type": "error",
         "error": {
             "type": "api_error",
-            "message": format!("gateway tool loop exceeded {MAX_GATEWAY_TOOL_ROUNDS} rounds")
+            "message": round_budget_message()
         }
     });
     usage.finish_partial(&mut body);
@@ -318,7 +315,7 @@ impl ClientTurn {
         native: NativeServerTools,
         content: &[Value],
         registry: &ToolRegistry,
-        map: &tool_seam::GatewayToolMap,
+        map: &GatewayToolMap,
         executed: Vec<ExecutedCall>,
     ) -> ExecutorResult<Vec<GatewayToolResult>> {
         let results = executed.iter().filter_map(|call| call.server_result.as_ref());
@@ -334,15 +331,6 @@ impl ClientTurn {
     }
 }
 
-/// Record one upstream response's own `usage`, before any turn totals are
-/// folded into it.
-fn record_message_usage(metrics: &ExecutorMetrics, usage: Option<&Value>) {
-    let mut round = MessagesUsageTotals::default();
-    round.observe(usage);
-    let (input, output) = round.round_tokens();
-    metrics.record_token_usage(Api::Messages, input, output);
-}
-
 /// Assemble the terminal client message and its accumulated usage.
 /// Unexecuted native calls stay hidden. MCP calls with complete object arguments
 /// remain public without results, including truncated rounds. A normal mixed
@@ -351,12 +339,11 @@ async fn deliver(
     mut message: Value,
     turn: ClientTurn,
     registry: &ToolRegistry,
-    map: &tool_seam::GatewayToolMap,
+    map: &GatewayToolMap,
     decision: MessagesRoundDecision,
     headers: http::HeaderMap,
     ctx: &mut MessagesRequestContext,
 ) -> ExecutorResult<MessagesResponse<Value>> {
-    let stop_reason = message.get("stop_reason").and_then(Value::as_str);
     let ClientTurn {
         mut shown,
         mut usage,
@@ -372,16 +359,12 @@ async fn deliver(
         Some(Value::String(text)) => (!shown.is_empty()).then(|| vec![json!({"type": "text", "text": text})]),
         _ => (!shown.is_empty()).then(Vec::new),
     };
-    let visible_stop = decision.visible_stop_reason(stop_reason);
-    if visible_stop != stop_reason {
-        message["stop_reason"] = json!(visible_stop);
-    }
     if let Some(id) = ctx.thread_message_id() {
         let Some((content, stop)) = message["content"].as_array().zip(message["stop_reason"].as_str()) else {
             return Err(ExecutorError::StreamError("invalid upstream thread message".to_owned()));
         };
         let has_tool_call = content.iter().any(|block| block["type"] == "tool_use");
-        let retention = ThreadRetention::for_response(Some(stop), has_tool_call, fallback);
+        let retention = decision.retention(Some(stop), has_tool_call, fallback);
         let retained = if decision.has_pending_mcp() {
             Value::Array(visible.clone().unwrap_or_default())
         } else {
@@ -394,6 +377,7 @@ async fn deliver(
         shown.extend(visible);
         fields.insert("content".to_owned(), Value::Array(shown));
     }
+    decision.apply_stop_reason(message.get_mut("stop_reason"));
     usage.finish(&mut message);
     Ok(MessagesResponse { body: message, headers })
 }
@@ -411,7 +395,8 @@ mod terminal_tests {
             }))
             .unwrap(),
         ]);
-        let mut ctx = MessagesRequestContext::from_value(json!({"model":"m", "max_tokens":1, "messages":[]})).unwrap();
+        let mut ctx =
+            crate::test_support::messages_context(json!({"model":"m", "max_tokens":1, "messages":[]})).unwrap();
         for reason in ["tool_use", "end_turn", "max_tokens"] {
             for input in [json!({"text":"hello"}), json!(["invalid"]), Value::Null] {
                 let valid = input.is_object();
@@ -424,7 +409,7 @@ mod terminal_tests {
                     message["content"].as_array().unwrap(),
                     Some(reason),
                     &registry,
-                    &tool_seam::GatewayToolMap::default(),
+                    &GatewayToolMap::default(),
                 )
                 .map(|(decision, _)| decision);
                 if !valid && reason != "max_tokens" {
@@ -435,7 +420,7 @@ mod terminal_tests {
                     message,
                     ClientTurn::default(),
                     &registry,
-                    &tool_seam::GatewayToolMap::default(),
+                    &GatewayToolMap::default(),
                     decision.unwrap(),
                     http::HeaderMap::new(),
                     &mut ctx,

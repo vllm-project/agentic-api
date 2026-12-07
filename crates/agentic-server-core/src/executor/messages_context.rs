@@ -1,37 +1,95 @@
 //! Per-request context for the Anthropic Messages gateway tool loops.
 //!
-//! The shared decoder validates one typed request from a single JSON tree. The
-//! raw projection retains exact extension shapes for pass-through and tool-loop
-//! normalization; the typed view owns admission, fingerprints, and durable history.
-//! After admission, only immutable routing fields remain in the typed loop view.
+//! Local execution owns one typed conversation. The upstream envelope keeps untouched
+//! provider parameters alongside the typed fields changed by a tool round.
 
 mod continuation;
 mod parsed;
 mod registry;
+pub use registry::MessagesTurn;
 
-pub use parsed::ParsedMessagesRequest;
+#[cfg(test)]
+use crate::test_support::messages_context;
+pub use parsed::{DecodedMessagesBody, ParsedMessagesRequest};
 
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use std::sync::Arc;
+
+use crate::config::Config;
+use crate::error::Error;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
 use super::messages_connector::{ConnectorMode, normalize_replayed_mcp};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::messages_request::{ServerToolBudgets, rewrite_native_server_tools};
 use crate::executor::messages_round::ThreadRetention;
 use crate::executor::messages_server_tools::NativeServerTools;
-use crate::executor::messages_server_tools::replay::replay_server_tool_blocks;
-use crate::executor::messages_server_tools::sealing::MessagesResultKey;
-use crate::executor::messages_threads::MessagesThreadTurn;
+use crate::executor::messages_server_tools::replay::replay_native_history;
+use crate::executor::messages_server_tools::sealing::{MessagesResultKey, process_result_key};
+use crate::executor::messages_threads::{MessagesThreadStore, MessagesThreadTurn};
 use crate::tool::ToolRegistry;
-#[cfg(test)]
-use crate::types::messages::GatewayToolMap;
+use crate::tool::messages::{GatewayToolMap, UPSTREAM_SERVER_TOOLS_ENV, UpstreamServerTools};
+use crate::types::messages::content::{ContentBlock, KnownContentBlock};
 use crate::types::messages::parameters::McpServer;
-use crate::types::messages::request::MessagesCountTokensRequest;
 #[cfg(test)]
 use crate::types::messages::request::MessagesToolDeclarations;
+use crate::types::messages::request::{MessageContent, MessageParam, MessagesCountTokensRequest, ToolResultContent};
 use crate::types::messages::tool_call::MessagesToolCall;
-use crate::types::messages::{GatewayToolResult, MessagesRequest, MessagesToolChoice, ToolParam, UpstreamServerTools};
+use crate::types::messages::{GatewayToolResult, MessagesRequest, MessagesToolChoice, ToolParam};
 use crate::utils::common::serialize_to_string;
+
+/// Env var configuring client-tool → gateway-executor aliases for `/v1/messages`
+/// (e.g. `WebSearch=web_search`). Empty/unset means no aliases — client
+/// functions stay client-owned (the ownership doctrine's default).
+const GATEWAY_TOOL_ALIASES_ENV: &str = "MESSAGES_GATEWAY_TOOL_ALIASES";
+
+/// Tool routing, replay keys and thread storage owned by the Messages endpoint.
+#[derive(Clone, Debug, Default)]
+pub struct MessagesState {
+    pub gateway_tools: GatewayToolMap,
+    pub upstream_server_tools: UpstreamServerTools,
+    pub threads: MessagesThreadStore,
+    pub(crate) result_key: Option<Arc<MessagesResultKey>>,
+}
+
+impl MessagesState {
+    pub(crate) fn from_env(cfg: &Config) -> Result<Self, Error> {
+        let upstream_server_tools = std::env::var(UPSTREAM_SERVER_TOOLS_ENV).ok();
+        Ok(Self {
+            gateway_tools: std::env::var(GATEWAY_TOOL_ALIASES_ENV)
+                .ok()
+                .as_deref()
+                .or(cfg.tools.messages_gateway_tool_aliases.as_deref())
+                .map(GatewayToolMap::from_env_str)
+                .unwrap_or_default(),
+            upstream_server_tools: match upstream_server_tools
+                .as_deref()
+                .or(cfg.tools.messages_upstream_server_tools.as_deref())
+            {
+                Some(raw) => UpstreamServerTools::parse(raw).map_err(Error::Config)?,
+                None => UpstreamServerTools::default(),
+            },
+            result_key: MessagesResultKey::from_env()
+                .map_err(|error| Error::Config(error.to_string()))?
+                .map(Arc::new),
+            threads: MessagesThreadStore::default(),
+        })
+    }
+
+    /// The key that seals and opens search results returned to Messages clients.
+    ///
+    /// # Errors
+    /// Returns an error when no key is configured and the system random number
+    /// generator cannot provide one.
+    pub fn result_key(&self) -> ExecutorResult<&MessagesResultKey> {
+        match &self.result_key {
+            Some(key) => Ok(key),
+            None => process_result_key().map_err(|error| ExecutorError::StreamError(error.to_string())),
+        }
+    }
+}
 
 #[derive(Debug)]
 struct MessagesTypedState {
@@ -61,8 +119,6 @@ impl From<MessagesRequest> for MessagesTypedState {
 
 impl From<MessagesCountTokensRequest> for MessagesTypedState {
     fn from(request: MessagesCountTokensRequest) -> Self {
-        // Admission has validated the shared history. The retained raw projection owns it from here.
-        drop(request.messages);
         drop(request.system);
         Self {
             model: request.model,
@@ -79,26 +135,33 @@ enum MessagesRequestPurpose {
     CountTokens,
 }
 
-/// One `/v1/messages` request, in both the typed and raw views the gateway tool
-/// loops need. See the module docs for why both exist.
+/// Request-scoped Messages execution state.
 pub struct MessagesRequestContext {
     pub(super) thread: Option<MessagesThreadTurn>,
-    /// The only typed request fields needed after routing.
     typed: MessagesTypedState,
     purpose: MessagesRequestPurpose,
     connector_mode: ConnectorMode,
     /// Whether preparation changed the retained upstream projection.
     upstream_changed: bool,
-    /// Current upstream selection policy; updated together with `raw`.
-    tool_choice: Option<MessagesToolChoice>,
-    /// The upstream body. Mutated by the loops; the source of truth for
-    /// `messages` and `system`.
-    raw: Value,
-    /// Request-wide native server-tool budgets, derived while normalizing `raw`.
+    input: MessagesRoundInput,
+    /// Request-wide native server-tool budgets.
     budgets: ServerToolBudgets,
     /// The native server tools the client declared, whose calls it is shown.
     native: NativeServerTools,
     pending_mcp: Vec<MessagesToolCall>,
+}
+
+/// Only wire fields that change during inference are owned here; all other upstream
+/// parameters preserve the exact shapes supplied by the client.
+#[derive(Serialize)]
+struct MessagesRoundInput {
+    #[serde(flatten)]
+    options: Value,
+    messages: Vec<MessageParam>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<MessagesToolChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
 }
 
 /// Whether `text` mentions `url` as a whole URL rather than as the prefix of a
@@ -136,12 +199,7 @@ fn is_url_boundary(ch: char) -> bool {
 }
 
 impl MessagesRequestContext {
-    /// Build the context from a validated typed/raw request pair.
-    ///
-    /// Consuming [`ParsedMessagesRequest`] guarantees both views derive from the
-    /// same decoded input. Only the fields required after routing are retained
-    /// from the typed view; the owned message history and system prompt are
-    /// dropped before this function returns.
+    /// Build the context from an admitted Messages request.
     ///
     /// Native web search and web fetch declarations are validated and
     /// normalized here, before a streaming handler commits its HTTP status — an
@@ -159,9 +217,11 @@ impl MessagesRequestContext {
             connector_mode,
         } = parsed;
         let tool_choice = typed.tool_choice.take();
+        let messages = std::mem::take(&mut typed.messages);
         Self::from_parts(
             typed.into(),
             raw,
+            messages,
             tool_choice,
             MessagesRequestPurpose::Generate,
             connector_mode,
@@ -170,12 +230,14 @@ impl MessagesRequestContext {
     }
 
     pub(super) fn for_count_tokens(
-        parsed: ParsedMessagesRequest<MessagesCountTokensRequest>,
+        mut parsed: ParsedMessagesRequest<MessagesCountTokensRequest>,
         upstream: &UpstreamServerTools,
     ) -> ExecutorResult<Self> {
+        let messages = std::mem::take(&mut parsed.typed.messages);
         Self::from_parts(
             parsed.typed.into(),
             parsed.raw,
+            messages,
             None,
             MessagesRequestPurpose::CountTokens,
             parsed.connector_mode,
@@ -183,43 +245,38 @@ impl MessagesRequestContext {
         )
     }
 
-    /// Build the context from a raw JSON body alone, deriving the typed view
-    /// from it.
-    ///
-    /// Prefer [`new`](Self::new) when the caller has already parsed the request
-    /// for routing; this exists for callers that only hold a [`Value`].
-    ///
-    /// # Errors
-    /// Returns [`ExecutorError::JsonError`] if `raw` is not a well-formed
-    /// Messages request, or [`ExecutorError::InvalidRequest`] if it carries an
-    /// unsupported or invalid native web search or web fetch declaration.
-    pub fn from_value(raw: Value) -> ExecutorResult<Self> {
-        // Deserializing from the parsed tree avoids re-lexing the body text.
-        let typed = MessagesRequest::deserialize(&raw).map_err(ExecutorError::JsonError)?;
-        Self::new(
-            ParsedMessagesRequest::from_generation(typed, raw),
-            &UpstreamServerTools::default(),
-        )
-    }
-
     fn from_parts(
         typed: MessagesTypedState,
         mut raw: Value,
+        messages: Vec<MessageParam>,
         tool_choice: Option<MessagesToolChoice>,
         purpose: MessagesRequestPurpose,
         connector_mode: ConnectorMode,
         upstream: &UpstreamServerTools,
     ) -> ExecutorResult<Self> {
-        let (budgets, upstream_changed) = rewrite_native_server_tools(&mut raw, upstream)?;
+        let (budgets, upstream_changed) =
+            rewrite_native_server_tools(&mut raw, typed.tools.as_deref().unwrap_or_default(), upstream)?;
+        let fields = raw
+            .as_object_mut()
+            .ok_or_else(|| ExecutorError::InvalidRequest("expected Messages object".to_owned()))?;
+        if tool_choice.is_some() {
+            fields.remove("tool_choice");
+        }
+        let stream =
+            (purpose == MessagesRequestPurpose::Generate && fields.remove("stream").is_some()).then_some(typed.stream);
         Ok(Self {
             thread: None,
-            tool_choice,
+            input: MessagesRoundInput {
+                options: raw,
+                messages,
+                tool_choice,
+                stream,
+            },
             native: NativeServerTools::from_declarations(typed.tools.as_ref(), upstream),
             typed,
             purpose,
             connector_mode,
             upstream_changed,
-            raw,
             budgets,
             pending_mcp: Vec::new(),
         })
@@ -228,7 +285,7 @@ impl MessagesRequestContext {
     /// Return rewritten input only when preparation changed it, preserving exact bytes on the proxy path.
     pub(super) fn prepared_count_tokens_body(self) -> ExecutorResult<Option<Vec<u8>>> {
         if self.upstream_changed {
-            serde_json::to_vec(&self.raw)
+            serde_json::to_vec(&self.input)
                 .map(Some)
                 .map_err(ExecutorError::JsonError)
         } else {
@@ -252,12 +309,6 @@ impl MessagesRequestContext {
         self.typed.stream
     }
 
-    /// The model the client requested.
-    #[must_use]
-    pub fn model(&self) -> &str {
-        &self.typed.model
-    }
-
     /// The native server tools the client declared.
     pub(super) fn native_server_tools(&self) -> NativeServerTools {
         self.native
@@ -274,9 +325,13 @@ impl MessagesRequestContext {
         key: &MessagesResultKey,
         registry: &ToolRegistry,
     ) -> ExecutorResult<()> {
-        self.upstream_changed |= replay_server_tool_blocks(&mut self.raw, key)?;
+        self.upstream_changed |= replay_native_history(&mut self.input.messages, key)?;
         if self.connector_mode != ConnectorMode::Passthrough {
-            normalize_replayed_mcp(&mut self.raw, registry)?;
+            normalize_replayed_mcp(
+                &mut self.input.messages,
+                self.input.options["tools"].as_array(),
+                registry,
+            )?;
             self.upstream_changed = true;
         }
         Ok(())
@@ -288,7 +343,8 @@ impl MessagesRequestContext {
 
     pub(super) async fn complete_thread(&mut self, content: &Value, retention: ThreadRetention) -> ExecutorResult<()> {
         if let Some(turn) = self.thread.take() {
-            turn.complete(&self.raw["messages"], content, retention).await?;
+            turn.complete(std::mem::take(&mut self.input.messages), content, retention)
+                .await?;
         }
         Ok(())
     }
@@ -298,7 +354,7 @@ impl MessagesRequestContext {
     /// # Errors
     /// Returns [`ExecutorError::JsonError`] if the body cannot be serialized.
     pub(super) fn upstream_body(&self) -> ExecutorResult<String> {
-        serialize_to_string(&self.raw).map_err(ExecutorError::JsonError)
+        serialize_to_string(&self.input).map_err(ExecutorError::JsonError)
     }
 
     /// Force the upstream streaming mode, regardless of what the client asked.
@@ -307,7 +363,7 @@ impl MessagesRequestContext {
     /// consume; the client-facing mode is [`stream`](Self::stream), decided by
     /// the handler before the loop starts.
     pub(super) fn force_stream(&mut self, streaming: bool) {
-        self.raw["stream"] = Value::Bool(streaming);
+        self.input.stream = Some(streaming);
     }
 
     /// Admit one gateway call that would perform `searches` native web
@@ -331,28 +387,24 @@ impl MessagesRequestContext {
     /// itself; the URL must appear whole ([`mentions_url`]).
     pub(super) fn url_in_prior_context(&self, url: &str) -> bool {
         let mentions = |text: &str| mentions_url(text, url);
-        let block_mentions = |block: &Value| match block.get("type").and_then(Value::as_str) {
-            Some("text") => block.get("text").and_then(Value::as_str).is_some_and(mentions),
-            Some("tool_result") => match block.get("content") {
-                Some(Value::String(text)) => mentions(text),
-                Some(Value::Array(blocks)) => blocks
-                    .iter()
-                    .filter(|inner| inner.get("type").and_then(Value::as_str) == Some("text"))
-                    .any(|inner| inner.get("text").and_then(Value::as_str).is_some_and(mentions)),
-                _ => false,
-            },
-            _ => false,
-        };
-        self.raw
-            .get("messages")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|message| message.get("role").and_then(Value::as_str) == Some("user"))
-            .any(|message| match message.get("content") {
-                Some(Value::String(text)) => mentions(text),
-                Some(Value::Array(blocks)) => blocks.iter().any(block_mentions),
-                _ => false,
+        self.input
+            .messages
+            .iter()
+            .filter(|message| message.role == "user")
+            .any(|message| match &message.content {
+                MessageContent::Text(text) => mentions(text),
+                MessageContent::Blocks(blocks) => blocks.iter().any(|block| match block {
+                    ContentBlock::Known(KnownContentBlock::Text { text, .. }) => text.as_deref().is_some_and(mentions),
+                    ContentBlock::Known(KnownContentBlock::ToolResult { content, .. }) => match content.as_ref() {
+                        Some(ToolResultContent::Text(text)) => mentions(text),
+                        Some(ToolResultContent::Blocks(blocks)) => blocks.iter().any(|block| {
+                            block.kind.as_ref().is_some_and(|kind| kind == "text")
+                                && block.text.as_ref().is_some_and(|text| mentions(text))
+                        }),
+                        None => false,
+                    },
+                    _ => false,
+                }),
             })
     }
 
@@ -369,7 +421,7 @@ impl MessagesRequestContext {
             return true;
         }
         stop_reason == Some("end_turn")
-            && match self.tool_choice.as_ref() {
+            && match self.input.tool_choice.as_ref() {
                 Some(MessagesToolChoice::Tool { name, .. }) => gateway_names.any(|called| called == name.as_str()),
                 Some(MessagesToolChoice::Auto(_) | MessagesToolChoice::Any(_) | MessagesToolChoice::None { .. })
                 | None => false,
@@ -383,50 +435,30 @@ impl MessagesRequestContext {
     /// web-search calls stay internal.
     /// A fulfilled forced `tool_choice` becomes `auto` for subsequent rounds;
     /// parallel-use settings and extension fields remain unchanged.
-    ///
-    /// # Errors
-    /// Returns [`ExecutorError::InvalidRequest`] if the body has no `messages`
-    /// array to append to. Unreachable for a context built through either
-    /// constructor, since `MessagesRequest::messages` is a required array —
-    /// erroring keeps it from silently no-opping into a loop that re-POSTs an
-    /// unchanged body until the round cap.
-    pub(super) fn append_round(
-        &mut self,
-        assistant_content: &[Value],
-        tool_results: Vec<GatewayToolResult>,
-    ) -> ExecutorResult<()> {
-        // A forced choice applies to this public turn. Once its gateway call
-        // has a result, let the next inference round use that result to answer
-        // instead of forcing another call until the round limit is reached.
-        let fulfilled_choice = match self.tool_choice.as_ref() {
-            Some(MessagesToolChoice::Any(_)) => !tool_results.is_empty(),
-            Some(MessagesToolChoice::Tool { name, .. }) => assistant_content.iter().any(|block| {
-                block["type"] == "tool_use"
-                    && block["name"] == name.as_str()
-                    && block
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .is_some_and(|id| tool_results.iter().any(|result| result.tool_use_id == id))
-            }),
-            Some(MessagesToolChoice::Auto(_) | MessagesToolChoice::None { .. }) | None => false,
-        };
-        let messages = self
-            .raw
-            .get_mut("messages")
-            .and_then(Value::as_array_mut)
-            .ok_or_else(|| ExecutorError::InvalidRequest("request has no messages array".to_owned()))?;
-        messages.push(json!({ "role": "assistant", "content": assistant_content }));
-        // Built by hand rather than with `json!` so the tool outputs move in
-        // instead of being deep-copied — a web-search result runs to kilobytes.
-        let mut user = Map::new();
-        user.insert("role".to_owned(), Value::String("user".to_owned()));
-        user.insert(
-            "content".to_owned(),
-            serde_json::to_value(tool_results).map_err(ExecutorError::JsonError)?,
-        );
-        messages.push(Value::Object(user));
-        self.relax_fulfilled_choice(fulfilled_choice)?;
-        Ok(())
+    pub(super) fn append_round(&mut self, assistant_content: &[Value], tool_results: Vec<GatewayToolResult>) {
+        let blocks: Vec<_> = assistant_content
+            .iter()
+            .map(|block| {
+                ContentBlock::deserialize(block).unwrap_or_else(|error| {
+                    if let Some(turn) = &mut self.thread {
+                        turn.history_error.get_or_insert(error);
+                    }
+                    ContentBlock::Upstream(block.clone())
+                })
+            })
+            .collect();
+        let fulfilled = self
+            .input
+            .tool_choice
+            .as_ref()
+            .is_some_and(|choice| choice.fulfilled_by(&blocks, &tool_results));
+        let assistant = MessageParam::new("assistant", MessageContent::Blocks(blocks));
+        self.input
+            .messages
+            .extend(MessageParam::tool_round(assistant, tool_results));
+        if fulfilled && let Some(choice) = &mut self.input.tool_choice {
+            choice.relax();
+        }
     }
 }
 
@@ -436,6 +468,11 @@ impl std::fmt::Debug for MessagesRequestContext {
             .field("model", &self.typed.model)
             .finish_non_exhaustive()
     }
+}
+
+#[cfg(test)]
+fn upstream_json(ctx: &MessagesRequestContext) -> Value {
+    serde_json::from_str(&ctx.upstream_body().unwrap()).unwrap()
 }
 
 #[cfg(test)]
@@ -462,7 +499,7 @@ mod tests {
         ] {
             let mut body = request();
             body["tool_choice"] = choice.clone();
-            let ctx = MessagesRequestContext::from_value(body).unwrap();
+            let ctx = messages_context(body).unwrap();
             assert!(ctx.is_tool_call_stop(Some("tool_use"), ["web_search"].into_iter()));
             assert_eq!(
                 ctx.is_tool_call_stop(Some("end_turn"), ["web_search"].into_iter()),
@@ -483,9 +520,9 @@ mod tests {
 
     #[test]
     fn typed_view_reads_client_fields_and_raw_carries_upstream_normalization() {
-        let ctx = MessagesRequestContext::from_value(request()).unwrap();
+        let ctx = messages_context(request()).unwrap();
 
-        assert_eq!(ctx.model(), "qwen3");
+        assert_eq!(ctx.typed.model, "qwen3");
         assert!(ctx.stream());
         // The typed view keeps the client's native declaration, which is what
         // the tool seam classifies on...
@@ -493,31 +530,39 @@ mod tests {
         assert_eq!(tools[0].name(), Some("web_search"));
         assert_eq!(tools[0].tool_type(), Some("web_search_20250305"));
         // ...while the raw body carries the function-tool shape vLLM accepts.
-        assert_eq!(ctx.raw["tools"][0]["name"], "web_search");
-        assert!(ctx.raw["tools"][0].get("type").is_none());
-        assert!(ctx.raw["tools"][0].get("input_schema").is_some());
+        assert_eq!(ctx.input.options["tools"][0]["name"], "web_search");
+        assert!(ctx.input.options["tools"][0].get("type").is_none());
+        assert!(ctx.input.options["tools"][0].get("input_schema").is_some());
     }
 
     #[test]
     fn force_stream_overrides_the_client_mode_without_touching_the_typed_view() {
-        let mut ctx = MessagesRequestContext::from_value(request()).unwrap();
+        let mut ctx = messages_context(request()).unwrap();
         ctx.force_stream(false);
 
-        assert_eq!(ctx.raw["stream"], json!(false));
+        assert_eq!(upstream_json(&ctx)["stream"], json!(false));
         assert!(ctx.stream(), "the client's requested mode is still readable");
     }
 
     #[test]
-    fn append_round_extends_the_raw_history_only() {
-        let mut ctx = MessagesRequestContext::from_value(request()).unwrap();
-        let assistant = vec![json!({"type": "tool_use", "id": "t1", "name": "web_search", "input": {}})];
+    fn next_inference_sees_the_assistant_call_then_its_user_result() {
+        let mut request = request();
+        request["tool_choice"] = json!({"type":"tool","name":"web_search"});
+        let mut ctx = messages_context(request.clone()).unwrap();
+        let assistant = vec![
+            json!({"type":"text", "text":"preface", "citations":[{}]}),
+            json!({"type":"tool_use", "id":"t1", "name":"web_search", "input":{}, "cache_control":{"vendor":1}}),
+        ];
+        request["messages"][0]["content"] = json!(assistant);
+        assert!(messages_context(request).is_err());
         ctx.append_round(
             &assistant,
             vec![GatewayToolResult::new("t1", "answer".to_owned(), false)],
-        )
-        .unwrap();
+        );
 
-        let messages = ctx.raw["messages"].as_array().expect("messages");
+        let body = upstream_json(&ctx);
+        assert_eq!(body["tool_choice"], json!({"type":"auto"}));
+        let messages = body["messages"].as_array().expect("messages");
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[1]["role"], "assistant");
         assert_eq!(messages[1]["content"], json!(assistant));
@@ -529,7 +574,7 @@ mod tests {
 
     #[test]
     fn budget_is_shared_across_rounds() {
-        let mut ctx = MessagesRequestContext::from_value(request()).unwrap();
+        let mut ctx = messages_context(request()).unwrap();
         assert!(ctx.admit_searches(1));
         assert!(
             !ctx.admit_searches(3),
@@ -547,7 +592,7 @@ mod tests {
     fn requests_without_max_uses_are_not_limited() {
         let mut body = request();
         body["tools"][0].as_object_mut().unwrap().remove("max_uses");
-        let mut ctx = MessagesRequestContext::from_value(body).unwrap();
+        let mut ctx = messages_context(body).unwrap();
         for searches in [5, 5, 5] {
             assert!(ctx.admit_searches(searches));
         }
@@ -560,7 +605,7 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(json!({"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 1}));
-        let mut ctx = MessagesRequestContext::from_value(body).unwrap();
+        let mut ctx = messages_context(body).unwrap();
         assert!(ctx.admit_fetches(1));
         assert!(!ctx.admit_fetches(1), "max_uses caps fetches");
         assert!(ctx.admit_fetches(0), "arguments without a url are never charged");
@@ -582,7 +627,7 @@ mod tests {
                 ]}
             ]
         });
-        let mut ctx = MessagesRequestContext::from_value(body).unwrap();
+        let mut ctx = messages_context(body).unwrap();
         for seen in [
             "https://user.example/page",
             "https://block.example/",
@@ -608,15 +653,13 @@ mod tests {
                 r#"{"results":{"web":[{"url":"https://search.example/hit"}]}}"#.to_owned(),
                 false,
             )],
-        )
-        .unwrap();
+        );
         assert!(ctx.url_in_prior_context("https://search.example/hit"));
         // The model's own tool_use input never counts.
         ctx.append_round(
             &[json!({"type": "tool_use", "id": "f1", "name": "web_fetch", "input": {"url": "https://model.example/own"}})],
             vec![GatewayToolResult::new("f1", "refused".to_owned(), true)],
-        )
-        .unwrap();
+        );
         assert!(!ctx.url_in_prior_context("https://model.example/own"));
     }
 
@@ -630,7 +673,7 @@ mod tests {
                 {"type": "tool_result", "tool_use_id": "t1", "content": "{\"url\":\"https://d.example/hit\"}"}
             ]}]
         });
-        let ctx = MessagesRequestContext::from_value(body).unwrap();
+        let ctx = messages_context(body).unwrap();
         for seen in [
             "https://a.example/docs/page",
             "https://a.example/docs/page/",
@@ -658,33 +701,34 @@ mod tests {
     fn invalid_native_web_search_declaration_is_rejected_at_construction() {
         let mut body = request();
         body["tools"][0]["max_uses"] = json!(0);
-        let error = MessagesRequestContext::from_value(body).unwrap_err();
+        let error = messages_context(body).unwrap_err();
         assert!(matches!(error, ExecutorError::InvalidRequest(_)), "{error:?}");
     }
 
     #[test]
     fn unmodeled_blocks_and_cache_control_survive_in_the_raw_body() {
-        // The raw projection preserves the client body before loop normalization.
+        // Unknown fields and missing vs. explicit values must survive the local round.
         let body = json!({
             "model": "m", "max_tokens": 8,
             "system": [{"type": "text", "text": "s", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
-            "messages": [{"role": "user", "content": [
-                {"type": "text", "text": "hi", "cache_control": {"type": "ephemeral"}},
-                {"type": "redacted_thinking", "data": "enc"}
+            "messages": [{"role": "user", "extension": {"future": null}, "content": [
+                {"type": "text", "text": "hi", "cache_control": {"type": "ephemeral", "ttl":null}},
+                {"type": "text"}, {"type":"thinking"}, {"type":"text","text":""},
+                {"type": "provider_specific", "data": [1,null]}, {"type": "redacted_thinking", "data": "enc"}
             ]}]
         });
-        let ctx = MessagesRequestContext::from_value(body.clone()).unwrap();
-        assert_eq!(ctx.raw, body);
+        let ctx = messages_context(body.clone()).unwrap();
+        assert_eq!(upstream_json(&ctx), body);
     }
 
     #[test]
-    fn parsed_request_builds_both_context_views_from_the_same_input() {
+    fn admitted_request_keeps_client_history_and_model() {
         let body = serde_json::to_vec(&request()).unwrap();
         let parsed = ParsedMessagesRequest::parse(&body).unwrap();
         let ctx = MessagesRequestContext::new(parsed, &UpstreamServerTools::default()).unwrap();
 
-        assert_eq!(ctx.model(), "qwen3");
-        assert_eq!(ctx.raw["messages"][0]["content"], "hi");
+        assert_eq!(ctx.typed.model, "qwen3");
+        assert_eq!(upstream_json(&ctx)["messages"][0]["content"], "hi");
     }
 
     #[test]
@@ -703,7 +747,7 @@ mod tests {
                 "tool_choice":{"type":"tool"}
             }))
             .unwrap();
-            let parsed = ParsedMessagesRequest::parse_for_gateway(&body, &map, &UpstreamServerTools::default());
+            let parsed = DecodedMessagesBody::new(&body).parse_for_gateway(&map, &UpstreamServerTools::default());
             if name == "client_echo" {
                 assert!(parsed.unwrap().is_none(), "proxy requests retain upstream validation");
             } else {
@@ -726,12 +770,12 @@ mod tests {
                 let mut body = request();
                 let choice = json!({"type":kind, "name":"web_search", "disable_parallel_tool_use":true, "extension":{"value":1}});
                 body["tool_choice"] = choice.clone();
-                let mut ctx = MessagesRequestContext::from_value(body).unwrap();
-                let initial = ctx.raw.clone();
+                let mut ctx = messages_context(body).unwrap();
+                let initial = upstream_json(&ctx);
                 assert_eq!(initial["tool_choice"], choice);
                 let (content, mut results) = completed_search();
                 results[0].is_error = is_error;
-                ctx.append_round(&content, results).unwrap();
+                ctx.append_round(&content, results);
                 let mut expected = initial;
                 expected["tool_choice"]["type"] = json!("auto");
                 if kind == "tool" {
@@ -741,11 +785,11 @@ mod tests {
                     json!({"role":"assistant", "content":content}),
                     json!({"role":"user", "content":[{"type":"tool_result", "tool_use_id":"search_1", "content":"answer", "is_error":is_error}]}),
                 ]);
-                assert_eq!(ctx.raw, expected);
+                assert_eq!(upstream_json(&ctx), expected);
                 let (content, results) = completed_search();
-                ctx.append_round(&content, results).unwrap();
-                assert_eq!(ctx.raw["tool_choice"], expected["tool_choice"]);
-                assert!(matches!(ctx.tool_choice, Some(MessagesToolChoice::Auto(_))));
+                ctx.append_round(&content, results);
+                assert_eq!(upstream_json(&ctx)["tool_choice"], expected["tool_choice"]);
+                assert!(matches!(ctx.input.tool_choice, Some(MessagesToolChoice::Auto(_))));
                 assert!(!ctx.is_tool_call_stop(Some("end_turn"), ["web_search"].into_iter()));
             }
         }
@@ -764,10 +808,10 @@ mod tests {
             if let Some(choice) = &choice {
                 body["tool_choice"] = choice.clone();
             }
-            let mut ctx = MessagesRequestContext::from_value(body).unwrap();
+            let mut ctx = messages_context(body).unwrap();
             let (content, results) = completed_search();
-            ctx.append_round(&content, results).unwrap();
-            assert_eq!(ctx.raw.get("tool_choice"), choice.as_ref());
+            ctx.append_round(&content, results);
+            assert_eq!(upstream_json(&ctx).get("tool_choice"), choice.as_ref());
         }
     }
 
@@ -779,10 +823,10 @@ mod tests {
             if kind == "tool" {
                 body["tool_choice"]["name"] = json!("web_search");
             }
-            let mut ctx = MessagesRequestContext::from_value(body.clone()).unwrap();
+            let mut ctx = messages_context(body.clone()).unwrap();
             let (content, _) = completed_search();
-            ctx.append_round(&content, vec![]).unwrap();
-            assert_eq!(ctx.raw["tool_choice"], body["tool_choice"]);
+            ctx.append_round(&content, vec![]);
+            assert_eq!(upstream_json(&ctx)["tool_choice"], body["tool_choice"]);
         }
         for content in [
             vec![],
@@ -791,10 +835,10 @@ mod tests {
         ] {
             let mut body = request();
             body["tool_choice"] = json!({"type":"tool", "name":"web_search"});
-            let mut ctx = MessagesRequestContext::from_value(body.clone()).unwrap();
+            let mut ctx = messages_context(body.clone()).unwrap();
             let (_, results) = completed_search();
-            ctx.append_round(&content, results).unwrap();
-            assert_eq!(ctx.raw["tool_choice"], body["tool_choice"]);
+            ctx.append_round(&content, results);
+            assert_eq!(upstream_json(&ctx)["tool_choice"], body["tool_choice"]);
         }
     }
 }
@@ -811,22 +855,16 @@ mod thread_routing_regressions {
         let mut request =
             json!({"model":"m","max_tokens":1,"messages":[],"thread":null,"thinking":{"type":"future-provider-mode"}});
         assert!(
-            ParsedMessagesRequest::parse_for_gateway(
-                &serde_json::to_vec(&request).unwrap(),
-                &GatewayToolMap::default(),
-                &UpstreamServerTools::default()
-            )
-            .unwrap()
-            .is_none()
+            DecodedMessagesBody::new(&serde_json::to_vec(&request).unwrap())
+                .parse_for_gateway(&GatewayToolMap::default(), &UpstreamServerTools::default())
+                .unwrap()
+                .is_none()
         );
         request["thread"] = json!({"type":"invalid"});
         assert!(
-            ParsedMessagesRequest::parse_for_gateway(
-                &serde_json::to_vec(&request).unwrap(),
-                &GatewayToolMap::default(),
-                &UpstreamServerTools::default()
-            )
-            .is_err()
+            DecodedMessagesBody::new(&serde_json::to_vec(&request).unwrap())
+                .parse_for_gateway(&GatewayToolMap::default(), &UpstreamServerTools::default())
+                .is_err()
         );
     }
 
@@ -836,11 +874,8 @@ mod thread_routing_regressions {
             "mcp_servers":[{"type":"future-provider-connector"}],
             "tools":[{"type":"web_search_20250305", "name":"web_search"}]});
         let route = |request: &Value| {
-            ParsedMessagesRequest::parse_for_gateway(
-                &serde_json::to_vec(request).unwrap(),
-                &GatewayToolMap::default(),
-                &UpstreamServerTools::default(),
-            )
+            DecodedMessagesBody::new(&serde_json::to_vec(request).unwrap())
+                .parse_for_gateway(&GatewayToolMap::default(), &UpstreamServerTools::default())
         };
         assert!(route(&request).is_err());
         request.as_object_mut().unwrap().remove("tools");
@@ -865,15 +900,12 @@ mod thread_routing_regressions {
             json!({"type":"clear_thinking_20251015","keep":{"type":"thinking_turns","value":2}}),
         ] {
             let request = json!({"model":"m","max_tokens":1,"messages":[],"tools":[{"name":"web_search"}],"context_management":{"edits":[edit]}});
-            let parsed = ParsedMessagesRequest::parse_for_gateway(
-                &serde_json::to_vec(&request).unwrap(),
-                &GatewayToolMap::default(),
-                &UpstreamServerTools::default(),
-            )
-            .unwrap()
-            .unwrap();
+            let parsed = DecodedMessagesBody::new(&serde_json::to_vec(&request).unwrap())
+                .parse_for_gateway(&GatewayToolMap::default(), &UpstreamServerTools::default())
+                .unwrap()
+                .unwrap();
             let ctx = MessagesRequestContext::new(parsed, &UpstreamServerTools::default()).unwrap();
-            assert_eq!(ctx.raw["context_management"], request["context_management"]);
+            assert_eq!(ctx.input.options["context_management"], request["context_management"]);
         }
     }
 }

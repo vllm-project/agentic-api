@@ -291,19 +291,25 @@ pub async fn proxy_request_with_path(
     auth: ProxyAuth,
     state: &ProxyState,
 ) -> ProxyResponse {
-    let is_streaming = request.is_streaming();
+    let streaming = request.is_streaming();
+    request.forward(path, auth, streaming, state).await
+}
 
-    let llm_headers = upstream_request_headers(&request.headers, &state.config, auth);
-    let url = upstream_url(&state.config, path, request.query.as_deref());
+impl ProxyRequest {
+    /// Forward bytes using the streaming preference already observed by the caller.
+    pub async fn forward(self, path: &str, auth: ProxyAuth, is_streaming: bool, state: &ProxyState) -> ProxyResponse {
+        let llm_headers = upstream_request_headers(&self.headers, &state.config, auth);
+        let url = upstream_url(&state.config, path, self.query.as_deref());
 
-    let client = if is_streaming {
-        &state.stream_client
-    } else {
-        &state.non_stream_client
-    };
+        let client = if is_streaming {
+            &state.stream_client
+        } else {
+            &state.non_stream_client
+        };
 
-    let sent = client.post(&url).headers(llm_headers).body(request.body).send().await;
-    relay_upstream_response(sent, auth).await
+        let sent = client.post(&url).headers(llm_headers).body(self.body).send().await;
+        relay_upstream_response(sent, auth).await
+    }
 }
 
 /// Proxy a request with a streamed body, such as a multipart upload, to a selected upstream path.

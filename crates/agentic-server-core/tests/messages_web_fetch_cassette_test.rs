@@ -30,9 +30,9 @@ use agentic_core::executor::{
     run_messages_stream,
 };
 use agentic_core::test_support::TestContext;
+use agentic_core::tool::messages::{GatewayToolMap, UpstreamServerTools};
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{GatewayExecutorRegistration, ToolRegistry, WebFetchHandler};
-use agentic_core::types::messages::{GatewayToolMap, UpstreamServerTools};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -293,7 +293,7 @@ impl Harness {
         let messages = follow_up["messages"].as_array_mut().unwrap();
         messages.push(json!({"role": "assistant", "content": content}));
         messages.push(json!({"role": "user", "content": "Thanks."}));
-        let key = self.exec_ctx.messages_result_key().unwrap();
+        let key = self.exec_ctx.messages.result_key().unwrap();
         assert!(replay_server_tool_blocks(&mut follow_up, key).unwrap());
         let replayed = follow_up["messages"].as_array().unwrap();
         assert_eq!(
@@ -366,7 +366,7 @@ async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegist
 #[tokio::test]
 async fn recorded_nonstreaming_web_fetch_turn_replays_through_the_json_loop() {
     let harness = harness("messages-web-fetch-Qwen-Qwen3-8B-nonstreaming.yaml").await;
-    let ctx = MessagesRequestContext::from_value(harness.client_request(false)).expect("context");
+    let ctx = agentic_core::test_support::messages_context(harness.client_request(false)).expect("context");
     let registry = registry(&harness, &ctx).await;
     let upstream = MessagesUpstream::new(&harness.origin, None, reqwest::header::HeaderMap::new());
 
@@ -400,7 +400,7 @@ async fn recorded_nonstreaming_web_fetch_turn_replays_through_the_json_loop() {
 #[tokio::test]
 async fn recorded_streaming_web_fetch_turn_replays_through_the_sse_loop() {
     let harness = harness("messages-web-fetch-Qwen-Qwen3-8B-streaming.yaml").await;
-    let ctx = MessagesRequestContext::from_value(harness.client_request(true)).expect("context");
+    let ctx = agentic_core::test_support::messages_context(harness.client_request(true)).expect("context");
     let registry = registry(&harness, &ctx).await;
     let upstream = MessagesUpstream::new(&harness.origin, None, reqwest::header::HeaderMap::new());
 

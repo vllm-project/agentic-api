@@ -25,13 +25,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::messages_round::RoundBlockKind;
 use crate::executor::messages_usage::ServerToolUses;
 use crate::tool::ToolRegistry;
+use crate::tool::messages::RoundBlockKind;
+use crate::tool::messages::{GatewayToolMap, UpstreamServerTools};
 use crate::types::messages::content::KnownContentBlock;
-use crate::types::messages::{
-    GatewayToolMap, GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock, ToolParam, UpstreamServerTools,
-};
+use crate::types::messages::{GatewayToolResult, ServerToolResultBlock, ServerToolUseBlock, ToolParam};
 use crate::types::tools::McpDiscoveredToolParam;
 use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 use crate::utils::common::serialize_to_string;

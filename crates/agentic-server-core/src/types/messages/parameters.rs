@@ -16,6 +16,13 @@ use utoipa::{
 
 pub use crate::types::RequestField;
 
+/// Optional wire field whose present value must satisfy its type, including rejecting null.
+pub(super) fn present_value<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
 /// Known thinking parameters validate their payload; future provider types retain all fields.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -78,8 +85,9 @@ pub struct ProviderThinkingConfig {
 pub struct CacheControl {
     #[serde(rename = "type")]
     pub kind: CacheControlKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ttl: Option<String>,
+    #[serde(default, skip_serializing_if = "RequestField::is_missing")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    pub ttl: RequestField<String>,
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
 }

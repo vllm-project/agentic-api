@@ -15,13 +15,15 @@ use crate::executor::{ExecutorError, ExecutorResult, MessagesRequestContext, Par
 pub(in crate::executor) use crate::storage::messages::MAX_CHECKPOINT_BYTES;
 use crate::storage::messages::{MessageThreadLease, MessageThreadStore, MessageThreadStoreError};
 use crate::storage::{DbPool, StorageError};
+use crate::tool::messages::UpstreamServerTools;
 use crate::types::messages::parameters::RequestField;
 use crate::types::messages::thread::{
-    MessageThreadCheckpoint, MessageThreadErrorBody, MessageThreadErrorCode, MessageThreadErrorDetails,
-    MessageThreadErrorInfo, MessageThreadErrorKind, MessageThreadErrorType, MessageThreadParam, MessagesThreadOwner,
-    ThreadFingerprint,
+    MESSAGE_THREADS_BETA, MessageThreadCheckpoint, MessageThreadErrorBody, MessageThreadErrorCode,
+    MessageThreadErrorDetails, MessageThreadErrorInfo, MessageThreadErrorKind, MessageThreadErrorType,
+    MessageThreadParam, MessagesThreadOwner, ThreadFingerprint,
 };
-use crate::types::messages::{MessageContent, MessageParam, MessagesRequest, UpstreamServerTools};
+use crate::types::messages::{MessageContent, MessageParam, MessagesRequest};
+use crate::types::session_id::SessionTenant;
 use validation::validate_request;
 
 /// Thread protocol or persistence failure, separate from inference failures.
@@ -148,6 +150,63 @@ impl MessagesThreadStore {
         MessagesThreadOwner::from_components(components)
     }
 
+    /// Bind a thread to the verified principal and the credentials actually sent upstream.
+    /// The thread beta participates in the checkpoint fingerprint and is consumed locally.
+    ///
+    /// # Errors
+    /// Returns a validation, storage, or reservation error before inference.
+    pub async fn prepare_request(
+        &self,
+        parsed: ParsedMessagesRequest,
+        tenant: SessionTenant<'_>,
+        received: &http::HeaderMap,
+        forwarded: &mut http::HeaderMap,
+    ) -> Result<PreparedMessagesThread, MessagesThreadError> {
+        let (issuer, subject) = match tenant {
+            SessionTenant::Principal { issuer, subject } => (issuer, subject),
+            SessionTenant::Default => ("", ""),
+        };
+        let field = |name| forwarded.get(name).map_or(&[][..], http::HeaderValue::as_bytes);
+        let owner = self.owner(&[
+            issuer.as_bytes(),
+            subject.as_bytes(),
+            field("authorization"),
+            field("x-api-key"),
+            field("anthropic-workspace-id"),
+            field("anthropic-user-profile-id"),
+        ]);
+        let betas = received
+            .get_all("anthropic-beta")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .map(str::trim)
+            .collect::<Vec<_>>();
+        if forwarded.remove("anthropic-beta").is_some() {
+            let remaining = betas
+                .iter()
+                .copied()
+                .filter(|beta| *beta != MESSAGE_THREADS_BETA)
+                .collect::<Vec<_>>()
+                .join(",");
+            if !remaining.is_empty()
+                && let Ok(value) = http::HeaderValue::from_str(&remaining)
+            {
+                forwarded.insert("anthropic-beta", value);
+            }
+        }
+        self.prepare(
+            parsed,
+            owner,
+            betas
+                .into_iter()
+                .filter(|beta| !beta.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        )
+        .await
+    }
+
     /// Validate and rehydrate an already-decoded Messages thread request.
     ///
     /// # Errors
@@ -218,6 +277,7 @@ impl MessagesThreadStore {
             lease,
             owner,
             checkpoint,
+            history_error: None,
             message_id: format!("msg_{}", uuid::Uuid::now_v7().simple()),
         };
         Ok(PreparedMessagesThread { parsed, turn })
@@ -280,26 +340,30 @@ pub(in crate::executor) struct MessagesThreadTurn {
     lease: Option<MessageThreadLease>,
     owner: MessagesThreadOwner,
     checkpoint: MessageThreadCheckpoint,
+    /// Output outside the client history schema may be reused within a turn, but cannot be persisted.
+    pub(in crate::executor) history_error: Option<serde_json::Error>,
     pub(in crate::executor) message_id: String,
 }
 
 impl MessagesThreadTurn {
     pub(in crate::executor) async fn complete(
         mut self,
-        history: &Value,
+        history: Vec<MessageParam>,
         content: &Value,
         retention: ThreadRetention,
     ) -> ExecutorResult<()> {
         let checkpoint = match retention {
             ThreadRetention::Discard => None,
             ThreadRetention::Ready | ThreadRetention::Paused => {
-                self.checkpoint.messages =
-                    serde_json::from_value(history.clone()).map_err(ExecutorError::UpstreamProtocol)?;
-                self.checkpoint.messages.push(MessageParam {
-                    role: "assistant".to_owned(),
-                    content: serde_json::from_value::<MessageContent>(content.clone())
+                if let Some(error) = self.history_error {
+                    return Err(ExecutorError::UpstreamProtocol(error));
+                }
+                self.checkpoint.messages = history;
+                self.checkpoint.messages.push(MessageParam::new(
+                    "assistant",
+                    serde_json::from_value::<MessageContent>(content.clone())
                         .map_err(ExecutorError::UpstreamProtocol)?,
-                });
+                ));
                 self.checkpoint.paused = retention == ThreadRetention::Paused;
                 Some(&self.checkpoint)
             }

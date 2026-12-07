@@ -13,15 +13,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agentic_core::executor::{
-    BoxStream, ConversationHandler, ExecutionContext, MessagesRequestContext, MessagesUpstream, ResponseHandler,
-    run_messages_stream,
+    BoxStream, ConversationHandler, ExecutionContext, MessagesUpstream, ResponseHandler, run_messages_stream,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
 use agentic_core::test_support::TestContext;
+use agentic_core::tool::messages::{GatewayToolMap, UpstreamServerTools};
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{ToolRegistry, WebSearchHandler};
+use agentic_core::types::messages::ToolParam;
 use agentic_core::types::messages::tool_seam::NATIVE_WEB_SEARCH_VERSIONS;
-use agentic_core::types::messages::{GatewayToolMap, ToolParam, UpstreamServerTools};
 use axum::extract::State;
 use axum::http::Uri;
 use axum::response::{IntoResponse, Response};
@@ -133,7 +133,9 @@ async fn streamed_text_is_live_and_cancellation_before_terminal_never_dispatches
 
 #[tokio::test]
 async fn streamed_round_decisions_preserve_execution_history_and_terminal_policy() {
-    for case in messages_round_cases::cases() {
+    for mut case in messages_round_cases::cases() {
+        case.content
+            .insert(0, serde_json::json!({"type":"text", "text":"proof", "citations":[{}]}));
         let streams = vec![
             messages_round_cases::stream(&case.message()),
             messages_round_cases::stream(&messages_round_cases::final_message()),
@@ -405,7 +407,7 @@ async fn run_test_messages_stream(
     exec_ctx: Arc<ExecutionContext>,
 ) -> BoxStream {
     let upstream = MessagesUpstream::new(&exec_ctx.llm_base_url, None, reqwest::header::HeaderMap::new());
-    let ctx = MessagesRequestContext::from_value(request).expect("request context");
+    let ctx = agentic_core::test_support::messages_context(request).expect("request context");
     run_messages_stream(ctx, registry, exec_ctx, upstream)
         .await
         .map(|response| response.body)
@@ -1176,7 +1178,7 @@ async fn messages_stream_preserves_claude_code_cache_control_across_rounds() {
     let (vllm_url, upstream, _v) = spawn_mock_vllm_stream(streams).await;
     let (search_url, _s) = spawn_mock_search().await;
     let mut exec_ctx = build_exec_ctx(&vllm_url, &search_url).await;
-    Arc::get_mut(&mut exec_ctx).unwrap().messages_gateway_tools =
+    Arc::get_mut(&mut exec_ctx).unwrap().messages.gateway_tools =
         GatewayToolMap::from_pairs([("WebSearch", "web_search")]);
 
     let mut request: Value = serde_json::from_str(CLAUDE_CODE_CACHE_CONTROL_REQUEST).unwrap();
@@ -1187,8 +1189,8 @@ async fn messages_stream_preserves_claude_code_cache_control_across_rounds() {
     let tools: Vec<ToolParam> = serde_json::from_value(original_tools.clone()).unwrap();
     let mut registry_tool_params = registry_tools(
         Some(&tools),
-        &exec_ctx.messages_gateway_tools,
-        &exec_ctx.messages_upstream_server_tools,
+        &exec_ctx.messages.gateway_tools,
+        &exec_ctx.messages.upstream_server_tools,
         &[],
     )
     .expect("valid declarations");

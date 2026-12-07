@@ -23,15 +23,100 @@
 
 use serde_json::{Map, Value};
 
-/// The Anthropic `usage` counters that add across inference rounds.
-const COUNTERS: [&str; 4] = [
-    "input_tokens",
-    "output_tokens",
-    "cache_creation_input_tokens",
-    "cache_read_input_tokens",
-];
+use super::telemetry::{Api, metrics::ExecutorMetrics};
 
-type Counters = [Option<u64>; COUNTERS.len()];
+/// Numeric fields overlaid from upstream snapshots. The original envelope owns all extension fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct MessagesUsage {
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cache_creation_input_tokens: Option<u64>,
+    cache_read_input_tokens: Option<u64>,
+    web_search_requests: Option<u64>,
+    web_fetch_requests: Option<u64>,
+}
+
+type Fields<'a, const N: usize> = [(&'static str, &'a mut Option<u64>); N];
+
+impl MessagesUsage {
+    fn tokens(&mut self) -> Fields<'_, 4> {
+        [
+            ("input_tokens", &mut self.input_tokens),
+            ("output_tokens", &mut self.output_tokens),
+            ("cache_creation_input_tokens", &mut self.cache_creation_input_tokens),
+            ("cache_read_input_tokens", &mut self.cache_read_input_tokens),
+        ]
+    }
+
+    fn server_tools(&mut self) -> Fields<'_, 2> {
+        [
+            ("web_search_requests", &mut self.web_search_requests),
+            ("web_fetch_requests", &mut self.web_fetch_requests),
+        ]
+    }
+
+    fn observe(&mut self, usage: Option<&Value>) {
+        let Some(usage) = usage.and_then(Value::as_object) else {
+            return;
+        };
+        overlay(self.tokens(), usage);
+        if let Some(server) = usage.get("server_tool_use").and_then(Value::as_object) {
+            overlay(self.server_tools(), server);
+        }
+    }
+
+    fn add(&mut self, mut other: Self) {
+        add(self.tokens(), other.tokens());
+        add(self.server_tools(), other.server_tools());
+    }
+
+    /// Write only observed counters without disturbing the upstream field order or extensions.
+    fn write(mut self, carrier: &mut Value) {
+        if self == Self::default() {
+            return;
+        }
+        let Some(fields) = carrier.as_object_mut() else { return };
+        let usage = fields.entry("usage").or_insert(Value::Null);
+        if usage.is_null() {
+            *usage = Value::Object(Map::new());
+        }
+        let Some(usage) = usage.as_object_mut() else { return };
+        insert(self.tokens(), usage);
+        if self.web_search_requests.is_some() || self.web_fetch_requests.is_some() {
+            let server = usage.entry("server_tool_use").or_insert(Value::Null);
+            if !server.is_object() {
+                *server = Value::Object(Map::new());
+            }
+            if let Some(server) = server.as_object_mut() {
+                insert(self.server_tools(), server);
+            }
+        }
+    }
+}
+
+fn overlay<const N: usize>(fields: Fields<'_, N>, object: &Map<String, Value>) {
+    for (name, current) in fields {
+        if let Some(value) = object.get(name).and_then(Value::as_u64) {
+            *current = Some(value);
+        }
+    }
+}
+
+fn add<const N: usize>(totals: Fields<'_, N>, round: Fields<'_, N>) {
+    for ((_, total), (_, value)) in totals.into_iter().zip(round) {
+        if let Some(value) = *value {
+            *total = Some(total.unwrap_or(0).saturating_add(value));
+        }
+    }
+}
+
+fn insert<const N: usize>(fields: Fields<'_, N>, object: &mut Map<String, Value>) {
+    for (name, value) in fields {
+        if let Some(value) = *value {
+            object.insert(name.to_owned(), Value::from(value));
+        }
+    }
+}
 
 /// Fallback responses are delivered but cannot seed another thread turn.
 pub(super) fn has_fallback(usage: Option<&Value>) -> bool {
@@ -44,11 +129,6 @@ pub(super) fn has_fallback(usage: Option<&Value>) -> bool {
         })
 }
 
-/// The `usage.server_tool_use` counters.
-const SERVER_TOOL_COUNTERS: [&str; 2] = ["web_search_requests", "web_fetch_requests"];
-
-type ServerToolCounters = [Option<u64>; SERVER_TOOL_COUNTERS.len()];
-
 /// Server tool uses the gateway performed for the client, reported in
 /// `usage.server_tool_use`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,25 +137,15 @@ pub(super) struct ServerToolUses {
     pub(super) web_fetch_requests: u64,
 }
 
-impl ServerToolUses {
-    fn counters(self) -> [u64; SERVER_TOOL_COUNTERS.len()] {
-        [self.web_search_requests, self.web_fetch_requests]
-    }
-}
-
 /// Saturating per-counter totals across the rounds committed so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct MessagesUsageTotals {
     /// Totals of every committed round.
-    committed: Counters,
+    committed: MessagesUsage,
     /// Rounds committed so far.
     rounds: usize,
     /// The counters the current round reported most recently.
-    round: Counters,
-    /// Upstream-reported server tool counters of every committed round.
-    server_committed: ServerToolCounters,
-    /// The server tool counters the current round reported most recently.
-    server_round: ServerToolCounters,
+    round: MessagesUsage,
     /// Native server tool calls the gateway ran for the client.
     gateway: ServerToolUses,
 }
@@ -85,20 +155,7 @@ impl MessagesUsageTotals {
     /// JSON object, and any counter that is not a non-negative integer, is
     /// ignored rather than guessed at.
     pub(super) fn observe(&mut self, usage: Option<&Value>) {
-        let Some(usage) = usage.and_then(Value::as_object) else {
-            return;
-        };
-        for (current, name) in self.round.iter_mut().zip(COUNTERS) {
-            if let Some(value) = usage.get(name).and_then(Value::as_u64) {
-                *current = Some(value);
-            }
-        }
-        let server = usage.get("server_tool_use").and_then(Value::as_object);
-        for (current, name) in self.server_round.iter_mut().zip(SERVER_TOOL_COUNTERS) {
-            if let Some(value) = server.and_then(|server| server.get(name)).and_then(Value::as_u64) {
-                *current = Some(value);
-            }
-        }
+        self.round.observe(usage);
     }
 
     /// Count the server tool uses of native calls the gateway ran.
@@ -113,19 +170,21 @@ impl MessagesUsageTotals {
     /// The current round's prompt and completion token counts, for metrics.
     /// The prompt count includes cache reads and writes, which Anthropic
     /// reports apart from `input_tokens`; a count no counter reported is `None`.
-    pub(super) fn round_tokens(&self) -> (Option<u64>, Option<u64>) {
-        let [input, output, cache_creation, cache_read] = self.round;
-        let prompt = [input, cache_creation, cache_read]
-            .into_iter()
-            .flatten()
-            .reduce(u64::saturating_add);
-        (prompt, output)
+    pub(super) fn record_metrics(&self, metrics: &ExecutorMetrics) {
+        let prompt = [
+            self.round.input_tokens,
+            self.round.cache_creation_input_tokens,
+            self.round.cache_read_input_tokens,
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(u64::saturating_add);
+        metrics.record_token_usage(Api::Messages, prompt, self.round.output_tokens);
     }
 
     /// Add the current round to the totals and start the next one.
     pub(super) fn commit(&mut self) {
-        add_counters(&mut self.committed, std::mem::take(&mut self.round));
-        add_counters(&mut self.server_committed, std::mem::take(&mut self.server_round));
+        self.committed.add(std::mem::take(&mut self.round));
         self.rounds += 1;
     }
 
@@ -143,11 +202,9 @@ impl MessagesUsageTotals {
     /// dropped; any other unrecognised `usage` shape is left as it is.
     pub(super) fn finish(&mut self, carrier: &mut Value) {
         self.record(carrier.get("usage"));
-        let (counters, server_totals) = self.combined_totals();
-        if self.rounds < 2 || (counters.iter().all(Option::is_none) && server_totals.is_none()) {
-            return;
+        if self.rounds >= 2 {
+            self.combined_totals().write(carrier);
         }
-        Self::write_totals(carrier, counters, server_totals);
     }
 
     /// Report the usage observed so far on an error path, without fabricating a
@@ -159,70 +216,18 @@ impl MessagesUsageTotals {
     /// A counter absent everywhere stays absent; nothing is invented.
     pub(super) fn finish_partial(&mut self, carrier: &mut Value) {
         self.observe(carrier.get("usage"));
-        let (counters, server_totals) = self.combined_totals();
-        if counters.iter().all(Option::is_none) && server_totals.is_none() {
-            return;
-        }
-        Self::write_totals(carrier, counters, server_totals);
+        self.combined_totals().write(carrier);
     }
 
-    /// Totals across the committed rounds plus the current (not yet committed)
-    /// round, including the gateway's native server-tool calls.
-    fn combined_totals(&self) -> (Counters, Option<ServerToolCounters>) {
-        let mut counters = self.committed;
-        add_counters(&mut counters, self.round);
-        let mut server = self.server_committed;
-        add_counters(&mut server, self.server_round);
-        for (total, uses) in server.iter_mut().zip(self.gateway.counters()) {
-            if uses > 0 {
-                *total = Some(total.unwrap_or(0).saturating_add(uses));
-            }
-        }
-        let server = server.iter().any(Option::is_some).then_some(server);
-        (counters, server)
-    }
-
-    /// Insert the given totals into the carrier's `usage` object, preserving any
-    /// non-counter fields the final round reported.
-    fn write_totals(carrier: &mut Value, counters: Counters, server_totals: Option<ServerToolCounters>) {
-        let Some(fields) = carrier.as_object_mut() else {
-            return;
-        };
-        let usage = fields.entry("usage").or_insert(Value::Null);
-        if usage.is_null() {
-            *usage = Value::Object(Map::new());
-        }
-        let Some(usage) = usage.as_object_mut() else {
-            return;
-        };
-        insert_counters(usage, &counters, &COUNTERS);
-        if let Some(server_totals) = server_totals {
-            let server = usage
-                .entry("server_tool_use")
-                .or_insert_with(|| Value::Object(Map::new()));
-            if !server.is_object() {
-                *server = Value::Object(Map::new());
-            }
-            if let Some(server) = server.as_object_mut() {
-                insert_counters(server, &server_totals, &SERVER_TOOL_COUNTERS);
-            }
-        }
-    }
-}
-
-fn add_counters<const N: usize>(totals: &mut [Option<u64>; N], round: [Option<u64>; N]) {
-    for (total, value) in totals.iter_mut().zip(round) {
-        if let Some(value) = value {
-            *total = Some(total.unwrap_or(0).saturating_add(value));
-        }
-    }
-}
-
-fn insert_counters(object: &mut Map<String, Value>, totals: &[Option<u64>], names: &[&str]) {
-    for (total, name) in totals.iter().zip(names) {
-        if let Some(total) = total {
-            object.insert((*name).to_owned(), Value::from(*total));
-        }
+    fn combined_totals(&self) -> MessagesUsage {
+        let mut totals = self.committed;
+        totals.add(self.round);
+        totals.add(MessagesUsage {
+            web_search_requests: (self.gateway.web_search_requests > 0).then_some(self.gateway.web_search_requests),
+            web_fetch_requests: (self.gateway.web_fetch_requests > 0).then_some(self.gateway.web_fetch_requests),
+            ..MessagesUsage::default()
+        });
+        totals
     }
 }
 

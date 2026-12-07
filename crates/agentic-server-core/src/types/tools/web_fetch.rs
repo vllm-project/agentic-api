@@ -14,6 +14,21 @@ use serde_json::Value;
 
 use super::domain::DomainFilters;
 
+/// The documented `web_fetch_tool_result_error` codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebFetchErrorCode {
+    InvalidToolInput,
+    UrlTooLong,
+    UrlNotAllowed,
+    UrlNotInPriorContext,
+    UrlNotAccessible,
+    TooManyRequests,
+    UnsupportedContentType,
+    MaxUsesExceeded,
+    Unavailable,
+}
+
 /// Per-request settings of one `web_fetch` declaration.
 ///
 /// `max_uses` is not here: the Messages loop enforces it as a request-wide

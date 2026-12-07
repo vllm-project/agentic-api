@@ -1,3 +1,4 @@
+pub(crate) mod messages;
 pub mod normalize;
 mod sse;
 pub mod types;

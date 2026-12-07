@@ -11,7 +11,6 @@
 use axum::http::request::Parts;
 use axum::response::Response;
 use http::{Extensions, HeaderMap, HeaderValue, StatusCode, header};
-use serde::Deserialize;
 
 use agentic_core::proxy::{ProxyAuth, error_response_for_auth};
 use agentic_core::types::session_id::{ScopedSessionId, SessionTenant};
@@ -88,29 +87,10 @@ fn client_session_id(headers: &HeaderMap) -> Result<Option<&str>, SessionIdError
     Ok(session_id)
 }
 
-/// vLLM falls back to `vllm_xargs.session_id` when no `X-Session-ID` arrives and
-/// uses it only when it is a non-empty string.
-fn body_session_id(body: &[u8]) -> Option<String> {
-    let view: BodyView = serde_json::from_slice(body).ok()?;
-    view.vllm_xargs?.session_id.filter(|session_id| !session_id.is_empty())
-}
-
-/// The request body's `vllm_xargs`; the rest of the body is skipped.
-#[derive(Deserialize)]
-struct BodyView {
-    vllm_xargs: Option<XargsView>,
-}
-
-/// `vllm_xargs.session_id`.
-#[derive(Deserialize)]
-struct XargsView {
-    session_id: Option<String>,
-}
-
 /// Until tenants are modeled (#107), a verified OIDC principal owns its
 /// sessions; everything else shares the default tenant. A client header never
 /// chooses the tenant.
-fn session_tenant(extensions: &Extensions) -> SessionTenant<'_> {
+pub(super) fn session_tenant(extensions: &Extensions) -> SessionTenant<'_> {
     extensions
         .get::<AuthenticatedPrincipal>()
         .map_or(SessionTenant::Default, |principal| SessionTenant::Principal {
@@ -121,12 +101,11 @@ fn session_tenant(extensions: &Extensions) -> SessionTenant<'_> {
 
 /// Set the forwarded `X-Session-ID` to the tenant-scoped session id, or remove it
 /// when the request names no session.
-pub(super) fn scope_session_id(parts: &mut Parts, body: &[u8]) -> Result<(), SessionIdError> {
+pub(super) fn scope_session_id(parts: &mut Parts, body_session_id: Option<&str>) -> Result<(), SessionIdError> {
     let tenant = session_tenant(&parts.extensions);
-    let scoped = match client_session_id(&parts.headers)? {
-        Some(session_id) => Some(ScopedSessionId::new(tenant, session_id)),
-        None => body_session_id(body).map(|session_id| ScopedSessionId::new(tenant, &session_id)),
-    };
+    let scoped = client_session_id(&parts.headers)?
+        .or(body_session_id)
+        .map(|id| ScopedSessionId::new(tenant, id));
     parts.headers.remove(SESSION_ID);
     if let Some(scoped) = scoped {
         // Invariant: a lowercase hex digest is always a valid header value.
@@ -140,7 +119,7 @@ pub(super) fn scope_session_id(parts: &mut Parts, body: &[u8]) -> Result<(), Ses
 mod tests {
     use http::{HeaderMap, HeaderValue};
 
-    use super::{MAX_SESSION_ID_LEN, SessionIdError, body_session_id, client_session_id};
+    use super::{MAX_SESSION_ID_LEN, SessionIdError, client_session_id};
 
     type Pairs<'a> = &'a [(&'a str, &'a [u8])];
 
@@ -255,7 +234,7 @@ mod tests {
         ];
         for (body, expected) in cases {
             assert_eq!(
-                body_session_id(body).as_deref(),
+                agentic_core::executor::DecodedMessagesBody::new(body).session_id(),
                 expected,
                 "{}",
                 String::from_utf8_lossy(body)

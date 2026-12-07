@@ -1,5 +1,5 @@
 use super::*;
-use crate::executor::messages_round::ThreadRetention;
+use crate::executor::messages_threads::ThreadRetention;
 use crate::types::messages::thread::CLAUDE_CODE_BETA;
 
 async fn prepare_cli(store: &MessagesThreadStore, body: &Value) -> Result<PreparedMessagesThread, MessagesThreadError> {

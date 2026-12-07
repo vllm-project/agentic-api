@@ -33,7 +33,6 @@ async fn finish(store: &MessagesThreadStore, value: &Value, stop: &str, content:
             content
                 .as_array()
                 .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_use")),
-            false,
         ),
     )
     .await
@@ -199,14 +198,6 @@ async fn inherited_breakpoints_count_but_earlier_message_breakpoints_do_not() {
     assert_eq!(
         code(prepare(&store, &next).await.unwrap_err()),
         "thread_unsupported_request"
-    );
-}
-
-#[test]
-fn fallback_takes_precedence_over_pause_turn() {
-    assert_eq!(
-        ThreadRetention::for_response(Some("pause_turn"), false, true),
-        ThreadRetention::Discard
     );
 }
 

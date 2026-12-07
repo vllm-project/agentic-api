@@ -259,9 +259,9 @@ travel through every inference and compaction round, without entering stored sta
 initial upstream failures to retain their HTTP status and processed response headers.
 Later failures remain SSE events. Embedded `run` callers keep lazy stream startup.
 
-The Messages handler selects `run_messages_loop`/`run_messages_stream` for requests
-that need gateway execution. Other requests and pass-through endpoints forward to
-the upstream through `agentic_core::proxy`.
+For a locally executed Messages turn, the handler passes the admitted request to
+`MessagesRequestContext::execute`. Core prepares the request-scoped registry, then selects the JSON
+or SSE loop. Pass-through requests reach the upstream through `agentic_core::proxy`.
 
 ### WebSocket transport (`handler/websocket/`)
 
@@ -793,11 +793,9 @@ goes through it, so it lowers the public records the model never read (search it
   without becoming supported native versions.
   New supported kinds extend the enum and its explicit deserialization/serialization
   mapping, then add the corresponding tool-layer conversion and validation.
-  `tool_seam.rs` is the pure, I/O-free
-  adapter for `tool_use`/`tool_result` blocks and the gateway-ownership map; the
-  declarations themselves are mapped by `tool::registry_tools` into the tool layer's
-  `ToolDeclaration`, so both APIs build a `ToolRegistry` through one path without the
-  Messages loop depending on `RequestPayload`/`ResponsePayload`.
+  `ContentBlock` and `MessageParam` represent client input, upstream history, and thread checkpoints.
+  `tool/messages.rs` owns aliases and call routing. `tool::registry_tools` converts Messages declarations
+  into the shared `ToolDeclaration` used to build the request-scoped registry.
 - **`types/event.rs`** — small status enums (`ResponseStatus`, `MessageStatus`).
 
 #### Output-to-input conversion for continuation rounds
@@ -1771,23 +1769,23 @@ the per-round execution permit limit and each handler's same-tool safety policy.
 
 #### `messages_context.rs` / `messages_loop.rs` / `messages_request.rs` / `messages_stream.rs` / `messages_tools.rs`
 
-A **parallel, independent implementation** of the same shape of loop for the Anthropic
-Messages API. `messages_stream.rs`'s own header comment describes it as "structurally
-the Anthropic-native analogue of `GatewayStreamAccumulator`, kept deliberately parallel
-for a future consolidation" — it never touches `RequestPayload`/`ResponsePayload`/
-`AgentPipeline`/`ResponseAccumulator`/`GatewayStreamAccumulator`/`TranslationDispatcher`, operating
-directly on Anthropic-shaped JSON. The two loops share only the protocol-neutral
-pieces: typed gateway bindings, `GatewaySchedulerPolicy`, and `types::messages::tool_seam`. The round/timeout
-constants (`MAX_GATEWAY_TOOL_ROUNDS`, `GATEWAY_TOOL_TIMEOUT`) are duplicated and
-manually kept in sync with the Responses-side ones rather than shared — a known seam,
-not an oversight, per the future-consolidation note.
+Messages sends Anthropic requests to the upstream `/v1/messages` endpoint. Both JSON and SSE
+use the shared HTTP inference transport and execute admitted tool bindings through
+`gateway::execute_gateway_call`. The round limit lives in
+`executor/engine.rs` and the execution timeout in `executor/gateway.rs`, shared with Responses.
 
-The JSON and SSE loops read a model turn differently but use `messages_round.rs`
-for the completed round's decision: continue with gateway-executed tools, return
-client-executed function calls, or finish. That policy also owns the client-call
-`end_turn` correction. SSE ingestion must establish completion before consulting
-it; partial or invalid rounds never execute tools. Text still streams during
-ingestion rather than waiting for the decision.
+After a complete round, `messages_round.rs` decides whether to execute gateway tools, return client
+calls (including pending MCP calls), or finish. It also owns the client-visible stop correction
+and thread retention policy. Streaming can deliver text as it arrives, but a round must reach
+`message_stop` before it can trigger tool execution or checkpoint publication.
+
+```mermaid
+classDiagram
+    MessagesStreamAccumulator ..> MessagesEvent : ingests
+    MessagesStreamAccumulator ..> IngestedEvent : returns
+    MessagesStreamAccumulator ..> MessagesRoundDecision : completes round
+    MessagesRoundDecision ..> ThreadRetention : selects checkpoint state
+```
 
 Both paths dispatch `types/messages/tool_call.rs`'s `MessagesToolCall` through
 `messages_tools.rs`'s `execute_gateway_calls`, so admission, execution, and the
@@ -1825,13 +1823,12 @@ charged.
 A native `web_fetch` declaration is handled the same way (`tool/web_fetch`,
 #408): the upstream sees an ordinary `web_fetch` function tool with a single `url`
 argument, and the gateway executes the call. The Messages adapter
-(`messages_request.rs`) judges the Anthropic-specific settings — tool version,
-`citations`, cache settings, `allowed_callers`, `max_uses` — reads the shared parameters
-into `WebFetchToolParam`, and routes them through `WebFetchHandler::validate` and
-`normalize`; the registry seam reads a declaration through the same parser.
+(`messages_request.rs`) checks the version, citations, cache settings, allowed callers,
+and budget on the typed native declaration. The shared declaration conversion supplies
+`WebFetchToolParam`; its `to_function_tools` path produces the upstream function schema.
 `GatewayExecutors::require_web_fetch` is the one owner of the operator switch, used by
 registry construction and by `count_tokens` alike. Ownership is request-scoped and
-derived from the registry (`messages_tools::request_gateway_map`): the `web_fetch` name
+derived from the registry (`GatewayToolMap::for_registry`): the `web_fetch` name
 is gateway-owned only when the request-scoped registry bound it to the gateway executor,
 which only a native declaration does, so a client function that happens to be named
 `web_fetch` stays client-owned. The fetch budget is separate from the search budget and
@@ -1847,7 +1844,7 @@ ceiling on fetches in flight — and answers documented failures in the
 loop reports as `is_error` without reading the output. Retrieval sits behind the
 crate-private `WebFetchBackend` trait; the built-in HTTP backend is the default.
 
-Both tools are executed in every version `tool_seam` lists (`NATIVE_WEB_SEARCH_VERSIONS`,
+Both tools are executed in every version `types/messages/tools/versions.rs` lists (`NATIVE_WEB_SEARCH_VERSIONS`,
 `NATIVE_WEB_FETCH_VERSIONS`; #419). Each `NativeToolVersion` records what its version
 defines beyond the basic one, as Anthropic documents it, and the adapter reads those
 fields rather than comparing version strings. A dynamic-filtering version's default
@@ -1861,17 +1858,10 @@ version, so a later version keeps its domain lists and location, and the rewrite
 reports whether it changed a declaration, which is what `count_tokens` uses to decide
 whether to forward the rewritten body.
 
-Both loops take a `MessagesRequestContext` (`messages_context.rs`), the per-request
-type that replaced a bare `serde_json::Value` at that boundary. It holds two views of
-one request: typed fields for reading `tools`/`mcp_servers`/`stream`/`model`, the current
-`MessagesToolChoice`, and the raw JSON body that is actually forwarded upstream. The raw body is deliberately *not*
-re-serialized from the typed view — `ContentBlock` catches unmodeled block types in
-`#[serde(other)] Unknown` and models only the fields the gateway reads, so a typed
-round-trip would drop `cache_control` and `is_error` and collapse `image`/
-`redacted_thinking` into `{"type":"unknown"}`. The context owns every mutation the
-loops make to that body (`force_stream`, `append_round`) and the native web-search
-budget, so the two views cannot drift apart uncontrolled; `messages` and `system` are
-reachable only through the raw body, never the typed view.
+Both loops take a `MessagesRequestContext`. `MessagesRoundInput` holds the conversation as
+`Vec<MessageParam>`, the selected tool choice, the stream setting, and the remaining upstream
+options. Native and MCP replay update that same conversation. Each inference round serializes it
+with those options. Provider blocks and extension fields survive replay and thread rehydration.
 
 `append_round` also changes a fulfilled forced `tool_choice` (`any`, or `tool`
 matching a returned gateway call result) to `auto`. The first round retains the
@@ -1882,11 +1872,10 @@ the resulting conversation in the independent Messages database store.
 
 `MessagesToolChoice` models `auto`, `any`, `tool` with a non-empty name, and
 `none` as an exhaustive enum. It retains parallel-use settings and flattened
-extension fields. The context performs fulfillment checks and transitions using
-that enum, then serializes the changed selector into the raw body. Malformed
-gateway-tool requests return HTTP 400 before inference; a parse failure cannot
-bypass validation by falling back to the proxy. Requests without gateway tools or
-`thread` retain the transparent proxy contract and upstream validation.
+extension fields. The context updates the selector in the round input when a forced call has
+been fulfilled. Malformed gateway-tool requests return HTTP 400 before inference. Pass-through
+requests retain their original bytes unless earlier gateway server-tool blocks need replay;
+the upstream validates the forwarded request.
 
 vLLM can label a completed, explicitly named tool call `end_turn`. The shared
 request context accepts that stop only when the selected gateway tool appears in
@@ -1945,10 +1934,9 @@ conversation. A failed search shows its documented code, with the executor's det
 logged; a fetch result also carries the content type, truncation flag, and refusal message
 the model read.
 
-Each round's `usage` is folded into `messages_usage.rs`'s `MessagesUsageTotals`, so when
-hidden gateway rounds ran, the returned message (JSON) and the terminal `message_delta` (SSE)
-report the saturating sum of the Anthropic token counters across every round rather than the
-final round alone. A streamed round counts its `message_start.usage` overlaid by its
+`MessagesUsage` reads known counters from each round's `usage`. `MessagesUsageTotals` folds them across
+rounds, including hidden gateway rounds. The JSON message and final SSE `message_delta` report those
+saturating sums. A streamed round counts its `message_start.usage` overlaid by its
 `message_delta.usage`. Counters no round reported stay absent, the remaining `usage` fields
 pass through from the final round, a single-round turn is returned unchanged, and a final
 round that omits `usage` still reports the hidden rounds' counters. `usage.server_tool_use`
@@ -1985,9 +1973,9 @@ connector contract and upstream support requirement.
 
 `modes/messages_threads.rs` owns local Anthropic message-thread admission, rehydration,
 exclusive continuation reservations, and bounded durable checkpoints.
-`ParsedMessagesRequest` decodes the JSON body once and derives the shared typed
-`MessagesRequest` from that tree. Thread admission branches on its typed `thread`
-field; it has no probe decoder or parallel request/history model. The shared
+`DecodedMessagesBody` decodes the HTTP body once for session scoping, routing, and
+typed admission. For local generation, `ParsedMessagesRequest` carries the typed
+`MessagesRequest`. Thread admission branches on its `thread` field. The shared
 `ContentBlock` validates known blocks and preserves opaque provider blocks, including
 media and upstream server-tool content. Explicit null and omission remain distinct
 for create-only fields and retained block metadata.
@@ -1996,27 +1984,25 @@ fingerprint, and error contracts. Checkpoints reuse `MessageParam`, `SystemPromp
 and `ToolParam`; MCP fingerprints exclude the authorization token by construction.
 `storage/messages.rs` owns lease policy and cancellation; all thread queries live in
 `storage/models/message_thread.rs`, with row-state and checkpoint-column conversions in `storage/types/`.
-The Messages mode owns production access to the store; `executor::messages_threads` reexports that mode.
+`ExecutionContext::messages` holds the Messages settings, replay key, and thread store.
 The common schema verification and readiness paths include `message_threads`, its
 columns, primary key, three CHECK constraints, and backend privileges. No Responses items, sessions, or stores are involved. The HTTP
-adapter supplies an opaque owner derived from credentials, workspace, and verified
-OIDC identity, plus the beta set. Core strips `thread`, restores `system` and `tools`,
-and passes the full conversation to the existing stateless Messages loop.
+adapter supplies the verified tenant and the received and forwarded headers. Thread admission
+derives the owner, consumes the thread beta locally, and forwards the remaining betas. Core strips
+`thread`, restores the checkpointed conversation, `system` and `tools`, and runs the Messages loop.
 `modes/messages_threads/claude_code.rs` handles the explicit `claude-code-20250219`
 compatibility extension: it removes reserved billing attribution before retaining
 the prompt, permits unchanged repeated prompt/tool fields, and rejects mutations
 before reserving the parent. This shares the same checkpoint and execution path
 as ordinary Messages threads.
 
-`messages_stream/ingestion.rs` validates Messages SSE events and fills the existing
-`MessagesStreamAccumulator`; `messages_stream/blocks.rs` assembles content blocks.
-The streaming runner uses its completed round to publish the thread
-checkpoint before emitting the public terminal. The existing block assembler also
-retains streamed citation deltas. Both loops decide retention from the unfiltered
-round, so hiding a truncated tool call cannot make it continuable; fallback status
-is retained across every inference round. JSON execution success is recorded only
-after checkpoint publication succeeds. It adds no second SSE parser,
-channel, or ingestion worker. Publication consumes the parent's token-fenced lease
+`events/messages.rs` normalizes upstream SSE data into Anthropic event kinds and block indexes.
+`messages_stream/ingestion.rs` validates lifecycle order and updates the round state;
+`messages_stream/blocks.rs` assembles content, including streamed citations. The wire adapter
+in `messages_stream/wire.rs` handles client framing and index remapping. The runner publishes a
+thread checkpoint before releasing the public terminal. Both loops decide retention from the
+unfiltered round and remember fallback across rounds, so a hidden, truncated tool call cannot
+seed a continuation. Publication consumes the parent's token-fenced lease
 and inserts the child's checkpoint in one database transaction. Dropping an unfinished
 reservation schedules a lease release in a `TaskTracker`; shutdown joins these
 cleanup operations. A stale lease cannot publish a child or release its replacement.

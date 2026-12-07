@@ -148,7 +148,7 @@ async fn setup_database() -> (String, Requests, Server, Server, String) {
     let pool = agentic_core::storage::create_pool_with_schema(Some(&database_url))
         .await
         .unwrap();
-    Arc::make_mut(&mut state.exec_ctx).messages_threads =
+    Arc::make_mut(&mut state.exec_ctx).messages.threads =
         agentic_core::executor::messages_threads::MessagesThreadStore::new(pool);
     let client = Arc::clone(&state.exec_ctx.client);
     Arc::make_mut(&mut state.exec_ctx).gateway_executors.insert(Arc::new(
@@ -661,7 +661,7 @@ async fn failed_delivery_never_emits_or_records_successful_completion() {
         );
         let mut state = common::test_state(&common::test_config(&backend_url)).await;
         Arc::make_mut(&mut state.exec_ctx).metrics = metrics.executor();
-        Arc::make_mut(&mut state.exec_ctx).messages_threads =
+        Arc::make_mut(&mut state.exec_ctx).messages.threads =
             agentic_core::executor::messages_threads::MessagesThreadStore::new(pool);
         let (url, handle) = common::spawn_gateway(state).await;
         let _gateway = Server(handle, directory);

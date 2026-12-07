@@ -4,40 +4,11 @@
 
 use serde_json::Value;
 
+use super::engine::MAX_GATEWAY_TOOL_ROUNDS;
 use super::messages_context::MessagesRequestContext;
 use super::{ExecutorError, ExecutorResult};
-use crate::tool::ToolRegistry;
-use crate::types::messages::GatewayToolMap;
+use crate::tool::messages::RoundBlockKind;
 use crate::types::messages::tool_call::MessagesToolInputError;
-
-/// Only model-emitted `tool_use` blocks participate in the gateway tool loop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RoundBlockKind {
-    Other,
-    ClientTool,
-    GatewayTool,
-    McpTool,
-}
-
-impl RoundBlockKind {
-    pub(super) fn classify(block: &Value, registry: &ToolRegistry, map: &GatewayToolMap) -> Self {
-        if block["type"] != "tool_use" {
-            return Self::Other;
-        }
-        let name = block["name"].as_str().unwrap_or_default();
-        if registry.mcp_tool(name).is_some() {
-            Self::McpTool
-        } else if registry.is_gateway_owned_name(map.canonical_executor(name).unwrap_or(name)) {
-            Self::GatewayTool
-        } else {
-            Self::ClientTool
-        }
-    }
-
-    pub(super) fn is_gateway(self) -> bool {
-        matches!(self, Self::GatewayTool | Self::McpTool)
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum MessagesRoundDecision {
@@ -58,7 +29,21 @@ impl MessagesRoundDecision {
 
     /// Preserve unknown or truncated stops. Only vLLM's `end_turn` on a client
     /// call needs repairing to tell the client to supply a `tool_result`.
-    pub(super) fn visible_stop_reason(self, original: Option<&str>) -> Option<&str> {
+    pub(super) fn apply_stop_reason(self, field: Option<&mut Value>) {
+        if let Some(field) = field {
+            let original = field.as_str();
+            let visible = self.visible_stop_reason(original);
+            if visible != original {
+                *field = Value::from(visible);
+            }
+        }
+    }
+
+    pub(super) fn retention(self, original: Option<&str>, has_tool_call: bool, fallback: bool) -> ThreadRetention {
+        ThreadRetention::for_response(self.visible_stop_reason(original).filter(|_| !fallback), has_tool_call)
+    }
+
+    fn visible_stop_reason(self, original: Option<&str>) -> Option<&str> {
         match self {
             Self::ReturnClient | Self::ReturnClientWithPendingMcp if original == Some("end_turn") => Some("tool_use"),
             Self::ContinueGateway | Self::ReturnClient | Self::ReturnClientWithPendingMcp | Self::Finish => original,
@@ -116,15 +101,29 @@ pub(super) enum ThreadRetention {
 }
 
 impl ThreadRetention {
-    pub(super) fn for_response(stop_reason: Option<&str>, has_tool_call: bool, fallback: bool) -> Self {
-        if fallback {
-            return Self::Discard;
-        }
+    pub(super) fn for_response(stop_reason: Option<&str>, has_tool_call: bool) -> Self {
         match stop_reason {
             Some("pause_turn") => Self::Paused,
             Some("end_turn" | "stop_sequence" | "tool_use") => Self::Ready,
             Some("max_tokens") if !has_tool_call => Self::Ready,
             _ => Self::Discard,
         }
+    }
+}
+
+pub(super) fn round_budget_message() -> String {
+    format!("gateway tool loop exceeded {MAX_GATEWAY_TOOL_ROUNDS} rounds")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_takes_precedence_over_pause_turn() {
+        assert_eq!(
+            MessagesRoundDecision::Finish.retention(Some("pause_turn"), false, true),
+            ThreadRetention::Discard
+        );
     }
 }

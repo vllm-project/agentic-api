@@ -19,8 +19,8 @@ use url::Url;
 use super::backend::{FetchFailure, FetchedDocument};
 use super::extract::{self, truncate_to_char_boundary};
 use crate::tool::handler::{MAX_GATEWAY_TOOL_OUTPUT_BYTES, ToolError, ToolOutput};
-pub(crate) use crate::types::messages::WebFetchErrorCode;
 use crate::types::tools::WebFetchToolParam;
+pub(crate) use crate::types::tools::web_fetch::WebFetchErrorCode;
 
 /// Bytes of UTF-8 per token assumed when applying `max_content_tokens`. The
 /// limit is documented as approximate.
