@@ -15,8 +15,8 @@ use serde_json::value::RawValue;
 use subtle::ConstantTimeEq;
 use tracing::warn;
 
-use agentic_core::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use agentic_core::executor::request::RequestContext;
+use agentic_core::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 
 use agentic_core::executor::{ExecutorError, UpstreamBody, commit, decode_upstream, rehydrate, upstream_request};
 use agentic_core::types::request_response::RequestPayload;

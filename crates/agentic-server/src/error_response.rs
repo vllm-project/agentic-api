@@ -4,7 +4,9 @@
 //! The response carries the envelope and content type; callers add their own
 //! headers, such as `WWW-Authenticate` or retry hints.
 
-use agentic_core::error_envelope::{AnthropicErrorBody, AnthropicErrorEnvelope, OpenAiErrorBody, OpenAiErrorEnvelope};
+use agentic_core::types::error_envelope::{
+    AnthropicErrorBody, AnthropicErrorEnvelope, OpenAiErrorBody, OpenAiErrorEnvelope,
+};
 use agentic_core::utils::common::uuid7_str;
 use axum::body::Body;
 use axum::http::{StatusCode, header};

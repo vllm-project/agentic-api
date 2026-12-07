@@ -2,9 +2,9 @@ use http::StatusCode;
 use thiserror::Error;
 
 use crate::StorageError;
-use crate::error_envelope::OpenAiErrorBody;
 use crate::executor::background::BackgroundError;
 use crate::tool::ToolError;
+use crate::types::error_envelope::OpenAiErrorBody;
 use crate::types::file_search::FileSearchError;
 use crate::types::io::ClientItemError;
 use crate::types::io::input::InputValidationError;
@@ -456,14 +456,14 @@ impl ExecutorError {
 
     /// Builds the `OpenAI`-compatible error object shared by HTTP and SSE.
     #[must_use]
-    pub fn response_error(&self) -> serde_json::Value {
+    pub(crate) fn response_error(&self) -> serde_json::Value {
         self.response_error_body(&self.error_message()).to_value()
     }
 
-    /// The `error` object of a `failed` response or WebSocket error frame: its
-    /// message, type, code, and parameter when it has one.
+    /// The `error` object of a `failed` response: its message, type, code, and
+    /// parameter when it has one.
     #[must_use]
-    pub fn failed_response_error(&self) -> serde_json::Value {
+    pub(crate) fn failed_response_error(&self) -> serde_json::Value {
         OpenAiErrorBody::new(
             &self.error_message(),
             self.error_type(),

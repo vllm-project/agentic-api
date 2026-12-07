@@ -411,6 +411,16 @@ async fn test_list_items_in_conversation() {
         .await
         .unwrap();
     assert_eq!(unsupported.status(), StatusCode::BAD_REQUEST);
+    let unsupported_body: serde_json::Value = unsupported.json().await.unwrap();
+    assert!(unsupported_body.get("type").is_none(), "{unsupported_body}");
+    assert_eq!(unsupported_body["error"]["type"], "invalid_request_error");
+    assert_eq!(unsupported_body["error"]["code"], "invalid_request_error");
+    assert!(
+        unsupported_body["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("unsupported include value")),
+        "{unsupported_body}"
+    );
 }
 
 #[tokio::test]

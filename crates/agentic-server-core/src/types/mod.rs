@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod client_calls;
 pub mod conversations;
+pub mod error_envelope;
 pub mod event;
 pub mod file_search;
 pub mod io;

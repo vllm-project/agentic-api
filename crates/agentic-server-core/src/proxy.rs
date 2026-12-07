@@ -11,7 +11,7 @@ use tracing::warn;
 
 use crate::config::Config;
 use crate::error::Error;
-use crate::error_envelope::{AnthropicErrorBody, AnthropicErrorEnvelope, OpenAiErrorBody, OpenAiErrorEnvelope};
+use crate::types::error_envelope::{AnthropicErrorBody, AnthropicErrorEnvelope, OpenAiErrorBody, OpenAiErrorEnvelope};
 
 const HOP_BY_HOP: &[&str] = &[
     "connection",

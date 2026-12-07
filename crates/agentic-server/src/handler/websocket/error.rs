@@ -3,15 +3,15 @@ use serde::Serialize;
 use serde_json::Value;
 use thiserror::Error;
 
-use agentic_core::error_envelope::OpenAiErrorBody;
 use agentic_core::executor::ExecutorError;
+use agentic_core::types::error_envelope::OpenAiErrorBody;
 use agentic_core::utils::common::serialize_to_value;
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename = "error")]
-struct WsErrorFrame<T: Serialize> {
+struct WsErrorFrame<'a> {
     status: u16,
-    error: T,
+    error: OpenAiErrorBody<'a>,
 }
 
 #[derive(Serialize)]
@@ -105,20 +105,15 @@ impl WsError {
             return None;
         }
 
-        let status = self.status().as_u16();
-        let frame = if let Self::Executor(err) = self {
-            serialize_to_value(&WsErrorFrame {
-                status,
-                error: err.failed_response_error(),
-            })
-        } else {
-            let message = self.to_string();
-            serialize_to_value(&WsErrorFrame {
-                status,
-                error: OpenAiErrorBody::new(&message, self.error_type(), None, Some(self.code())),
-            })
+        let (message, param) = match self {
+            Self::Executor(err) => (err.error_message(), err.error_param().map(Some)),
+            _ => (self.to_string(), None),
         };
-        frame.ok()
+        serialize_to_value(&WsErrorFrame {
+            status: self.status().as_u16(),
+            error: OpenAiErrorBody::new(&message, self.error_type(), param, Some(self.code())),
+        })
+        .ok()
     }
 }
 

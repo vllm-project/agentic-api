@@ -1,6 +1,5 @@
 pub mod config;
 pub mod error;
-pub mod error_envelope;
 pub mod events;
 pub mod executor;
 pub mod proxy;

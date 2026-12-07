@@ -35,7 +35,7 @@ impl<'a> OpenAiErrorBody<'a> {
 
     /// Serializes the inner `error` object to a JSON value.
     #[must_use]
-    pub fn to_value(&self) -> serde_json::Value {
+    pub(crate) fn to_value(&self) -> serde_json::Value {
         serialize_to_value(self).unwrap_or_default()
     }
 
