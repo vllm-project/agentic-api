@@ -460,6 +460,24 @@ fn messages_sse_clean_eof() -> MockResponse {
     MockResponse::Sse(body)
 }
 
+/// A stream that reports usage at `message_start` and then fails with an
+/// upstream `error` event. The client receives no terminal usage, but the round
+/// still made one upstream call.
+fn messages_sse_error_event() -> MockResponse {
+    let events = [
+        json!({"type": "message_start", "message": {
+            "id": "msg_upstream", "type": "message", "role": "assistant", "model": "test-model",
+            "content": [], "stop_reason": null, "stop_sequence": null,
+            "usage": {"input_tokens": 3, "output_tokens": 0, "cache_read_input_tokens": 5}}}),
+        json!({"type": "error", "error": {"type": "overloaded_error", "message": "busy"}}),
+    ];
+    let mut body = String::new();
+    for event in events {
+        writeln!(body, "event: {}\ndata: {event}\n", event["type"].as_str().unwrap()).unwrap();
+    }
+    MockResponse::Sse(body)
+}
+
 fn assert_messages_finalized_once(points: &[harness::Point], stream: &str, outcome: &str, delivery: &str) {
     let filters = [
         ("agentic.api", "messages"),
@@ -592,6 +610,45 @@ async fn messages_stream_rejected_before_headers_is_never_delivered() {
             &[("agentic.stage", "inference"), ("error.type", "upstream_status")]
         ),
         1
+    );
+}
+
+#[tokio::test]
+async fn messages_stream_error_event_records_the_failed_round_usage() {
+    let metrics = Metrics::new();
+    let fixture = messages_fixture(&metrics, vec![messages_sse_error_event()]).await;
+
+    let response = run_messages_stream(
+        messages_request(true),
+        Arc::new(ToolRegistry::default()),
+        Arc::clone(&fixture.exec_ctx),
+        fixture.upstream.clone(),
+    )
+    .await
+    .unwrap();
+    let frames: Vec<String> = response.body.collect().await;
+    assert!(frames.iter().any(|frame| frame.contains("event: error")), "{frames:?}");
+
+    let points = metrics.wait_for("finalized execution", finalized).await;
+    assert_messages_finalized_once(&points, "true", "failed", "delivered");
+    let api = ("agentic.api", "messages");
+    assert_eq!(
+        int_histogram_sum(
+            &points,
+            "gen_ai.client.token.usage",
+            &[api, ("gen_ai.token.type", "input")]
+        ),
+        8,
+        "the failing round's message_start usage, including cache reads"
+    );
+    assert_eq!(
+        total(
+            &points,
+            "gen_ai.client.token.usage",
+            &[api, ("gen_ai.token.type", "output")]
+        ),
+        1,
+        "output_tokens 0 was reported, so one zero sample is recorded"
     );
 }
 
