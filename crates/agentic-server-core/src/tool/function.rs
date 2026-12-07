@@ -53,8 +53,7 @@ impl ToolHandler for FunctionHandler {
 impl FunctionHandler {
     /// Validates that any `function` selector in `choice` — either a single
     /// [`ToolChoice::Function`] or an [`AllowedTool::Function`] entry — names a
-    /// declared function tool (or a Codex namespace member already flattened by
-    /// [`super::CodexNamespaceHandler::resolve_tool_choice`]).
+    /// declared function tool or a flattened Codex namespace member.
     ///
     /// # Errors
     ///
@@ -71,7 +70,7 @@ impl FunctionHandler {
                 tools
                     .iter()
                     .any(|tool| matches!(tool, ToolDeclaration::Function(param) if param.name.as_str() == name))
-            })
+            }) || namespace_map.is_some_and(|map| map.public_member(name).is_some())
         };
         let missing = |name: &str| {
             let label = if has_tools { name } else { "function" };
@@ -82,10 +81,7 @@ impl FunctionHandler {
                 namespace: Some(_),
                 name,
             } => Err(missing(name.as_str())),
-            ToolChoice::Function { namespace: None, name }
-                if !is_declared_function(name.as_str())
-                    && namespace_map.is_none_or(|map| map.public_member(name.as_str()).is_none()) =>
-            {
+            ToolChoice::Function { namespace: None, name } if !is_declared_function(name.as_str()) => {
                 Err(missing(name.as_str()))
             }
             ToolChoice::AllowedTools { tools, .. } => {
@@ -164,6 +160,11 @@ mod tests {
             json!({"type": "function", "name": "get_weather"}),
             json!({"type": "function", "namespace": "crm", "name": "lookup_customer"}),
             json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "get_weather"}]}),
+            json!({
+                "type": "allowed_tools",
+                "mode": "auto",
+                "tools": [{"type": "function", "name": "agentic_ns__crm__lookup_customer"}]
+            }),
         ] {
             let payload: RequestPayload =
                 serde_json::from_value(json!({"model": "test", "input": "hi", "tools": tools, "tool_choice": choice}))
@@ -209,6 +210,14 @@ mod tests {
             (
                 json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]}),
                 "Tool choice 'not_declared' not found in 'tools' parameter.",
+            ),
+            (
+                json!({
+                    "type": "allowed_tools",
+                    "mode": "auto",
+                    "tools": [{"type": "function", "name": "agentic_ns__crm__not_declared"}]
+                }),
+                "Tool choice 'agentic_ns__crm__not_declared' not found in 'tools' parameter.",
             ),
         ] {
             let error = upstream_error(json!({"model": "test", "input": "hi", "tools": tools, "tool_choice": choice}));
