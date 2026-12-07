@@ -22,7 +22,7 @@ pub use tool::{
     ToolType, WebSearchHandler,
 };
 pub use types::{
-    AllowedTool, AllowedToolsMode, CodeInterpreterCall, CodeInterpreterCallArguments,
+    AllowedTool, AllowedToolsMode, BuiltInSelector, CodeInterpreterCall, CodeInterpreterCallArguments,
     CodeInterpreterCallArgumentsError, CodeInterpreterCallOutput, CodeInterpreterCallStatus,
     CodeInterpreterCallStreamEvent, CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam,
     CompactRequest, CompactedResponse, CompactionItem, ContextManagement, CustomToolCall, CustomToolCallOutputMessage,
@@ -35,8 +35,8 @@ pub use types::{
     ReasoningSummaryKind, ReasoningTextContent, ReasoningTextKind, RefusalContent, RequestPayload, ResponsePayload,
     ResponseTextConfig, ResponseTextFormat, ResponseUsage, ResponsesInput, ResponsesTool, ShellCall, ShellCallAction,
     ShellCallOutcome, ShellCallOutputContent, ShellCallOutputMessage, ShellCallStatus, ShellEnvironment,
-    ShellToolParam, ToolCallOutput, ToolChoice, ToolOutputContent, UpstreamRequest, UpstreamTool, WebSearchAction,
-    WebSearchActionFindInPage, WebSearchActionOpenPage, WebSearchActionSearch, WebSearchCall, WebSearchCallStatus,
-    WebSearchContextSize, WebSearchSource, WebSearchToolParam, WebSearchUserLocation,
+    ShellToolParam, ToolCallOutput, ToolChoice, ToolOutputContent, UnknownAllowedTool, UpstreamRequest, UpstreamTool,
+    WebSearchAction, WebSearchActionFindInPage, WebSearchActionOpenPage, WebSearchActionSearch, WebSearchCall,
+    WebSearchCallStatus, WebSearchContextSize, WebSearchSource, WebSearchToolParam, WebSearchUserLocation,
 };
 pub use utils::{utcnow_str, uuid7_str};

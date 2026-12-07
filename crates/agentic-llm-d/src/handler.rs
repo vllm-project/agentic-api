@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use subtle::ConstantTimeEq;
 use tracing::warn;
 
 use agentic_core::executor::request::RequestContext;
@@ -58,14 +59,8 @@ pub async fn require_token(State(state): State<BackendState>, request: Request, 
     }
 }
 
-/// No early return, so a wrong token takes the same time whatever byte differs.
 fn token_matches(presented: &str, expected: &str) -> bool {
-    presented.len() == expected.len()
-        && presented
-            .bytes()
-            .zip(expected.bytes())
-            .fold(0_u8, |differences, (a, b)| differences | (a ^ b))
-            == 0
+    bool::from(presented.as_bytes().ct_eq(expected.as_bytes()))
 }
 
 pub async fn health() -> StatusCode {

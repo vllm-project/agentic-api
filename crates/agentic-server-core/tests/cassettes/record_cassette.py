@@ -1034,6 +1034,72 @@ MCP_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
 }
 
 
+# The tools every `allowed_tools` turn declares; the MCP server is the public Microsoft Learn one. A shell with a local
+# environment and code interpreter cannot be declared together, so each turn adds the one its entry names, if any.
+ALLOWED_TOOLS_DECLARATIONS = [
+    {"type": "function", "name": "get_weather", "description": "Get the weather for a city.",
+     "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}},
+    {"type": "custom", "name": "raw_patch", "description": "Apply a raw patch."},
+    {"type": "namespace", "name": "crm", "description": "Customer records.", "tools": [
+        {"type": "function", "name": "lookup_customer", "description": "Look up a customer by id.",
+         "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}]},
+    {"type": "tool_search"},
+    {"type": "function", "name": "get_stock_price", "description": "Get a stock price.", "defer_loading": True,
+     "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}}, "required": ["symbol"]}},
+    {"type": "web_search"},
+    {"type": "image_generation"},
+    {**MCP_APPROVAL_SERVER, "require_approval": "never"},
+]
+ALLOWED_TOOLS_EXCLUSIVE = {
+    "shell": {"type": "shell", "environment": {"type": "local"}},
+    "code_interpreter": {"type": "code_interpreter", "container": {"type": "auto"}},
+}
+# Each `allowed_tools` entry shape asked about: every kind with and without `name`, a declared kind under another
+# spelling, a kind that is not declared, and an unknown type.
+ALLOWED_TOOLS_ENTRIES = [
+    {"type": "function", "name": "get_weather"},
+    {"type": "function"},
+    {"type": "function", "name": "not_declared"},
+    {"type": "custom", "name": "raw_patch"},
+    {"type": "namespace", "name": "crm"},
+    {"type": "tool_search"},
+    {"type": "shell"},
+    {"type": "shell", "name": "shell"},
+    {"type": "code_interpreter"},
+    {"type": "code_interpreter", "name": "code_interpreter"},
+    {"type": "web_search"},
+    {"type": "web_search", "name": "web_search"},
+    {"type": "web_search_preview"},
+    {"type": "image_generation"},
+    {"type": "mcp", "server_label": "microsoft_learn"},
+    {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+    {"type": "file_search"},
+    {"type": "made_up_tool"},
+]
+
+
+def _record_allowed_tools_selectors(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record one turn per `allowed_tools` entry shape, so the cassette shows which shapes the provider accepts.
+
+    Every turn declares the same tools (plus a local shell or code interpreter when its entry names one) and selects
+    one entry with `mode: auto`; the prompt asks for no tool call, so an accepted shape completes with a short message
+    and a rejected one keeps the provider's error.
+    """
+    for entry in ALLOWED_TOOLS_ENTRIES:
+        exclusive = ALLOWED_TOOLS_EXCLUSIVE.get(entry["type"])
+        tools = [*ALLOWED_TOOLS_DECLARATIONS, *([exclusive] if exclusive else [])]
+        _observed_turn(client, proxy_url, {
+            "model": model, "store": False, "stream": stream, "input": "Reply with only OK. Do not call any tool.",
+            "tools": tools, "max_output_tokens": 64,
+            "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [entry]},
+        })
+
+
+TOOL_CHOICE_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
+    "allowed-tools-selectors": (_record_allowed_tools_selectors, len(ALLOWED_TOOLS_ENTRIES)),
+}
+
+
 def _record_competing_tool_outputs(client: httpx.Client, proxy_url: str, model: str) -> None:
     """Resolve one pending function call twice: streamed turn B (21) and, while B streams, turn C (5).
 
@@ -1504,6 +1570,9 @@ def run_items(
         return
     if scenario in MCP_SCENARIOS:
         MCP_SCENARIOS[scenario][0](client, proxy_url, model, stream)
+        return
+    if scenario in TOOL_CHOICE_SCENARIOS:
+        TOOL_CHOICE_SCENARIOS[scenario][0](client, proxy_url, model, stream)
         return
     if scenario in ("stale-compaction", "competing-tool-outputs", "overlapping-multi-agent"):
         if not stream:
@@ -3802,7 +3871,7 @@ def run_responses(
 )
 @click.option(
     "--items-scenario",
-    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
+    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
     default="continuation",
     help="Fixed Conversation Items or Responses API scenario (for --mode items).",
 )
@@ -4100,6 +4169,7 @@ def main(
                           10 if items_scenario == "stale-compaction" else
                           COMPACTION_SCENARIOS[items_scenario][1] if items_scenario in COMPACTION_SCENARIOS else
                           MCP_SCENARIOS[items_scenario][1] if items_scenario in MCP_SCENARIOS else
+                          TOOL_CHOICE_SCENARIOS[items_scenario][1] if items_scenario in TOOL_CHOICE_SCENARIOS else
                           9 if items_scenario == "competing-tool-outputs" else
                           7 if items_scenario == "overlapping-multi-agent" else 5)
         if turns != expected_turns:

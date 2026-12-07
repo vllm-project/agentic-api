@@ -286,7 +286,7 @@ async fn submitted_shell_items_preserve_public_fields_in_storage() {
                     .create("default_tenant", &ConversationMetadata::new(), &[])
                     .await
                     .unwrap()
-                    .conversation_id,
+                    .id,
             );
         }
         let mut call = shell_item("completed");

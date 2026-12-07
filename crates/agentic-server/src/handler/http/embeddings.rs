@@ -3,6 +3,7 @@
 //! Embeddings are stateless and owned by the inference server, so `/v1/embeddings` is
 //! forwarded to `{llm_api_base}` verbatim, like Chat Completions.
 
+use agentic_core::executor::telemetry::Api;
 use axum::extract::{Request, State};
 use axum::response::Response;
 
@@ -21,5 +22,5 @@ use crate::app::AppState;
     tag = "embeddings",
 ))]
 pub async fn embeddings(State(state): State<AppState>, req: Request) -> Response {
-    passthrough(&state, req, "/v1/embeddings").await
+    passthrough(&state, req, "/v1/embeddings", Api::Embeddings).await
 }

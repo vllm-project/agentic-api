@@ -1067,6 +1067,32 @@ bash crates/agentic-server-core/tests/cassettes/record_max_tool_calls_cassettes.
 groups; `MAX_TOOL_CALLS_SKIP_LEGS` omits legs a provider cannot run. The gateway `code-interpreter` legs need the
 embedded-code-interpreter gateway described above.
 
+### `allowed_tools` selectors (OpenAI reference and gateway)
+
+`tool_choice/allowed-tools-selectors-openai-reference-gpt-5.6-nonstreaming.yaml` records which `allowed_tools` entry
+shapes the Responses API accepts (#550, #616): one unstored, non-streaming turn per shape, `mode: auto`, a prompt that
+asks for no tool call. Accepted: `function` and `custom` with `name`; `shell`, `code_interpreter`, `web_search`,
+`web_search_preview` and `image_generation` without `name` (`web_search` is echoed as `web_search_preview`); `mcp`
+with `server_label`, with or without `name`. Rejected: a missing function `name`, a `name` on a built-in entry, an
+undeclared tool, `namespace` and `tool_search` entries, and unknown types. A local shell and code interpreter cannot
+be declared in one request, so those turns declare one each. Every turn, accepted or not, is kept.
+
+`allowed-tools-selectors-gateway-Qwen-Qwen3.6-35B-A3B-FP8-nonstreaming.yaml` records the same turns through the
+gateway (vLLM upstream, a build without the code interpreter, MCP host `learn.microsoft.com` allowed). It matches the
+reference except where the gateway differs on purpose or by its build: rejected entries carry the gateway's error
+envelope; `code_interpreter` is refused because the build has none; `image_generation` is undeclared (the gateway has
+no image tool); `mcp` entries are rejected like a single MCP `tool_choice`; an undeclared `file_search` keeps the
+gateway's message; an undeclared function entry and an unknown type are forwarded (the Responses API rejects both).
+
+```bash
+OPENAI_API_KEY=sk-... \
+bash crates/agentic-server-core/tests/cassettes/record_allowed_tools_cassettes.sh
+
+AGENTIC_MCP_ALLOWED_HOSTS=learn.microsoft.com  # on the gateway
+ALLOWED_TOOLS_RECORD_SET=gateway GATEWAY_URL=http://127.0.0.1:9010 MODEL=Qwen/Qwen3.6-35B-A3B-FP8 \
+bash crates/agentic-server-core/tests/cassettes/record_allowed_tools_cassettes.sh
+```
+
 ### Hosted tool search (OpenAI reference and gateway)
 
 The recorder captures hosted tool search (`{"type": "tool_search"}`), run by OpenAI and by the gateway, for

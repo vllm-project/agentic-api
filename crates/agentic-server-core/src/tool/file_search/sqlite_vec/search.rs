@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use super::SqliteVecRepository;
 use crate::tool::file_search::ranking::{self, SemanticCandidate, SemanticCandidateAccumulator};
 use crate::{
-    storage::file_search::{
-        MAX_CORPUS_CHUNKS, SQLITE_VEC_MAX_CORPUS_BYTES,
-        sqlite_vec_index::{SqliteVecIndex, normalized_vector, table_name},
+    storage::{
+        file_search::{MAX_CORPUS_CHUNKS, SQLITE_VEC_MAX_CORPUS_BYTES},
+        models::file_search::sqlite_vec::{SqliteVecIndex, normalized_vector, table_name},
     },
     types::file_search::{FileSearchError, SearchMode, SearchRequest, SearchResult},
 };
@@ -165,7 +165,7 @@ async fn fetch_candidates(
 mod tests {
     use sqlx::sqlite::SqlitePoolOptions;
 
-    use crate::storage::file_search::sqlite_vec_index::SqliteVecIndex;
+    use crate::storage::models::file_search::sqlite_vec::SqliteVecIndex;
 
     #[tokio::test]
     async fn corpus_stats_counts_utf8_bytes() {

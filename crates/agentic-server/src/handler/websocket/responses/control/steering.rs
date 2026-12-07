@@ -55,7 +55,7 @@ impl SteeringTarget {
         &self,
         payload: &RequestPayload,
         execution_context: Arc<agentic_core::executor::ExecutionContext>,
-        auth: Option<&str>,
+        upstream_headers: &http::HeaderMap,
         max_event_bytes: usize,
         span: agentic_core::executor::telemetry::ExecutionSpan,
     ) -> Result<
@@ -78,7 +78,7 @@ impl SteeringTarget {
                 })?;
                 let mut builder =
                     agentic_core::executor::ExecuteRequest::new(payload.clone(), Arc::clone(&execution_context))
-                        .with_auth(auth.map(str::to_owned))
+                        .with_upstream_headers(upstream_headers.clone())
                         .with_session(&self.session, Some(pin))?
                         .with_max_stream_event_bytes(max_event_bytes);
                 if let Some(span) = span.take() {

@@ -10,6 +10,7 @@ use serde_json::value::RawValue;
 
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{ExecutorError, ExecutorResult};
+use agentic_core::types::io::tools::deserialize_stored_tool_choice_opt;
 use agentic_core::types::io::{ResponsesInput, ToolChoice};
 use agentic_core::types::request_response::RequestPayload;
 use agentic_core::types::tools::ResponsesTool;
@@ -34,6 +35,8 @@ pub struct SplitContext {
     pub conversation_id: Option<String>,
     /// The only part of `enriched_request` that `original_request` cannot supply.
     pub effective_tools: Option<Vec<ResponsesTool>>,
+    /// Read leniently, so a context signed by an earlier version still continues.
+    #[serde(default, deserialize_with = "deserialize_stored_tool_choice_opt")]
     pub effective_tool_choice: Option<ToolChoice>,
 }
 

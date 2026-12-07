@@ -8,7 +8,7 @@ Since 0.4.0 the gateway is also published to crates.io, so a container is not re
 toolchain (MSRV 1.98.1):
 
 ```console
-cargo install agentic-server --version 0.10.0 --locked
+cargo install agentic-server --version 0.11.0 --locked
 ```
 
 This installs two binaries: `agentic`, the harness CLI (`agentic serve` starts the gateway alone; `agentic run
@@ -18,16 +18,16 @@ for hosts without a toolchain.
 
 ## Use the published image
 
-The `v0.10.0` release image is available for Linux x86_64:
+The `v0.11.0` release image is available for Linux x86_64:
 
 ```console
-docker pull vllm/agentic-api:v0.10.0
+docker pull vllm/agentic-api:v0.11.0
 ```
 
 For an immutable deployment, pin the verified release digest:
 
 ```text
-vllm/agentic-api@sha256:c0c650362b898b0e0ccccefeb2f751eb98772ee477b2dcc828f5c17d36211a6d
+vllm/agentic-api@sha256:c8caa69ee55f4d251574b75a59a8b302132e0094bfdb08e05c72a83e17e4d9c7
 ```
 
 ## Build the image
@@ -44,7 +44,7 @@ DOCKER_BUILDKIT=1 docker build \
 ```
 
 For a release build, pass the version being packaged instead of `dev` and tag the image to match, for example
-`OCI_VERSION="v0.10.0"` with `--tag agentic-api:v0.10.0`. That version tag (or, preferably, the digest recorded when
+`OCI_VERSION="v0.11.0"` with `--tag agentic-api:v0.11.0`. That version tag (or, preferably, the digest recorded when
 the image is pushed) is what an environment overlay such as the one in the
 [Kubernetes guide](kubernetes.md) should pin.
 

@@ -12,6 +12,7 @@ use super::tools::ResponsesTool;
 use super::{ReasoningEffortLevel, RequestField, ServiceTier};
 use crate::tool::{
     CodexNamespaceHandler, CustomHandler, ToolDeclaration, ToolError, declares_async, responses_declarations,
+    validate_allowed_built_in_tools,
 };
 
 mod compaction;
@@ -412,6 +413,7 @@ impl RequestPayload {
         CustomHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
         crate::tool::file_search::FileSearchHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
         crate::tool::validate_web_search_tool_choice(declarations.as_deref(), &tool_choice)?;
+        validate_allowed_built_in_tools(declarations.as_deref(), &tool_choice)?;
         Ok(UpstreamRequest {
             store: (!self.store).then_some(false),
             model: &self.model,
@@ -1691,6 +1693,89 @@ mod tests {
             .to_upstream_request(false, &HashMap::default())
             .expect_err("a custom selector must match a custom declaration");
         assert!(error.to_string().contains("no matching custom tool is declared"));
+    }
+
+    #[test]
+    fn to_upstream_request_lowers_built_in_allowed_tool_entries_to_their_functions() {
+        let payload: RequestPayload = serde_json::from_value(serde_json::json!({
+            "model": "test",
+            "input": "hi",
+            "tool_choice": {
+                "type": "allowed_tools",
+                "mode": "auto",
+                "tools": [
+                    {"type": "shell"},
+                    {"type": "web_search_preview"},
+                    {"type": "file_search"},
+                    {"type": "function", "name": "read_file"}
+                ]
+            },
+            "tools": [
+                {"type": "shell", "environment": {"type": "local"}},
+                {"type": "web_search"},
+                {"type": "file_search", "vector_store_ids": ["vs_1"]},
+                {"type": "function", "name": "read_file"}
+            ]
+        }))
+        .unwrap();
+        // The client's spelling stays in the request; only the upstream view is lowered.
+        assert_eq!(
+            serde_json::to_value(payload.tool_choice.as_ref().unwrap()).unwrap()["tools"][1],
+            serde_json::json!({"type": "web_search_preview"})
+        );
+        let upstream = serde_json::to_value(payload.to_upstream_request(false, &HashMap::default()).unwrap()).unwrap();
+        assert_eq!(
+            upstream["tool_choice"]["tools"],
+            serde_json::json!([
+                {"type": "function", "name": "shell"},
+                {"type": "function", "name": "web_search"},
+                {"type": "function", "name": "file_search"},
+                {"type": "function", "name": "read_file"}
+            ])
+        );
+    }
+
+    #[test]
+    fn to_upstream_request_requires_a_declared_tool_for_each_built_in_allowed_tool_entry() {
+        let request = |entry: &str| -> RequestPayload {
+            serde_json::from_value(serde_json::json!({
+                "model": "test",
+                "input": "hi",
+                "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": entry}]},
+                "tools": [{"type": "function", "name": "read_file"}]
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            request("image_generation")
+                .to_upstream_request(false, &HashMap::default())
+                .unwrap_err()
+                .to_string(),
+            "invalid tool config: Tool choice 'image_generation' is not supported: the gateway provides no image \
+             generation tool."
+        );
+        for entry in ["shell", "code_interpreter"] {
+            // The API's wording, after the gateway's prefix for a tool configuration error.
+            let error = request(entry)
+                .to_upstream_request(false, &HashMap::default())
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("invalid tool config: Tool choice '{entry}' not found in 'tools' parameter."),
+                "{entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_allowed_tool_entries_are_parsed_but_unsupported() {
+        let payload: RequestPayload = serde_json::from_value(serde_json::json!({
+            "model": "test",
+            "input": "hi",
+            "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "docs"}]}
+        }))
+        .unwrap();
+        assert!(!payload.tool_choice.as_ref().unwrap().is_supported());
     }
 
     #[test]

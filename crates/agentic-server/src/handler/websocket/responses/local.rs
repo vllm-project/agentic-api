@@ -1,10 +1,7 @@
 //! Local completion of a non-generating WebSocket request.
 
-use agentic_core::ResponseUsage;
-use agentic_core::executor::{RequestContext, ResponseSession, persist_turn, prepare_non_generating_turn, rehydrate};
+use agentic_core::executor::{NonGeneratingTurn, ResponseSession};
 use agentic_core::types::request_response::RequestPayload;
-use agentic_core::utils::common::utcnow_str;
-use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::{StreamId, WsError, WsEventLimit, WsOutboundEvent};
@@ -18,18 +15,8 @@ pub(super) async fn complete_without_inference(
     session: &ResponseSession,
     event_limit: WsEventLimit,
 ) -> Result<(), WsError> {
-    let ctx = rehydrate(payload, &state.exec_ctx, Some(session)).await?;
-    let ctx = prepare_non_generating_turn(ctx, &state.exec_ctx)?;
-    let created_at = utcnow_str();
-    let created_event = empty_response_event(&ctx, created_at, "response.created", "in_progress", 0, None);
-    let completed_event = empty_response_event(
-        &ctx,
-        created_at,
-        "response.completed",
-        "completed",
-        1,
-        Some(ResponseUsage::default()),
-    );
+    let turn = NonGeneratingTurn::prepare(payload, &state.exec_ctx, Some(session)).await?;
+    let (created_event, completed_event) = turn.lifecycle_events().map_err(WsError::SerializeJson)?;
 
     // Validate both lifecycle events, including routing metadata, before any
     // persistence or delivery. Completion metadata can exceed the limit even
@@ -39,43 +26,8 @@ pub(super) async fn complete_without_inference(
 
     #[cfg(debug_assertions)]
     state.websocket_tracker.pause_local_completion_after_rehydration().await;
-    persist_turn(ctx, &state.exec_ctx).await?;
+    turn.persist(&state.exec_ctx).await?;
 
     outbound_tx.send(created_event).await.map_err(|_| WsError::SendFailed)?;
     outbound_tx.send(completed_event).await.map_err(|_| WsError::SendFailed)
-}
-
-fn empty_response_event(
-    ctx: &RequestContext,
-    created_at: i64,
-    event_type: &str,
-    status: &str,
-    sequence_number: u32,
-    usage: Option<ResponseUsage>,
-) -> Value {
-    let mut response = serde_json::json!({
-        "type": event_type,
-        "sequence_number": sequence_number,
-        "response": {
-            "id": &ctx.response_id,
-            "object": "response",
-            "created_at": created_at,
-            "model": &ctx.enriched_request.model,
-            "status": status,
-            "output": [],
-            "usage": usage,
-            "incomplete_details": null,
-            "error": null,
-            "previous_response_id": &ctx.original_request.previous_response_id,
-            "instructions": &ctx.enriched_request.instructions,
-            "max_tool_calls": ctx.max_tool_calls(),
-            "prompt_cache_options": ctx.original_request.prompt_cache_options,
-        },
-    });
-
-    if let Some(conversation_id) = &ctx.conversation_id {
-        response["response"]["conversation"] = serde_json::json!({"id": conversation_id});
-    }
-
-    response
 }

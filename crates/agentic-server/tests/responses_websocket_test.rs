@@ -1055,6 +1055,7 @@ mod steering {
 struct MockResponsesServer {
     url: String,
     requests: Arc<Mutex<Vec<Value>>>,
+    headers: Arc<Mutex<Vec<axum::http::HeaderMap>>>,
     handle: tokio::task::JoinHandle<()>,
 }
 
@@ -1216,16 +1217,20 @@ impl MockResponsesServer {
         let addr = listener.local_addr().unwrap();
         let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let headers = Arc::new(Mutex::new(Vec::new()));
         let route_queue = Arc::clone(&queue);
         let route_requests = Arc::clone(&requests);
+        let route_headers = Arc::clone(&headers);
 
         let app = Router::new().route(
             "/v1/responses",
-            post(move |body: Bytes| {
+            post(move |req_headers: axum::http::HeaderMap, body: Bytes| {
                 let queue = Arc::clone(&route_queue);
                 let requests = Arc::clone(&route_requests);
+                let headers = Arc::clone(&route_headers);
                 async move {
                     let body = serde_json::from_slice::<Value>(&body).expect("request body should be JSON");
+                    headers.lock().await.push(req_headers);
                     requests.lock().await.push(body.clone());
                     let response = queue.lock().await.pop_front().expect("mock response queue exhausted");
                     let body = match response {
@@ -1281,12 +1286,17 @@ impl MockResponsesServer {
         Self {
             url: format!("http://{addr}"),
             requests,
+            headers,
             handle,
         }
     }
 
     async fn request_bodies(&self) -> Vec<Value> {
         self.requests.lock().await.clone()
+    }
+
+    async fn request_headers(&self) -> Vec<axum::http::HeaderMap> {
+        self.headers.lock().await.clone()
     }
 }
 
@@ -1351,9 +1361,6 @@ async fn persistence_disabled_state(llm_url: &str) -> AppState {
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base,
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key,
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     }
 }
@@ -1406,9 +1413,6 @@ async fn storage_backed_state_with(
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base,
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key,
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
     StorageBackedState { state, pool, _db: db }
@@ -8276,4 +8280,75 @@ async fn websocket_hosted_tool_search_streams_its_items_and_continues() {
     };
     assert_eq!(tool_names(&requests[0]), ["tool_search"]);
     assert_eq!(tool_names(&requests[2]), ["tool_search", "get_weather"]);
+}
+
+#[tokio::test]
+async fn websocket_upstream_requests_strip_cookie_and_preserve_auth() {
+    use axum::http::HeaderValue;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let mock = MockResponsesServer::start(vec![
+        sse_response("resp_caller_auth", "msg_caller_auth", "ok"),
+        sse_response("resp_fallback_auth", "msg_fallback_auth", "ok"),
+    ])
+    .await;
+    let mut config = test_config(&mock.url);
+    config.openai_api_key = Some("placeholder-server-key".to_owned());
+    let (gateway_url, _gateway) = spawn_gateway(common::test_state(&config).await).await;
+
+    let mut caller_req = ws_url(&gateway_url).into_client_request().unwrap();
+    caller_req
+        .headers_mut()
+        .insert(header::COOKIE, HeaderValue::from_static("session=placeholder-cookie"));
+    caller_req
+        .headers_mut()
+        .append(header::COOKIE, HeaderValue::from_static("csrf=placeholder-token"));
+    caller_req.headers_mut().insert(
+        header::AUTHORIZATION,
+        HeaderValue::from_static("Bearer placeholder-caller-token"),
+    );
+    caller_req
+        .headers_mut()
+        .insert("x-custom-tenant", HeaderValue::from_static("placeholder-tenant"));
+    let (mut caller_ws, response) = connect_async(caller_req).await.expect("caller websocket handshake");
+    assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+    send_json(
+        &mut caller_ws,
+        json!({"type": "response.create", "model": "test-model", "input": "hi", "store": false}),
+    )
+    .await;
+    let _ = recv_until_completed(&mut caller_ws).await;
+
+    let mut fallback_req = ws_url(&gateway_url).into_client_request().unwrap();
+    fallback_req
+        .headers_mut()
+        .insert(header::COOKIE, HeaderValue::from_static("session=placeholder-cookie"));
+    let (mut fallback_ws, response) = connect_async(fallback_req).await.expect("fallback websocket handshake");
+    assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+    send_json(
+        &mut fallback_ws,
+        json!({"type": "response.create", "model": "test-model", "input": "hi", "store": false}),
+    )
+    .await;
+    let _ = recv_until_completed(&mut fallback_ws).await;
+
+    let received = mock.request_headers().await;
+    assert_eq!(received.len(), 2);
+    for req_headers in &received {
+        assert!(!req_headers.contains_key(header::COOKIE));
+        assert!(
+            !req_headers
+                .keys()
+                .any(|name| name.as_str().starts_with("sec-websocket-"))
+        );
+    }
+    assert_eq!(
+        received[0].get(header::AUTHORIZATION).unwrap(),
+        "Bearer placeholder-caller-token"
+    );
+    assert_eq!(received[0].get("x-custom-tenant").unwrap(), "placeholder-tenant");
+    assert_eq!(
+        received[1].get(header::AUTHORIZATION).unwrap(),
+        "Bearer placeholder-server-key"
+    );
 }

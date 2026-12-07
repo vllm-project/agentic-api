@@ -2,13 +2,26 @@ use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 
 use agentic_core::executor::ExecutorError;
-use agentic_core::storage::ConversationData;
-use agentic_core::types::{
-    ConversationResponse, CreateConversationRequest, DEFAULT_TENANT_ID, DeletedResponse, UpdateConversationRequest,
-};
+use agentic_core::types::conversations::ConversationMetadata;
+#[cfg(feature = "openapi")]
+use agentic_core::types::{ConversationResponse, CreateConversationRequest};
+use agentic_core::types::{DEFAULT_TENANT_ID, DeletedResponse, InOutItem, UpdateConversationRequest};
 
-use super::super::common::{executor_error_response, extract_json, extract_store, read_bytes};
+use super::super::common::{executor_error_response, extract_json, read_bytes, read_json};
 use crate::app::AppState;
+
+/// Decodes `POST /v1/conversations` in a single pass so an explicit
+/// `"store": false` can be rejected without re-parsing the body or adding
+/// `store` to the public `OpenAPI` `CreateConversationRequest` schema.
+#[derive(Default, serde::Deserialize)]
+struct CreateConversationPayload {
+    #[serde(default)]
+    store: Option<serde_json::Value>,
+    #[serde(default)]
+    metadata: Option<ConversationMetadata>,
+    #[serde(default)]
+    items: Option<Vec<InOutItem>>,
+}
 
 /// Create a new conversation with optional metadata and initial items.
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -29,33 +42,30 @@ pub async fn create_conversation(State(state): State<AppState>, req: Request) ->
         Err(e) => return e,
     };
 
-    if !extract_store(&bytes) {
-        return executor_error_response(ExecutorError::InvalidRequest("conversations require store=true".into()));
-    }
-
-    let request: CreateConversationRequest = if bytes.is_empty() {
-        CreateConversationRequest {
-            metadata: None,
-            items: None,
-        }
+    let payload: CreateConversationPayload = if bytes.is_empty() {
+        CreateConversationPayload::default()
     } else {
         match extract_json(&bytes) {
-            Ok(request) => request,
+            Ok(payload) => payload,
             Err(error) => return error,
         }
     };
+
+    if payload.store.as_ref().and_then(serde_json::Value::as_bool) == Some(false) {
+        return executor_error_response(ExecutorError::InvalidRequest("conversations require store=true".into()));
+    }
 
     match state
         .exec_ctx
         .conv_handler
         .create(
             DEFAULT_TENANT_ID,
-            &request.metadata.unwrap_or_default(),
-            &request.items.unwrap_or_default(),
+            &payload.metadata.unwrap_or_default(),
+            &payload.items.unwrap_or_default(),
         )
         .await
     {
-        Ok(data) => conversation_response(data),
+        Ok(conversation) => axum::Json(conversation).into_response(),
         Err(error) => executor_error_response(error),
     }
 }
@@ -81,7 +91,7 @@ pub async fn retrieve_conversation(State(state): State<AppState>, Path(conversat
         .retrieve(DEFAULT_TENANT_ID, &conversation_id)
         .await
     {
-        Ok(data) => conversation_response(data),
+        Ok(conversation) => axum::Json(conversation).into_response(),
         Err(error) => executor_error_response(error),
     }
 }
@@ -106,13 +116,7 @@ pub async fn update_conversation(
     Path(conversation_id): Path<String>,
     req: Request,
 ) -> Response {
-    let (_, body) = req.into_parts();
-    let bytes = match read_bytes(body, state.max_request_body_size).await {
-        Ok(b) => b,
-        Err(e) => return e,
-    };
-
-    let request: UpdateConversationRequest = match extract_json(&bytes) {
+    let request: UpdateConversationRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(r) => r,
         Err(e) => return e,
     };
@@ -123,7 +127,7 @@ pub async fn update_conversation(
         .update_metadata(DEFAULT_TENANT_ID, &conversation_id, request.metadata)
         .await
     {
-        Ok(data) => conversation_response(data),
+        Ok(conversation) => axum::Json(conversation).into_response(),
         Err(error) => executor_error_response(error),
     }
 }
@@ -155,13 +159,4 @@ pub async fn delete_conversation(State(state): State<AppState>, Path(conversatio
         }
         Err(error) => executor_error_response(error),
     }
-}
-
-pub(super) fn conversation_response(data: ConversationData) -> Response {
-    axum::Json(ConversationResponse::new(
-        data.conversation_id,
-        data.created_at,
-        data.metadata,
-    ))
-    .into_response()
 }

@@ -1657,7 +1657,7 @@ async fn conversation_and_session_continuations_restore_hosted_loads() {
                 if use_session {
                     payload["previous_response_id"] = json!(previous_id);
                 } else {
-                    payload["conversation"] = json!(conversation.conversation_id);
+                    payload["conversation"] = json!(conversation.id);
                 }
                 let payload: RequestPayload = serde_json::from_value(payload).expect("request");
                 let execution = ExecuteRequest::new(payload, Arc::clone(&context));
@@ -2144,12 +2144,12 @@ async fn multi_agent_stores_the_hosted_pair_once() {
         .expect("conversation");
     let payload: RequestPayload = serde_json::from_value(json!({
         "model": "test", "input": "weather?", "store": true, "multi_agent": {"enabled": true},
-        "conversation": conversation.conversation_id, "tools": [{"type": "tool_search"}, deferred_weather()]
+        "conversation": conversation.id, "tools": [{"type": "tool_search"}, deferred_weather()]
     }))
     .expect("request");
     run(payload, Arc::clone(&context)).await;
     let items = conversations
-        .rehydrate(&conversation.conversation_id)
+        .rehydrate(&conversation.id)
         .await
         .expect("conversation items");
     let kinds: Vec<_> = items

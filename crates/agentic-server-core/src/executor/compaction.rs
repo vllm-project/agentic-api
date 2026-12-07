@@ -130,10 +130,7 @@ pub(crate) async fn summarize_items(
 ) -> ExecutorResult<CompactedWindow> {
     let timer = exec_ctx.metrics.stage(Stage::Compaction);
     let summarized = async {
-        request.ensure_supported_parameters(
-            exec_ctx.model_capabilities.for_model(&request.model),
-            exec_ctx.responses_config.prompt_cache_options_supported,
-        )?;
+        exec_ctx.validate_supported_parameters(request)?;
         // A compaction this turn made carries its window; summarize what the model saw.
         let original_items: Vec<InputItem> = expand_carried_windows(input.input_items())
             .into_iter()
@@ -248,9 +245,9 @@ pub(super) async fn maybe_compact_context(
 pub async fn compact_response(
     request: CompactRequest,
     exec_ctx: &ExecutionContext,
-    auth: Option<&str>,
+    upstream_headers: Option<http::HeaderMap>,
 ) -> ExecutorResult<CompactedResponse> {
-    let auth = auth.map(|token| Arc::new(UpstreamHeaders::Bearer(token.to_owned())));
+    let auth = upstream_headers.map(|headers| Arc::new(UpstreamHeaders::Forwarded(headers)));
     if request.input.is_none() && request.previous_response_id.is_none() {
         return Err(ExecutorError::UnsupportedValue {
             param: None,

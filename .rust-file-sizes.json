@@ -14,10 +14,6 @@
     "crates/agentic-server-core/src/tool/registry.rs": {
       "limit": 567,
       "reason": "The web_fetch executor binds through the existing registry validation and executor registration flow, like the code interpreter; async client tools record their marker on the shared catalog entry."
-    },
-    "crates/agentic-server-core/src/executor/telemetry.rs": {
-      "limit": 501,
-      "reason": "Background-mode errors choose their failure category in the exhaustive ExecutorError mapping, one arm beside the others."
     }
   },
   "generated": {}
