@@ -9,6 +9,7 @@ use super::super::models::Response as StorageDbResponse;
 use super::super::models::conversation::LatestTurn;
 use super::errors::StorageError;
 use crate::types::agent_tree::StoredTreeSnapshot;
+use crate::types::io::tools::deserialize_stored_tool_choice;
 use crate::types::io::{ApplyInclude, InputItem, ItemInclude, ToolChoice};
 use crate::types::request_response::ResponsePayload;
 use crate::types::tools::ResponsesTool;
@@ -27,6 +28,8 @@ pub struct ResponseMetadata {
     /// This is separate from `effective_tools` so public `defer_loading` stays
     /// unchanged while compaction may remove the call/output pair that loaded it.
     pub tool_search_loaded_tools: Option<Vec<ResponsesTool>>,
+    /// Read leniently: a selector an earlier version stored still continues.
+    #[serde(deserialize_with = "deserialize_stored_tool_choice")]
     pub effective_tool_choice: ToolChoice,
     pub effective_instructions: Option<String>,
 }
@@ -248,6 +251,24 @@ mod tests {
         assert!(response.conversation_id.is_none());
         assert!(response.history_item_ids.is_empty());
         assert_eq!(response.metadata.model, "");
+    }
+
+    /// An earlier version stored built-in `allowed_tools` entries with a `name` and kept `mcp` and `namespace` entries
+    /// as unknown types; such a row still continues.
+    #[test]
+    fn response_metadata_reads_allowed_tools_entries_an_earlier_version_stored() {
+        let metadata: ResponseMetadata = serde_json::from_str(
+            r#"{"model":"m","previous_response_id":null,"effective_tools":null,"effective_instructions":null,
+                "effective_tool_choice":{"type":"allowed_tools","mode":"auto","tools":[
+                    {"type":"shell","name":"shell"},{"type":"web_search","name":"web_search"},
+                    {"type":"mcp","name":"docs"},{"type":"function","name":"read_file"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&metadata.effective_tool_choice).unwrap(),
+            serde_json::json!({"type":"allowed_tools","mode":"auto","tools":[
+                {"type":"shell"},{"type":"web_search"},{"type":"mcp","name":"docs"},{"type":"function","name":"read_file"}]})
+        );
     }
 
     #[test]

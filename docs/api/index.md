@@ -240,7 +240,8 @@ request fails: HTTP 424 with `type: "external_connector_error"`, `code: "http_er
 for a stream, the failed `mcp_list_tools` lifecycle, an `error` event, and `response.failed`. A continuation whose
 history already holds a successful listing for that server keeps going, since the Responses API does not list it
 again. An `allowed_tools` filter that matches none of the server's tools is not a failure: the listing is empty.
-A `tool_choice` of type `mcp` is not supported (see [Unsupported request parameters](#unsupported-request-parameters)).
+A `tool_choice` of type `mcp`, or an `allowed_tools` entry of type `mcp`, is not supported (see
+[Unsupported request parameters](#unsupported-request-parameters)).
 `execution: "client"` keeps client-executed search unchanged. Operator-configured `[mcp_servers]` entries may set
 `defer_loading` and `description` as defaults; with `defer_loading = true`, a request that uses the server must declare
 hosted tool search or set `defer_loading: false`, and the defaults appear in the response's `tools` echo.
