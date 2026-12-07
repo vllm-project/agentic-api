@@ -10,8 +10,8 @@ use std::borrow::Cow;
 use super::async_execution::lower_async_calls;
 use super::file_search::FileSearchHandler;
 use super::{
-    CodexNamespaceHandler, CustomHandler, NamespaceMap, ToolDeclaration, ToolError, responses_declarations,
-    validate_allowed_built_in_tools, validate_web_search_tool_choice,
+    CodexNamespaceHandler, CustomHandler, FunctionHandler, NamespaceMap, ToolDeclaration, ToolError,
+    responses_declarations, validate_allowed_built_in_tools, validate_web_search_tool_choice,
 };
 use crate::types::io::input::{HistoryNaming, InputValidationError, ResolvedFiles};
 use crate::types::io::{AllowedTool, ResponsesInput, ToolChoice};
@@ -80,6 +80,7 @@ impl RequestPayload {
         };
         let input = self.upstream_input(namespace_map.as_ref(), &history, files)?;
         let tool_choice = CodexNamespaceHandler.resolve_tool_choice(namespace_map.as_ref(), self.tool_choice.as_ref());
+        FunctionHandler::validate_tool_choice(declarations.as_deref(), namespace_map.as_ref(), &tool_choice)?;
         CustomHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
         FileSearchHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
         validate_web_search_tool_choice(declarations.as_deref(), &tool_choice)?;

@@ -1082,7 +1082,7 @@ gateway (vLLM upstream, a build without the code interpreter, MCP host `learn.mi
 reference except where the gateway differs on purpose or by its build: rejected entries carry the gateway's error
 envelope; `code_interpreter` is refused because the build has none; `image_generation` is undeclared (the gateway has
 no image tool); `mcp` entries are rejected like a single MCP `tool_choice`; an undeclared `file_search` keeps the
-gateway's message; an undeclared function entry and an unknown type are forwarded (the Responses API rejects both).
+gateway's message; an unknown type is forwarded (the Responses API rejects it).
 
 ```bash
 OPENAI_API_KEY=sk-... \
