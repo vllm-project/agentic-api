@@ -124,7 +124,7 @@ def post(url, body):
 mode = os.environ["E2E_HARNESS_MODE"]
 result = os.environ["E2E_RESULT"]
 model = "test-model"
-if mode == "codex":
+if mode.startswith("codex"):
     config = open(os.path.join(os.environ["CODEX_HOME"], "config.toml")).read()
     base = re.search(r'base_url = "([^"]+)"', config).group(1)
     catalog = json.load(open(os.path.join(os.environ["CODEX_HOME"], "model_catalog.json")))
@@ -132,9 +132,21 @@ if mode == "codex":
     assert entry["slug"] == model, entry
     # The mock upstream advertises no capabilities, so the gateway resolves text-only.
     assert entry["input_modalities"] == ["text"], entry
-    first = post(base + "/responses", {"model": model, "input": "Remember APPLE", "store": True, "stream": False})
-    second = post(base + "/responses", {"model": model, "input": "What word?", "previous_response_id": first["id"], "store": True, "stream": False})
-    assert second["id"], second
+    if mode == "codex":
+        first = post(base + "/responses", {"model": model, "input": "Remember APPLE", "store": True, "stream": False})
+        second = post(base + "/responses", {"model": model, "input": "What word?", "previous_response_id": first["id"], "store": True, "stream": False})
+        assert second["id"], second
+    elif mode == "codex-restart-1":
+        first = post(base + "/responses", {"model": model, "input": "Remember APPLE", "store": True, "stream": False})
+        open(os.environ["E2E_STATE"], "w").write(first["id"])
+    elif mode == "codex-restart-2":
+        # This process runs against a fresh gateway over the same database, so a
+        # successful continuation proves the stored turn survived the restart.
+        first_id = open(os.environ["E2E_STATE"]).read().strip()
+        second = post(base + "/responses", {"model": model, "input": "What word?", "previous_response_id": first_id, "store": True, "stream": False})
+        assert second["id"], second
+    else:
+        raise SystemExit(f"unknown harness mode: {mode}")
 else:
     base = os.environ["ANTHROPIC_BASE_URL"]
     response = post(base + "/v1/messages", {"model": model, "max_tokens": 32, "stream": False, "messages": [{"role": "user", "content": "Remember APPLE"}, {"role": "assistant", "content": "OK"}, {"role": "user", "content": "What word?"}]})
@@ -149,23 +161,34 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
-def run_harness(agentic: Path, mode: str, upstream: str, temp: Path, harness: Path) -> None:
+def run_harness(
+    agentic: Path,
+    command_mode: str,
+    harness_mode: str,
+    upstream: str,
+    temp: Path,
+    harness: Path,
+    database: Path | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> None:
     gateway_port = free_port()
-    database = temp / f"{mode}.db"
-    result = temp / f"{mode}.result"
+    database = database or temp / f"{harness_mode}.db"
+    result = temp / f"{harness_mode}.result"
     environment = os.environ.copy()
     environment.update(
         {
             "AGENTIC_CODEX_BIN": str(harness),
             "AGENTIC_CLAUDE_BIN": str(harness),
-            "E2E_HARNESS_MODE": mode,
+            "E2E_HARNESS_MODE": harness_mode,
             "E2E_RESULT": str(result),
         }
     )
+    if extra_env:
+        environment.update(extra_env)
     command = [
         str(agentic),
         "run",
-        mode,
+        command_mode,
         "--upstream",
         upstream,
         "--gateway-host",
@@ -180,8 +203,10 @@ def run_harness(agentic: Path, mode: str, upstream: str, temp: Path, harness: Pa
     ]
     completed = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=30)
     if completed.returncode != 0:
-        raise AssertionError(f"{mode} CLI failed ({completed.returncode})\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
-    assert result.read_text() == f"{mode} passed\n"
+        raise AssertionError(
+            f"{harness_mode} CLI failed ({completed.returncode})\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+        )
+    assert result.read_text() == f"{harness_mode} passed\n"
 
 
 def run_python_source_install(repo: Path, temp: Path, expected_version: str) -> None:
@@ -281,9 +306,33 @@ def main() -> None:
         thread.start()
         try:
             upstream = f"http://127.0.0.1:{server.server_address[1]}"
-            run_harness(agentic, "codex", upstream, temp, harness)
-            run_harness(agentic, "claude", upstream, temp, harness)
-            assert len(server.responses) == 2, server.responses
+            run_harness(agentic, "codex", "codex", upstream, temp, harness)
+            run_harness(agentic, "claude", "claude", upstream, temp, harness)
+            # Two launcher runs over one database: the second gateway must load
+            # the turn stored by the first, proving persistence across restart.
+            restart_database = temp / "restart.db"
+            restart_state = temp / "restart.state"
+            run_harness(
+                agentic,
+                "codex",
+                "codex-restart-1",
+                upstream,
+                temp,
+                harness,
+                database=restart_database,
+                extra_env={"E2E_STATE": str(restart_state)},
+            )
+            run_harness(
+                agentic,
+                "codex",
+                "codex-restart-2",
+                upstream,
+                temp,
+                harness,
+                database=restart_database,
+                extra_env={"E2E_STATE": str(restart_state)},
+            )
+            assert len(server.responses) == 4, server.responses
             assert len(server.messages) == 1, server.messages
             assert len(server.messages[0]["messages"]) == 3, server.messages[0]
             print("agentic CLI end-to-end tests passed")
