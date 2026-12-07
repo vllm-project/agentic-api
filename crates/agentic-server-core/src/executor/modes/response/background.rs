@@ -21,7 +21,10 @@ impl ResponseHandler {
     /// # Errors
     /// Returns a storage error when the turn cannot be stored.
     pub(crate) async fn enqueue_background(&self, ctx: &RequestContext, turn: QueuedTurn<'_>) -> ExecutorResult<()> {
-        let parent = ctx.checkpoint.as_ref().filter(|checkpoint| checkpoint.durable);
+        let parent = self
+            .parent_history(ctx.checkpoint.as_ref().filter(|checkpoint| checkpoint.durable))
+            .await?;
+        let parent = parent.as_ref().map(|(id, ids)| (*id, ids.as_slice()));
         self.store.enqueue_background(parent, turn).await?;
         Ok(())
     }

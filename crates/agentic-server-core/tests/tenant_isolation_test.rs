@@ -16,7 +16,12 @@ async fn test_conversation_tenant_isolation() {
 
     // Create conversation for tenant A with metadata
     let conv_a = store
-        .create("tenant_a", &metadata(json!({"user": "alice", "project": "test"})), &[])
+        .create(
+            "conv_tenant_a",
+            "tenant_a",
+            &metadata(json!({"user": "alice", "project": "test"})),
+            &[],
+        )
         .await
         .expect("create for tenant_a failed");
 
@@ -50,7 +55,7 @@ async fn test_conversation_metadata_update_with_tenant() {
 
     // Create conversation
     let conv = store
-        .create("tenant_a", &metadata(json!({"status": "draft"})), &[])
+        .create("conv_meta", "tenant_a", &metadata(json!({"status": "draft"})), &[])
         .await
         .expect("create failed");
 
@@ -82,7 +87,7 @@ async fn test_conversation_delete_with_tenant_scoping() {
 
     // Create conversation for tenant A
     let conv = store
-        .create("tenant_a", &metadata(json!({"temp": "true"})), &[])
+        .create("conv_del", "tenant_a", &metadata(json!({"temp": "true"})), &[])
         .await
         .expect("create failed");
 
@@ -125,7 +130,12 @@ async fn test_conversation_create_with_initial_items() {
 
     // Create conversation with initial items
     let conv = store
-        .create("tenant_a", &metadata(json!({"test": "initial_items"})), &initial_items)
+        .create(
+            "conv_items",
+            "tenant_a",
+            &metadata(json!({"test": "initial_items"})),
+            &initial_items,
+        )
         .await
         .expect("create with items failed");
 

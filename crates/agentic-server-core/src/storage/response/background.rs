@@ -3,7 +3,7 @@
 use super::super::models::background::{self, FinishedRow, Writer};
 use super::super::models::{conversation, item, response};
 use super::super::types::item::encode;
-use super::super::types::{BackgroundStatus, FinishedTurn, QueuedTurn, ResponseCheckpoint, StorageError, StoreResult};
+use super::super::types::{BackgroundStatus, FinishedTurn, QueuedTurn, StorageError, StoreResult};
 use super::ResponseStore;
 use crate::types::request_response::ResponsePayload;
 use crate::utils::common::serialize_to_string;
@@ -16,7 +16,7 @@ impl ResponseStore {
     /// As [`Self::persist`].
     pub(crate) async fn enqueue_background(
         &self,
-        parent: Option<&ResponseCheckpoint>,
+        parent: Option<(&str, &[String])>,
         turn: QueuedTurn<'_>,
     ) -> StoreResult<Vec<String>> {
         let QueuedTurn {

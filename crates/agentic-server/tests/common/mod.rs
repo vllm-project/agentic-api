@@ -302,6 +302,13 @@ pub async fn persist_turn(
 ) -> StoreResult<()> {
     let checkpoint = store.rehydrate(conversation_id).await?.checkpoint;
     store
-        .persist(conversation_id, &checkpoint, response_id, items, None, metadata)
+        .persist(
+            conversation_id,
+            &checkpoint.history_item_ids,
+            response_id,
+            items,
+            None,
+            metadata,
+        )
         .await
 }

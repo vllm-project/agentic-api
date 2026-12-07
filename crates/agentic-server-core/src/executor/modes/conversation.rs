@@ -1,5 +1,6 @@
 //! Conversation storage handler — owns all conversation store operations.
 
+use crate::storage::conversation::{LatestTurnCheck, TurnWrite};
 use crate::storage::{
     ConversationData, ConversationSnapshot, ConversationStore, QueuedTurn, ResponseCheckpoint, ResponseMetadata,
     StorageError,
@@ -8,6 +9,7 @@ use crate::types::conversations::{ConversationMetadata, ConversationResponse};
 use crate::types::io::InOutItem;
 use crate::types::io::{ItemPage, ListItemsResponse};
 use crate::types::request_response::ResponsePayload;
+use crate::utils::common::uuid7_str;
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::request::RequestContext;
@@ -42,8 +44,9 @@ impl ConversationHandler {
         InOutItem::admit_all(items, "items")?;
         let mut items = items.to_vec();
         self.mint_unknown_ids(tenant_id, &mut items).await?;
+        let id = uuid7_str("conv_");
         self.store
-            .create(tenant_id, metadata, &items)
+            .create(&id, tenant_id, metadata, &items)
             .await
             .map(conversation_response)
             .map_err(ExecutorError::Storage)
@@ -213,10 +216,23 @@ impl ConversationHandler {
         metadata: &ResponseMetadata,
     ) -> ExecutorResult<()> {
         let (conversation_id, checkpoint) = turn_target(ctx)?;
-        self.store
-            .persist(conversation_id, checkpoint, &ctx.response_id, items, snapshot, metadata)
-            .await
-            .map_err(turn_error)
+        let turn = TurnWrite {
+            response_id: &ctx.response_id,
+            items,
+            snapshot,
+            metadata,
+            claim: None,
+        };
+        let stored = self
+            .store
+            .persist_turn(
+                conversation_id,
+                &checkpoint.history_item_ids,
+                expected_latest(checkpoint),
+                turn,
+            )
+            .await?;
+        ensure_turn_stored(conversation_id, stored)
     }
 
     /// Stores a background turn as `queued`, as [`Self::persist`] stores a finished one; its job appends the output.
@@ -225,10 +241,31 @@ impl ConversationHandler {
     /// As [`Self::persist`].
     pub(crate) async fn enqueue_background(&self, ctx: &RequestContext, turn: QueuedTurn<'_>) -> ExecutorResult<()> {
         let (conversation_id, checkpoint) = turn_target(ctx)?;
-        self.store
-            .enqueue_background(conversation_id, checkpoint, turn)
-            .await
-            .map_err(turn_error)
+        let turn = TurnWrite {
+            response_id: turn.response_id,
+            items: turn.items,
+            snapshot: Some(turn.snapshot),
+            metadata: turn.metadata,
+            claim: Some(turn.claim),
+        };
+        let stored = self
+            .store
+            .persist_turn(
+                conversation_id,
+                &checkpoint.history_item_ids,
+                expected_latest(checkpoint),
+                turn,
+            )
+            .await?;
+        ensure_turn_stored(conversation_id, stored)
+    }
+}
+
+fn expected_latest(checkpoint: &ResponseCheckpoint) -> LatestTurnCheck<'_> {
+    if checkpoint.requires_latest {
+        LatestTurnCheck::Exact(checkpoint.response_id.as_deref())
+    } else {
+        LatestTurnCheck::Any
     }
 }
 
@@ -249,11 +286,15 @@ fn turn_target(ctx: &RequestContext) -> ExecutorResult<(&str, &ResponseCheckpoin
     Ok((conversation_id, checkpoint))
 }
 
-fn turn_error(error: StorageError) -> ExecutorError {
-    match error {
-        source @ StorageError::ConversationConflict { .. } => ExecutorError::ConversationLocked { source },
-        other => ExecutorError::Storage(other),
+fn ensure_turn_stored(conversation_id: &str, stored: bool) -> ExecutorResult<()> {
+    if stored {
+        return Ok(());
     }
+    Err(ExecutorError::ConversationLocked {
+        source: StorageError::ConversationConflict {
+            conversation_id: conversation_id.to_owned(),
+        },
+    })
 }
 
 #[cfg(test)]
@@ -316,7 +357,7 @@ mod tests {
         let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
         let store = ConversationStore::new(pool);
         let conversation = store
-            .create("default_tenant", &ConversationMetadata::new(), &[])
+            .create("conv_meta", "default_tenant", &ConversationMetadata::new(), &[])
             .await?;
         let handler = ConversationHandler::new(store.clone());
         let mut ctx = make_ctx(Some(&conversation.conversation_id));
@@ -345,7 +386,7 @@ mod tests {
         let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
         let store = ConversationStore::new(pool);
         let conversation = store
-            .create("default_tenant", &ConversationMetadata::new(), &[])
+            .create("conv_append", "default_tenant", &ConversationMetadata::new(), &[])
             .await?;
         let handler = ConversationHandler::new(store.clone());
         let mut ctx = make_ctx(Some(&conversation.conversation_id));
@@ -358,7 +399,7 @@ mod tests {
         store
             .persist(
                 &conversation.conversation_id,
-                &ResponseCheckpoint::default(),
+                &[],
                 "resp_competing",
                 competing_items,
                 None,

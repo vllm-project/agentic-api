@@ -1,12 +1,12 @@
 //! Response storage operations and queries.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::convert::TryFrom;
 use std::sync::Arc;
 
 use super::models::background::{Claim, claim_in_tx};
 use super::models::{item, response};
-use super::pool::DbPool;
+use super::pool::{DbPool, DbTransaction};
 use super::types::item::{decode_public, encode};
 use super::types::response::snapshot_output_count;
 use super::types::{ResponseCheckpoint, ResponseData, ResponseMetadata, StorageError, StoreResult};
@@ -15,6 +15,48 @@ use crate::types::request_response::ResponsePayload;
 use crate::utils::common::serialize_to_string;
 
 mod background;
+
+/// Transaction-scoped response primitives for multi-row operations in `executor/modes`.
+pub(crate) struct ResponseTransaction<'a>(DbTransaction<'a>);
+
+impl ResponseTransaction<'_> {
+    pub(crate) async fn get_history_ids(&mut self, id: &str) -> StoreResult<Option<Vec<String>>> {
+        response::get(&mut *self.0, id)
+            .await?
+            .as_ref()
+            .map(decode_history_ids)
+            .transpose()
+    }
+
+    pub(crate) async fn children_history_ids(&mut self, parent_id: &str) -> StoreResult<Vec<(String, Vec<String>)>> {
+        response::list_children_in_tx(&mut self.0, parent_id)
+            .await?
+            .into_iter()
+            .map(|child| Ok((child.id.clone(), decode_history_ids(&child)?)))
+            .collect()
+    }
+
+    pub(crate) async fn update_history_ids(&mut self, id: &str, item_ids: &[String]) -> StoreResult<()> {
+        let json = serialize_to_string(&item_ids)?;
+        response::update_history_item_ids_in_tx(&mut self.0, id, &json).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn delete(&mut self, id: &str) -> StoreResult<bool> {
+        Ok(response::delete(&mut *self.0, id).await?)
+    }
+
+    pub(crate) async fn commit(self) -> StoreResult<()> {
+        Ok(self.0.commit().await?)
+    }
+}
+
+fn decode_history_ids(row: &response::Response) -> StoreResult<Vec<String>> {
+    row.history_item_ids_vec()
+        .map_err(|_| StorageError::InvalidResponseHistory {
+            response_id: row.id.clone(),
+        })
+}
 
 /// Response storage operations.
 #[derive(Clone, Debug)]
@@ -84,18 +126,24 @@ impl ResponseStore {
             .transpose()
     }
 
-    /// Deletes a response without deleting shared history items.
+    /// Starts a transaction for response row reads, updates, and deletion.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::NotConfigured`] if disabled, or a database error.
+    pub(crate) async fn begin_tx(&self) -> StoreResult<ResponseTransaction<'static>> {
+        Ok(ResponseTransaction(self.pool()?.begin().await?))
+    }
+
+    /// Deletes a single response row without deleting shared history items.
     ///
     /// # Errors
     /// Returns an error if the response is missing, storage is disabled, or deletion fails.
     pub async fn delete(&self, response_id: &str) -> StoreResult<()> {
-        let mut tx = self.pool()?.begin().await?;
-        if !response::delete_in_tx(&mut tx, response_id).await? {
+        if !response::delete(self.pool()?, response_id).await? {
             return Err(StorageError::ResponseNotFound {
                 id: response_id.to_owned(),
             });
         }
-        tx.commit().await?;
         Ok(())
     }
 
@@ -114,32 +162,24 @@ impl ResponseStore {
         Ok(items)
     }
 
-    /// Loads the public items a response was generated from: its history without its own output, in history
-    /// order. Returns `None` for a response stored without a snapshot, whose output is unknown.
+    /// Loads a retrievable response's public history items and stored snapshot output count, or `None` when the
+    /// response was stored without a snapshot.
     ///
     /// # Errors
     /// Returns an error for a missing response, missing or invalid history, unavailable storage, or query failure.
-    pub async fn get_input_items(&self, response_id: &str) -> StoreResult<Option<Vec<InOutItem>>> {
+    pub async fn get_public_history(&self, response_id: &str) -> StoreResult<Option<(Vec<InOutItem>, usize)>> {
         let row = self.fetch_row(response_id).await?;
         let Some(output_count) = row.snapshot.as_deref().map(snapshot_output_count).transpose()? else {
             return Ok(None);
         };
         let response = ResponseData::try_from(row)?;
-        let mut items = self
+        let items = self
             .history(&response)
             .await?
             .iter()
             .map(decode_public)
             .collect::<StoreResult<Vec<_>>>()?;
-        // Both persistence paths append public outputs after the turn's inputs. Bound the suffix by the snapshot's
-        // output count so an inherited output remains input even when a turn supplies no new items.
-        for _ in 0..output_count {
-            if !items.last().is_some_and(|item| matches!(item, InOutItem::Output(_))) {
-                break;
-            }
-            items.pop();
-        }
-        Ok(Some(items))
+        Ok(Some((items, output_count)))
     }
 
     /// Loads a response's checkpoint together with its full history.
@@ -175,8 +215,8 @@ impl ResponseStore {
             .collect()
     }
 
-    /// Persists a response with its new items, snapshot and metadata, extending the history of its `parent`, the
-    /// checkpoint rehydration captured. Returns the response's history rows, which a child extends.
+    /// Persists a response with its new items, snapshot and metadata, optionally extending a parent's stored
+    /// `(previous_response_id, history_item_ids)`. Returns the response's history rows.
     ///
     /// # Errors
     ///
@@ -184,7 +224,7 @@ impl ResponseStore {
     pub async fn persist(
         &self,
         response_id: &str,
-        parent: Option<&ResponseCheckpoint>,
+        parent: Option<(&str, &[String])>,
         new_items: Vec<InOutItem>,
         snapshot: Option<&ResponsePayload>,
         metadata: &ResponseMetadata,
@@ -197,7 +237,7 @@ impl ResponseStore {
     async fn insert(
         &self,
         response_id: &str,
-        parent: Option<&ResponseCheckpoint>,
+        parent: Option<(&str, &[String])>,
         new_items: Vec<InOutItem>,
         snapshot: Option<&ResponsePayload>,
         metadata: &ResponseMetadata,
@@ -205,13 +245,8 @@ impl ResponseStore {
     ) -> StoreResult<Vec<String>> {
         let pool = self.pool()?;
 
-        let previous_response_id = parent.and_then(|parent| parent.response_id.as_deref());
-        let mut item_ids = parent.map(|parent| parent.history_item_ids.clone()).unwrap_or_default();
-        if let Some(parent_id) = previous_response_id {
-            // Deleting an ancestor since rehydration removed its rows from the parent's history; do not restore them.
-            let current: HashSet<_> = self.get(parent_id).await?.history_item_ids.into_iter().collect();
-            item_ids.retain(|id| current.contains(id));
-        }
+        let previous_response_id = parent.map(|(id, _)| id);
+        let mut item_ids = parent.map(|(_, ids)| ids.to_vec()).unwrap_or_default();
         let new_items = new_items.iter().map(encode).collect::<StoreResult<Vec<_>>>()?;
         let snapshot_json = snapshot.map(String::try_from).transpose()?;
         let metadata_json = String::try_from(metadata)?;
@@ -295,47 +330,16 @@ mod tests {
             )
             .await
             .unwrap();
-        let items = store
-            .get_input_items("resp_items")
+        let (items, output_count) = store
+            .get_public_history("resp_items")
             .await
             .unwrap()
             .expect("stored snapshot");
+        assert_eq!(output_count, 0);
         assert_eq!(items[0].id(), Some("msg_supplied"));
         assert_eq!(items[1].id(), Some("msg_generated"));
         assert!(items[2].id().is_some_and(|id| id.starts_with("msg_")));
         assert_eq!(items[3].id(), Some("fc_supplied"));
-    }
-
-    #[tokio::test]
-    async fn deleting_an_ancestor_during_a_turn_does_not_restore_its_history() {
-        let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await.unwrap();
-        let store = ResponseStore::new(pool);
-        let metadata = ResponseMetadata::default();
-        let message = |id: &str| {
-            InOutItem::Input(
-                serde_json::from_value(serde_json::json!({"type": "message", "id": id, "role": "user", "content": id}))
-                    .unwrap(),
-            )
-        };
-        store
-            .persist("resp_a", None, vec![message("msg_a")], None, &metadata)
-            .await
-            .unwrap();
-        let (a, _) = store.rehydrate("resp_a").await.unwrap();
-        store
-            .persist("resp_b", Some(&a), vec![message("msg_b")], None, &metadata)
-            .await
-            .unwrap();
-        // C rehydrates B, then A is deleted before C persists.
-        let (b, _) = store.rehydrate("resp_b").await.unwrap();
-        store.delete("resp_a").await.unwrap();
-        store
-            .persist("resp_c", Some(&b), vec![message("msg_c")], None, &metadata)
-            .await
-            .unwrap();
-        let (_, history) = store.rehydrate("resp_c").await.unwrap();
-        let ids: Vec<_> = history.iter().map(InOutItem::id).collect();
-        assert_eq!(ids, [Some("msg_b"), Some("msg_c")]);
     }
 
     #[tokio::test]
@@ -445,11 +449,12 @@ mod tests {
             .await;
         assert!(result.is_ok());
         result.unwrap();
-        let items = store
-            .get_input_items("resp_items")
+        let (items, output_count) = store
+            .get_public_history("resp_items")
             .await
             .unwrap()
             .expect("stored snapshot");
+        assert_eq!(output_count, 0);
         assert_eq!(items.len(), 1);
         assert!(items[0].id().is_some_and(|id| id.starts_with("msg_")));
     }
@@ -474,7 +479,7 @@ mod tests {
             Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
         ));
         assert!(matches!(
-            store.get_input_items("resp_missing").await,
+            store.get_public_history("resp_missing").await,
             Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
         ));
         assert!(matches!(

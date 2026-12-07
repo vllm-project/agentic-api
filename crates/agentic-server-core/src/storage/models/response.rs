@@ -1,9 +1,7 @@
 //! LLM API response stored in the database.
 
-use std::collections::HashSet;
-
 use super::super::pool::{DbResult, DbTransaction};
-use crate::utils::common::{serialize_to_string, utcnow_str};
+use crate::utils::common::utcnow_str;
 
 /// LLM API response stored in the database.
 ///
@@ -77,48 +75,47 @@ where
         .await
 }
 
-/// Delete a response and remove its inherited context from response-chain descendants.
-/// Conversation snapshots and shared item rows are retained.
-/// The caller owns the transaction and commits or rolls back all changes together.
+/// List responses whose `previous_response_id` equals `parent_id`, ordered by ID.
 ///
 /// # Errors
-/// Returns an error if history is malformed or the transaction fails.
-pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: &str) -> DbResult<bool> {
-    let Some(root) = get(&mut **tx, id).await? else {
-        return Ok(false);
-    };
-    let inherited: HashSet<String> = root
-        .history_item_ids_vec()
-        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?
-        .into_iter()
-        .collect();
-    let mut parents = vec![root.id];
-    while let Some(parent) = parents.pop() {
-        let children =
-            sqlx::query_as::<_, Response>("SELECT * FROM responses WHERE previous_response_id = $1 ORDER BY id")
-                .bind(parent)
-                .fetch_all(&mut **tx)
-                .await?;
-        // Children continue by `previous_response_id`, so none is a conversation turn.
-        for child in children {
-            let mut ids = child
-                .history_item_ids_vec()
-                .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-            ids.retain(|id| !inherited.contains(id));
-            let json = serialize_to_string(&ids).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
-            sqlx::query("UPDATE responses SET history_item_ids = $1 WHERE id = $2")
-                .bind(json)
-                .bind(&child.id)
-                .execute(&mut **tx)
-                .await?;
-            parents.push(child.id);
-        }
-    }
-    sqlx::query("DELETE FROM responses WHERE id = $1")
+/// Returns `DbResult::Err` if the database query fails.
+pub async fn list_children_in_tx(tx: &mut DbTransaction<'_>, parent_id: &str) -> DbResult<Vec<Response>> {
+    sqlx::query_as::<_, Response>("SELECT * FROM responses WHERE previous_response_id = $1 ORDER BY id")
+        .bind(parent_id)
+        .fetch_all(&mut **tx)
+        .await
+}
+
+/// Update a response's stored `history_item_ids` JSON array inside a transaction.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database update fails.
+pub async fn update_history_item_ids_in_tx(
+    tx: &mut DbTransaction<'_>,
+    id: &str,
+    history_item_ids: &str,
+) -> DbResult<()> {
+    sqlx::query("UPDATE responses SET history_item_ids = $1 WHERE id = $2")
+        .bind(history_item_ids)
         .bind(id)
         .execute(&mut **tx)
         .await?;
-    Ok(true)
+    Ok(())
+}
+
+/// Delete a single response row. Returns whether a row existed.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database deletion fails.
+pub async fn delete<'e, E>(executor: E, id: &str) -> DbResult<bool>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Any>,
+{
+    let result = sqlx::query("DELETE FROM responses WHERE id = $1")
+        .bind(id)
+        .execute(executor)
+        .await?;
+    Ok(result.rows_affected() > 0)
 }
 
 impl Response {

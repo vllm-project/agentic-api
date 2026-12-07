@@ -54,7 +54,7 @@ async fn invalid_metadata_blocks_both_stores_without_echoing_secrets() -> Result
     let conversations = ConversationStore::new(Arc::clone(&pool));
     let responses = ResponseStore::new(Arc::clone(&pool));
     let conversation = conversations
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_meta", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     persist_turn(
         &conversations,
@@ -96,10 +96,10 @@ async fn foreign_latest_turn_is_not_empty_metadata() -> Result<(), Box<dyn std::
     let pool = setup_pool().await;
     let store = ConversationStore::new(Arc::clone(&pool));
     let first = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_first", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     let other = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_other", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     assert!(
         store
@@ -136,7 +136,7 @@ async fn sql_null_legacy_fields_remain_readable() -> Result<(), Box<dyn std::err
     let conversations = ConversationStore::new(Arc::clone(&pool));
     let responses = ResponseStore::new(Arc::clone(&pool));
     let conversation = conversations
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_legacy", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     persist_turn(
         &conversations,

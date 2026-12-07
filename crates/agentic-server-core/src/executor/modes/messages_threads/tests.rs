@@ -332,7 +332,7 @@ async fn typed_fingerprint_normalizes_null_defaults_and_tracks_fallback_presence
     next["fallbacks"] = json!("default");
     next["thinking"] = json!({"type":"between_tools"});
     // Thinking is fixed, so test the new mode separately from this continuation.
-    assert!(serde_json::from_value::<MessagesRequest>(next.clone()).is_ok());
+    assert!(serde_json::from_value::<crate::types::messages::MessagesRequest>(next.clone()).is_ok());
     next.as_object_mut().unwrap().remove("thinking");
     for field in [
         "tool_choice",

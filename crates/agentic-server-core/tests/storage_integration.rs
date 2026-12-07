@@ -5,7 +5,7 @@ use agentic_core::storage::{
     ConversationData, ConversationStore, ResponseStore, StoreResult, create_pool_with_schema,
     create_pool_with_schema_and_configs,
 };
-use agentic_core::storage::{ResponseCheckpoint, ResponseMetadata, StorageError};
+use agentic_core::storage::{ResponseMetadata, StorageError};
 use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::event::MessageStatus;
 use agentic_core::types::io::InOutItem;
@@ -17,7 +17,14 @@ use support::setup_pool;
 
 /// Create an empty conversation owned by the default tenant.
 async fn create_conversation(store: &ConversationStore) -> StoreResult<ConversationData> {
-    store.create("default_tenant", &ConversationMetadata::new(), &[]).await
+    store
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "default_tenant",
+            &ConversationMetadata::new(),
+            &[],
+        )
+        .await
 }
 
 fn create_input_item(text: &str) -> InOutItem {
@@ -213,7 +220,7 @@ async fn first_turn_stores_its_items() -> Result<(), Box<dyn std::error::Error>>
     store
         .persist(
             &conversation.conversation_id,
-            &ResponseCheckpoint::default(),
+            &[],
             "resp_first",
             items.clone(),
             None,
@@ -313,7 +320,7 @@ async fn a_turn_changes_only_its_own_conversation() -> Result<(), Box<dyn std::e
     store
         .persist(
             &second.conversation_id,
-            &ResponseCheckpoint::default(),
+            &[],
             "resp_second_conversation",
             vec![create_input_item("second conversation")],
             None,
@@ -469,10 +476,11 @@ async fn test_response_store_with_previous_response() {
         .await
         .expect("persist first failed");
 
+    let parent = store.get("resp_1").await.expect("parent");
     store
         .persist(
             "resp_2",
-            Some(&store.get("resp_1").await.expect("parent").into()),
+            Some((parent.response_id.as_str(), parent.history_item_ids.as_slice())),
             vec![create_output_item("out_2")],
             None,
             &metadata,
@@ -575,11 +583,7 @@ async fn test_response_store_chaining_respects_foreign_key() {
     let result = store
         .persist(
             "resp_3",
-            Some(&ResponseCheckpoint {
-                response_id: Some("resp_2".to_owned()),
-                durable: true,
-                ..ResponseCheckpoint::default()
-            }),
+            Some(("resp_2", &[])),
             vec![create_output_item("out3")],
             None,
             &metadata,
@@ -607,7 +611,7 @@ async fn test_conversation_concurrent_turns() {
             store
                 .persist(
                     &conv_id,
-                    &ResponseCheckpoint::default(),
+                    &[],
                     response_id,
                     vec![create_input_item(text)],
                     None,

@@ -17,7 +17,7 @@ async fn repeated_response_history_public_id_is_refused_across_conversation_batc
         .await
         .unwrap();
     let target = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_target_1", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     // Span SQL batches and repeat one stored public ID in a single request.
@@ -48,7 +48,7 @@ async fn response_history_public_ids_are_reused_in_order() {
         .await
         .unwrap();
     let target = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_target_1", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     let added = store
@@ -94,13 +94,17 @@ async fn reused_item_preserves_content_and_response_snapshot() {
     let store = test_store().await;
     let source = store
         .create(
+            "conv_source_2",
             "tenant",
             &ConversationMetadata::new(),
             &[message_with_id("msg_original", "original content")],
         )
         .await
         .unwrap();
-    let target = store.create("tenant", &ConversationMetadata::new(), &[]).await.unwrap();
+    let target = store
+        .create("conv_target_2", "tenant", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
     let added = store
         .create_items(
             "tenant",
@@ -172,13 +176,17 @@ async fn reused_item_cannot_read_another_tenants_content() {
     let store = test_store().await;
     store
         .create(
+            "conv_owner",
             "owner",
             &ConversationMetadata::new(),
             &[message_with_id("msg_private", "private")],
         )
         .await
         .unwrap();
-    let target = store.create("other", &ConversationMetadata::new(), &[]).await.unwrap();
+    let target = store
+        .create("conv_other", "other", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
     assert!(
         store
             .create_items(
@@ -199,13 +207,17 @@ async fn public_id_matching_many_rows_inserts_one_row() {
     let store = test_store().await;
     let source = store
         .create(
+            "conv_source_3",
             "tenant",
             &ConversationMetadata::new(),
             &[message_with_id("msg_many", "original content")],
         )
         .await
         .unwrap();
-    let first_target = store.create("tenant", &ConversationMetadata::new(), &[]).await.unwrap();
+    let first_target = store
+        .create("conv_first_3", "tenant", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
     store
         .create_items(
             "tenant",
@@ -214,7 +226,10 @@ async fn public_id_matching_many_rows_inserts_one_row() {
         )
         .await
         .unwrap();
-    let second_target = store.create("tenant", &ConversationMetadata::new(), &[]).await.unwrap();
+    let second_target = store
+        .create("conv_second_3", "tenant", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
     let added = store
         .create_items(
             "tenant",

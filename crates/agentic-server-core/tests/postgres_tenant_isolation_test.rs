@@ -29,7 +29,12 @@ async fn postgres_conversation_tenant_isolation() {
 
     // Create conversation for tenant A with metadata
     let conv_a = store
-        .create("tenant_a", &metadata(json!({"user": "alice", "project": "test"})), &[])
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "tenant_a",
+            &metadata(json!({"user": "alice", "project": "test"})),
+            &[],
+        )
         .await
         .expect("create for tenant_a failed");
 
@@ -64,7 +69,12 @@ async fn postgres_conversation_metadata_update_with_tenant() {
 
     // Create conversation
     let conv = store
-        .create("tenant_a", &metadata(json!({"status": "draft"})), &[])
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "tenant_a",
+            &metadata(json!({"status": "draft"})),
+            &[],
+        )
         .await
         .expect("create failed");
 
@@ -97,7 +107,12 @@ async fn postgres_conversation_delete_with_tenant_scoping() {
 
     // Create conversation for tenant A
     let conv = store
-        .create("tenant_a", &metadata(json!({"temp": "true"})), &[])
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "tenant_a",
+            &metadata(json!({"temp": "true"})),
+            &[],
+        )
         .await
         .expect("create failed");
 
@@ -139,6 +154,7 @@ async fn postgres_conversation_create_with_initial_items() {
     // Create conversation with initial items
     let conv = store
         .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
             "tenant_a",
             &metadata(json!({"test": "initial_items", "db": "postgres"})),
             &initial_items,
@@ -176,7 +192,12 @@ async fn postgres_concurrent_tenant_isolation() {
             barrier.wait().await;
 
             let conv = store
-                .create(&tenant, &metadata(json!({"tenant": tenant})), &[])
+                .create(
+                    &agentic_core::utils::common::uuid7_str("conv_"),
+                    &tenant,
+                    &metadata(json!({"tenant": tenant})),
+                    &[],
+                )
                 .await
                 .expect("create failed");
 
@@ -217,13 +238,18 @@ async fn postgres_concurrent_tenant_isolation() {
 #[tokio::test]
 #[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
 async fn postgres_item_crud_uses_turn_locking_and_preserves_history() {
-    use agentic_core::storage::{ResponseCheckpoint, ResponseMetadata, ResponseStore};
+    use agentic_core::storage::{ResponseMetadata, ResponseStore};
     use agentic_core::types::io::ItemOrder;
 
     let pool = setup_postgres_pool().await;
     let store = Arc::new(ConversationStore::new(Arc::clone(&pool)));
     let conv = store
-        .create("crud_tenant", &ConversationMetadata::new(), &[])
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "crud_tenant",
+            &ConversationMetadata::new(),
+            &[],
+        )
         .await
         .unwrap();
     let make_item = || {
@@ -279,11 +305,12 @@ async fn postgres_item_crud_uses_turn_locking_and_preserves_history() {
         .await
         .unwrap();
     // A turn that ran while an item was deleted still stores, as on OpenAI.
+    let resp_id = agentic_core::utils::common::uuid7_str("resp_");
     store
         .persist(
             &conv.conversation_id,
-            &ResponseCheckpoint::default(),
-            &agentic_core::utils::common::uuid7_str("resp_"),
+            &[],
+            &resp_id,
             vec![],
             None,
             &ResponseMetadata::default(),

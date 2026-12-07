@@ -6,6 +6,7 @@ use agentic_core::types::conversations::ConversationMetadata;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use agentic_core::executor::ResponseHandler;
 use agentic_core::storage::models::{conversation as conversation_model, response as response_model};
 use agentic_core::storage::{
     ConversationStore, DbPool, ResponseMetadata, ResponseStore, StorageError, create_pool_with_schema,
@@ -45,13 +46,16 @@ async fn item_count(pool: &DbPool) -> i64 {
 
 async fn turn(store: &ResponseStore, id: &str, previous: Option<&str>) {
     let parent = match previous {
-        Some(previous) => Some(store.get(previous).await.expect("parent").into()),
+        Some(previous) => Some(store.get(previous).await.expect("parent")),
         None => None,
     };
+    let parent = parent
+        .as_ref()
+        .map(|parent| (parent.response_id.as_str(), parent.history_item_ids.as_slice()));
     store
         .persist(
             id,
-            parent.as_ref(),
+            parent,
             vec![message(id), answer(&format!("msg_{id}"))],
             None,
             &ResponseMetadata::default(),
@@ -83,7 +87,7 @@ async fn response_deletion_uses_the_callers_transaction() {
     let original = store.get("resp_child").await.unwrap();
 
     let mut tx = pool.begin().await.unwrap();
-    assert!(response_model::delete_in_tx(&mut tx, "resp_parent").await.unwrap());
+    assert!(response_model::delete(&mut *tx, "resp_parent").await.unwrap());
     assert!(response_model::get(&mut *tx, "resp_parent").await.unwrap().is_none());
     let child = response_model::get(&mut *tx, "resp_child").await.unwrap().unwrap();
     assert!(child.previous_response_id.is_none());
@@ -100,6 +104,7 @@ async fn response_deletion_uses_the_callers_transaction() {
 async fn deleting_a_parent_removes_its_context_and_preserves_child_history_order() {
     let pool = pool().await;
     let store = ResponseStore::new(Arc::clone(&pool));
+    let handler = ResponseHandler::new(store.clone());
     // `resp_a` and `resp_b` are siblings: both inherit the parent's two rows.
     turn(&store, "resp_parent", None).await;
     turn(&store, "resp_a", Some("resp_parent")).await;
@@ -107,10 +112,10 @@ async fn deleting_a_parent_removes_its_context_and_preserves_child_history_order
     assert_eq!(item_count(&pool).await, 6);
 
     // OpenAI removes the deleted parent's context from descendant listings and continuations.
-    store.delete("resp_parent").await.unwrap();
+    handler.delete("resp_parent").await.unwrap();
     assert_eq!(item_count(&pool).await, 6);
     // Deletion only removes response records, preserving all shared item rows.
-    store.delete("resp_a").await.unwrap();
+    handler.delete("resp_a").await.unwrap();
     assert_eq!(item_count(&pool).await, 6);
     // The child keeps only its own entries, in order: the deleted parent's inherited rows are removed.
     let (response, listed) = store.rehydrate("resp_b").await.unwrap();
@@ -119,7 +124,7 @@ async fn deleting_a_parent_removes_its_context_and_preserves_child_history_order
     assert_eq!(listed[1].id(), Some("msg_resp_b"));
     let (_, history) = store.rehydrate("resp_b").await.unwrap();
     assert_eq!(history, vec![message("resp_b"), answer("msg_resp_b")]);
-    store.delete("resp_b").await.unwrap();
+    handler.delete("resp_b").await.unwrap();
     assert_eq!(item_count(&pool).await, 6);
 }
 
@@ -129,7 +134,7 @@ async fn deleting_a_conversation_latest_response_clears_its_pointer_and_keeps_it
     let conversations = ConversationStore::new(Arc::clone(&pool));
     let responses = ResponseStore::new(Arc::clone(&pool));
     let conversation = conversations
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_del", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     let id = conversation.conversation_id.as_str();

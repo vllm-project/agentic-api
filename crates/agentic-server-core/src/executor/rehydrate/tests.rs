@@ -7,7 +7,7 @@ use crate::executor::ResponseSession;
 use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
 use crate::executor::pending_calls::{CallLedger, PendingCall};
 use crate::executor::upstream::upstream_request;
-use crate::storage::{ConversationStore, ResponseCheckpoint, ResponseMetadata, ResponseStore, create_pool_with_schema};
+use crate::storage::{ConversationStore, ResponseMetadata, ResponseStore, create_pool_with_schema};
 use crate::test_support::TestContext;
 use crate::tool::ToolError;
 use crate::tool::file_search::FileSearchService;
@@ -228,7 +228,7 @@ async fn inherited_multi_agent_preserves_checkpoint_and_validates_limits() {
     let response_store = ResponseStore::new(pool.clone());
     let conversation_store = ConversationStore::new(pool);
     let conversation = conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_tree", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     let metadata = ResponseMetadata {
@@ -267,7 +267,7 @@ async fn inherited_multi_agent_preserves_checkpoint_and_validates_limits() {
     conversation_store
         .persist(
             &conversation.conversation_id,
-            &ResponseCheckpoint::default(),
+            &[],
             "resp_conversation_tree",
             items,
             None,
@@ -363,7 +363,7 @@ async fn new_conversation_rehydration_has_no_turn_metadata() -> Result<(), Box<d
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
     let conversation_store = ConversationStore::new(pool);
     let conversation = conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_new", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     let exec_ctx = execution_context(conversation_store, ResponseStore::disabled()).await;
 
@@ -382,7 +382,7 @@ async fn existing_conversation_rehydration_continues_the_latest_turn() -> Result
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
     let conversation_store = ConversationStore::new(pool);
     let conversation = conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_existing", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     let prior_items = Vec::<InputItem>::from(&ResponsesInput::Text("prior input".into()))
         .into_iter()
@@ -391,7 +391,7 @@ async fn existing_conversation_rehydration_continues_the_latest_turn() -> Result
     conversation_store
         .persist(
             &conversation.conversation_id,
-            &ResponseCheckpoint::default(),
+            &[],
             "resp_prior",
             prior_items,
             None,
@@ -416,12 +416,12 @@ async fn conversation_rehydration_remembers_listed_mcp_servers() -> Result<(), B
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
     let conversation_store = ConversationStore::new(pool);
     let conversation = conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_mcp", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     conversation_store
         .persist(
             &conversation.conversation_id,
-            &ResponseCheckpoint::default(),
+            &[],
             "resp_prior",
             vec![InOutItem::Output(OutputItem::McpListTools(McpListTools::new(
                 "mcpl_prior",
@@ -648,12 +648,12 @@ async fn stored_code_interpreter_call_reaches_the_model_as_its_function_call() -
         )
         .await?;
     let conversation = conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_proj", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     conversation_store
         .persist(
             &conversation.conversation_id,
-            &ResponseCheckpoint::default(),
+            &[],
             "resp_conversation_projection",
             vec![InOutItem::Output(projection)],
             None,
@@ -747,7 +747,7 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
     let conversation_store = ConversationStore::new(pool);
     let conversation = conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_compete", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     let id = conversation.conversation_id.as_str();
     let call: OutputItem = serde_json::from_value(serde_json::json!({
@@ -757,7 +757,7 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
     conversation_store
         .persist(
             id,
-            &ResponseCheckpoint::default(),
+            &[],
             "resp_call",
             vec![InOutItem::Output(call)],
             None,
@@ -896,12 +896,12 @@ async fn conversation_turn_resending_a_stored_item_is_refused_only_when_stored()
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
     let conversation_store = ConversationStore::new(pool.clone());
     let conversation = conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_weather", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     conversation_store
         .persist(
             &conversation.conversation_id,
-            &ResponseCheckpoint::default(),
+            &[],
             "resp_weather",
             weather_turn(),
             None,
@@ -991,18 +991,11 @@ async fn overlapping_multi_agent_turns_keep_the_first_turns_pending_call() -> Re
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
     let conversation_store = ConversationStore::new(pool);
     let conversation = conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_overlap", "default_tenant", &ConversationMetadata::new(), &[])
         .await?;
     let id = conversation.conversation_id.as_str();
     conversation_store
-        .persist(
-            id,
-            &ResponseCheckpoint::default(),
-            "resp_tree",
-            Vec::new(),
-            None,
-            &agent_tree(None),
-        )
+        .persist(id, &[], "resp_tree", Vec::new(), None, &agent_tree(None))
         .await?;
     let exec_ctx = execution_context(conversation_store, ResponseStore::disabled()).await;
 

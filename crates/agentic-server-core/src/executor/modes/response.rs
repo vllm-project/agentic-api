@@ -49,12 +49,31 @@ impl ResponseHandler {
             .unwrap_or(snapshot))
     }
 
-    /// Deletes a stored response.
+    /// Deletes a stored response and removes its inherited context from response-chain descendants.
     ///
     /// # Errors
-    /// Returns an error if the response is missing or storage is unavailable.
+    /// Returns an error if the response is missing, history is malformed, or storage is unavailable.
     pub async fn delete(&self, response_id: &str) -> ExecutorResult<()> {
-        self.store.delete(response_id).await.map_err(ExecutorError::Storage)
+        let mut tx = self.store.begin_tx().await?;
+        let root_ids = tx
+            .get_history_ids(response_id)
+            .await?
+            .ok_or_else(|| StorageError::ResponseNotFound {
+                id: response_id.to_owned(),
+            })?;
+        let inherited: HashSet<String> = root_ids.into_iter().collect();
+        let mut parents = vec![response_id.to_owned()];
+        while let Some(parent) = parents.pop() {
+            // Children continue by `previous_response_id`, so none is a conversation turn.
+            for (child_id, mut ids) in tx.children_history_ids(&parent).await? {
+                ids.retain(|id| !inherited.contains(id));
+                tx.update_history_ids(&child_id, &ids).await?;
+                parents.push(child_id);
+            }
+        }
+        tx.delete(response_id).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Resolve client references without overwriting the stored item with supplied content. An item ID may occur once
@@ -98,11 +117,19 @@ impl ResponseHandler {
     /// Returns an error for invalid pagination, missing history, or a response
     /// without a retrievable snapshot.
     pub async fn list_input_items(&self, response_id: &str, page: ItemPage<'_>) -> ExecutorResult<ListItemsResponse> {
-        let mut items = self
+        let (mut items, output_count) = self
             .store
-            .get_input_items(response_id)
+            .get_public_history(response_id)
             .await?
             .ok_or_else(|| ExecutorError::Conflict(NOT_RETRIEVABLE.into()))?;
+        // Both persistence paths append public outputs after the turn's inputs. Bound the suffix by the snapshot's
+        // output count so an inherited output remains input even when a turn supplies no new items.
+        for _ in 0..output_count {
+            if !items.last().is_some_and(|item| matches!(item, InOutItem::Output(_))) {
+                break;
+            }
+            items.pop();
+        }
         if page.order == ItemOrder::Desc {
             items.reverse();
         }
@@ -207,6 +234,24 @@ impl ResponseHandler {
         Ok(checkpoint)
     }
 
+    /// Resolves the stored parent reference and prunes any history rows removed by ancestor deletions since rehydration.
+    pub(super) async fn parent_history<'a>(
+        &self,
+        parent: Option<&'a ResponseCheckpoint>,
+    ) -> ExecutorResult<Option<(&'a str, Vec<String>)>> {
+        let Some(parent) = parent else {
+            return Ok(None);
+        };
+        let Some(parent_id) = parent.response_id.as_deref() else {
+            return Ok(None);
+        };
+        let mut item_ids = parent.history_item_ids.clone();
+        // Deleting an ancestor since rehydration removed its rows from the parent's history; do not restore them.
+        let current: HashSet<_> = self.store.get(parent_id).await?.history_item_ids.into_iter().collect();
+        item_ids.retain(|id| current.contains(id));
+        Ok(Some((parent_id, item_ids)))
+    }
+
     /// Stores one response turn: its items, snapshot and metadata, extending the history rehydration captured in
     /// `ctx.checkpoint`. Returns the turn's history rows.
     ///
@@ -220,16 +265,14 @@ impl ResponseHandler {
         snapshot: Option<&ResponsePayload>,
         metadata: &ResponseMetadata,
     ) -> ExecutorResult<Vec<String>> {
+        // A transient session parent has no stored history to extend.
+        let parent = self
+            .parent_history(ctx.checkpoint.as_ref().filter(|checkpoint| checkpoint.durable))
+            .await?;
+        let parent = parent.as_ref().map(|(id, ids)| (*id, ids.as_slice()));
         let result = self
             .store
-            // A transient session parent has no stored history to extend.
-            .persist(
-                &ctx.response_id,
-                ctx.checkpoint.as_ref().filter(|checkpoint| checkpoint.durable),
-                items,
-                snapshot,
-                metadata,
-            )
+            .persist(&ctx.response_id, parent, items, snapshot, metadata)
             .await;
         match result {
             Err(error) if error.is_unique_violation() => match self.store.get(&ctx.response_id).await {
@@ -375,5 +418,48 @@ mod tests {
 
         let stored = store.get("resp_test").await.unwrap();
         assert_eq!(stored.metadata.effective_tool_choice, ToolChoice::Required);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_ancestor_during_a_turn_does_not_restore_its_history() {
+        use crate::storage::create_pool_with_schema;
+
+        let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await.unwrap();
+        let store = ResponseStore::new(pool);
+        let handler = ResponseHandler::new(store.clone());
+        let metadata = ResponseMetadata::default();
+        let message = |id: &str| {
+            InOutItem::Input(
+                serde_json::from_value(serde_json::json!({"type": "message", "id": id, "role": "user", "content": id}))
+                    .unwrap(),
+            )
+        };
+        let mut ctx_a = make_ctx(None);
+        ctx_a.response_id = "resp_a".into();
+        handler
+            .persist(&ctx_a, vec![message("msg_a")], None, &metadata)
+            .await
+            .unwrap();
+        let (a, _) = store.rehydrate("resp_a").await.unwrap();
+        let mut ctx_b = make_ctx(Some("resp_a"));
+        ctx_b.response_id = "resp_b".into();
+        ctx_b.checkpoint = Some(a);
+        handler
+            .persist(&ctx_b, vec![message("msg_b")], None, &metadata)
+            .await
+            .unwrap();
+        // C rehydrates B, then A is deleted before C persists.
+        let (b, _) = store.rehydrate("resp_b").await.unwrap();
+        handler.delete("resp_a").await.unwrap();
+        let mut ctx_c = make_ctx(Some("resp_b"));
+        ctx_c.response_id = "resp_c".into();
+        ctx_c.checkpoint = Some(b);
+        handler
+            .persist(&ctx_c, vec![message("msg_c")], None, &metadata)
+            .await
+            .unwrap();
+        let (_, history) = store.rehydrate("resp_c").await.unwrap();
+        let ids: Vec<_> = history.iter().map(InOutItem::id).collect();
+        assert_eq!(ids, [Some("msg_b"), Some("msg_c")]);
     }
 }

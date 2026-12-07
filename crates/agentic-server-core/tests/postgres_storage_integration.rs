@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use agentic_core::config::{PostgresConfig, SqliteConfig};
 use agentic_core::storage::{
-    ConversationStore, DbPool, ResponseCheckpoint, ResponseMetadata, ResponseStore, create_pool_with_configs,
+    ConversationStore, DbPool, ResponseMetadata, ResponseStore, create_pool_with_configs,
     create_pool_with_schema_and_configs,
 };
 use agentic_core::types::io::InOutItem;
@@ -84,7 +84,12 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
         .expect("persist first response");
     let first_conversation_store = ConversationStore::new(first_pool.clone());
     let conversation = first_conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "default_tenant",
+            &ConversationMetadata::new(),
+            &[],
+        )
         .await
         .expect("create conversation");
     persist_turn(
@@ -115,10 +120,11 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
             .len(),
         1
     );
+    let parent = second_store.get(&response_id).await.expect("parent");
     second_store
         .persist(
             &continuation_id,
-            Some(&second_store.get(&response_id).await.expect("parent").into()),
+            Some((parent.response_id.as_str(), parent.history_item_ids.as_slice())),
             vec![input_item("second turn")],
             None,
             &metadata,
@@ -192,7 +198,12 @@ async fn postgres_concurrent_conversation_writes_have_contiguous_sequences() {
         .expect("create independent PostgreSQL pool");
     let conversation_store = ConversationStore::new(first_pool.clone());
     let conversation = conversation_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "default_tenant",
+            &ConversationMetadata::new(),
+            &[],
+        )
         .await
         .expect("create conversation");
     let barrier = Arc::new(Barrier::new(WRITE_COUNT + 1));
@@ -269,7 +280,12 @@ async fn postgres_racing_conversation_turns_both_append() {
         .expect("create independent PostgreSQL pool");
     let store = ConversationStore::new(first_pool.clone());
     let conversation = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "default_tenant",
+            &ConversationMetadata::new(),
+            &[],
+        )
         .await
         .expect("create conversation");
     let barrier = Arc::new(Barrier::new(2));
@@ -288,7 +304,7 @@ async fn postgres_racing_conversation_turns_both_append() {
             store
                 .persist(
                     &conversation_id,
-                    &ResponseCheckpoint::default(),
+                    &[],
                     &response_id,
                     items.clone(),
                     None,
@@ -355,11 +371,21 @@ async fn postgres_lock_wait_is_bounded_without_blocking_other_conversations() {
         .expect("create independent PostgreSQL pool");
     let first_store = ConversationStore::new(first_pool.clone());
     let locked_conversation = first_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "default_tenant",
+            &ConversationMetadata::new(),
+            &[],
+        )
         .await
         .expect("create locked conversation");
     let unrelated_conversation = first_store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create(
+            &agentic_core::utils::common::uuid7_str("conv_"),
+            "default_tenant",
+            &ConversationMetadata::new(),
+            &[],
+        )
         .await
         .expect("create unrelated conversation");
     let mut holding_transaction = first_pool.begin().await.expect("begin lock-holding transaction");

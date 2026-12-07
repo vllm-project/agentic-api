@@ -49,7 +49,7 @@ pub struct ResponseCheckpoint {
     /// durable fallback's rows share its budget.
     pub history_item_ids: Vec<String>,
     /// The turn answers the continued history's pending call, so it must be stored right after the continued turn:
-    /// another turn stored since had to answer the same call. Set by rehydration; storage refuses the turn then.
+    /// another turn stored since had to answer the same call. Set by rehydration; `ConversationHandler` refuses the turn then.
     #[serde(skip)]
     pub requires_latest: bool,
     /// The history items a session keeps in memory; empty when only storage holds them. Rehydration also passes the

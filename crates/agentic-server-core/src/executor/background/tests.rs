@@ -240,17 +240,21 @@ async fn recovery_reads_past_one_full_batch_of_expired_rows() {
 #[tokio::test]
 async fn a_queued_turn_lists_its_input_and_finishing_appends_its_output() {
     let (_, store) = instance("http://127.0.0.1:9").await;
+    let handler = crate::executor::ResponseHandler::new(store.clone());
     let queued = snapshot("resp_turn", "queued");
     enqueue(&store, &queued, vec![message("msg_input")], "bgo_live", i64::MAX).await;
-    let listed = |items: Option<Vec<InOutItem>>| -> Vec<String> {
-        items
-            .unwrap()
-            .iter()
-            .filter_map(InOutItem::id)
-            .map(str::to_owned)
-            .collect()
+    let listed = |page: crate::types::io::ListItemsResponse| -> Vec<String> {
+        page.data.iter().filter_map(InOutItem::id).map(str::to_owned).collect()
     };
-    assert_eq!(listed(store.get_input_items("resp_turn").await.unwrap()), ["msg_input"]);
+    assert_eq!(
+        listed(
+            handler
+                .list_input_items("resp_turn", crate::types::io::ItemPage::default())
+                .await
+                .unwrap()
+        ),
+        ["msg_input"]
+    );
 
     let running = with_status(queued, BackgroundStatus::InProgress, None);
     let claimed = store
@@ -286,7 +290,15 @@ async fn a_queued_turn_lists_its_input_and_finishing_appends_its_output() {
         .await
         .unwrap();
     assert_eq!(history.len(), 2, "the queued input, then the output");
-    assert_eq!(listed(store.get_input_items("resp_turn").await.unwrap()), ["msg_input"]);
+    assert_eq!(
+        listed(
+            handler
+                .list_input_items("resp_turn", crate::types::io::ItemPage::default())
+                .await
+                .unwrap()
+        ),
+        ["msg_input"]
+    );
     let (_, continued) = store.rehydrate("resp_turn").await.unwrap();
     let continued: Vec<_> = continued.iter().filter_map(InOutItem::id).collect();
     assert_eq!(continued, ["msg_input", "msg_output"]);

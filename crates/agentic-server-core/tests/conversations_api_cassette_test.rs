@@ -1095,7 +1095,7 @@ async fn existing_conversation_item_error_matches_openai_recording() {
     let source = &reference.turns[7].response.body.as_ref().unwrap()["data"][2];
     let original = InOutItem::Input(serde_json::from_value(source.clone()).unwrap());
     let conversation = store
-        .create("default_tenant", &ConversationMetadata::new(), &[original])
+        .create("conv_dup", "default_tenant", &ConversationMetadata::new(), &[original])
         .await
         .unwrap();
     let before = store.rehydrate(&conversation.conversation_id).await.unwrap();
@@ -1129,7 +1129,7 @@ async fn deleted_cursor_error_body_matches_openai_recording() {
         .map(|value| InOutItem::Input(serde_json::from_value(value.clone()).unwrap()))
         .collect::<Vec<_>>();
     let conversation = store
-        .create("tenant", &ConversationMetadata::new(), &items)
+        .create("conv_cursor", "tenant", &ConversationMetadata::new(), &items)
         .await
         .unwrap();
     let cursor = reference.turns[10].request.query_params["after"].as_str().unwrap();

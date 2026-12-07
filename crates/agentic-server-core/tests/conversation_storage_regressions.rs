@@ -96,7 +96,7 @@ fn regression_message(text: &str) -> InOutItem {
 async fn regression_response_items_are_visible() {
     let store = test_store().await;
     let conv = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_reg_1", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     persist_turn(
@@ -121,6 +121,7 @@ async fn regression_delete_preserves_items() {
     let store = test_store().await;
     let conv = store
         .create(
+            "conv_reg_2",
             "default_tenant",
             &ConversationMetadata::new(),
             &[regression_message("preserve me")],
@@ -136,7 +137,7 @@ async fn regression_delete_preserves_items() {
 async fn regression_cursor_follows_sequence() {
     let store = test_store().await;
     let conv = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_reg_3", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     let data = serde_json::to_string(&regression_message("hello")).unwrap();
@@ -171,6 +172,7 @@ async fn regression_turn_after_an_item_deletion_appends() {
     let store = test_store().await;
     let conv = store
         .create(
+            "conv_reg_4",
             "default_tenant",
             &ConversationMetadata::new(),
             &[regression_message("first"), regression_message("last")],
@@ -205,7 +207,7 @@ async fn regression_concurrent_item_creation() {
     let store = test_store().await;
     let pool = store.pool_arc();
     let conv = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_reg_5", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     let barrier = Arc::new(tokio::sync::Barrier::new(10));
@@ -255,7 +257,7 @@ async fn insert_with_ids(
 async fn deletion_preserves_stored_response_history() {
     let store = test_store().await;
     let conv = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_reg_6", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     let inputs = vec![regression_message("keep response history")];
@@ -295,7 +297,7 @@ async fn deletion_preserves_stored_response_history() {
 async fn response_checkpoint_preserves_manual_items_after_conversation_deletion() {
     let store = test_store().await;
     let conv = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_reg_7", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     let first = regression_message("SAPPHIRE");
@@ -348,6 +350,7 @@ async fn item_operations_reject_another_tenant_and_another_conversations_cursor(
     let store = test_store().await;
     let conv = store
         .create(
+            "conv_reg_8a",
             "tenant_a",
             &ConversationMetadata::new(),
             &[regression_message("private")],
@@ -355,7 +358,7 @@ async fn item_operations_reject_another_tenant_and_another_conversations_cursor(
         .await
         .unwrap();
     let other = store
-        .create("tenant_a", &ConversationMetadata::new(), &[])
+        .create("conv_reg_8b", "tenant_a", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     let items = store
@@ -427,6 +430,7 @@ async fn regression_database_rejects_duplicate_items_and_rolls_back_all_batches(
     let store = test_store().await;
     let conversation = store
         .create(
+            "conv_reg_9",
             "default_tenant",
             &ConversationMetadata::new(),
             &[message_with_id("msg_existing", "original")],
@@ -471,6 +475,7 @@ async fn regression_duplicate_initial_items_roll_back_conversation_creation() {
     let stored = message_with_id("msg_duplicate", "first");
     store
         .create(
+            "conv_reg_10a",
             "default_tenant",
             &ConversationMetadata::new(),
             std::slice::from_ref(&stored),
@@ -479,6 +484,7 @@ async fn regression_duplicate_initial_items_roll_back_conversation_creation() {
         .unwrap();
     let error = store
         .create(
+            "conv_reg_10b",
             "default_tenant",
             &ConversationMetadata::new(),
             &[stored, message_with_id("msg_duplicate", "second")],
@@ -498,7 +504,7 @@ async fn regression_concurrent_insert_checks_membership_under_the_conversation_l
 
     let store = test_store().await;
     let conversation = store
-        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .create("conv_reg_11", "default_tenant", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
     let (first, second) = tokio::join!(
@@ -553,10 +559,11 @@ async fn response_history_keeps_each_occurrence_of_a_public_id() {
         vec![original.clone()]
     );
 
+    let parent = responses.get("resp_replay").await.expect("parent");
     responses
         .persist(
             "resp_next",
-            Some(&responses.get("resp_replay").await.expect("parent").into()),
+            Some((parent.response_id.as_str(), parent.history_item_ids.as_slice())),
             vec![updated.clone()],
             None,
             &metadata,
@@ -583,6 +590,7 @@ async fn response_history_does_not_reuse_another_tenants_item() {
     let original = message_with_id("msg_shared", "private content");
     let conversation = store
         .create(
+            "conv_reg_12",
             "other_tenant",
             &ConversationMetadata::new(),
             std::slice::from_ref(&original),

@@ -5,14 +5,15 @@ mod claude_code;
 mod tests;
 mod validation;
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::Value;
+use tokio_util::task::TaskTracker;
 
 use crate::executor::{ExecutorError, ExecutorResult, MessagesRequestContext, ParsedMessagesRequest};
-pub(in crate::executor) use crate::storage::messages::MAX_CHECKPOINT_BYTES;
-use crate::storage::messages::{MessageThreadLease, MessageThreadStore, MessageThreadStoreError};
+use crate::storage::messages::MessageThreadStore;
+use crate::storage::types::message_thread::MessageThreadState;
 use crate::storage::{DbPool, StorageError};
 use crate::types::messages::parameters::RequestField;
 use crate::types::messages::thread::{
@@ -20,8 +21,15 @@ use crate::types::messages::thread::{
     MessageThreadErrorInfo, MessageThreadErrorKind, MessageThreadErrorType, MessageThreadParam, MessagesThreadOwner,
     ThreadFingerprint,
 };
-use crate::types::messages::{MessageContent, MessageParam, MessagesRequest, UpstreamServerTools};
-use validation::validate_request;
+use crate::types::messages::{MessageContent, MessageParam, UpstreamServerTools};
+use validation::{validate_continuation, validate_request};
+
+pub(in crate::executor) const MAX_CHECKPOINT_BYTES: usize = 32 * 1024 * 1024;
+const THREAD_TTL_SECONDS: i64 = 300;
+const LEASE_SECONDS: i64 = 60;
+
+type ActiveLeaseMap = HashMap<String, (MessagesThreadOwner, String)>;
+type ActiveLeases = Mutex<ActiveLeaseMap>;
 
 /// Thread protocol or persistence failure, separate from inference failures.
 #[derive(Debug, thiserror::Error)]
@@ -31,7 +39,7 @@ pub struct MessagesThreadError {
     code: Option<MessageThreadErrorCode>,
     unsupported: Vec<String>,
     #[source]
-    source: Option<MessageThreadStoreError>,
+    source: Option<StorageError>,
 }
 
 impl MessagesThreadError {
@@ -44,11 +52,16 @@ impl MessagesThreadError {
         }
     }
 
-    fn coded(code: MessageThreadErrorCode, message: impl Into<String>) -> Self {
+    pub(super) fn coded(code: MessageThreadErrorCode, message: impl Into<String>) -> Self {
         Self {
             code: Some(code),
             ..Self::invalid(message)
         }
+    }
+
+    #[must_use]
+    pub fn code(&self) -> Option<MessageThreadErrorCode> {
+        self.code
     }
 
     pub(crate) fn unsupported(field: &str) -> Self {
@@ -93,41 +106,163 @@ impl MessagesThreadError {
     }
 }
 
-impl From<MessageThreadStoreError> for MessagesThreadError {
-    fn from(error: MessageThreadStoreError) -> Self {
-        match error {
-            MessageThreadStoreError::NotFound => Self::coded(
-                MessageThreadErrorCode::ThreadNotFound,
-                "message thread not found; replay the full conversation",
-            ),
-            MessageThreadStoreError::AlreadyContinued => Self::coded(
-                MessageThreadErrorCode::ThreadAlreadyContinued,
-                "message has already been continued",
-            ),
-            MessageThreadStoreError::InFlight => Self::coded(
-                MessageThreadErrorCode::ThreadContinueInFlight,
-                "message thread continuation is in flight",
-            ),
-            error => Self {
-                source: Some(error),
-                ..Self::invalid("message thread storage operation failed")
-            },
+impl From<StorageError> for MessagesThreadError {
+    fn from(error: StorageError) -> Self {
+        Self {
+            source: Some(error),
+            ..Self::invalid("message thread storage operation failed")
         }
     }
+}
+
+#[derive(Debug, Default)]
+struct ThreadServiceInner {
+    storage: MessageThreadStore,
+    active: ActiveLeases,
+    cleanup: TaskTracker,
 }
 
 /// Protocol service backed by SQLite/Postgres. Default is disabled for stateless callers.
 #[derive(Clone, Debug, Default)]
 pub struct MessagesThreadStore {
-    storage: MessageThreadStore,
+    inner: Arc<ThreadServiceInner>,
 }
 
 impl MessagesThreadStore {
     #[must_use]
     pub fn new(pool: Arc<DbPool>) -> Self {
         Self {
-            storage: MessageThreadStore::new(pool),
+            inner: Arc::new(ThreadServiceInner {
+                storage: MessageThreadStore::new(pool),
+                ..ThreadServiceInner::default()
+            }),
         }
+    }
+
+    fn active_leases(&self) -> MutexGuard<'_, ActiveLeaseMap> {
+        self.inner
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Loads an unexpired, continuable checkpoint without modifying its lease or lifetime.
+    ///
+    /// # Errors
+    /// Returns typed thread-state or storage errors when the parent cannot be continued.
+    pub async fn load(
+        &self,
+        owner: &MessagesThreadOwner,
+        id: &str,
+    ) -> Result<MessageThreadCheckpoint, MessagesThreadError> {
+        let current = now();
+        let row = self.inner.storage.load(owner, id, current).await?.ok_or_else(|| {
+            MessagesThreadError::coded(
+                MessageThreadErrorCode::ThreadNotFound,
+                "message thread not found; replay the full conversation",
+            )
+        })?;
+        match row.state {
+            MessageThreadState::Consumed => {
+                return Err(MessagesThreadError::coded(
+                    MessageThreadErrorCode::ThreadAlreadyContinued,
+                    "message has already been continued",
+                ));
+            }
+            MessageThreadState::InFlight if row.lease_until > current => {
+                return Err(MessagesThreadError::coded(
+                    MessageThreadErrorCode::ThreadContinueInFlight,
+                    "message thread continuation is in flight",
+                ));
+            }
+            MessageThreadState::Ready | MessageThreadState::InFlight => {}
+        }
+        Ok(MessageThreadCheckpoint::try_from(row)?)
+    }
+
+    /// Atomically reserves a validated parent across all gateway instances.
+    ///
+    /// # Errors
+    /// Returns a state conflict or storage error if reservation fails.
+    pub async fn reserve(
+        &self,
+        owner: MessagesThreadOwner,
+        id: String,
+    ) -> Result<MessageThreadLease, MessagesThreadError> {
+        let token = uuid::Uuid::now_v7().to_string();
+        let current = now();
+        let reserved = self
+            .inner
+            .storage
+            .reserve(&owner, &id, &token, current, current + LEASE_SECONDS)
+            .await?;
+        if !reserved {
+            // Resolve the same typed state errors as load, without extending expiry.
+            self.load(&owner, &id).await?;
+            return Err(MessagesThreadError::coded(
+                MessageThreadErrorCode::ThreadContinueInFlight,
+                "message thread continuation is in flight",
+            ));
+        }
+        self.active_leases().insert(token.clone(), (owner.clone(), id.clone()));
+        Ok(MessageThreadLease {
+            service: self.clone(),
+            owner,
+            id,
+            token,
+            completed: false,
+        })
+    }
+
+    /// Consumes the parent lease and saves the completed child checkpoint in one transaction.
+    /// A missing child checkpoint (refusal/fallback) still consumes the parent.
+    ///
+    /// # Errors
+    /// Returns `PayloadTooLarge` when exceeding 32 MiB, `Conflict` when the lease was lost or mismatched, or
+    /// `Persistence` on database failure.
+    pub async fn publish(
+        &self,
+        owner: &MessagesThreadOwner,
+        id: &str,
+        checkpoint: Option<&MessageThreadCheckpoint>,
+        mut lease: Option<MessageThreadLease>,
+    ) -> ExecutorResult<()> {
+        let encoded = checkpoint
+            .map(String::try_from)
+            .transpose()
+            .map_err(|source| ExecutorError::Persistence(Box::new(ExecutorError::Storage(source))))?;
+        if encoded.as_ref().is_some_and(|body| body.len() > MAX_CHECKPOINT_BYTES) {
+            return Err(ExecutorError::PayloadTooLarge(
+                "message thread checkpoint exceeds 32 MiB".into(),
+            ));
+        }
+        if lease.as_ref().is_some_and(|parent| parent.owner != *owner) {
+            return Err(lease_lost());
+        }
+        let current = now();
+        let parent = lease
+            .as_ref()
+            .map(|parent| (&parent.owner, parent.id.as_str(), parent.token.as_str()));
+        let published = self
+            .inner
+            .storage
+            .publish(
+                owner,
+                id,
+                encoded.as_deref(),
+                current + THREAD_TTL_SECONDS,
+                parent,
+                current,
+            )
+            .await
+            .map_err(|source| ExecutorError::Persistence(Box::new(ExecutorError::Storage(source))))?;
+        if !published {
+            return Err(lease_lost());
+        }
+        if let Some(parent) = &mut lease {
+            parent.completed = true;
+        }
+        Ok(())
     }
 
     /// Renew active leases and expire old records, without keeping an in-memory history cache.
@@ -135,11 +270,29 @@ impl MessagesThreadStore {
     /// # Errors
     /// Returns a storage failure; an expired lease cannot publish a stale completion.
     pub async fn maintain(&self) -> Result<(), MessagesThreadError> {
-        Ok(self.storage.maintain().await?)
+        if !self.inner.storage.is_configured() {
+            return Ok(());
+        }
+        let active: Vec<_> = self
+            .active_leases()
+            .iter()
+            .map(|(token, (owner, id))| (token.clone(), owner.clone(), id.clone()))
+            .collect();
+        for (token, owner, id) in active {
+            let current = now();
+            self.inner
+                .storage
+                .renew(&owner, &id, &token, current, current + LEASE_SECONDS)
+                .await?;
+        }
+        self.inner.storage.expire(now()).await?;
+        Ok(())
     }
 
+    /// Joins every cancellation cleanup operation after request handlers drain.
     pub async fn shutdown(&self) {
-        self.storage.shutdown().await;
+        self.inner.cleanup.close();
+        self.inner.cleanup.wait().await;
     }
 
     #[must_use]
@@ -157,8 +310,8 @@ impl MessagesThreadStore {
         owner: MessagesThreadOwner,
         betas: Vec<String>,
     ) -> Result<PreparedMessagesThread, MessagesThreadError> {
-        if !self.storage.is_configured() {
-            return Err(MessageThreadStoreError::Storage(StorageError::NotConfigured).into());
+        if !self.inner.storage.is_configured() {
+            return Err(StorageError::NotConfigured.into());
         }
         let request = &mut parsed.typed;
         let claude_code = claude_code::enabled(&betas);
@@ -183,7 +336,7 @@ impl MessagesThreadStore {
                 paused: false,
             },
             MessageThreadParam::Continue { previous_message_id } => {
-                let stored = self.storage.load(&owner, &previous_message_id).await?;
+                let stored = self.load(&owner, &previous_message_id).await?;
                 if claude_code {
                     claude_code::validate_repeated_fields(request, &stored)?;
                 }
@@ -193,7 +346,7 @@ impl MessagesThreadStore {
                 if validation::cache_breakpoints(request) > 4 {
                     return Err(MessagesThreadError::unsupported("cache_control"));
                 }
-                lease = Some(self.storage.reserve(owner.clone(), previous_message_id).await?);
+                lease = Some(self.reserve(owner.clone(), previous_message_id).await?);
                 let MessageThreadCheckpoint {
                     mut messages,
                     system,
@@ -213,7 +366,7 @@ impl MessagesThreadStore {
             }
         };
         let turn = MessagesThreadTurn {
-            storage: self.storage.clone(),
+            service: self.clone(),
             lease,
             owner,
             checkpoint,
@@ -223,35 +376,42 @@ impl MessagesThreadStore {
     }
 }
 
-fn validate_continuation(
-    request: &MessagesRequest,
-    stored: &MessageThreadCheckpoint,
-    fingerprint: &ThreadFingerprint,
-    betas: &BTreeSet<String>,
-) -> Result<(), MessagesThreadError> {
-    let mut changed = fingerprint.differing_fields(&stored.fingerprint);
-    if betas != &stored.betas {
-        changed.push("anthropic-beta");
-    }
-    if !changed.is_empty() {
-        return Err(MessagesThreadError::coded(
-            MessageThreadErrorCode::ThreadFingerprintMismatch,
-            format!("thread fixed fields differ: {}", changed.join(", ")),
-        ));
-    }
-    let first = request.messages.first();
-    if stored.paused {
-        if first.is_some() {
-            return Err(MessagesThreadError::invalid(
-                "a paused thread requires an empty messages list",
-            ));
+/// Cancellation-safe lease; asynchronous release tasks are tracked and joined.
+#[derive(Debug)]
+pub struct MessageThreadLease {
+    service: MessagesThreadStore,
+    owner: MessagesThreadOwner,
+    id: String,
+    token: String,
+    completed: bool,
+}
+
+impl Drop for MessageThreadLease {
+    fn drop(&mut self) {
+        self.service.active_leases().remove(&self.token);
+        if self.completed || !self.service.inner.storage.is_configured() {
+            return;
         }
-    } else if first.is_none_or(|message| message.role != "user") {
-        return Err(MessagesThreadError::invalid(
-            "thread continuation must start with a new user message",
-        ));
+        let storage = self.service.inner.storage.clone();
+        let token = self.token.clone();
+        if tokio::runtime::Handle::try_current().is_err() {
+            tracing::warn!("message thread lease dropped outside runtime; it will expire");
+            return;
+        }
+        self.service.inner.cleanup.spawn(async move {
+            if let Err(error) = storage.release(&token).await {
+                tracing::error!(%error, "failed to release message thread lease; it will expire");
+            }
+        });
     }
-    Ok(())
+}
+
+fn lease_lost() -> ExecutorError {
+    ExecutorError::Conflict("message thread continuation lease was lost".into())
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
 }
 
 #[derive(Debug)]
@@ -295,7 +455,7 @@ impl ThreadRetention {
 
 #[derive(Debug)]
 pub(in crate::executor) struct MessagesThreadTurn {
-    storage: MessageThreadStore,
+    service: MessagesThreadStore,
     lease: Option<MessageThreadLease>,
     owner: MessagesThreadOwner,
     checkpoint: MessageThreadCheckpoint,
@@ -323,15 +483,8 @@ impl MessagesThreadTurn {
                 Some(&self.checkpoint)
             }
         };
-        self.storage
+        self.service
             .publish(&self.owner, &self.message_id, checkpoint, self.lease)
             .await
-            .map_err(|error| match error {
-                MessageThreadStoreError::TooLarge => ExecutorError::PayloadTooLarge(error.to_string()),
-                MessageThreadStoreError::Storage(source) => {
-                    ExecutorError::Persistence(Box::new(ExecutorError::Storage(source)))
-                }
-                error => ExecutorError::Conflict(error.to_string()),
-            })
     }
 }

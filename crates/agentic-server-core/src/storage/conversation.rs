@@ -12,21 +12,29 @@ use super::types::conversation::encode_metadata;
 use super::types::item::{decode_public, encode};
 use super::types::response::decode_turn_metadata;
 use super::types::{
-    ConversationData, ConversationSnapshot, QueuedTurn, ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult,
+    ConversationData, ConversationSnapshot, ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult,
 };
 use crate::types::conversations::ConversationMetadata;
 use crate::types::io::InOutItem;
 use crate::types::io::ItemOrder;
 use crate::types::request_response::ResponsePayload;
-use crate::utils::common::{serialize_to_string, uuid7_str};
+use crate::utils::common::serialize_to_string;
 
-/// One turn's writes: its response row, items, snapshot and metadata, and the claim of a queued background turn.
-struct TurnWrite<'a> {
-    response_id: &'a str,
-    items: Vec<InOutItem>,
-    snapshot: Option<&'a ResponsePayload>,
-    metadata: &'a ResponseMetadata,
-    claim: Option<Claim<'a>>,
+/// Optimistic check on a conversation's `latest_response_id` before a turn writes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum LatestTurnCheck<'a> {
+    #[default]
+    Any,
+    Exact(Option<&'a str>),
+}
+
+/// One turn's writes, optionally carrying a queued background claim.
+pub(crate) struct TurnWrite<'a> {
+    pub response_id: &'a str,
+    pub items: Vec<InOutItem>,
+    pub snapshot: Option<&'a ResponsePayload>,
+    pub metadata: &'a ResponseMetadata,
+    pub claim: Option<Claim<'a>>,
 }
 
 /// Conversation storage operations.
@@ -53,22 +61,22 @@ impl ConversationStore {
         self.pool.as_deref().ok_or(StorageError::NotConfigured)
     }
 
-    /// Creates a tenant-owned conversation and its initial items atomically.
+    /// Creates a tenant-owned conversation with the caller-supplied ID and its initial items atomically.
     ///
     /// # Errors
     /// Returns an error if an item ID is invalid, or serialization or persistence fails.
     pub async fn create(
         &self,
+        id: &str,
         tenant_id: &str,
         metadata: &ConversationMetadata,
         items: &[InOutItem],
     ) -> StoreResult<ConversationData> {
         let items = items.iter().map(encode).collect::<StoreResult<Vec<_>>>()?;
         let metadata = encode_metadata(metadata)?;
-        let id = uuid7_str("conv_");
         let mut tx = self.pool()?.begin().await?;
-        let row = conversation::create_in_tx(&mut tx, &id, Some(tenant_id), Some(&metadata)).await?;
-        item::create_in_tx(&mut tx, items, Some(&id)).await?;
+        let row = conversation::create_in_tx(&mut tx, id, Some(tenant_id), Some(&metadata)).await?;
+        item::create_in_tx(&mut tx, items, Some(id)).await?;
         tx.commit().await?;
         row.try_into()
     }
@@ -121,18 +129,15 @@ impl ConversationStore {
         })
     }
 
-    /// Persists a conversation turn: appends its new items after whatever the conversation holds now, as `OpenAI`
-    /// does, and stores the response with its snapshot and metadata as the latest turn. `checkpoint` is the
-    /// conversation as this turn rehydrated it.
+    /// Persists a conversation turn: appends its new items after whatever the conversation holds now and stores the
+    /// response with its snapshot and metadata as the latest turn.
     ///
     /// # Errors
-    ///
-    /// Returns [`StorageError::ConversationConflict`] if the checkpoint requires the latest turn and another turn was
-    /// stored since, and [`StorageError`] if the conversation was not found or a database operation fails.
+    /// Returns [`StorageError`] if the conversation was not found or a database operation fails.
     pub async fn persist(
         &self,
         conversation_id: &str,
-        checkpoint: &ResponseCheckpoint,
+        history_item_ids: &[String],
         response_id: &str,
         new_items: Vec<InOutItem>,
         snapshot: Option<&ResponsePayload>,
@@ -145,37 +150,23 @@ impl ConversationStore {
             metadata,
             claim: None,
         };
-        self.insert(conversation_id, checkpoint, turn).await
+        self.persist_turn(conversation_id, history_item_ids, LatestTurnCheck::Any, turn)
+            .await?;
+        Ok(())
     }
 
-    /// [`Self::persist`] for a background turn stored as `queued` before it runs. The response keeps the request's
-    /// items so they are listed and continued while it runs, but the conversation gains them, with the output, only
-    /// when the turn finishes, as `OpenAI`'s does: a cancelled or failed turn leaves the conversation unchanged.
+    /// Persists a foreground or queued background turn with an optional optimistic `latest_response_id` check.
+    /// Returns `Ok(false)` without writing when `expected_latest` does not match the locked conversation row.
     ///
     /// # Errors
-    /// As [`Self::persist`].
-    pub(crate) async fn enqueue_background(
+    /// Returns [`StorageError`] if the conversation was not found or a database operation fails.
+    pub(crate) async fn persist_turn(
         &self,
         conversation_id: &str,
-        checkpoint: &ResponseCheckpoint,
-        turn: QueuedTurn<'_>,
-    ) -> StoreResult<()> {
-        let turn = TurnWrite {
-            response_id: turn.response_id,
-            items: turn.items,
-            snapshot: Some(turn.snapshot),
-            metadata: turn.metadata,
-            claim: Some(turn.claim),
-        };
-        self.insert(conversation_id, checkpoint, turn).await
-    }
-
-    async fn insert(
-        &self,
-        conversation_id: &str,
-        checkpoint: &ResponseCheckpoint,
+        history_item_ids: &[String],
+        expected_latest: LatestTurnCheck<'_>,
         turn: TurnWrite<'_>,
-    ) -> StoreResult<()> {
+    ) -> StoreResult<bool> {
         let TurnWrite {
             response_id,
             items,
@@ -192,14 +183,14 @@ impl ConversationStore {
         let conversation = conversation::lock_in_tx(&mut tx, conversation_id)
             .await
             .map_err(|error| conversation_error(error, conversation_id))?;
-        if checkpoint.requires_latest && conversation.latest_response_id != checkpoint.response_id {
-            return Err(StorageError::ConversationConflict {
-                conversation_id: conversation_id.to_owned(),
-            });
+        if let LatestTurnCheck::Exact(expected) = expected_latest
+            && conversation.latest_response_id.as_deref() != expected
+        {
+            return Ok(false);
         }
         // The response keeps the history the turn continued, as OpenAI does: items added to or removed from the
         // conversation while the turn ran are not part of it.
-        let mut history_item_ids = checkpoint.history_item_ids.clone();
+        let mut history_item_ids = history_item_ids.to_vec();
         // A queued background turn's items join the conversation when it finishes.
         let joins = claim.is_none().then_some(conversation_id);
         let created = item::create_in_tx(&mut tx, new_items, joins).await?;
@@ -223,7 +214,7 @@ impl ConversationStore {
         }
         tx.commit().await?;
 
-        Ok(())
+        Ok(true)
     }
 
     /// Retrieve a conversation owned by the tenant.

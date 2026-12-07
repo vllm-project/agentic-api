@@ -1,9 +1,13 @@
 //! Thread admission over the shared typed Messages request.
 
+use std::collections::BTreeSet;
+
 use super::{MessagesThreadError, claude_code};
 use crate::types::messages::ContentBlock;
 use crate::types::messages::parameters::{ContextEdit, ThinkingKeep};
-use crate::types::messages::thread::{MESSAGE_THREADS_BETA, MessageThreadParam};
+use crate::types::messages::thread::{
+    MESSAGE_THREADS_BETA, MessageThreadCheckpoint, MessageThreadErrorCode, MessageThreadParam, ThreadFingerprint,
+};
 use crate::types::messages::{MessageContent, MessagesRequest, SystemPrompt};
 
 pub(super) fn validate_request(request: &MessagesRequest, betas: &[String]) -> Result<(), MessagesThreadError> {
@@ -92,4 +96,35 @@ pub(super) fn cache_breakpoints(request: &MessagesRequest) -> usize {
                 MessageContent::Blocks(blocks) => blocks.iter().map(ContentBlock::cache_breakpoints).sum(),
             })
             .sum::<usize>()
+}
+
+pub(super) fn validate_continuation(
+    request: &MessagesRequest,
+    stored: &MessageThreadCheckpoint,
+    fingerprint: &ThreadFingerprint,
+    betas: &BTreeSet<String>,
+) -> Result<(), MessagesThreadError> {
+    let mut changed = fingerprint.differing_fields(&stored.fingerprint);
+    if betas != &stored.betas {
+        changed.push("anthropic-beta");
+    }
+    if !changed.is_empty() {
+        return Err(MessagesThreadError::coded(
+            MessageThreadErrorCode::ThreadFingerprintMismatch,
+            format!("thread fixed fields differ: {}", changed.join(", ")),
+        ));
+    }
+    let first = request.messages.first();
+    if stored.paused {
+        if first.is_some() {
+            return Err(MessagesThreadError::invalid(
+                "a paused thread requires an empty messages list",
+            ));
+        }
+    } else if first.is_none_or(|message| message.role != "user") {
+        return Err(MessagesThreadError::invalid(
+            "thread continuation must start with a new user message",
+        ));
+    }
+    Ok(())
 }

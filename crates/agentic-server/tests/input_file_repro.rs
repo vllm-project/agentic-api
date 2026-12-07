@@ -202,7 +202,12 @@ impl Fixture {
         let reference = if conversation {
             let store = ConversationStore::new(Arc::clone(&self.pool));
             let data = store
-                .create("default_tenant", &ConversationMetadata::new(), &[])
+                .create(
+                    &format!("conv_{response_id}"),
+                    "default_tenant",
+                    &ConversationMetadata::new(),
+                    &[],
+                )
                 .await
                 .expect("create conversation");
             persist_turn(&store, &data.conversation_id, response_id, vec![placeholder], &metadata)

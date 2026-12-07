@@ -11,9 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use agentic_core::storage::{
-    ConversationStore, DbPool, ResponseCheckpoint, ResponseMetadata, ResponseStore, create_pool_with_schema,
-};
+use agentic_core::storage::{ConversationStore, DbPool, ResponseMetadata, ResponseStore, create_pool_with_schema};
 use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::event::MessageStatus;
 use agentic_core::types::io::{InOutItem, InputItem, InputMessage, InputMessageContent, OutputItem, OutputMessage};
@@ -62,13 +60,13 @@ async fn seed_response(store: &ResponseStore, items: usize) -> String {
 
 async fn seed_conversation(store: &ConversationStore, items: usize) -> String {
     let conversation = store
-        .create(TENANT, &ConversationMetadata::new(), &[])
+        .create(&next_id("conv_"), TENANT, &ConversationMetadata::new(), &[])
         .await
         .expect("create conversation");
     store
         .persist(
             &conversation.conversation_id,
-            &ResponseCheckpoint::default(),
+            &[],
             &next_id("resp_"),
             history(items),
             None,
@@ -107,9 +105,9 @@ fn bench_conversation_rehydrate(c: &mut Criterion, rt: &Runtime, store: &Convers
 fn bench_response_persist(c: &mut Criterion, rt: &Runtime, store: &ResponseStore) {
     let mut group = c.benchmark_group("response_persist");
     for items in HISTORY_ITEMS {
-        let parent: ResponseCheckpoint = rt.block_on(async {
+        let parent = rt.block_on(async {
             let id = seed_response(store, items).await;
-            store.get(&id).await.expect("parent").into()
+            store.get(&id).await.expect("parent")
         });
         group.bench_with_input(BenchmarkId::from_parameter(items), &parent, |b, parent| {
             b.to_async(rt).iter_batched(
@@ -118,7 +116,7 @@ fn bench_response_persist(c: &mut Criterion, rt: &Runtime, store: &ResponseStore
                     store
                         .persist(
                             &id,
-                            Some(parent),
+                            Some((parent.response_id.as_str(), parent.history_item_ids.as_slice())),
                             black_box(new_items),
                             None,
                             &ResponseMetadata::default(),
@@ -149,7 +147,7 @@ fn bench_conversation_persist(c: &mut Criterion, rt: &Runtime, store: &Conversat
                     store
                         .persist(
                             &id,
-                            &checkpoint,
+                            &checkpoint.history_item_ids,
                             &response_id,
                             black_box(new_items),
                             None,

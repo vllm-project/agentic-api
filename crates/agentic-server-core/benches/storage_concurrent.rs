@@ -51,7 +51,14 @@ async fn persist_turn(
 ) -> StoreResult<()> {
     let checkpoint = store.rehydrate(conversation_id).await?.checkpoint;
     store
-        .persist(conversation_id, &checkpoint, response_id, items, None, metadata)
+        .persist(
+            conversation_id,
+            &checkpoint.history_item_ids,
+            response_id,
+            items,
+            None,
+            metadata,
+        )
         .await
 }
 
@@ -111,7 +118,12 @@ fn bench_concurrent_conversation_persist(c: &mut Criterion, store: &Conversation
                         let store = store.clone();
                         async move {
                             store
-                                .create("default_tenant", &ConversationMetadata::new(), &[])
+                                .create(
+                                    &format!("conv_{}", next_id()),
+                                    "default_tenant",
+                                    &ConversationMetadata::new(),
+                                    &[],
+                                )
                                 .await
                                 .expect("create conversation")
                                 .conversation_id
@@ -155,7 +167,12 @@ fn bench_concurrent_conversation_rehydrate(c: &mut Criterion, store: &Conversati
 
     let conversation_id = rt.block_on(async {
         let conv = store
-            .create("default_tenant", &ConversationMetadata::new(), &[])
+            .create(
+                &format!("conv_{}", next_id()),
+                "default_tenant",
+                &ConversationMetadata::new(),
+                &[],
+            )
             .await
             .expect("create conversation");
         persist_turn(
@@ -227,7 +244,12 @@ fn bench_concurrent_conversation_persist_independent(c: &mut Criterion, store: &
                             for _ in 0..concurrency {
                                 ids.push(
                                     store
-                                        .create("default_tenant", &ConversationMetadata::new(), &[])
+                                        .create(
+                                            &format!("conv_{}", next_id()),
+                                            "default_tenant",
+                                            &ConversationMetadata::new(),
+                                            &[],
+                                        )
                                         .await
                                         .expect("create conversation")
                                         .conversation_id,
@@ -280,7 +302,12 @@ fn bench_concurrent_conversation_rehydrate_independent(c: &mut Criterion, store:
         let mut ids = Vec::with_capacity(max_concurrency);
         for _ in 0..max_concurrency {
             let conv = store
-                .create("default_tenant", &ConversationMetadata::new(), &[])
+                .create(
+                    &format!("conv_{}", next_id()),
+                    "default_tenant",
+                    &ConversationMetadata::new(),
+                    &[],
+                )
                 .await
                 .expect("create conversation");
             persist_turn(
@@ -355,7 +382,12 @@ fn bench_concurrent_conversation_mixed_read_write(c: &mut Criterion) {
                         let writer_store = ConversationStore::new(writer_pool);
                         let reader_store = ConversationStore::new(reader_pool);
                         let conversation_id = writer_store
-                            .create("default_tenant", &ConversationMetadata::new(), &[])
+                            .create(
+                                &format!("conv_{}", next_id()),
+                                "default_tenant",
+                                &ConversationMetadata::new(),
+                                &[],
+                            )
                             .await
                             .expect("create conversation")
                             .conversation_id;
