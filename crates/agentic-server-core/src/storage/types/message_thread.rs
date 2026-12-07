@@ -1,4 +1,4 @@
-//! Typed state of a persisted Messages checkpoint.
+//! Typed state and conversions for persisted Messages thread checkpoints.
 
 use super::StorageError;
 use crate::storage::models::message_thread::MessageThread;
@@ -26,21 +26,54 @@ impl TryFrom<String> for MessageThreadState {
     }
 }
 
-impl TryFrom<MessageThread> for MessageThreadCheckpoint {
+/// Typed persisted Messages thread record returned by `storage::messages::MessageThreadStore`.
+#[derive(Debug)]
+pub(crate) struct StoredMessageThread {
+    pub state: MessageThreadState,
+    pub lease_until: i64,
+    pub checkpoint: Option<MessageThreadCheckpoint>,
+}
+
+impl TryFrom<MessageThread> for StoredMessageThread {
     type Error = StorageError;
 
     fn try_from(row: MessageThread) -> Result<Self, Self::Error> {
         let checkpoint = row
             .checkpoint
-            .ok_or_else(|| StorageError::Validation("stored Messages checkpoint is missing".to_owned()))?;
-        serde_json::from_str(&checkpoint).map_err(StorageError::Serialization)
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(StorageError::Serialization)?;
+        Ok(Self {
+            state: row.state,
+            lease_until: row.lease_until,
+            checkpoint,
+        })
     }
 }
 
-impl TryFrom<&MessageThreadCheckpoint> for String {
+/// Validated serialized form of a [`MessageThreadCheckpoint`] owned by `storage/types`.
+#[derive(Debug, Clone)]
+pub(crate) struct EncodedMessageThreadCheckpoint(String);
+
+impl EncodedMessageThreadCheckpoint {
+    #[must_use]
+    pub(crate) fn byte_len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[must_use]
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<&MessageThreadCheckpoint> for EncodedMessageThreadCheckpoint {
     type Error = StorageError;
 
     fn try_from(checkpoint: &MessageThreadCheckpoint) -> Result<Self, Self::Error> {
-        serde_json::to_string(checkpoint).map_err(StorageError::Serialization)
+        serde_json::to_string(checkpoint)
+            .map(Self)
+            .map_err(StorageError::Serialization)
     }
 }

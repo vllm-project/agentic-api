@@ -71,7 +71,12 @@ impl ResponseHandler {
                 parents.push(child_id);
             }
         }
-        tx.delete(response_id).await?;
+        if !tx.delete(response_id).await? {
+            return Err(StorageError::ResponseNotFound {
+                id: response_id.to_owned(),
+            }
+            .into());
+        }
         tx.commit().await?;
         Ok(())
     }

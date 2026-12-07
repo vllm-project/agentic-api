@@ -13,7 +13,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::executor::{ExecutorError, ExecutorResult, MessagesRequestContext, ParsedMessagesRequest};
 use crate::storage::messages::MessageThreadStore;
-use crate::storage::types::message_thread::MessageThreadState;
+use crate::storage::types::message_thread::{EncodedMessageThreadCheckpoint, MessageThreadState};
 use crate::storage::{DbPool, StorageError};
 use crate::types::messages::parameters::RequestField;
 use crate::types::messages::thread::{
@@ -156,20 +156,20 @@ impl MessagesThreadStore {
         id: &str,
     ) -> Result<MessageThreadCheckpoint, MessagesThreadError> {
         let current = now();
-        let row = self.inner.storage.load(owner, id, current).await?.ok_or_else(|| {
+        let record = self.inner.storage.load(owner, id, current).await?.ok_or_else(|| {
             MessagesThreadError::coded(
                 MessageThreadErrorCode::ThreadNotFound,
                 "message thread not found; replay the full conversation",
             )
         })?;
-        match row.state {
+        match record.state {
             MessageThreadState::Consumed => {
                 return Err(MessagesThreadError::coded(
                     MessageThreadErrorCode::ThreadAlreadyContinued,
                     "message has already been continued",
                 ));
             }
-            MessageThreadState::InFlight if row.lease_until > current => {
+            MessageThreadState::InFlight if record.lease_until > current => {
                 return Err(MessagesThreadError::coded(
                     MessageThreadErrorCode::ThreadContinueInFlight,
                     "message thread continuation is in flight",
@@ -177,7 +177,9 @@ impl MessagesThreadStore {
             }
             MessageThreadState::Ready | MessageThreadState::InFlight => {}
         }
-        Ok(MessageThreadCheckpoint::try_from(row)?)
+        record
+            .checkpoint
+            .ok_or_else(|| StorageError::Validation("stored Messages checkpoint is missing".to_owned()).into())
     }
 
     /// Atomically reserves a validated parent across all gateway instances.
@@ -228,10 +230,13 @@ impl MessagesThreadStore {
         mut lease: Option<MessageThreadLease>,
     ) -> ExecutorResult<()> {
         let encoded = checkpoint
-            .map(String::try_from)
+            .map(EncodedMessageThreadCheckpoint::try_from)
             .transpose()
             .map_err(|source| ExecutorError::Persistence(Box::new(ExecutorError::Storage(source))))?;
-        if encoded.as_ref().is_some_and(|body| body.len() > MAX_CHECKPOINT_BYTES) {
+        if encoded
+            .as_ref()
+            .is_some_and(|body| body.byte_len() > MAX_CHECKPOINT_BYTES)
+        {
             return Err(ExecutorError::PayloadTooLarge(
                 "message thread checkpoint exceeds 32 MiB".into(),
             ));
@@ -249,7 +254,7 @@ impl MessagesThreadStore {
             .publish(
                 owner,
                 id,
-                encoded.as_deref(),
+                encoded.as_ref(),
                 current + THREAD_TTL_SECONDS,
                 parent,
                 current,

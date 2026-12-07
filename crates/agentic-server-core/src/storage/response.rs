@@ -134,19 +134,6 @@ impl ResponseStore {
         Ok(ResponseTransaction(self.pool()?.begin().await?))
     }
 
-    /// Deletes a single response row without deleting shared history items.
-    ///
-    /// # Errors
-    /// Returns an error if the response is missing, storage is disabled, or deletion fails.
-    pub async fn delete(&self, response_id: &str) -> StoreResult<()> {
-        if !response::delete(self.pool()?, response_id).await? {
-            return Err(StorageError::ResponseNotFound {
-                id: response_id.to_owned(),
-            });
-        }
-        Ok(())
-    }
-
     /// Resolve supplied public item IDs to their stored public items, in one query, when storage is configured.
     ///
     /// # Errors

@@ -6,7 +6,7 @@ use agentic_core::types::conversations::ConversationMetadata;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use agentic_core::executor::ResponseHandler;
+use agentic_core::executor::{ExecutorError, ResponseHandler};
 use agentic_core::storage::models::{conversation as conversation_model, response as response_model};
 use agentic_core::storage::{
     ConversationStore, DbPool, ResponseMetadata, ResponseStore, StorageError, create_pool_with_schema,
@@ -68,14 +68,18 @@ async fn turn(store: &ResponseStore, id: &str, previous: Option<&str>) {
 async fn deleting_a_response_removes_the_resource_and_keeps_history_rows() {
     let pool = pool().await;
     let store = ResponseStore::new(Arc::clone(&pool));
+    let handler = ResponseHandler::new(store.clone());
     turn(&store, "resp_only", None).await;
     assert_eq!(item_count(&pool).await, 2);
 
-    store.delete("resp_only").await.unwrap();
+    handler.delete("resp_only").await.unwrap();
     assert_eq!(item_count(&pool).await, 2);
     assert!(store.get("resp_only").await.unwrap_err().is_not_found());
     assert!(store.rehydrate("resp_only").await.unwrap_err().is_not_found());
-    assert!(store.delete("resp_only").await.unwrap_err().is_not_found());
+    assert!(matches!(
+        handler.delete("resp_only").await,
+        Err(ExecutorError::Storage(error)) if error.is_not_found()
+    ));
 }
 
 #[tokio::test]
@@ -129,10 +133,49 @@ async fn deleting_a_parent_removes_its_context_and_preserves_child_history_order
 }
 
 #[tokio::test]
+async fn deleting_a_parent_rolls_back_earlier_descendant_updates_on_malformed_descendant() {
+    let pool = pool().await;
+    let store = ResponseStore::new(Arc::clone(&pool));
+    let handler = ResponseHandler::new(store.clone());
+    // Direct children `resp_a` and `resp_b` are rewritten before traversing `resp_a`'s malformed child `resp_grandchild`.
+    turn(&store, "resp_parent", None).await;
+    turn(&store, "resp_a", Some("resp_parent")).await;
+    turn(&store, "resp_b", Some("resp_parent")).await;
+    turn(&store, "resp_grandchild", Some("resp_a")).await;
+    let original_parent = store.get("resp_parent").await.unwrap();
+    let original_a = store.get("resp_a").await.unwrap();
+    let original_b = store.get("resp_b").await.unwrap();
+
+    sqlx::query("UPDATE responses SET history_item_ids = 'not-json' WHERE id = 'resp_grandchild'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+    let error = handler.delete("resp_parent").await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ExecutorError::Storage(StorageError::InvalidResponseHistory { ref response_id }) if response_id == "resp_grandchild"
+        ),
+        "unexpected error: {error}"
+    );
+
+    let after_parent = store.get("resp_parent").await.unwrap();
+    assert_eq!(after_parent.history_item_ids, original_parent.history_item_ids);
+    let after_a = store.get("resp_a").await.unwrap();
+    assert_eq!(after_a.previous_response_id, original_a.previous_response_id);
+    assert_eq!(after_a.history_item_ids, original_a.history_item_ids);
+    let after_b = store.get("resp_b").await.unwrap();
+    assert_eq!(after_b.previous_response_id, original_b.previous_response_id);
+    assert_eq!(after_b.history_item_ids, original_b.history_item_ids);
+    assert_eq!(item_count(&pool).await, 8);
+}
+
+#[tokio::test]
 async fn deleting_a_conversation_latest_response_clears_its_pointer_and_keeps_items() {
     let pool = pool().await;
     let conversations = ConversationStore::new(Arc::clone(&pool));
-    let responses = ResponseStore::new(Arc::clone(&pool));
+    let responses = ResponseHandler::new(ResponseStore::new(Arc::clone(&pool)));
     let conversation = conversations
         .create("conv_del", "default_tenant", &ConversationMetadata::new(), &[])
         .await
