@@ -123,25 +123,25 @@ pub(crate) fn generated_server_file_config(
     max_request_body_size: NonZeroUsize,
     rate_limit: Option<RateLimitConfig>,
 ) -> ServerFileConfig {
+    let rate_limit_requests_per_minute = cli_rate_limit
+        .rate_limit_requests_per_minute
+        .is_none()
+        .then(|| rate_limit.map(RateLimitConfig::requests_per_minute))
+        .flatten();
+    let rate_limit_burst = (rate_limit_requests_per_minute.is_some() && cli_rate_limit.rate_limit_burst.is_none())
+        .then(|| {
+            rate_limit
+                .filter(|cfg| cfg.burst() != cfg.requests_per_minute())
+                .map(RateLimitConfig::burst)
+        })
+        .flatten();
     ServerFileConfig {
         max_request_body_size_bytes: cli_max_body
             .is_none()
             .then_some(max_request_body_size)
             .filter(|&size| size != DEFAULT_MAX_REQUEST_BODY_SIZE),
-        rate_limit_requests_per_minute: cli_rate_limit
-            .rate_limit_requests_per_minute
-            .is_none()
-            .then(|| rate_limit.map(RateLimitConfig::requests_per_minute))
-            .flatten(),
-        rate_limit_burst: cli_rate_limit
-            .rate_limit_burst
-            .is_none()
-            .then(|| {
-                rate_limit
-                    .filter(|cfg| cfg.burst() != cfg.requests_per_minute())
-                    .map(RateLimitConfig::burst)
-            })
-            .flatten(),
+        rate_limit_requests_per_minute,
+        rate_limit_burst,
     }
 }
 
@@ -265,5 +265,22 @@ mod tests {
         assert_eq!(server.rate_limit_requests_per_minute, rate(60));
         assert_eq!(server.rate_limit_burst, rate(4));
         assert_eq!(server.max_request_body_size_bytes, NonZeroUsize::new(2048));
+    }
+
+    #[test]
+    fn generated_configuration_omits_env_burst_when_rpm_is_a_cli_override() {
+        let cli = RateLimitArgs {
+            rate_limit_requests_per_minute: rate(60),
+            rate_limit_burst: None,
+        };
+        let empty = ServerFileConfig::default();
+        let rate_limit = resolve_rate_limit_values(&cli, &empty, MISSING, Ok("4".to_owned())).unwrap();
+        let server = generated_server_file_config(None, &cli, DEFAULT_MAX_REQUEST_BODY_SIZE, rate_limit);
+        assert_eq!(server.rate_limit_requests_per_minute, None);
+        assert_eq!(server.rate_limit_burst, None);
+        assert_eq!(
+            resolve_rate_limit_values(&RateLimitArgs::default(), &server, MISSING, MISSING).unwrap(),
+            None
+        );
     }
 }

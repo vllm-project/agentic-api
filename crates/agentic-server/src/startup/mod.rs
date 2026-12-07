@@ -12,7 +12,7 @@ use crate::auth::OidcConfig;
 use crate::telemetry::{self, DEFAULT_SHUTDOWN_TIMEOUT, TelemetryConfig, TelemetryError, TelemetryGuard};
 use agentic_core::config::{
     Config, DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, PostgresConfig, SCHEMA_READY_ENV, ToolRuntimeConfig,
-    default_database_url_in, ensure_agentic_api_home, normalize_base_url,
+    default_database_url_in, ensure_agentic_api_home, normalize_base_url, parse_schema_ready_env,
 };
 use agentic_core::error::Error;
 use agentic_core::executor::{
@@ -30,9 +30,11 @@ mod config_file;
 mod responses_config;
 use crate::server;
 mod environment;
+#[cfg(feature = "openapi")]
+use environment::parse_openapi_docs_env;
 use environment::{
     CodeInterpreterEnvironmentValues, code_interpreter_config_from_operator_values, database_configs_from_env,
-    parse_env_bool_value, parse_env_nonzero_usize, parse_env_nonzero_usize_value, sqlite_config_from_env,
+    parse_env_nonzero_usize, parse_env_nonzero_usize_value, sqlite_config_from_env,
 };
 mod server_settings;
 mod web_fetch_config;
@@ -189,15 +191,19 @@ fn build_config(
             sqlite,
         )
     };
-    let schema_ready = parse_env_bool_value(SCHEMA_READY_ENV, std::env::var(SCHEMA_READY_ENV), false)?;
+    let schema_ready = parse_schema_ready_env(std::env::var(SCHEMA_READY_ENV))?;
     let web_search = resolve_web_search_config(&file.web_search, environment_value)?;
     let web_fetch = resolve_web_fetch_config(&file.web_fetch, environment_value)?;
     let mcp_allowed_hosts = environment_value(MCP_ALLOWED_HOSTS_ENV)
         .map_or_else(|| file.mcp.allowed_hosts.clone(), |value| parse_comma_list(&value));
-    let messages_gateway_tool_aliases =
-        environment_value(GATEWAY_TOOL_ALIASES_ENV).or_else(|| file.messages_gateway.tool_aliases.clone());
-    let messages_upstream_server_tools =
-        environment_value(UPSTREAM_SERVER_TOOLS_ENV).or_else(|| file.messages_gateway.upstream_server_tools.clone());
+    let messages_gateway_tool_aliases = resolve_optional_env_override(
+        std::env::var(GATEWAY_TOOL_ALIASES_ENV).ok(),
+        file.messages_gateway.tool_aliases.as_deref(),
+    );
+    let messages_upstream_server_tools = resolve_optional_env_override(
+        std::env::var(UPSTREAM_SERVER_TOOLS_ENV).ok(),
+        file.messages_gateway.upstream_server_tools.as_deref(),
+    );
     if let Some(raw) = &messages_upstream_server_tools {
         UpstreamServerTools::parse(raw).map_err(Error::Config)?;
     }
@@ -272,7 +278,7 @@ fn gateway_options<'a>(
         .map(|value| parse_comma_list(&value))
         .unwrap_or_default();
     #[cfg(feature = "openapi")]
-    let enable_openapi_docs = parse_env_bool_value("ENABLE_OPENAPI_DOCS", std::env::var("ENABLE_OPENAPI_DOCS"), false)?;
+    let enable_openapi_docs = parse_openapi_docs_env(std::env::var("ENABLE_OPENAPI_DOCS"))?;
     let rate_limit = resolve_rate_limit(&common.rate_limit, &file.server)?;
     Ok(GatewayOptions {
         host: &common.gateway_host,
@@ -352,6 +358,13 @@ fn resolve_startup_config<'a>(
 
 fn environment_value(name: &str) -> Option<String> {
     trim_non_empty(std::env::var(name).ok().as_deref())
+}
+
+fn resolve_optional_env_override(env: Option<String>, file: Option<&str>) -> Option<String> {
+    match env {
+        Some(raw) => trim_non_empty(Some(&raw)),
+        None => file.map(str::to_owned),
+    }
 }
 
 /// Upper bound for stopping the runtime once the gateway has drained. Request
@@ -1001,5 +1014,37 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn resolve_optional_env_override_clears_file_when_present_but_empty() {
+        assert_eq!(
+            super::resolve_optional_env_override(None, Some("WebSearch=web_search")),
+            Some("WebSearch=web_search".to_owned())
+        );
+        assert_eq!(
+            super::resolve_optional_env_override(Some(String::new()), Some("WebSearch=web_search")),
+            None
+        );
+        assert_eq!(
+            super::resolve_optional_env_override(Some("   ".to_owned()), Some("web_search_20250305")),
+            None
+        );
+        assert_eq!(
+            super::resolve_optional_env_override(Some("web_search_20260209".to_owned()), Some("web_search_20250305")),
+            Some("web_search_20260209".to_owned())
+        );
+    }
+
+    #[cfg(feature = "openapi")]
+    #[test]
+    fn openapi_docs_env_treats_empty_as_disabled() {
+        assert!(!super::parse_openapi_docs_env(Err(std::env::VarError::NotPresent)).unwrap());
+        assert!(!super::parse_openapi_docs_env(Ok(String::new())).unwrap());
+        assert!(!super::parse_openapi_docs_env(Ok("   ".to_owned())).unwrap());
+        assert!(!super::parse_openapi_docs_env(Ok("0".to_owned())).unwrap());
+        assert!(super::parse_openapi_docs_env(Ok("true".to_owned())).unwrap());
+        assert!(super::parse_openapi_docs_env(Ok("1".to_owned())).unwrap());
+        assert!(super::parse_openapi_docs_env(Ok("maybe".to_owned())).is_err());
     }
 }

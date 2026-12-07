@@ -102,6 +102,14 @@ pub(super) fn parse_env_bool_value(
     }
 }
 
+#[cfg(feature = "openapi")]
+pub(super) fn parse_openapi_docs_env(value: Result<String, std::env::VarError>) -> Result<bool, Error> {
+    match value {
+        Ok(raw) if raw.trim().is_empty() => Ok(false),
+        other => parse_env_bool_value("ENABLE_OPENAPI_DOCS", other, false),
+    }
+}
+
 /// The process-environment inputs that can override code-interpreter settings.
 ///
 /// Keeping the raw values together lets the configuration builder use the

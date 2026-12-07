@@ -2,6 +2,8 @@ use std::process::Command;
 
 use super::TestContext;
 use crate::executor::request::DEFAULT_STREAMING_TIMEOUT;
+use crate::tool::ToolError;
+use crate::types::tools::McpToolParam;
 
 const CHILD_ENV: &str = "AGENTIC_TEST_CONTEXT_CHILD";
 
@@ -11,10 +13,27 @@ const CHILD_ENV: &str = "AGENTIC_TEST_CONTEXT_CHILD";
 fn build_reads_no_execution_settings_from_the_environment() {
     if std::env::var_os(CHILD_ENV).is_some() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let context = runtime.block_on(TestContext::new("http://upstream.invalid").build());
+        let mut context = runtime.block_on(TestContext::new("http://upstream.invalid").build());
         assert!(!context.messages_gateway_tools.is_gateway_owned("WebSearch"));
         assert!(context.messages_upstream_server_tools.is_empty());
         assert_eq!(context.streaming_timeout, DEFAULT_STREAMING_TIMEOUT);
+        assert!(context.messages_result_key().is_ok());
+        let _ = context
+            .transcript_sealer()
+            .expect("test context must not read malformed AGENTIC_MULTI_AGENT_TRANSCRIPT_KEY");
+        assert!(context.gateway_executors.mcp_allowed_hosts().is_empty());
+        let mcp_param: McpToolParam = serde_json::from_value(serde_json::json!({
+            "type": "mcp",
+            "server_label": "untrusted",
+            "server_url": "https://mcp.invalid/mcp",
+            "require_approval": "never"
+        }))
+        .unwrap();
+        match runtime.block_on(context.gateway_executors.mcp_handler(&mcp_param)) {
+            Err(ToolError::Config(_)) => {}
+            Err(other) => panic!("expected MCP host rejection config error, got {other}"),
+            Ok(_) => panic!("mcp.invalid from env must not be allowed"),
+        }
         return;
     }
 

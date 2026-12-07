@@ -6,8 +6,8 @@ use clap::Parser;
 use tokio_util::sync::CancellationToken;
 
 use agentic_core::config::{
-    Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig, default_database_url_in,
-    ensure_agentic_api_home,
+    Config, PostgresConfig, ResponsesConfig, SCHEMA_READY_ENV, SqliteConfig, ToolRuntimeConfig,
+    default_database_url_in, ensure_agentic_api_home, parse_schema_ready_value,
 };
 use agentic_core::types::file_search::FileSearchConfig;
 use agentic_llm_d::runner;
@@ -25,7 +25,14 @@ struct Cli {
     db_url: Option<String>,
 
     /// Treat the database schema as supervisor-managed, skipping migrations.
-    #[arg(long, env = "AGENTIC_API_SCHEMA_READY", default_value_t = false)]
+    #[arg(
+        long,
+        env = SCHEMA_READY_ENV,
+        default_value_t = false,
+        default_missing_value = "true",
+        num_args = 0..=1,
+        value_parser = parse_schema_ready_arg,
+    )]
     schema_ready: bool,
 
     /// Seals the context passed between hydrate and persist. Without it a caller
@@ -113,4 +120,47 @@ async fn shutdown_signal() -> Result<(), std::io::Error> {
 #[cfg(not(unix))]
 async fn shutdown_signal() -> Result<(), std::io::Error> {
     tokio::signal::ctrl_c().await
+}
+
+fn parse_schema_ready_arg(raw: &str) -> Result<bool, String> {
+    parse_schema_ready_value(raw).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_args(extra: &[&str]) -> Result<Cli, clap::Error> {
+        let mut args = vec![
+            "agentic-llm-d",
+            "--signing-key",
+            "0123456789abcdef0123456789abcdef",
+            "--api-token",
+            "fedcba9876543210fedcba9876543210",
+        ];
+        args.extend_from_slice(extra);
+        Cli::try_parse_from(args)
+    }
+
+    #[test]
+    fn schema_ready_accepts_flag_and_legacy_env_tokens() {
+        assert!(!parse_args(&[]).unwrap().schema_ready);
+        assert!(parse_args(&["--schema-ready"]).unwrap().schema_ready);
+        let with_following_flag = parse_args(&["--schema-ready", "--port", "9000"]).unwrap();
+        assert!(with_following_flag.schema_ready);
+        assert_eq!(with_following_flag.port, 9000);
+        for token in ["1", "true", "t", "yes", "y", "on"] {
+            assert!(
+                parse_args(&[&format!("--schema-ready={token}")]).unwrap().schema_ready,
+                "expected true for {token}"
+            );
+        }
+        for token in ["", "0", "false", "f", "no", "n", "off"] {
+            assert!(
+                !parse_args(&[&format!("--schema-ready={token}")]).unwrap().schema_ready,
+                "expected false for {token}"
+            );
+        }
+        assert!(parse_args(&["--schema-ready=maybe"]).is_err());
+    }
 }

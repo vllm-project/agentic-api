@@ -18,7 +18,7 @@ pub use web_fetch::{
 };
 
 pub const AGENTIC_API_HOME_ENV: &str = "AGENTIC_API_HOME";
-pub const SCHEMA_READY_ENV: &str = "AGENTIC_API_SCHEMA_READY";
+pub use crate::storage::schema::{SCHEMA_READY_ENV, parse_schema_ready_env, parse_schema_ready_value};
 pub const CONFIG_FILE_NAME: &str = "config.toml";
 pub const DATABASE_FILE_NAME: &str = "agentic_api.db";
 

@@ -96,9 +96,16 @@ async fn validate(options: agentic_server::agentic_cli::ValidateOptions) -> Resu
             redact_url(&options.common.database_url)
         )));
     }
-    agentic_core::storage::create_pool_with_schema(Some(&options.common.database_url))
-        .await
-        .map_err(|error| Error::Config(format!("database validation failed: {error}")))?;
+    let schema_ready =
+        agentic_core::config::parse_schema_ready_env(std::env::var(agentic_core::config::SCHEMA_READY_ENV))?;
+    agentic_core::storage::create_pool_with_schema_and_options(
+        Some(&options.common.database_url),
+        agentic_core::config::SqliteConfig::default(),
+        agentic_core::config::PostgresConfig::default(),
+        schema_ready,
+    )
+    .await
+    .map_err(|error| Error::Config(format!("database validation failed: {error}")))?;
     if let Some(harness) = options.harness {
         let binary_name = match harness {
             agentic_server::agentic_cli::Harness::Codex => "codex",

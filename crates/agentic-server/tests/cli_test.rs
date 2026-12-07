@@ -100,3 +100,74 @@ fn agentic_version_exits_successfully() {
     let stdout = String::from_utf8(output.stdout).expect("stdout must be UTF-8");
     assert!(stdout.starts_with("agentic "));
 }
+
+#[test]
+fn agentic_validate_honors_schema_ready_env() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let db_path = dir.path().join("validate_schema_ready.db");
+    let db_url = format!("sqlite://{}", db_path.display());
+
+    // Ensure the companion gateway binary exists for `validate`.
+    assert!(std::path::Path::new(env!("CARGO_BIN_EXE_agentic-server")).is_file());
+
+    // With AGENTIC_API_SCHEMA_READY=yes on an uninitialized database, validate must verify read-only and fail.
+    let uninitialized = Command::new(env!("CARGO_BIN_EXE_agentic"))
+        .args([
+            "validate",
+            "--upstream",
+            "http://127.0.0.1:8000",
+            "--gateway-port",
+            "0",
+            "--database-url",
+            &db_url,
+        ])
+        .env("AGENTIC_API_SCHEMA_READY", "yes")
+        .output()
+        .expect("agentic validate must run");
+    assert!(
+        !uninitialized.status.success(),
+        "expected read-only verification failure on empty DB, stdout={}, stderr={}",
+        String::from_utf8_lossy(&uninitialized.stdout),
+        String::from_utf8_lossy(&uninitialized.stderr)
+    );
+
+    // Without schema-ready, validate runs migrations and succeeds.
+    let migrated = Command::new(env!("CARGO_BIN_EXE_agentic"))
+        .args([
+            "validate",
+            "--upstream",
+            "http://127.0.0.1:8000",
+            "--gateway-port",
+            "0",
+            "--database-url",
+            &db_url,
+        ])
+        .env("AGENTIC_API_SCHEMA_READY", "0")
+        .output()
+        .expect("agentic validate must run");
+    assert!(
+        migrated.status.success(),
+        "expected migration validation to succeed, stderr={}",
+        String::from_utf8_lossy(&migrated.stderr)
+    );
+
+    // Once migrated, validate succeeds under AGENTIC_API_SCHEMA_READY=1 as well.
+    let verified = Command::new(env!("CARGO_BIN_EXE_agentic"))
+        .args([
+            "validate",
+            "--upstream",
+            "http://127.0.0.1:8000",
+            "--gateway-port",
+            "0",
+            "--database-url",
+            &db_url,
+        ])
+        .env("AGENTIC_API_SCHEMA_READY", "1")
+        .output()
+        .expect("agentic validate must run");
+    assert!(
+        verified.status.success(),
+        "expected read-only verification to succeed after migration, stderr={}",
+        String::from_utf8_lossy(&verified.stderr)
+    );
+}

@@ -184,6 +184,12 @@ impl GatewayExecutors {
         self.clone()
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn mcp_allowed_hosts(&self) -> &[String] {
+        &self.mcp_allowed_hosts
+    }
+
     /// Validates request declarations against the executors that actually
     /// completed startup readiness checks.
     ///

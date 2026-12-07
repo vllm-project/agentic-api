@@ -23,6 +23,36 @@ use tracing::{debug, info};
 use super::backend::{DatabaseBackend, configure_postgres_timeouts};
 use super::pool::DbPool;
 use crate::config::{DEFAULT_POSTGRES_MIGRATION_TIMEOUT_SECONDS, PostgresConfig, SqliteConfig};
+use crate::error::Error;
+
+/// Environment variable indicating the database schema is managed by an external supervisor.
+pub const SCHEMA_READY_ENV: &str = "AGENTIC_API_SCHEMA_READY";
+
+/// Parses a raw `AGENTIC_API_SCHEMA_READY` value using the legacy boolean vocabulary.
+///
+/// # Errors
+/// Returns [`Error::Config`] when `value` is not a recognized boolean token.
+pub fn parse_schema_ready_value(value: &str) -> Result<bool, Error> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "t" | "yes" | "y" | "on" => Ok(true),
+        "" | "0" | "false" | "f" | "no" | "n" | "off" => Ok(false),
+        _ => Err(Error::Config(format!(
+            "{SCHEMA_READY_ENV} must be one of true, false, 1, 0, yes, no, y, n, t, f, on, off, or empty"
+        ))),
+    }
+}
+
+/// Resolves `AGENTIC_API_SCHEMA_READY` from a `std::env::var` result, defaulting to `false`.
+///
+/// # Errors
+/// Returns [`Error::Config`] when the variable is non-UTF-8 or not a recognized boolean token.
+pub fn parse_schema_ready_env(value: Result<String, std::env::VarError>) -> Result<bool, Error> {
+    match value {
+        Ok(raw) => parse_schema_ready_value(&raw),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Err(error) => Err(Error::Config(format!("failed to read {SCHEMA_READY_ENV}: {error}"))),
+    }
+}
 
 type DbResult<T> = Result<T, sqlx::Error>;
 
@@ -360,29 +390,34 @@ mod tests {
 
     #[test]
     fn test_env_var_pattern() {
+        use crate::config::{parse_schema_ready_env, parse_schema_ready_value};
+
         let test_values = vec![
             ("1", true),
             ("true", true),
+            ("TRUE", true),
             ("t", true),
             ("yes", true),
             ("y", true),
             ("on", true),
+            (" yes ", true),
             ("0", false),
             ("false", false),
+            ("FALSE", false),
             ("f", false),
             ("no", false),
             ("n", false),
             ("off", false),
             ("", false),
+            ("   ", false),
         ];
 
         for (val, expected) in test_values {
-            let matches = matches!(
-                Ok::<&str, String>(val).as_deref(),
-                Ok("1" | "true" | "t" | "yes" | "y" | "on")
-            );
-            assert_eq!(matches, expected, "Mismatch for value '{val}'");
+            let parsed = parse_schema_ready_value(val).unwrap_or_else(|e| panic!("Value '{val}' failed: {e}"));
+            assert_eq!(parsed, expected, "Mismatch for value '{val}'");
         }
+        assert!(parse_schema_ready_value("maybe").is_err());
+        assert!(!parse_schema_ready_env(Err(std::env::VarError::NotPresent)).unwrap());
     }
 
     #[tokio::test]
