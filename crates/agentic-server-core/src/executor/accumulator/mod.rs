@@ -212,13 +212,18 @@ impl ResponseAccumulator {
                     "upstream stream contains an event after its terminal event",
                 ));
             }
-            let repeated_terminal = matches!(frame.payload, EventPayload::Response { .. })
-                && match frame.event_type {
-                    SSEEventType::ResponseCompleted => self.status == ResponseStatus::Completed,
-                    SSEEventType::ResponseFailed => self.status == ResponseStatus::Error,
-                    SSEEventType::ResponseIncomplete => self.status == ResponseStatus::Incomplete,
-                    _ => false,
-                };
+            let repeated_terminal = match (&frame.payload, frame.event_type) {
+                (EventPayload::Response { id, .. }, SSEEventType::ResponseCompleted) => {
+                    self.status == ResponseStatus::Completed && self.same_response(id)
+                }
+                (EventPayload::Response { id, .. }, SSEEventType::ResponseFailed) => {
+                    self.status == ResponseStatus::Error && self.same_response(id)
+                }
+                (EventPayload::Response { id, .. }, SSEEventType::ResponseIncomplete) => {
+                    self.status == ResponseStatus::Incomplete && self.same_response(id)
+                }
+                _ => false,
+            };
             if !repeated_terminal {
                 return Ok(EventDisposition::Ignore);
             }
@@ -233,6 +238,14 @@ impl ResponseAccumulator {
         };
         self.capture_terminal_details_if_needed(frame)?;
         self.process_event_checked(frame, validated.as_ref())
+    }
+
+    /// Whether a terminal event belongs to the response this stream captured.
+    /// An empty captured or event id cannot be compared, so it is accepted; a
+    /// different non-empty id is a second response leaking into the stream, and
+    /// its terminal is absorbed instead of overwriting the first one.
+    fn same_response(&self, id: &str) -> bool {
+        self.response_id.is_empty() || id.is_empty() || id == self.response_id.as_str()
     }
 
     fn validate_strict_transition(&mut self, frame: &EventFrame) -> ExecutorResult<()> {
