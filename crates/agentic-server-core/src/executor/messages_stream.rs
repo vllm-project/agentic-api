@@ -9,10 +9,12 @@
 //! accumulated usage. Each `message_stop` ends a round without waiting for HTTP EOF.
 
 mod blocks;
+mod exit;
 mod ingestion;
 mod server_tools;
 mod wire;
 use blocks::BufferedBlock;
+use exit::{fail_round, record_round_usage};
 use ingestion::Frame;
 use wire::{error_sse, executor_error_sse, sse};
 
@@ -188,6 +190,7 @@ fn messages_stream_body(
                         stage.finish(Some(FailureCategory::from(&e)));
                         execution.failed(&e);
                         execution.delivered();
+                        record_round_usage(&exec_ctx, &acc);
                         yield error_sse(&e.to_string());
                         return;
                     }
@@ -201,8 +204,7 @@ fn messages_stream_body(
                 }
                 if acc.has_error() {
                     stage.finish(Some(acc.failure_category()));
-                    execution.failed_with(acc.failure_category());
-                    execution.delivered();
+                    fail_round(&mut execution, acc.failure_category(), &exec_ctx, &acc);
                     return;
                 }
                 if acc.has_completed_round() {
@@ -214,8 +216,7 @@ fn messages_stream_body(
             // Clean EOF without `message_stop` fails the stage like the execution.
             let decision = acc.round_decision(&ctx);
             stage.finish((!acc.has_completed_round() || decision.is_err()).then_some(FailureCategory::Stream));
-            let (input_tokens, output_tokens) = acc.usage.round_tokens();
-            exec_ctx.metrics.record_token_usage(Api::Messages, input_tokens, output_tokens);
+            record_round_usage(&exec_ctx, &acc);
 
             // Round finished. Continue only for a pure gateway-tool round; a
             // client-executed function tool makes the round terminal.
