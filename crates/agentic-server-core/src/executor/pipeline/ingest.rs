@@ -59,19 +59,30 @@ impl RoundIngestion {
     }
 
     /// Ingests an already normalized event without parsing an SSE data line.
-    pub(in crate::executor) fn push_frame(&mut self, frame: EventFrame) -> ExecutorResult<Translation> {
+    pub(in crate::executor) fn push_frame(&mut self, mut frame: EventFrame) -> ExecutorResult<Translation> {
         self.body_kind = BodyKind::Stream;
-        let mut translation = Self::translate_frame(&mut self.accumulator, frame, &mut self.translator)?
-            .unwrap_or_else(|| self.empty_translation());
         if self.has_stop_conditions
-            && let Some(terminal) = translation.frames.last()
-            && let Some(item) = self.accumulator.complete_empty_stop(terminal)?
+            && let Some(item) = self.accumulator.normalize_empty_stop(&mut frame)?
         {
-            let lifecycle = materialized_item_frames(item, 0).collect::<ExecutorResult<Vec<_>>>()?;
-            let index = translation.frames.len() - 1;
-            translation.frames.splice(index..index, lifecycle);
+            // Materialized lifecycle frames are wire envelopes. Use the same typed normalization
+            // as direct inference before processing the item and its terminal in order.
+            let lifecycle = materialized_item_frames(&item, 0)
+                .map(|event| EventFrame::try_from(event?.wire).map_err(ExecutorError::from));
+            let mut frames = Vec::new();
+            for next in lifecycle.chain(std::iter::once(Ok(frame))) {
+                if let Some(batch) = Self::translate_frame(&mut self.accumulator, next?, &mut self.translator)? {
+                    frames.extend(batch.frames);
+                }
+            }
+            return Ok(Translation {
+                frames,
+                defer_from_output_index: self.translator.defer_from_output_index(),
+            });
         }
-        Ok(translation)
+        Ok(
+            Self::translate_frame(&mut self.accumulator, frame, &mut self.translator)?
+                .unwrap_or_else(|| self.empty_translation()),
+        )
     }
 
     /// Request an intentional terminal boundary using the accumulator's item

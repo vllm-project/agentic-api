@@ -119,6 +119,86 @@ fn normalized_frames_preserve_assembly_translation_and_gateway_ordering() {
 }
 
 #[test]
+fn immediate_stop_ingests_typed_items_before_the_terminal_under_both_policies() {
+    for validation in [Validation::Strict, Validation::Lenient] {
+        let mut round = pipeline(validation, &[]);
+        round.has_stop_conditions = true;
+        start(&mut round);
+        let terminal = json!({"type":"response.completed","response":{
+            "id":"resp_1","status":"completed","output":[],"usage":{"output_tokens":1}
+        }});
+        let translation = push(&mut round, &terminal);
+        let [added, done, completed] = translation.frames.as_slice() else {
+            panic!("expected the stopped item lifecycle before the terminal")
+        };
+        let EventPayload::OutputItemAdded {
+            item_id,
+            output_index: Some(0),
+            item_type: SSEItemType::Message,
+            ..
+        } = &added.payload
+        else {
+            panic!("expected a typed message opening at index zero")
+        };
+        assert!(matches!(
+            &done.payload,
+            EventPayload::OutputItemDone {
+                item_id: id,
+                output_index: Some(0),
+                item_type: SSEItemType::Message,
+                ..
+            } if id == item_id
+        ));
+        let repeated = round.push_frame(normalized_frame(&terminal));
+        match validation {
+            Validation::Strict => assert!(repeated.unwrap_err().to_string().contains("after its terminal event")),
+            Validation::Lenient => assert_eq!(repeated.unwrap().frames.len(), 1),
+        }
+        let public = serde_json::to_value(round.finish("model", None).unwrap().output).unwrap();
+        assert_eq!(completed.wire.rest["response"]["output"], public);
+        assert_eq!(public, json!([done.wire.rest["item"]]));
+        assert_eq!(public[0]["id"], item_id.as_str());
+        assert_eq!(public[0]["content"], json!([]));
+    }
+}
+
+#[test]
+fn an_immediate_stop_cannot_replace_an_upstream_item() {
+    let terminal = json!({"type":"response.completed","response":{
+        "id":"resp_1","status":"completed","output":[],"usage":{"output_tokens":1}
+    }});
+    for validation in [Validation::Strict, Validation::Lenient] {
+        let mut round = pipeline(validation, &[]);
+        round.has_stop_conditions = true;
+        start(&mut round);
+        push(
+            &mut round,
+            &json!({"type":"response.output_item.added","output_index":0,
+            "item":{"id":"msg_upstream","type":"message","role":"assistant","status":"in_progress","content":[]}}),
+        );
+        let result = round.push_frame(normalized_frame(&terminal));
+        match validation {
+            Validation::Strict => assert!(result.unwrap_err().to_string().contains("unfinished output items")),
+            Validation::Lenient => {
+                assert_eq!(result.unwrap().frames.len(), 1);
+                let output = round.finish("model", None).unwrap().output;
+                assert_eq!(output.len(), 1);
+                assert_eq!(serde_json::to_value(output).unwrap()[0]["id"], "msg_upstream");
+            }
+        }
+    }
+    let mut strict = pipeline(Validation::Strict, &[]);
+    strict.has_stop_conditions = true;
+    start(&mut strict);
+    let mut orphan = terminal;
+    orphan["response"]["output"] = json!([{
+        "id":"msg_orphan","type":"message","role":"assistant","status":"completed","content":[]
+    }]);
+    let error = strict.push_frame(normalized_frame(&orphan)).unwrap_err();
+    assert!(error.to_string().contains("does not match completed item events"));
+}
+
+#[test]
 fn normalized_frames_enforce_lifecycle_and_terminal_validation() {
     let delta = normalized_frame(&json!({"type":"response.output_text.delta","output_index":0,
         "item_id":"msg_1","content_index":0,"delta":"orphan"}));

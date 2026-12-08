@@ -1497,8 +1497,10 @@ Only received usage is retained; a cut round may lack terminal usage accounting.
 The pipeline's HTTP/SSE streaming entry is `RoundIngestion::push(ClassifiedSseLine)`.
 It normalizes the data using the accumulator's fixed validation policy, then calls
 `RoundIngestion::push_frame(EventFrame)`. Already normalized events enter at that
-same method. Both paths use `ResponseAccumulator::process_event_frame` for validation
-and assembly, followed by the existing tool translator. `GatewayStreamAccumulator`
+same method. Each frame goes through `ResponseAccumulator::process_event_frame` for validation
+and assembly, then through the tool translator. When a sampled stop completes before an item
+opens, ingestion supplies the missing message events and matching terminal snapshot. The message
+goes through the usual output-index slots under either validation policy. `GatewayStreamAccumulator`
 continues to own client sequence numbers and output offsets. Native adapters should
 produce the existing `EventFrame`/`EventPayload`/`SSEEventType` representations; a second
 inference-event enum or output-item assembler is unnecessary. `ExecutionContext::with_direct_inference`
