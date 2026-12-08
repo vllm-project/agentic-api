@@ -10,6 +10,7 @@ use agentic_core::executor::{ExecuteRequest, ExecutionContext, ExecutorError, co
 use agentic_core::storage::{ResponseStore, StorageError};
 use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::io::InOutItem;
+use agentic_core::types::io::ToolChoiceOrigin;
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use agentic_core::types::tools::{FunctionToolParam, NonEmptyToolName};
 use agentic_core::{
@@ -1054,6 +1055,7 @@ async fn tool_search_store_false_manual_replay_completes_without_reusable_respon
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        tool_choice_origin: ToolChoiceOrigin::Request,
     };
     let error = fixture
         .exec_ctx
@@ -1126,6 +1128,7 @@ async fn test_previous_response_id_persists_inherited_tools_and_choice() {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        tool_choice_origin: ToolChoiceOrigin::Request,
     };
 
     let stored = fixture
@@ -1592,6 +1595,7 @@ fn lookup_context(previous_response_id: Option<String>, conversation_id: Option<
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        tool_choice_origin: ToolChoiceOrigin::Request,
     }
 }
 

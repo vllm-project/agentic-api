@@ -43,7 +43,7 @@ use crate::types::{
     agent::{AgentIdentity, AgentTurnKey},
     agent_commands::{AgentListingStatus, CollaborationResult},
     agent_tree::{StoredAgent, StoredTreeSnapshot},
-    io::{InputItem, MultiAgentAction, MultiAgentConfig, OutputItem},
+    io::{InputItem, MultiAgentAction, MultiAgentConfig, OutputItem, ToolChoiceOrigin},
     request_response::{RequestPayload, ResponsePayload},
 };
 use crate::utils::common::utcnow_str;
@@ -105,6 +105,8 @@ pub(super) struct MultiAgentRun {
     frame_sender: mpsc::Sender<AgentFrame>,
     frames: mpsc::Receiver<AgentFrame>,
     completed_items: BTreeMap<usize, OutputItem>,
+    /// Where the selector every agent runs came from: the root request's, kept for each round's lowering.
+    tool_choice_origin: ToolChoiceOrigin,
 }
 
 impl MultiAgentRun {
@@ -165,6 +167,7 @@ impl MultiAgentRun {
             round_counter: exec.metrics.rounds(Api::Responses),
             clock: pipeline.execution_clock().cloned(),
             max_retained_bytes: exec.responses_config.max_retained_bytes,
+            tool_choice_origin: pipeline.request.tool_choice_origin,
         };
         // Late async outputs from this request, or parked by an earlier one at the subagent limit.
         run.resume_unread_agents();

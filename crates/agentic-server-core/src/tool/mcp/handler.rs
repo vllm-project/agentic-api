@@ -302,17 +302,7 @@ impl ToolHandler for McpHandler {
     }
 
     fn normalize(&self, params: &McpToolParam) -> Vec<FunctionTool> {
-        params
-            .discovered_tools
-            .iter()
-            .filter(|tool| {
-                params
-                    .loaded_tool_names
-                    .as_ref()
-                    .is_none_or(|loaded| loaded.contains(&tool.tool_name))
-            })
-            .map(discovered_mcp_function_tool)
-            .collect()
+        params.exposed_tools().map(discovered_mcp_function_tool).collect()
     }
 }
 

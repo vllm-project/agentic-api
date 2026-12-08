@@ -1,5 +1,6 @@
 use agentic_core::events::{EventPayload, SSEEventType, normalize_sse_line};
 use agentic_core::executor::{RequestContext, UpstreamBody, decode_upstream};
+use agentic_core::types::io::ToolChoiceOrigin;
 use agentic_core::types::request_response::RequestPayload;
 use serde_json::{Value, json};
 
@@ -14,6 +15,7 @@ fn context() -> RequestContext {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        tool_choice_origin: ToolChoiceOrigin::Request,
     }
 }
 

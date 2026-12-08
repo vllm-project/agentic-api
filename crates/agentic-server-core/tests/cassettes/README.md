@@ -1084,6 +1084,14 @@ envelope; `code_interpreter` is refused because the build has none; `image_gener
 no image tool); `mcp` entries are rejected like a single MCP `tool_choice`; an undeclared `file_search` keeps the
 gateway's message; an unknown type is forwarded (the Responses API rejects it).
 
+The same script records `tool_choice/function-selectors-<provider>-nonstreaming.yaml` (`SELECTOR_SCENARIOS` picks
+the scenarios; both by default): seven `function` selectors resolved against the declared tools. With no `tools`, the
+Responses API rejects a single selector and an `allowed_tools` function entry with `Tool choice 'function' not found
+in 'tools' parameter.`; with tools, an undeclared function and a namespace member named without its namespace get
+`Tool choice '<name>' not found in 'tools' parameter.`. The reference rejects any `tool_choice.namespace` as an unknown
+parameter. The gateway matches the reference on the other turns and reads `namespace` to force a Codex namespace
+member: a declared member is forced, and a mismatched namespace or member reuses the undeclared-tool message.
+
 ```bash
 OPENAI_API_KEY=sk-... \
 bash crates/agentic-server-core/tests/cassettes/record_allowed_tools_cassettes.sh

@@ -1638,3 +1638,41 @@ async fn continuation_keeps_reasoning_before_the_mcp_call_it_led_to() {
     );
     assert_eq!(bodies[2]["input"][1], bodies[1]["input"][1], "the same reasoning");
 }
+
+/// A `function` selector may force a discovered MCP tool by the name the model is offered; a name the server does
+/// not offer is rejected once discovery has run, before any inference.
+#[tokio::test]
+async fn function_selector_forces_a_discovered_mcp_tool_by_its_model_name() {
+    let mcp_url = spawn_forecast_mcp().await;
+    let forced = json!({"type": "function", "name": "mcp__stub__forecast"});
+    for stream in [false, true] {
+        let fixture = support::TestFixture::new_with_responses(mcp_inference_responses(
+            stream,
+            "mcp__stub__forecast",
+            &json!({"city": "Tokyo"}),
+        ))
+        .await;
+        let mut request = forecast_request(stream, &mcp_url);
+        request.tool_choice = Some(serde_json::from_value(forced.clone()).expect("selector parses"));
+        let response = complete_mcp_response(request, &fixture).await;
+        assert_eq!(response["tool_choice"], forced, "stream={stream}");
+        let bodies = fixture.request_bodies().await;
+        assert_eq!(bodies[0]["tool_choice"], forced, "stream={stream}");
+    }
+
+    let fixture = support::TestFixture::new_with_responses(vec![support::text_response("unused")]).await;
+    let mut request = forecast_request(false, &mcp_url);
+    request.tool_choice = Some(
+        serde_json::from_value(json!({"type": "function", "name": "mcp__stub__missing"})).expect("selector parses"),
+    );
+    let Err(error) = ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx)).run().await else {
+        panic!("an MCP tool the server does not offer is rejected");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("Tool choice 'mcp__stub__missing' not found in 'tools' parameter."),
+        "{error}"
+    );
+    assert!(fixture.request_bodies().await.is_empty(), "no inference runs");
+}

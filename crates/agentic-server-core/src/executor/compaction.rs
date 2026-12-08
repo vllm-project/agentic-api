@@ -337,6 +337,7 @@ mod tests {
     use crate::types::ServiceTier;
     use crate::types::event::MessageStatus;
     use crate::types::io::InOutItem;
+    use crate::types::io::ToolChoiceOrigin;
     use crate::types::io::{
         CompactionItem, CustomToolCallOutputMessage, FunctionToolResultMessage, InputContent, InputImageContent,
         InputItem, InputMessage, InputMessageContent, ResponsesInput, ToolCallOutput, ToolOutputContent,
@@ -414,6 +415,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            tool_choice_origin: ToolChoiceOrigin::Request,
         }
     }
 

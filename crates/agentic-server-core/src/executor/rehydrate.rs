@@ -274,11 +274,13 @@ pub(crate) fn apply_effective_settings(ctx: &mut RequestContext, stored: &Respon
         stored.effective_tools.as_deref(),
         tools_explicitly_set,
     );
-    ctx.enriched_request.tool_choice = Some(resolve_tool_choice(
+    let (tool_choice, origin) = resolve_tool_choice(
         ctx.original_request.tool_choice.as_ref(),
         &stored.effective_tool_choice,
         ctx.original_request.tool_choice.is_some() || tools_explicitly_set,
-    ));
+    );
+    ctx.enriched_request.tool_choice = Some(tool_choice);
+    ctx.tool_choice_origin = origin;
 }
 
 /// Public transcript rows are never merged into any agent's private context.

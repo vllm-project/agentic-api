@@ -370,7 +370,18 @@ pub(crate) fn resolve_tools(
     .map(<[_]>::to_vec)
 }
 
-/// Returns the effective tool choice using the same precedence as [`resolve_tools`].
+/// Where a request's effective `tool_choice` came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToolChoiceOrigin {
+    /// Sent with this request, or its default when the request sends `tools`.
+    #[default]
+    Request,
+    /// Inherited from the stored turn this request continues. The gateway version that stored it accepted it, and it
+    /// is read the way that version did, so a stored response still continues (as [`AllowedTool`] entries are).
+    Stored,
+}
+
+/// Returns the effective tool choice using the same precedence as [`resolve_tools`], and where it came from.
 /// An explicit tool list selects the request's own choice or its default, so
 /// inherited selectors cannot refer to tools that the request has removed.
 #[inline]
@@ -378,11 +389,11 @@ pub(crate) fn resolve_tool_choice(
     request_choice: Option<&ToolChoice>,
     stored_choice: &ToolChoice,
     explicitly_set: bool,
-) -> ToolChoice {
+) -> (ToolChoice, ToolChoiceOrigin) {
     if explicitly_set {
-        request_choice.cloned().unwrap_or_default()
+        (request_choice.cloned().unwrap_or_default(), ToolChoiceOrigin::Request)
     } else {
-        stored_choice.clone()
+        (stored_choice.clone(), ToolChoiceOrigin::Stored)
     }
 }
 

@@ -258,13 +258,12 @@ async fn run_blocking(
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use crate::executor::modes::ResponseHandler;
     use crate::storage::{ResponseStore, create_pool_with_schema};
     use crate::test_support::TestContext;
     use crate::tool::{GatewayExecutorRegistration, McpDiscoveredHandler, McpHandler};
-    use crate::types::io::{InOutItem, InputItem};
+    use crate::types::io::{InOutItem, InputItem, ToolChoiceOrigin};
     use crate::types::tools::{McpDiscoveredToolParam, ResponsesTool};
     use futures::StreamExt;
     use std::sync::Arc;
@@ -409,6 +408,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            tool_choice_origin: ToolChoiceOrigin::Request,
         };
         let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
@@ -468,6 +468,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            tool_choice_origin: ToolChoiceOrigin::Request,
         };
         let plain_payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test-model",
@@ -484,6 +485,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            tool_choice_origin: ToolChoiceOrigin::Request,
         };
         let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
@@ -567,6 +569,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            tool_choice_origin: ToolChoiceOrigin::Request,
         };
         let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {

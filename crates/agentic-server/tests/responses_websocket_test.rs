@@ -5,6 +5,7 @@ mod prompt_cache_breakpoints;
 #[path = "responses_websocket/prompt_cache_options.rs"]
 mod prompt_cache_options;
 
+use agentic_core::types::io::ToolChoiceOrigin;
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::fmt::Write as _;
@@ -2111,6 +2112,39 @@ async fn websocket_generate_false_checks_completed_event_before_persistence_or_d
     assert_oversized_local_completion_rejected(true).await;
 }
 
+/// A local `generate: false` turn checks a `function` selector as a generating turn does, so it never stores one a
+/// later continuation would inherit unchecked.
+#[tokio::test]
+async fn local_completion_rejects_an_undeclared_function_selector() {
+    let fixture = storage_backed_state_with_responses_config("http://127.0.0.1:9", ResponsesConfig::default()).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let mut ws = connect_responses_ws(&gateway_url).await;
+    send_json(
+        &mut ws,
+        json!({
+            "type": "response.create", "model": "test-model", "input": [], "store": true,
+            "generate": false, "stream_id": "local-selector",
+            "tools": [{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}],
+            "tool_choice": {"type": "function", "name": "not_declared"}
+        }),
+    )
+    .await;
+    let event = recv_json(&mut ws).await;
+    assert_eq!(event["type"], "error", "{event}");
+    assert!(
+        event["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("Tool choice 'not_declared' not found in 'tools' parameter.")),
+        "{event}"
+    );
+    let responses = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM responses")
+        .fetch_one(fixture.pool.as_ref())
+        .await
+        .expect("count responses");
+    assert_eq!(responses, 0, "a rejected local turn stores nothing");
+    gateway.abort();
+}
+
 /// Event ceiling used by the oversized local-completion tests. Pinned so the
 /// fill computation does not track the configured default.
 const LOCAL_COMPLETION_EVENT_LIMIT: usize = 1024 * 1024;
@@ -2295,6 +2329,7 @@ async fn test_websocket_generate_false_prewarm_redacts_mcp_runtime_credentials()
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        tool_choice_origin: ToolChoiceOrigin::Request,
     };
     let stored = fixture
         .state

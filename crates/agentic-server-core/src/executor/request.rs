@@ -22,7 +22,7 @@ use crate::storage::{
     ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore, create_pool_with_schema_and_configs,
 };
 use crate::tool::{GatewayExecutorRegistration, GatewayExecutors, file_search::FileSearchService};
-use crate::types::io::{InOutItem, ToolChoice};
+use crate::types::io::{InOutItem, ToolChoice, ToolChoiceOrigin};
 use crate::types::messages::{GatewayToolMap, UpstreamServerTools};
 use crate::types::model_capabilities::ModelCapabilities;
 use crate::types::request_response::RequestPayload;
@@ -60,6 +60,8 @@ pub struct RequestContext {
     pub checkpoint: Option<ResponseCheckpoint>,
     /// Optional transient-session lease and canonical parent snapshot. Never serialized.
     pub continuation: Option<ResponseContinuation>,
+    /// Whether `enriched_request.tool_choice` was sent with this request or inherited from the stored turn.
+    pub tool_choice_origin: ToolChoiceOrigin,
 }
 
 impl RequestContext {
@@ -79,6 +81,7 @@ impl RequestContext {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            tool_choice_origin: ToolChoiceOrigin::Request,
         }
     }
 

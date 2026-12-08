@@ -11,7 +11,7 @@ use serde_json::value::RawValue;
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{ExecutorError, ExecutorResult};
 use agentic_core::types::io::tools::deserialize_stored_tool_choice_opt;
-use agentic_core::types::io::{ResponsesInput, ToolChoice};
+use agentic_core::types::io::{ResponsesInput, ToolChoice, ToolChoiceOrigin};
 use agentic_core::types::request_response::RequestPayload;
 use agentic_core::types::tools::ResponsesTool;
 
@@ -70,6 +70,9 @@ impl From<SplitContext> for RequestContext {
             checkpoint: None,
             continuation: None,
             multi_agent_tree: None,
+            // The rebuilt context is only committed, never lowered upstream. Hydration lowered the request
+            // (`handler::build_hydration`) and checked its selector with the origin rehydration gave it.
+            tool_choice_origin: ToolChoiceOrigin::default(),
         }
     }
 }

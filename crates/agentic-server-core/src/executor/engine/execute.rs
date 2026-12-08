@@ -450,6 +450,12 @@ pub(super) async fn prepare(
     let files = exec.file_handler.resolve(&ctx.enriched_request.input).await?;
     ctx.enriched_request.input.normalized_model_input(&[], &files)?;
     let (ctx, tools) = prepare_request_tools(ctx)?;
+    // A multi-agent run checks the selector as it prepares each agent, once the agent's searched tools are loaded
+    // and before its first event.
+    if !ctx.enriched_request.multi_agent_enabled() {
+        ctx.enriched_request
+            .validate_function_tool_choice(ctx.tool_choice_origin)?;
+    }
     // Resolve file-search resources before a streaming response can report success.
     for tool in ctx.enriched_request.tools.iter().flatten() {
         if let ResponsesTool::FileSearch(params) = tool {

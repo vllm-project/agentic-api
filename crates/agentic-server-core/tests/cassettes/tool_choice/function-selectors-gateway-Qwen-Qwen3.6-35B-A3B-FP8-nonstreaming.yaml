@@ -1,0 +1,425 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      max_output_tokens: 256
+      tool_choice:
+        type: function
+        name: not_declared
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: Tool choice ''function'' not found
+          in ''tools'' parameter.'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      max_output_tokens: 256
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: function
+          name: not_declared
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: Tool choice ''function'' not found
+          in ''tools'' parameter.'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      max_output_tokens: 256
+      tool_choice:
+        type: function
+        namespace: other
+        name: lookup_customer
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: Tool choice ''lookup_customer''
+          not found in ''tools'' parameter.'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      max_output_tokens: 256
+      tool_choice:
+        type: function
+        namespace: crm
+        name: not_declared
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: Tool choice ''not_declared'' not
+          found in ''tools'' parameter.'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      max_output_tokens: 256
+      tool_choice:
+        type: function
+        namespace: crm
+        name: lookup_customer
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2550e-1781-7632-9019-db175daf79b0
+      object: response
+      created_at: 1796723317
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_984bdecf7317d09d
+        content:
+        - type: reasoning_text
+          text: 'Thinking Process:
+
+            1.  **Analyze the Input**: The user wants me to reply with exactly the
+            text "OK".
+
+            2.  **Check Constraints**: "Reply with only OK."
+
+            3.  **Formulate Output**: Simply output "OK". No extra text, no formatting
+            (unless standard).
+
+            4.  **Final Verification**: Matches the constraint. Proceed.✅
+
+            '
+        summary: []
+      - type: message
+        id: msg_8dcefc8f6b8da825
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: <
+          annotations: []
+          logprobs: []
+      - type: function_call
+        id: fc_8eac85843bb9c653
+        call_id: chatcmpl-tool-b9b06ff60b136907
+        name: lookup_customer
+        namespace: crm
+        arguments: '{"id": "1"}'
+        status: completed
+      usage:
+        input_tokens: 396
+        output_tokens: 117
+        total_tokens: 513
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      tool_choice:
+        type: function
+        namespace: crm
+        name: lookup_customer
+      completed_at: 1796723317
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 256
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      max_output_tokens: 256
+      tool_choice:
+        type: function
+        name: lookup_customer
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: Tool choice ''lookup_customer''
+          not found in ''tools'' parameter.'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t7
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      max_output_tokens: 256
+      tool_choice:
+        type: function
+        name: not_declared
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: Tool choice ''not_declared'' not
+          found in ''tools'' parameter.'
+        type: invalid_request_error
+        code: invalid_request_error
