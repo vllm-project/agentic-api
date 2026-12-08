@@ -162,12 +162,19 @@ async fn a_caller_over_its_limit_gets_an_openai_429_with_retry_headers() {
     let gateway = gateway(&upstream, Some(per_minute(2))).await;
 
     let started = Instant::now();
-    for _ in 0..2 {
+    for remaining in ["1", "0"] {
         let response = models(&gateway, Some("caller-a")).send().await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(header(&response, "x-ratelimit-limit-requests"), "1");
+        assert_eq!(header(&response, "x-ratelimit-remaining-requests"), remaining);
+        let reset = reset_millis(header(&response, "x-ratelimit-reset-requests"));
         assert!(
-            response.headers().get("x-ratelimit-limit-requests").is_none(),
-            "only a limited response carries rate-limit headers"
+            (1..=120_000).contains(&reset),
+            "the admitted response reports when the burst returns: {reset}ms"
+        );
+        assert!(
+            response.headers().get("retry-after").is_none(),
+            "retry hints belong to a limited response"
         );
     }
     let limited = models(&gateway, Some("caller-a")).send().await.unwrap();
