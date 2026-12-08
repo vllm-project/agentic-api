@@ -278,9 +278,12 @@ pub(super) async fn prepare_agent(
         &stored.loaded_tools,
         parent.original_request.tools.is_some(),
     )?;
+    request.validate_function_tool_choice(parent.tool_choice_origin)?;
     // Preparation loads the definitions its public search pairs carry; the upstream projection lowers the pairs.
     stored.history = request.input.input_items().map(Cow::into_owned).collect();
-    let ctx = RequestContext::fresh(request.clone(), request, parent.response_id.clone());
+    let mut ctx = RequestContext::fresh(request.clone(), request, parent.response_id.clone());
+    // An agent runs the parent's selector, so a selector the parent inherited stays inherited.
+    ctx.tool_choice_origin = parent.tool_choice_origin;
     // Preparation discovers tools and makes no inference call, so it sends no upstream headers.
     let mut pipeline = AgentPipeline::new(ctx, tool_search, StreamRelay::detached(), None);
     let turn = AgentTurn::new(

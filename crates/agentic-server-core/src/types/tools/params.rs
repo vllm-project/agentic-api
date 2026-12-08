@@ -257,6 +257,18 @@ impl McpToolFilter {
     }
 }
 
+impl McpToolParam {
+    /// The discovered tools the model is offered: all of them, or for a server deferred behind hosted tool search
+    /// only those a search has loaded.
+    pub(crate) fn exposed_tools(&self) -> impl Iterator<Item = &McpDiscoveredToolParam> {
+        self.discovered_tools.iter().filter(|tool| {
+            self.loaded_tool_names
+                .as_ref()
+                .is_none_or(|loaded| loaded.contains(&tool.tool_name))
+        })
+    }
+}
+
 impl std::fmt::Debug for McpToolParam {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpToolParam")

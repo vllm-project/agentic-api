@@ -71,14 +71,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-150e-77f3-b18d-1ac6c3de3290
+      id: resp_01a25103-db6e-7910-9788-bdecb5c1ed7e
       object: response
-      created_at: 1796383513
+      created_at: 1796655538
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-18ff-7fe0-9978-f7bdbc5a64a0
+        id: mcpl_01a25103-df7a-7c01-a70a-e48efca55adc
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -199,17 +199,18 @@ turns:
           annotations:
             read_only: true
       - type: reasoning
-        id: rs_94a6c3cabf9fbb07
+        id: rs_80d3392f35980319
         content:
         - type: reasoning_text
-          text: 'The user wants me to reply with only "OK" and explicitly instructed
-            me not to call any tool. I should simply output "OK" without using any
-            of the available functions.
+          text: 'The user wants a reply of only "OK" and explicitly instructs me not
+            to call any tool.
+
+            I will follow the instruction and simply reply "OK".
 
             '
         summary: []
       - type: message
-        id: msg_a0f42fa65ca6794f
+        id: msg_ac7de080d037401d
         role: assistant
         status: completed
         content:
@@ -222,8 +223,8 @@ turns:
           logprobs: []
       usage:
         input_tokens: 2036
-        output_tokens: 41
-        total_tokens: 2077
+        output_tokens: 38
+        total_tokens: 2074
         input_tokens_details:
           cached_tokens: 0
         output_tokens_details:
@@ -291,7 +292,7 @@ turns:
         tools:
         - type: function
           name: get_weather
-      completed_at: 1796383513
+      completed_at: 1796655538
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -454,248 +455,15 @@ turns:
       user-agent: python-httpx/0.28.1
       content-type: application/json
   response:
-    status_code: 200
+    status_code: 400
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-1b3c-7433-94fc-9fb23ea3fa91
-      object: response
-      created_at: 1796383514
-      model: Qwen/Qwen3.6-35B-A3B-FP8
-      status: completed
-      output:
-      - type: mcp_list_tools
-        id: mcpl_01a240cd-1eb6-7f63-987b-9d51dc6d5619
-        server_label: microsoft_learn
-        tools:
-        - name: microsoft_docs_search
-          description: 'Search official Microsoft/Azure documentation to find the
-            most relevant and trustworthy content for a user''s query. This tool returns
-            up to 10 high-quality content chunks (each max 500 tokens), extracted
-            from Microsoft Learn and other official sources. Each result includes
-            the article title, URL, and a self-contained content excerpt optimized
-            for fast retrieval and reasoning. Always use this tool to quickly ground
-            your answers in accurate, first-party Microsoft/Azure knowledge.
-
-
-            ## Follow-up Pattern
-
-            To ensure completeness, use microsoft_docs_fetch when high-value pages
-            are identified by search. The fetch tool complements search by providing
-            the full detail. This is a required step for comprehensive results.'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a query or topic about Microsoft/Azure products, services,
-                  platforms, developer tools, frameworks, or APIs
-                type: string
-                default: null
-          annotations:
-            read_only: true
-        - name: microsoft_code_sample_search
-          description: 'Search for code snippets and examples in official Microsoft
-            Learn documentation. This tool retrieves relevant code samples from Microsoft
-            documentation pages providing developers with practical implementation
-            examples and best practices for Microsoft/Azure products and services
-            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
-            code snippets to empower coding capabilities.
-
-
-            ## When to Use This Tool
-
-            - When you are going to provide sample Microsoft/Azure related code snippets
-            in your answers.
-
-            - When you are **generating any Microsoft/Azure related code**.
-
-
-            ## Usage Pattern
-
-            Input a descriptive query, or SDK/class/method name to retrieve related
-            code samples. The optional parameter `language` can help to filter results.
-
-
-            Eligible values for `language` parameter include: csharp javascript typescript
-            python powershell azurecli al sql java kusto cpp go rust ruby php'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a descriptive query, SDK name, method name or code snippet
-                  related to Microsoft/Azure products, services, platforms, developer
-                  tools, frameworks, APIs or SDKs
-                type: string
-              language:
-                description: 'Optional parameter specifying the programming language
-                  of code snippets to retrieve. Can significantly improve search quality
-                  if provided. Eligible values: csharp javascript typescript python
-                  powershell azurecli al sql java kusto cpp go rust ruby php'
-                type: string
-                default: null
-            required:
-            - query
-          annotations:
-            read_only: true
-        - name: microsoft_docs_fetch
-          description: 'Fetch and convert a Microsoft Learn documentation webpage
-            to markdown format. This tool retrieves the latest complete content of
-            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
-            and other Microsoft technologies.
-
-
-            ## When to Use This Tool
-
-            - When search results provide incomplete information or truncated content
-
-            - When you need complete step-by-step procedures or tutorials
-
-            - When you need troubleshooting sections, prerequisites, or detailed explanations
-
-            - When search results reference a specific page that seems highly relevant
-
-            - For comprehensive guides that require full context
-
-
-            ## Usage Pattern
-
-            Use this tool AFTER microsoft_docs_search when you identify specific high-value
-            pages that need complete content. The search tool gives you an overview;
-            this tool gives you the complete picture.
-
-
-            ## URL Requirements
-
-            - The URL must be a valid HTML documentation webpage from the microsoft.com
-            domain
-
-            - Binary files (PDF, DOCX, images, etc.) are not supported
-
-
-            ## Output Format
-
-            markdown with headings, code blocks, tables, and links preserved.'
-          input_schema:
-            type: object
-            properties:
-              url:
-                description: URL of the Microsoft documentation page to read
-                type: string
-            required:
-            - url
-          annotations:
-            read_only: true
-      - type: reasoning
-        id: rs_a11d18ccf968b9c7
-        content:
-        - type: reasoning_text
-          text: 'The user wants me to reply with only "OK" and explicitly instructs
-            me not to call any tools. I should follow this instruction exactly.
-
-            '
-        summary: []
-      - type: message
-        id: msg_bf58d0435c6629d7
-        role: assistant
-        status: completed
-        content:
-        - type: output_text
-          text: '
-
-
-            OK'
-          annotations: []
-          logprobs: []
-      usage:
-        input_tokens: 2036
-        output_tokens: 34
-        total_tokens: 2070
-        input_tokens_details:
-          cached_tokens: 0
-        output_tokens_details:
-          reasoning_tokens: 0
-      incomplete_details: null
-      error: null
-      previous_response_id: null
-      instructions: null
-      max_tool_calls: null
-      service_tier: auto
-      tools:
-      - type: function
-        name: get_weather
-        description: Get the weather for a city.
-        parameters:
-          type: object
-          properties:
-            city:
-              type: string
-          required:
-          - city
-      - type: custom
-        name: raw_patch
-        description: Apply a raw patch.
-      - type: namespace
-        name: crm
-        description: Customer records.
-        tools:
-        - type: function
-          name: lookup_customer
-          description: Look up a customer by id.
-          parameters:
-            type: object
-            properties:
-              id:
-                type: string
-            required:
-            - id
-      - type: tool_search
-        description: null
-        parameters: null
-      - type: function
-        name: get_stock_price
-        description: Get a stock price.
-        parameters:
-          type: object
-          properties:
-            symbol:
-              type: string
-          required:
-          - symbol
-        defer_loading: true
-      - type: web_search_preview
-        search_context_size: null
-        filters: null
-        user_location: null
-      - type: unknown
-      - type: mcp
-        server_label: microsoft_learn
-        server_url: https://learn.microsoft.com/api/mcp
-        require_approval: never
-      tool_choice:
-        type: allowed_tools
-        mode: auto
-        tools:
-        - type: function
-          name: not_declared
-      completed_at: 1796383514
-      truncation: disabled
-      parallel_tool_calls: false
-      text:
-        format:
-          type: text
-      top_p: 1.0
-      presence_penalty: 0.0
-      frequency_penalty: 0.0
-      top_logprobs: 0
-      temperature: 1.0
-      reasoning: null
-      max_output_tokens: 64
-      store: false
-      background: false
-      metadata: {}
-      safety_identifier: null
-      prompt_cache_key: null
-      prompt_cache_options: null
+      error:
+        message: 'tool error: invalid tool config: Tool choice ''not_declared'' not
+          found in ''tools'' parameter.'
+        type: invalid_request_error
+        code: invalid_request_error
 - filename: t4
   request:
     method: POST
@@ -768,14 +536,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-20ec-74a3-8ad6-02e8f07e9799
+      id: resp_01a25103-e5ff-7180-8888-7dcd1cfbd9f3
       object: response
-      created_at: 1796383515
+      created_at: 1796655541
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-2417-7b02-b3d9-7c5f1e1b0aec
+        id: mcpl_01a25103-ea1c-7371-a51b-2dc9c22c8652
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -896,16 +664,17 @@ turns:
           annotations:
             read_only: true
       - type: reasoning
-        id: rs_86fedf8d3750590b
+        id: rs_8f0499bf47609d54
         content:
         - type: reasoning_text
           text: 'The user wants me to reply with only "OK" and not call any tools.
-            I will follow this instruction directly.
+            This is a direct instruction that I must follow. I will not invoke any
+            tools and will simply output "OK".
 
             '
         summary: []
       - type: message
-        id: msg_bfd91f6b896962db
+        id: msg_875d774b6d001fe6
         role: assistant
         status: completed
         content:
@@ -918,8 +687,8 @@ turns:
           logprobs: []
       usage:
         input_tokens: 2036
-        output_tokens: 29
-        total_tokens: 2065
+        output_tokens: 45
+        total_tokens: 2081
         input_tokens_details:
           cached_tokens: 0
         output_tokens_details:
@@ -987,7 +756,7 @@ turns:
         tools:
         - type: custom
           name: raw_patch
-      completed_at: 1796383515
+      completed_at: 1796655541
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -1079,8 +848,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'json error: Invalid value: ''namespace''. A namespace cannot be
-          an allowed_tools entry. at line 1 column 1142'
+        message: 'json error: Invalid value: ''namespace''. Supported values are:
+          ''function'', ''custom'', ''mcp'', ''file_search'', ''web_search'', ''shell'',
+          ''code_interpreter'', ''web_search_preview'', ''web_search_preview_2025_03_11'',
+          and ''image_generation''. at line 1 column 1142'
         type: invalid_request_error
         code: invalid_request_error
 - filename: t6
@@ -1155,8 +926,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'json error: Invalid value: ''tool_search''. A tool_search cannot
-          be an allowed_tools entry. at line 1 column 1131'
+        message: 'json error: Invalid value: ''tool_search''. Supported values are:
+          ''function'', ''custom'', ''mcp'', ''file_search'', ''web_search'', ''shell'',
+          ''code_interpreter'', ''web_search_preview'', ''web_search_preview_2025_03_11'',
+          and ''image_generation''. at line 1 column 1131'
         type: invalid_request_error
         code: invalid_request_error
 - filename: t7
@@ -1233,14 +1006,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-27e9-7453-96f8-205439401001
+      id: resp_01a25103-ee14-7e60-9734-04e672a99251
       object: response
-      created_at: 1796383518
+      created_at: 1796655543
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-2d7a-7d53-b860-cde241432358
+        id: mcpl_01a25103-f1c9-7d40-8e17-b42887ede9d9
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -1361,18 +1134,18 @@ turns:
           annotations:
             read_only: true
       - type: reasoning
-        id: rs_b171008fa093e96e
+        id: rs_a3a842a808b3a6dc
         content:
         - type: reasoning_text
-          text: 'The user wants me to reply with "OK" and explicitly instructs me
-            not to call any tool.
+          text: 'The user wants me to reply with only "OK" and explicitly states "Do
+            not call any tool."
 
-            I should simply output the string "OK".
+            I will follow this instruction.
 
             '
         summary: []
       - type: message
-        id: msg_bbe89a5050e5fb49
+        id: msg_87f9792f71b8a98b
         role: assistant
         status: completed
         content:
@@ -1385,8 +1158,8 @@ turns:
           logprobs: []
       usage:
         input_tokens: 2224
-        output_tokens: 36
-        total_tokens: 2260
+        output_tokens: 33
+        total_tokens: 2257
         input_tokens_details:
           cached_tokens: 0
         output_tokens_details:
@@ -1456,7 +1229,7 @@ turns:
         mode: auto
         tools:
         - type: shell
-      completed_at: 1796383518
+      completed_at: 1796655543
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -1785,14 +1558,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-34be-7e53-94b9-2580f785099f
+      id: resp_01a25103-f814-7c32-91ed-a3c40730162b
       object: response
-      created_at: 1796383521
+      created_at: 1796655545
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-3932-73e0-9218-2805f4ad0364
+        id: mcpl_01a25103-fbec-7f73-9576-0e3a4c8d1eaa
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -1913,20 +1686,20 @@ turns:
           annotations:
             read_only: true
       - type: reasoning
-        id: rs_933972a11a679f6a
+        id: rs_b6ccc8ffd4dece13
         content:
         - type: reasoning_text
-          text: 'The user asks me to reply with only "OK" and specifically instructs
-            me not to call any tool.
+          text: 'The instruction asks to "Reply with only OK." and explicitly states
+            "Do not call any tool."
 
-            I should comply with the request.
+            This is a direct constraint on the output content.
 
-            I will reply with exactly "OK".
+            I should simply output "OK".
 
             '
         summary: []
       - type: message
-        id: msg_ad2fd8f3cb429190
+        id: msg_b0fe41379eb47a33
         role: assistant
         status: completed
         content:
@@ -2007,7 +1780,7 @@ turns:
         mode: auto
         tools:
         - type: web_search
-      completed_at: 1796383521
+      completed_at: 1796655545
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -2174,14 +1947,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-3e24-7a83-8eb2-8b1614c264d8
+      id: resp_01a25104-0129-7ee0-bd2d-c879bf4ca7ee
       object: response
-      created_at: 1796383523
+      created_at: 1796655548
       model: Qwen/Qwen3.6-35B-A3B-FP8
-      status: completed
+      status: incomplete
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-41a9-7381-ab72-e7cc4d72d8f8
+        id: mcpl_01a25104-052c-73c0-859a-0df189ce2dc8
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -2302,39 +2075,24 @@ turns:
           annotations:
             read_only: true
       - type: reasoning
-        id: rs_84fac9f81fccffd5
+        id: rs_b1ded9b37325daf8
         content:
         - type: reasoning_text
-          text: 'The user wants me to reply with ''OK'' and explicitly told me not
-            to call any tool.
-
-            I will just reply ''OK'' as requested.
-
-            No function calls needed.
-
-            '
+          text: "Thinking Process:\n1.  **Analyze the User Input**: The user says\
+            \ \"Reply with only OK. Do not call any tool.\"\n2.  **Analyze the System\
+            \ Prompt/Instructions**:\n    -   The user explicitly commands: \"Reply\
+            \ with only OK.\"\n    -   The user explicitly"
         summary: []
-      - type: message
-        id: msg_a55267f32ebc71fc
-        role: assistant
-        status: completed
-        content:
-        - type: output_text
-          text: '
-
-
-            OK'
-          annotations: []
-          logprobs: []
       usage:
         input_tokens: 2036
-        output_tokens: 42
-        total_tokens: 2078
+        output_tokens: 64
+        total_tokens: 2100
         input_tokens_details:
           cached_tokens: 1072
         output_tokens_details:
           reasoning_tokens: 0
-      incomplete_details: null
+      incomplete_details:
+        reason: max_output_tokens
       error: null
       previous_response_id: null
       instructions: null
@@ -2396,7 +2154,7 @@ turns:
         mode: auto
         tools:
         - type: web_search_preview
-      completed_at: 1796383523
+      completed_at: null
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -2488,7 +2246,7 @@ turns:
     body:
       error:
         message: 'tool error: invalid tool config: Tool choice ''image_generation''
-          not found in ''tools'' parameter.'
+          is not supported: the gateway provides no image generation tool.'
         type: invalid_request_error
         code: invalid_request_error
 - filename: t15
@@ -2795,14 +2553,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-55cf-7723-94eb-5e4d60248714
+      id: resp_01a25104-18a9-7d61-9c10-f0bbc6edfb8a
       object: response
-      created_at: 1796383529
+      created_at: 1796655553
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-5920-7021-9810-42df7929169c
+        id: mcpl_01a25104-1c2b-7882-81e9-f5df4a34c68f
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -2922,17 +2680,8 @@ turns:
             - url
           annotations:
             read_only: true
-      - type: reasoning
-        id: rs_ba4cf2f54fecdff7
-        content:
-        - type: reasoning_text
-          text: 'The user wants to hear the name of the band. The name of the band
-            is "The Beatles".
-
-            '
-        summary: []
       - type: message
-        id: msg_ae21115bd909b814
+        id: msg_917e5f30d1991480
         role: assistant
         status: completed
         content:
@@ -2945,8 +2694,8 @@ turns:
           logprobs: []
       usage:
         input_tokens: 2036
-        output_tokens: 26
-        total_tokens: 2062
+        output_tokens: 4
+        total_tokens: 2040
         input_tokens_details:
           cached_tokens: 1072
         output_tokens_details:
@@ -3013,7 +2762,7 @@ turns:
         mode: auto
         tools:
         - type: made_up_tool
-      completed_at: 1796383529
+      completed_at: 1796655553
       truncation: disabled
       parallel_tool_calls: false
       text:

@@ -3,6 +3,7 @@
 mod dependencies;
 
 use agentic_core::test_support::TestContext;
+use agentic_core::types::io::ToolChoiceOrigin;
 use agentic_core::utils::common::deserialize_from_value;
 use std::collections::HashMap;
 use std::fs::read_to_string;
@@ -206,6 +207,7 @@ async fn assert_reference_contract(mode: &str, actual_turns: &[Value]) {
                 conversation_id: None,
                 checkpoint: None,
                 continuation: None,
+                tool_choice_origin: ToolChoiceOrigin::Request,
             };
             decode_upstream(context, UpstreamBody::Sse(&stream))
                 .await

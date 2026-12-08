@@ -19,7 +19,7 @@ use crate::executor::relay::{RelayLimits, StreamRelay};
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::telemetry::metrics::ExecutionClock;
 use crate::executor::telemetry::{ExecutionSpan, InstrumentedStream};
-use crate::tool::{ToolSearchMetadata, ToolSearchState};
+use crate::tool::{ToolError, ToolSearchMetadata, ToolSearchState};
 use crate::types::io::OutputItem;
 use crate::types::io::output::McpListTools;
 use crate::types::request_response::ResponsePayload;
@@ -103,7 +103,12 @@ pub(super) async fn run_stream(
                             execution.failed(&e);
                             if options.defer_http_status
                                 && next_sequence_number == 0
-                                && matches!(e, ExecutorError::LLMRequest { .. } | ExecutorError::LLMTransport { .. })
+                                && matches!(
+                                    e,
+                                    ExecutorError::LLMRequest { .. }
+                                        | ExecutorError::LLMTransport { .. }
+                                        | ExecutorError::Tool(ToolError::Config(_))
+                                )
                             {
                                 execution.not_delivered();
                                 yield Err(e);

@@ -6,6 +6,7 @@ mod common;
 
 use agentic_core::test_support::TestContext;
 use agentic_core::types::conversations::ConversationMetadata;
+use agentic_core::types::io::ToolChoiceOrigin;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -660,6 +661,7 @@ async fn composed_upstream_request_cannot_bypass_file_validation() {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        tool_choice_origin: ToolChoiceOrigin::Request,
     };
     let exec_ctx = TestContext::new("http://localhost:8000").build().await;
     for stream in [false, true] {

@@ -3,6 +3,7 @@
 //! Validates that real cassette request bodies — the exact JSON the gateway receives —
 //! parse correctly into `Vec<ResponsesTool>` and normalize through the full pipeline.
 
+use agentic_core::types::io::ToolChoiceOrigin;
 use std::collections::HashMap;
 
 use serde::Deserialize;
@@ -108,6 +109,7 @@ fn upstream_request_value(payload: RequestPayload, stream: bool) -> Value {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        tool_choice_origin: ToolChoiceOrigin::Request,
     };
     let upstream_request = ctx
         .enriched_request

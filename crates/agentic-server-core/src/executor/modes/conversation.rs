@@ -262,7 +262,7 @@ mod tests {
     use crate::storage::{ResponseCheckpoint, ResponseMetadata, create_pool_with_schema};
     use crate::test_support::TestContext;
     use crate::types::io::ResponsesInput;
-    use crate::types::io::{InputItem, InputMessageContent};
+    use crate::types::io::{InputItem, InputMessageContent, ToolChoiceOrigin};
     use crate::types::request_response::RequestPayload;
 
     fn disabled_handler() -> ConversationHandler {
@@ -286,6 +286,7 @@ mod tests {
             conversation_id: conversation_id.map(str::to_string),
             checkpoint: None,
             continuation: None,
+            tool_choice_origin: ToolChoiceOrigin::Request,
         }
     }
 

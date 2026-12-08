@@ -68,6 +68,9 @@ impl NonGeneratingTurn {
         session: Option<&ResponseSession>,
     ) -> ExecutorResult<Self> {
         let mut ctx = rehydrate(payload, exec, session).await?;
+        // A selector stored here is inherited unchecked later, so it is checked now as a generating turn checks it.
+        ctx.enriched_request
+            .validate_function_tool_choice(ctx.tool_choice_origin)?;
         super::multi_agent::prepare_without_inference(&mut ctx, exec)?;
         Ok(Self {
             ctx,

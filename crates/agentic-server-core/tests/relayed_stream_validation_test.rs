@@ -2,6 +2,7 @@
 pub mod multi_agent_contract;
 mod support;
 
+use agentic_core::types::io::ToolChoiceOrigin;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +31,7 @@ fn request_context() -> RequestContext {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        tool_choice_origin: ToolChoiceOrigin::Request,
     }
 }
 

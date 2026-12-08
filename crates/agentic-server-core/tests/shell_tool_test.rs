@@ -1,5 +1,6 @@
 //! Constructed regression fixtures, not live OpenAI/vLLM recordings.
 use agentic_core::types::conversations::ConversationMetadata;
+use agentic_core::types::io::ToolChoiceOrigin;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -47,6 +48,7 @@ fn context() -> RequestContext {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        tool_choice_origin: ToolChoiceOrigin::Request,
     }
 }
 

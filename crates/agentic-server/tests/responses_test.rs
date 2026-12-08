@@ -1757,6 +1757,342 @@ async fn test_mcp_tool_choice_is_rejected_on_direct_and_typed_routes() {
 }
 
 #[tokio::test]
+async fn test_undeclared_function_tool_choice_is_rejected_before_upstream() {
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let tools = serde_json::json!([{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}]);
+    for choice in [
+        serde_json::json!({"type": "function", "name": "not_declared"}),
+        serde_json::json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]}),
+    ] {
+        for (stream, background, multi_agent) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, false, true),
+        ] {
+            let mut body = serde_json::json!({
+                "model": "test",
+                "input": "hi",
+                "store": true,
+                "stream": stream,
+                "background": background,
+                "tools": tools,
+                "tool_choice": choice
+            });
+            if multi_agent {
+                body["multi_agent"] = serde_json::json!({"enabled": true});
+            }
+            let response = client
+                .post(format!("{gateway_url}/v1/responses"))
+                .json(&body)
+                .send()
+                .await
+                .expect("response request");
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "stream={stream}, background={background}, multi_agent={multi_agent}, choice={choice}"
+            );
+            let body: serde_json::Value = response.json().await.expect("error body");
+            let message = body["error"]["message"].as_str().unwrap_or_default();
+            assert!(
+                message.contains("Tool choice 'not_declared' not found in 'tools' parameter."),
+                "stream={stream}, background={background}, multi_agent={multi_agent}, choice={choice}: {body}"
+            );
+        }
+    }
+    assert!(
+        requests.lock().await.is_empty(),
+        "an undeclared function tool_choice never reaches the upstream"
+    );
+
+    // Continuation inheriting `tools` still rejects an undeclared `tool_choice` override.
+    let first = client
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test",
+            "input": "hi",
+            "store": true,
+            "tools": tools
+        }))
+        .send()
+        .await
+        .expect("first response");
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_body: serde_json::Value = first.json().await.expect("first body");
+    let first_id = first_body["id"].as_str().expect("response id");
+    let continuation = client
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test",
+            "input": "again",
+            "store": true,
+            "stream": true,
+            "previous_response_id": first_id,
+            "tool_choice": {"type": "function", "name": "not_declared"}
+        }))
+        .send()
+        .await
+        .expect("continuation response");
+    assert_eq!(continuation.status(), StatusCode::BAD_REQUEST);
+    let continuation_body: serde_json::Value = continuation.json().await.expect("continuation error body");
+    assert!(
+        continuation_body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Tool choice 'not_declared' not found in 'tools' parameter."),
+        "{continuation_body}"
+    );
+    assert_eq!(requests.lock().await.len(), 1);
+    gateway.abort();
+    llm.abort();
+}
+
+/// A selector stored before undeclared function selectors were rejected still continues when the follow-up sends
+/// neither `tools` nor `tool_choice`: it is forwarded as the version that stored it forwarded it.
+#[tokio::test]
+async fn test_inherited_stored_function_selector_still_continues() {
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let tools = serde_json::json!([{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}]);
+    for (declared, stored) in [
+        (
+            serde_json::json!({"type": "function", "name": "get_weather"}),
+            serde_json::json!({"type": "function", "name": "not_declared"}),
+        ),
+        (
+            serde_json::json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "get_weather"}]}),
+            serde_json::json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]}),
+        ),
+    ] {
+        let first = client
+            .post(format!("{gateway_url}/v1/responses"))
+            .json(&serde_json::json!({
+                "model": "test", "input": "hi", "store": true, "tools": tools, "tool_choice": declared
+            }))
+            .send()
+            .await
+            .expect("first response");
+        assert_eq!(first.status(), StatusCode::OK);
+        let first_id = first.json::<serde_json::Value>().await.expect("first body")["id"]
+            .as_str()
+            .expect("response id")
+            .to_owned();
+        // Rewrites the stored selector to one an earlier gateway version accepted and stored.
+        let (metadata,): (String,) = sqlx::query_as("SELECT metadata FROM responses WHERE id = $1")
+            .bind(&first_id)
+            .fetch_one(fixture.pool.as_ref())
+            .await
+            .expect("stored metadata");
+        let mut metadata: serde_json::Value = serde_json::from_str(&metadata).expect("metadata JSON");
+        metadata["effective_tool_choice"] = stored.clone();
+        sqlx::query("UPDATE responses SET metadata = $1 WHERE id = $2")
+            .bind(metadata.to_string())
+            .bind(&first_id)
+            .execute(fixture.pool.as_ref())
+            .await
+            .expect("rewrite the stored selector");
+
+        for (stream, multi_agent) in [(false, false), (true, false)] {
+            let sent = requests.lock().await.len();
+            let mut body = serde_json::json!({
+                "model": "test", "input": "again", "store": true, "stream": stream, "previous_response_id": first_id
+            });
+            if multi_agent {
+                body["multi_agent"] = serde_json::json!({"enabled": true});
+            }
+            let continuation = client
+                .post(format!("{gateway_url}/v1/responses"))
+                .json(&body)
+                .send()
+                .await
+                .expect("continuation response");
+            let context = format!("stream={stream}, multi_agent={multi_agent}, stored={stored}");
+            let status = continuation.status();
+            let body = continuation.text().await.expect("continuation body");
+            assert_eq!(status, StatusCode::OK, "{context}: {body}");
+            assert!(!body.contains("not found in 'tools' parameter"), "{context}: {body}");
+            let requests = requests.lock().await;
+            assert_eq!(requests.len(), sent + 1, "{context}");
+            assert_eq!(
+                requests[sent]["tool_choice"], stored,
+                "{context}: the stored selector is forwarded as stored"
+            );
+        }
+
+        // A selector the client sends is still checked against the inherited tools.
+        let explicit = client
+            .post(format!("{gateway_url}/v1/responses"))
+            .json(&serde_json::json!({
+                "model": "test", "input": "again", "store": true, "previous_response_id": first_id, "tool_choice": stored
+            }))
+            .send()
+            .await
+            .expect("explicit continuation response");
+        assert_eq!(explicit.status(), StatusCode::BAD_REQUEST, "stored={stored}");
+    }
+    gateway.abort();
+    llm.abort();
+}
+
+/// A multi-agent tree whose stored selector predates the function-selector check still continues: every agent round
+/// lowers the selector as inherited, not as one the client sent.
+#[tokio::test]
+async fn test_inherited_stored_function_selector_continues_a_multi_agent_tree() {
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture_sequence(
+        (0..4)
+            .map(|turn| {
+                serde_json::json!({
+                    "id": format!("mock_{turn}"),
+                    "object": "response",
+                    "status": "completed",
+                    "model": "test",
+                    "created_at": 0,
+                    "output": [{
+                        "type": "message",
+                        "id": format!("msg_{turn}"),
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": "done", "annotations": []}]
+                    }]
+                })
+            })
+            .collect(),
+    )
+    .await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let first = client
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test", "input": "hi", "store": true, "multi_agent": {"enabled": true},
+            "tools": [{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}],
+            "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "get_weather"}]}
+        }))
+        .send()
+        .await
+        .expect("first response");
+    let status = first.status();
+    let first: serde_json::Value = first.json().await.expect("first body");
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let first_id = first["id"].as_str().expect("response id").to_owned();
+    let stored = serde_json::json!({
+        "type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]
+    });
+    let (metadata,): (String,) = sqlx::query_as("SELECT metadata FROM responses WHERE id = $1")
+        .bind(&first_id)
+        .fetch_one(fixture.pool.as_ref())
+        .await
+        .expect("stored metadata");
+    let mut metadata: serde_json::Value = serde_json::from_str(&metadata).expect("metadata JSON");
+    assert!(
+        metadata["multi_agent_tree"].is_object(),
+        "the first turn stored an agent tree"
+    );
+    metadata["effective_tool_choice"] = stored.clone();
+    sqlx::query("UPDATE responses SET metadata = $1 WHERE id = $2")
+        .bind(metadata.to_string())
+        .bind(&first_id)
+        .execute(fixture.pool.as_ref())
+        .await
+        .expect("rewrite the stored selector");
+
+    let sent = requests.lock().await.len();
+    let continuation = client
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test", "input": "again", "store": true, "previous_response_id": first_id
+        }))
+        .send()
+        .await
+        .expect("continuation response");
+    let status = continuation.status();
+    let body = continuation.text().await.expect("continuation body");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let requests = requests.lock().await;
+    assert_eq!(requests.len(), sent + 1, "{body}");
+    assert_eq!(
+        requests[sent]["tool_choice"], stored,
+        "the stored selector is forwarded as stored"
+    );
+    gateway.abort();
+    llm.abort();
+}
+
+/// A `function` selector may force a multi-agent collaboration tool, which the executor offers upstream as a
+/// function; without multi-agent the name is not declared.
+#[tokio::test]
+async fn test_function_tool_choice_may_force_a_collaboration_tool() {
+    // Each upstream call answers with its own message, as a model would; a repeated item ID is not a new turn.
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture_sequence(
+        (0..10)
+            .map(|turn| {
+                serde_json::json!({
+                    "id": format!("mock_{turn}"),
+                    "object": "response",
+                    "status": "completed",
+                    "model": "test",
+                    "created_at": 0,
+                    "output": [{
+                        "type": "message",
+                        "id": format!("msg_{turn}"),
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": "done", "annotations": []}]
+                    }]
+                })
+            })
+            .collect(),
+    )
+    .await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let forced = serde_json::json!({"type": "function", "name": "list_agents"});
+    for multi_agent in [true, false] {
+        let mut body = serde_json::json!({"model": "test", "input": "hi", "store": true, "tool_choice": forced});
+        if multi_agent {
+            body["multi_agent"] = serde_json::json!({"enabled": true});
+        }
+        let response = client
+            .post(format!("{gateway_url}/v1/responses"))
+            .json(&body)
+            .send()
+            .await
+            .expect("response request");
+        let status = response.status();
+        let body: serde_json::Value = response.json().await.expect("response body");
+        if multi_agent {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let requests = requests.lock().await;
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["tool_choice"], forced);
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert!(
+                body["error"]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("Tool choice 'function' not found in 'tools' parameter.")),
+                "{body}"
+            );
+            assert_eq!(
+                requests.lock().await.len(),
+                1,
+                "a rejected selector never reaches the upstream"
+            );
+        }
+    }
+    gateway.abort();
+    llm.abort();
+}
+
+#[tokio::test]
 async fn test_stateful_request_forwards_text_configuration() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
     let fixture = storage_backed_state(&llm_url).await;

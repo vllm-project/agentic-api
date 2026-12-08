@@ -249,7 +249,7 @@ impl ResponseHandler {
 mod tests {
     use super::*;
     use crate::test_support::TestContext;
-    use crate::types::io::ResponsesInput;
+    use crate::types::io::{ResponsesInput, ToolChoiceOrigin};
     use crate::types::request_response::RequestPayload;
 
     fn disabled_handler() -> ResponseHandler {
@@ -273,6 +273,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            tool_choice_origin: ToolChoiceOrigin::Request,
         }
     }
 
