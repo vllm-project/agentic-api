@@ -983,9 +983,10 @@ returns the content of every round. Every upstream round must be a
 complete, well-formed Messages stream; a truncated or malformed round ends the
 response with an Anthropic `api_error` event before any gateway tool runs.
 One turn may retain at most 32 MiB of upstream SSE bytes across all of its
-rounds; a larger turn also ends with an `api_error` event instead of growing
-memory without bound. This limit applies to stateless requests and to thread
-turns.
+rounds, and one round may contain at most 128 `tool_use` blocks; a larger turn
+or round also ends with an `api_error` event instead of growing memory or
+pending work without bound. These limits apply to stateless requests and to
+thread turns.
 Messages requests are stateless unless [message threads](#message-threads) are
 explicitly enabled. See
 [Claude Code integration](../design/claude-code-integration.md).

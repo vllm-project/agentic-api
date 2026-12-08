@@ -14,6 +14,13 @@ use crate::tool::messages::RoundBlockKind;
 /// bound. The limit is fixed; operators cannot raise it per deployment yet.
 pub(super) const MAX_MESSAGES_TURN_BYTES: usize = 32 * 1024 * 1024;
 
+/// Maximum `tool_use` blocks one Messages round may contain.
+///
+/// Pending calls are retained until the round completes and, for client tools,
+/// until the client answers. Bounding them keeps one round from turning a small
+/// request into an unbounded fan-out of dispatchable calls.
+pub(super) const MAX_MESSAGES_TOOL_CALLS_PER_ROUND: usize = 128;
+
 pub(super) enum IngestedEvent {
     Start(Value),
     Block(BlockEvent, RoundBlockKind),
@@ -91,6 +98,9 @@ impl MessagesStreamAccumulator {
             let block = &event.wire["content_block"];
             let kind = RoundBlockKind::classify(block, &self.registry, &self.gateway_map);
             if kind != RoundBlockKind::Other {
+                if self.tool_ids.len() >= MAX_MESSAGES_TOOL_CALLS_PER_ROUND {
+                    return Err("Messages stream exceeds the tool-call limit");
+                }
                 let id = block["id"].as_str().unwrap_or_default();
                 if id.is_empty() || block["name"].as_str().is_none_or(str::is_empty) {
                     return Err("invalid identifier in upstream Messages stream");
@@ -217,6 +227,39 @@ mod tests {
         let events = acc.push(line);
         assert_eq!(events.len(), 1);
         assert!(events[0].contains("turn byte limit"), "{}", events[0]);
+    }
+
+    #[test]
+    fn a_round_over_the_tool_call_limit_fails() {
+        let mut acc = MessagesStreamAccumulator::default();
+        acc.push(r#"data: {"type":"message_start","message":{"id":"m"}}"#);
+        for index in 0..MAX_MESSAGES_TOOL_CALLS_PER_ROUND {
+            let event = json!({
+                "type": "content_block_start",
+                "index": index,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": format!("call_{index}"),
+                    "name": "client_function",
+                    "input": {}
+                }
+            });
+            assert_eq!(acc.push(&format!("data: {event}")).len(), 1);
+        }
+        let overflow = json!({
+            "type": "content_block_start",
+            "index": MAX_MESSAGES_TOOL_CALLS_PER_ROUND,
+            "content_block": {
+                "type": "tool_use",
+                "id": "call_overflow",
+                "name": "client_function",
+                "input": {}
+            }
+        });
+        let events = acc.push(&format!("data: {overflow}"));
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("tool-call limit"), "{}", events[0]);
+        assert!(acc.has_error());
     }
 
     #[test]
