@@ -3,9 +3,16 @@ use serde_json::Value;
 
 use super::{BufferedBlock, MessagesStreamAccumulator, RoundState};
 use crate::events::messages::{BlockEvent, BlockPhase, MessagesEvent};
-use crate::executor::messages_threads::MAX_CHECKPOINT_BYTES;
 use crate::executor::messages_usage::has_fallback;
 use crate::tool::messages::RoundBlockKind;
+
+/// Maximum upstream SSE bytes one Messages turn may retain across its rounds.
+///
+/// This bounds buffered content and reconstructed history for every request,
+/// including stateless turns that are not persisted as a thread. Exceeding it
+/// ends the turn with an `api_error` event instead of growing memory without
+/// bound. The limit is fixed; operators cannot raise it per deployment yet.
+pub(super) const MAX_MESSAGES_TURN_BYTES: usize = 32 * 1024 * 1024;
 
 pub(super) enum IngestedEvent {
     Start(Value),
@@ -23,11 +30,9 @@ impl MessagesStreamAccumulator {
     }
 
     fn try_ingest(&mut self, line: &str) -> Result<Option<IngestedEvent>, &'static str> {
-        if self.thread_message_id.is_some() {
-            self.thread_bytes = self.thread_bytes.saturating_add(line.len());
-            if self.thread_bytes > MAX_CHECKPOINT_BYTES {
-                return Err("Messages thread stream exceeds the storage limit");
-            }
+        self.turn_bytes = self.turn_bytes.saturating_add(line.len());
+        if self.turn_bytes > MAX_MESSAGES_TURN_BYTES {
+            return Err("Messages stream exceeds the turn byte limit");
         }
         let Some(event) = MessagesEvent::from_line(line)? else {
             return Ok(None);
@@ -185,6 +190,33 @@ mod tests {
         acc.push(r#"data: {"type":"content_block_stop","index":0}"#);
         let content = acc.terminal_content(MessagesRoundDecision::Finish).unwrap();
         assert_eq!(content[0]["input"], json!({"query":"delta"}));
+    }
+
+    #[test]
+    fn a_stateless_turn_over_the_byte_limit_fails_without_persisting() {
+        let mut acc = MessagesStreamAccumulator {
+            turn_bytes: MAX_MESSAGES_TURN_BYTES,
+            ..Default::default()
+        };
+        let events = acc.push("data: {}");
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("turn byte limit"), "{}", events[0]);
+        assert!(acc.has_error());
+    }
+
+    #[test]
+    fn the_turn_byte_limit_spans_rounds() {
+        let line = "data: {}";
+        let mut acc = MessagesStreamAccumulator {
+            turn_bytes: MAX_MESSAGES_TURN_BYTES - line.len(),
+            ..Default::default()
+        };
+        acc.begin_round();
+        assert!(acc.push(line).is_empty());
+        acc.begin_round();
+        let events = acc.push(line);
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("turn byte limit"), "{}", events[0]);
     }
 
     #[test]
