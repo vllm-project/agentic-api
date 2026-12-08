@@ -9,7 +9,7 @@ use super::file_text::InputFileError;
 use super::window::expand_carried_windows;
 use super::{
     CustomToolCallOutputMessage, FunctionToolResultMessage, InputContent, InputItem, InputMessage, InputMessageContent,
-    ResponsesInput, ToolCallOutput, ToolOutputContent,
+    ResponsesInput, ToolCallOutput, ToolOutputContent, allows_empty_message,
 };
 use crate::types::io::{InOutItem, OutputItem};
 
@@ -264,12 +264,14 @@ enum MessageContentError {
     ResolvedFile { reason: InputFileError },
 }
 
-impl InputMessageContent {
+impl InputMessage {
     fn validate(&self, item_index: usize) -> Result<(), MessageContentError> {
-        match self {
-            Self::Text(_) => Ok(()),
-            Self::Parts(parts) if parts.is_empty() => Err(MessageContentError::Empty),
-            Self::Parts(parts) => parts.iter().enumerate().try_for_each(|(part_index, part)| {
+        match &self.content {
+            InputMessageContent::Text(_) => Ok(()),
+            InputMessageContent::Parts(parts) if parts.is_empty() && !allows_empty_message(&self.role, self.status) => {
+                Err(MessageContentError::Empty)
+            }
+            InputMessageContent::Parts(parts) => parts.iter().enumerate().try_for_each(|(part_index, part)| {
                 let location = content_location(item_index, part_index);
                 let kind = match part {
                     InputContent::InputFile(file) => {
@@ -306,7 +308,7 @@ fn validate_image(image: &InputImageContent, location: String) -> Result<(), Mes
 impl InputItem {
     fn validate(&self, item_index: usize) -> Result<(), MessageContentError> {
         match self {
-            Self::Message(message) => message.content.validate(item_index),
+            Self::Message(message) => message.validate(item_index),
             _ => Ok(()),
         }
     }
@@ -316,7 +318,11 @@ impl InOutItem {
     fn validate(&self, item_index: usize) -> Result<(), MessageContentError> {
         match self {
             Self::Input(item) => item.validate(item_index),
-            Self::Output(OutputItem::Message(message)) if message.content.is_empty() => Err(MessageContentError::Empty),
+            Self::Output(OutputItem::Message(message))
+                if message.content.is_empty() && !allows_empty_message(&message.role, Some(message.status)) =>
+            {
+                Err(MessageContentError::Empty)
+            }
             Self::Output(_) => Ok(()),
         }
     }
@@ -336,7 +342,7 @@ impl ResponsesInput {
     /// with `OpenAI`'s mutually exclusive parameters error.
     ///
     /// # Errors
-    /// Returns the item and content-part location of an empty message array, a
+    /// Returns the item and content-part location of an empty array outside a completed assistant message, a
     /// message content type the typed executor cannot convey, a message file that is
     /// not an inline base64 UTF-8 text file, or a message part that combines `file_id`
     /// with another content field.
@@ -464,8 +470,26 @@ mod tests {
     }
 
     #[test]
+    fn empty_input_parts_are_only_valid_for_a_completed_assistant() {
+        for (role, status, valid) in [
+            ("assistant", Some("completed"), true),
+            ("assistant", None, false),
+            ("assistant", Some("in_progress"), false),
+            ("user", Some("completed"), false),
+            ("developer", Some("completed"), false),
+        ] {
+            let mut message = json!({"role":role,"content":[]});
+            if let Some(status) = status {
+                message["status"] = json!(status);
+            }
+            let input: ResponsesInput = serde_json::from_value(json!([message])).unwrap();
+            assert_eq!(input.validate().is_ok(), valid, "{message}");
+        }
+    }
+
+    #[test]
     fn output_messages_are_validated_without_restricting_tool_results() {
-        let mut message = OutputMessage::new("msg_1", MessageStatus::Completed);
+        let mut message = OutputMessage::new("msg_1", MessageStatus::InProgress);
         let input = ResponsesInput::from(vec![InOutItem::Output(OutputItem::Message(message.clone()))]);
         let error = input.validate().unwrap_err();
         assert!(matches!(error.source, MessageContentError::Empty));
@@ -474,6 +498,10 @@ mod tests {
             "input[0].content: a message must contain at least one content part"
         );
 
+        message.status = MessageStatus::Completed;
+        ResponsesInput::from(vec![InOutItem::Output(OutputItem::Message(message.clone()))])
+            .validate()
+            .unwrap();
         message.content.push(OutputTextContent::new("answer").into());
         ResponsesInput::from(vec![InOutItem::Output(OutputItem::Message(message))])
             .validate()

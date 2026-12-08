@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::{
     CustomToolCallOutputMessage, FunctionToolResultMessage, InputContent, InputFunctionToolCall, InputItem,
     InputMessage, InputMessageContent, InputMessageType, InputTextContent, InputValidationError, ResolvedFiles,
-    ResponsesInput,
+    ResponsesInput, allows_empty_message,
 };
 use std::collections::HashMap;
 
@@ -108,20 +108,13 @@ impl From<OutputMessageContent> for InputContent {
 
 impl From<OutputMessage> for InputMessage {
     fn from(msg: OutputMessage) -> Self {
-        // A stopped assistant turn may have no content parts. Its continuation still needs the
-        // assistant role in the model input. The public output keeps its original empty array.
-        let content = if msg.status == MessageStatus::Completed && msg.role == "assistant" && msg.content.is_empty() {
-            InputMessageContent::Text(String::new())
-        } else {
-            InputMessageContent::Parts(msg.content.into_iter().map(InputContent::from).collect())
-        };
         Self {
             id: Some(msg.id),
             role: msg.role,
             phase: msg.phase,
             agent: msg.agent,
             status: Some(msg.status),
-            content,
+            content: InputMessageContent::Parts(msg.content.into_iter().map(InputContent::from).collect()),
             kind: InputMessageType::Message,
         }
     }
@@ -304,6 +297,10 @@ impl ResponsesInput {
                                 | InputContent::ReasoningText(_)
                                 | InputContent::Unknown(_) => {}
                             }
+                        }
+                        // Keep the assistant role in the model prompt for both stored and client-replayed turns.
+                        if parts.is_empty() && allows_empty_message(&message.role, message.status) {
+                            message.content = InputMessageContent::Text(String::new());
                         }
                     }
                     model.push(InputItem::Message(message));

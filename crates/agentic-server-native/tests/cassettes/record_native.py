@@ -128,6 +128,10 @@ def record_stopping(client: httpx.Client, proxy_url: str, model: str) -> None:
     # 7141 is the first sampled token ("alpha") in the control.
     check_continuation(immediate)
     check_continuation(create("", stop_token_ids=[7141], stream=True))
+    # A stateless client sends the returned output verbatim between its two user turns.
+    parent = create("", stop="alpha", store=False)
+    prompt = {"role": "user", "content": "Repeat exactly: alpha beta gamma"}
+    create("alpha beta gamma", input=[prompt, *parent["output"], prompt], store=False)
 
 
 def main() -> None:
@@ -153,7 +157,7 @@ def main() -> None:
     finally:
         _stop_proxy(proxy)
     document = yaml.safe_load(temporary.read_text())
-    expected_turns = 18 if args.scenario == "stopping" else 10
+    expected_turns = 20 if args.scenario == "stopping" else 10
     if len(document["turns"]) != expected_turns:
         raise RuntimeError(f"expected {expected_turns} captured requests")
     temporary.replace(args.output)

@@ -214,7 +214,7 @@ fn native_and_http_recordings_agree_on_stop_conditions() {
     for (capture, native) in [(STOP_HTTP, false), (STOP_NATIVE, true)] {
         let cassette: Value = serde_yaml::from_str(capture).unwrap();
         let turns = array(&cassette["turns"]);
-        assert_eq!(turns.len(), 18);
+        assert_eq!(turns.len(), 20);
         for (index, expected, sampled_tokens) in [
             (0, "alpha beta gamma", 4),
             (1, "alpha b", 3),
@@ -281,6 +281,13 @@ fn native_and_http_recordings_agree_on_stop_conditions() {
             );
             check_stop_continuation(parent, &response(&chain[0]), &child, &response(&chain[2]));
         }
+        let stateless = response(&turns[18]);
+        let request = &turns[19]["request"]["body"];
+        assert_eq!(turns[18]["request"]["body"]["store"], false);
+        assert_eq!(request["store"], false);
+        assert!(request.get("previous_response_id").is_none());
+        assert_eq!(&request["input"][1], empty_assistant(&stateless));
+        assert_eq!(text(output(&response(&turns[19]))), "alpha beta gamma");
     }
 }
 
@@ -395,6 +402,36 @@ async fn immediate_stop_message_survives_streaming_retrieval_and_continuation() 
         .await;
         let history = checked_json(client.get(format!("{responses}/{}/input_items", value_str(&child["id"])))).await;
         check_stop_continuation(&parent, &stored, &child, &history);
+    }
+    assert!(queue.lock().unwrap().is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn client_can_replay_an_immediate_stop_message_without_storage() {
+    let mut replay = Generation::text("alpha beta gamma");
+    replay.previous_message = Some(String::new());
+    let steps = VecDeque::from([Generation::text("alpha beta gamma"), replay]);
+    let (url, queue, _, server) = gateway::start(steps, "test", |_| {}).await;
+    let responses = format!("{url}/v1/responses");
+    let client = client();
+    let parent = checked_json(client.post(&responses).json(&json!({
+        "model":"test","input":"repeat","stop":"alpha","store":false
+    })))
+    .await;
+    let message = empty_assistant(&parent);
+    let child = checked_json(client.post(&responses).json(&json!({
+        "model":"test","input":[{"role":"user","content":"repeat"},message,{"role":"user","content":"again"}],
+        "store":false
+    })))
+    .await;
+    assert_eq!(text(output(&child)), "alpha beta gamma");
+    for response in [parent, child] {
+        let id = value_str(&response["id"]);
+        assert_eq!(
+            client.get(format!("{responses}/{id}")).send().await.unwrap().status(),
+            404
+        );
     }
     assert!(queue.lock().unwrap().is_empty());
     server.abort();

@@ -187,7 +187,8 @@ with `"stop": ["END"]`, the assistant's streamed and stored text ends before the
 With the OpenAI Python SDK, pass these vLLM fields in `extra_body`, such as `extra_body={"stop": ["END"]}`.
 When a stop fires before the first output item, the gateway returns one completed assistant message with
 `content: []`. A stream adds and finishes that message without emitting text deltas. A stored continuation
-retains the same message ID and empty content in its input items.
+retains the same message ID and empty content in its input items. With `store: false`, append the
+returned message unchanged to the next request's `input`, followed by the next user message.
 
 Full upstream body compatibility remains a separate capability: typed execution
 rejects unsupported file/audio input and text formats, prepares plaintext reasoning
