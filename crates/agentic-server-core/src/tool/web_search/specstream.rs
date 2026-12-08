@@ -14,9 +14,13 @@
 //! - `num` is always sent, so the result count and the price of a call are
 //!   fixed (SpecStream charges per started block of 10 results); an unset
 //!   `count` asks for [`SPECSTREAM_DEFAULT_RESULTS`];
-//! - `include_domains`, `exclude_domains`, and `boost_domains` are applied
-//!   server-side, at most [`SPECSTREAM_MAX_DOMAINS`] host names per list, and
-//!   the first two are still enforced client-side through [`DomainFilter`];
+//! - `include_domains` is forwarded server-side only when every entry is a bare
+//!   host name and at most [`SPECSTREAM_MAX_DOMAINS`] entries are set; larger or
+//!   path-scoped allowlists are enforced client-side by [`DomainFilter`] alone
+//!   so server-side truncation never hides allowed domains. `exclude_domains`
+//!   forwards up to [`SPECSTREAM_MAX_DOMAINS`] host names and [`DomainFilter`]
+//!   still drops any remaining blocked entries. `boost_domains` forwards up to
+//!   [`SPECSTREAM_MAX_DOMAINS`] host names (no client-side fallback exists).
 //! - `country` and `language` are sent as two-letter codes and `safesearch` as
 //!   `safe`;
 //! - `freshness` is dropped: SpecStream takes dates only as `after:` /
@@ -127,6 +131,19 @@ impl WebSearchProvider for SpecstreamSearchProvider {
 
             let status = resp.status();
             if !status.is_success() {
+                if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+                    && let Some(retry_after) = resp
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                {
+                    return Err(ToolError::Execution(format!(
+                        "{} rate limited the request ({status}); the gateway does not retry; retry after {retry_after}",
+                        WebSearchProviderKind::Specstream.display_name()
+                    )));
+                }
                 return Err(failure_from_status(resp, WebSearchProviderKind::Specstream, &ERRORS).await);
             }
 
@@ -218,7 +235,7 @@ impl SpecstreamSearchRequest {
                 .as_deref()
                 .map(str::to_ascii_lowercase)
                 .filter(|value| SAFE_LEVELS.contains(&value.as_str())),
-            include_domains: specstream_domains(scope.include_domains.as_deref()),
+            include_domains: specstream_include_domains(scope.include_domains.as_deref()),
             exclude_domains: specstream_domains(scope.exclude_domains.as_deref()),
             boost_domains: specstream_domains(clean_vec(args.boost_domains.as_deref()).as_deref()),
             domain_filter: scope.domain_filter(),
@@ -233,9 +250,33 @@ fn two_letter_code(value: &str) -> Option<String> {
     (value.len() == 2 && value.bytes().all(|byte| byte.is_ascii_alphabetic())).then(|| value.to_ascii_lowercase())
 }
 
-/// The part of a domain list SpecStream applies server-side: the first
-/// [`SPECSTREAM_MAX_DOMAINS`] host names. Entries with a scheme or path are
-/// left to the client-side [`DomainFilter`] alone.
+/// Allowlist entries forwarded server-side to SpecStream.
+///
+/// Forwarding a truncated or partial allowlist narrows SpecStream's server-side
+/// results so domains beyond [`SPECSTREAM_MAX_DOMAINS`] (or path-scoped entries)
+/// would never reach the client-side [`DomainFilter`]. When the full allowlist
+/// cannot be expressed server-side, omit `include_domains` and let
+/// [`DomainFilter`] enforce every declared entry.
+fn specstream_include_domains(domains: Option<&[String]>) -> Vec<String> {
+    let all = domains.unwrap_or_default();
+    if all.is_empty() {
+        return Vec::new();
+    }
+    if all.len() > SPECSTREAM_MAX_DOMAINS || all.iter().any(|domain| validate_domain_entry(domain).is_err()) {
+        tracing::debug!(
+            declared = all.len(),
+            "leaving web_search allowlist to the gateway DomainFilter because SpecStream cannot apply it without narrowing"
+        );
+        return Vec::new();
+    }
+    all.iter().map(|domain| domain.trim().to_owned()).collect()
+}
+
+/// The part of a blocklist or boost list SpecStream applies server-side: the
+/// first [`SPECSTREAM_MAX_DOMAINS`] bare host names. For `exclude_domains`,
+/// entries past the limit or with a scheme/path are still dropped by the
+/// client-side [`DomainFilter`]; for `boost_domains`, SpecStream applies at
+/// most [`SPECSTREAM_MAX_DOMAINS`] host names with no client-side fallback.
 fn specstream_domains(domains: Option<&[String]>) -> Vec<String> {
     let all = domains.unwrap_or_default();
     let forwarded: Vec<String> = all
@@ -415,13 +456,24 @@ mod tests {
     }
 
     #[test]
-    fn request_forwards_only_host_names_and_at_most_twenty_domains() {
+    fn request_skips_narrowing_allowlists_and_caps_other_domain_lists_at_twenty() {
         let request = build_request(r#"{"query":"q","include_domains":["docs.rs","https://github.com/rust-lang"]}"#);
-        assert_eq!(request.include_domains, vec!["docs.rs".to_owned()]);
+        assert!(
+            request.include_domains.is_empty(),
+            "path/scheme allowlists must not be narrowed server-side"
+        );
         assert!(request.domain_filter.allows("https://docs.rs/tokio"));
         assert!(!request.domain_filter.allows("https://example.com/"));
 
         let domains: Vec<String> = (0..22).map(|i| format!("\"d{i}.com\"")).collect();
+        let request = build_request(&format!(r#"{{"query":"q","include_domains":[{}]}}"#, domains.join(",")));
+        assert!(
+            request.include_domains.is_empty(),
+            "allowlists exceeding 20 domains must not be truncated server-side"
+        );
+        assert!(request.domain_filter.allows("https://d21.com/x"));
+        assert!(!request.domain_filter.allows("https://other.com/x"));
+
         let request = build_request(&format!(r#"{{"query":"q","exclude_domains":[{}]}}"#, domains.join(",")));
         assert_eq!(request.exclude_domains.len(), SPECSTREAM_MAX_DOMAINS);
         assert_eq!(request.exclude_domains[19], "d19.com");
