@@ -156,7 +156,13 @@ fn json_object_uses_the_configured_decoder_capabilities() {
 
 #[test]
 fn web_search_selector_normalizes_to_function_choice() {
-    let choice = tool_choice(&ToolChoice::WebSearch).unwrap();
+    // The selector is lowered once, when the upstream request is built; the chat request maps the lowered choice.
+    let request: RequestPayload = serde_json::from_value(json!({
+        "model": "test", "input": "hi", "tools": [{"type": "web_search"}], "tool_choice": {"type": "web_search"}
+    }))
+    .unwrap();
+    let upstream = request.to_upstream_request(true, &HashMap::default()).unwrap();
+    let choice = tool_choice(upstream.tool_choice.as_ref().unwrap()).unwrap();
     assert!(matches!(choice, ChatToolChoice::Function { ref name } if name == "web_search"));
 }
 

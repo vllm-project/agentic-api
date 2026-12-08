@@ -206,12 +206,7 @@ pub(crate) fn validate_count(count: u16) -> Result<u8, ToolError> {
     }
 }
 
-pub(crate) fn clean_string(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-}
+pub(crate) use crate::utils::trim_non_empty as clean_string;
 
 pub(crate) fn clean_vec(values: Option<&[String]>) -> Option<Vec<String>> {
     let cleaned: Vec<String> = values

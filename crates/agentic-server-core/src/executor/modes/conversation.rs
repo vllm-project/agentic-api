@@ -4,7 +4,7 @@ use crate::storage::{
     ConversationData, ConversationSnapshot, ConversationStore, QueuedTurn, ResponseCheckpoint, ResponseMetadata,
     StorageError,
 };
-use crate::types::conversations::ConversationMetadata;
+use crate::types::conversations::{ConversationMetadata, ConversationResponse};
 use crate::types::io::InOutItem;
 use crate::types::io::{ItemPage, ListItemsResponse};
 use crate::types::request_response::ResponsePayload;
@@ -33,7 +33,7 @@ impl ConversationHandler {
         tenant_id: &str,
         metadata: &ConversationMetadata,
         items: &[InOutItem],
-    ) -> ExecutorResult<ConversationData> {
+    ) -> ExecutorResult<ConversationResponse> {
         if items.len() > 20 {
             return Err(ExecutorError::InvalidRequest(
                 "a conversation accepts at most 20 initial items".into(),
@@ -45,6 +45,7 @@ impl ConversationHandler {
         self.store
             .create(tenant_id, metadata, &items)
             .await
+            .map(conversation_response)
             .map_err(ExecutorError::Storage)
     }
 
@@ -69,10 +70,11 @@ impl ConversationHandler {
     ///
     /// # Errors
     /// Returns an error if the conversation does not exist or storage fails.
-    pub async fn retrieve(&self, tenant_id: &str, conversation_id: &str) -> ExecutorResult<ConversationData> {
+    pub async fn retrieve(&self, tenant_id: &str, conversation_id: &str) -> ExecutorResult<ConversationResponse> {
         self.store
             .retrieve(tenant_id, conversation_id)
             .await
+            .map(conversation_response)
             .map_err(ExecutorError::Storage)
     }
 
@@ -85,10 +87,11 @@ impl ConversationHandler {
         tenant_id: &str,
         conversation_id: &str,
         metadata: ConversationMetadata,
-    ) -> ExecutorResult<ConversationData> {
+    ) -> ExecutorResult<ConversationResponse> {
         self.store
             .update_metadata(tenant_id, conversation_id, metadata)
             .await
+            .map(conversation_response)
             .map_err(ExecutorError::Storage)
     }
 
@@ -126,7 +129,7 @@ impl ConversationHandler {
         tenant_id: &str,
         conversation_id: &str,
         mut items: Vec<InOutItem>,
-    ) -> ExecutorResult<Vec<InOutItem>> {
+    ) -> ExecutorResult<ListItemsResponse> {
         if items.is_empty() || items.len() > 20 {
             return Err(ExecutorError::InvalidRequest(
                 "items must contain between 1 and 20 items".into(),
@@ -134,10 +137,12 @@ impl ConversationHandler {
         }
         InOutItem::admit_all(&items, "items")?;
         self.mint_unknown_ids(tenant_id, &mut items).await?;
-        self.store
+        let created = self
+            .store
             .create_items(tenant_id, conversation_id, items)
             .await
-            .map_err(ExecutorError::Storage)
+            .map_err(ExecutorError::Storage)?;
+        Ok(ListItemsResponse::new(created, false))
     }
 
     /// Lists items in a conversation with pagination.
@@ -186,10 +191,11 @@ impl ConversationHandler {
         tenant_id: &str,
         conversation_id: &str,
         item_id: &str,
-    ) -> ExecutorResult<ConversationData> {
+    ) -> ExecutorResult<ConversationResponse> {
         self.store
             .delete_item(tenant_id, conversation_id, item_id)
             .await
+            .map(conversation_response)
             .map_err(ExecutorError::Storage)
     }
 
@@ -224,6 +230,10 @@ impl ConversationHandler {
             .await
             .map_err(turn_error)
     }
+}
+
+fn conversation_response(data: ConversationData) -> ConversationResponse {
+    ConversationResponse::new(data.conversation_id, data.created_at, data.metadata)
 }
 
 /// The conversation a turn is stored in, and the checkpoint it continued.

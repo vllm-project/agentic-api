@@ -4,9 +4,44 @@ All notable changes to Agentic API are documented here.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- `agentic_core`'s `AllowedTool` changes from a `type_`/`name` struct to an enum by entry kind; embedders that build
+  or match `allowed_tools` entries should read the `agentic_core` entry under Changed.
+- Responses stored by earlier versions with `allowed_tools` entries still continue. A response stored by this version
+  may hold an entry such as `{"type":"shell"}`, which an earlier version cannot read, so roll back only with fresh
+  response storage or after those responses expire.
+
 ### Added
 
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+
+### Changed
+
+- `agentic_core`: `AllowedTool`, an entry of an `allowed_tools` tool choice, is an enum by entry kind (#550, #616):
+  `Function { name }`, `Custom { name }`, `BuiltIn(BuiltInSelector)`, `Mcp { server_label, name }`,
+  `ImageGeneration`, or `Other(UnknownAllowedTool)` for a type the gateway does not know, kept as sent. It is
+  `#[non_exhaustive]`. The built-in tools (`types::tools::BuiltInTool`) carry their wire type and model-visible name
+  in one definition, which the built-in tool name constants and the selectable entry types derive from.
+  `ToolChoice::is_supported` is no longer `const`: it also rejects an `allowed_tools` selector with an `mcp` entry.
+- `agentic_core`: the request's upstream lowering is defined in the tool layer (#550).
+  `RequestPayload::to_upstream_request` and `tool_declarations` keep their names and signatures;
+  `UpstreamRequestError` moves from `types::request_response` to `tool::UpstreamRequestError` (`tool::upstream`).
+  `UpstreamRequest.tool_choice` now holds the choice already lowered for the upstream (shell, file search, web search
+  and custom selectors, and the custom and built-in entries of `allowed_tools`, as function selectors), so a
+  `DirectInferenceBackend` receives it lowered; serializing it no longer lowers it, and
+  `ToolChoice::normalized_for_upstream` is removed. `tool::declares_async(&ResponsesTool)` becomes
+  `ResponsesTool::declares_async(&self)`.
+
+### Fixed
+
+- `tool_choice` with `allowed_tools` reads the entries the Responses API reads (#616): `shell`, `code_interpreter`,
+  `web_search`, `web_search_preview` and `file_search` without `name` select the declared built-in tool and reach
+  the model as its function selector. A missing `name`, a `name` on a built-in entry, and `namespace` or
+  `tool_search` entries fail with the API's first sentence; an undeclared shell or code interpreter fails with the
+  API's "not found in 'tools' parameter" sentence. `mcp` and `image_generation` entries are parsed and then rejected:
+  the gateway supports neither an MCP selector nor image generation. Unknown entry types are still forwarded as sent,
+  where the Responses API rejects them.
 
 ## [0.11.0] - 2026-12-04
 

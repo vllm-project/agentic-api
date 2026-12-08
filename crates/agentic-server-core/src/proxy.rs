@@ -11,6 +11,7 @@ use tracing::warn;
 
 use crate::config::Config;
 use crate::error::Error;
+use crate::types::error_envelope::{AnthropicErrorEnvelope, OpenAiErrorEnvelope};
 
 const HOP_BY_HOP: &[&str] = &[
     "connection",
@@ -217,28 +218,22 @@ pub fn error_response(status: StatusCode, code: &str, message: &str) -> ProxyRes
 #[must_use]
 pub fn error_response_for_auth(status: StatusCode, code: &str, message: &str, auth: ProxyAuth) -> ProxyResponse {
     let body = match auth {
-        ProxyAuth::OpenAiBearer => serde_json::json!({
-            "error": {
-                "message": message,
-                "type": "api_error",
-                "param": null,
-                "code": code,
-            }
-        }),
-        ProxyAuth::Anthropic => serde_json::json!({
-            "type": "error",
-            "error": {
-                "type": if status == StatusCode::BAD_REQUEST { "invalid_request_error" } else { "api_error" },
-                "message": message,
-            }
-        }),
+        ProxyAuth::OpenAiBearer => OpenAiErrorEnvelope::json_bytes(message, "api_error", Some(None), Some(code)),
+        ProxyAuth::Anthropic => {
+            let error_type = if status == StatusCode::BAD_REQUEST {
+                "invalid_request_error"
+            } else {
+                "api_error"
+            };
+            AnthropicErrorEnvelope::json_bytes(error_type, message, None)
+        }
     };
     let mut headers = HeaderMap::new();
     headers.insert("content-type", HeaderValue::from_static("application/json"));
     ProxyResponse {
         status,
         headers,
-        body: ProxyBody::Full(Bytes::from(serde_json::to_vec(&body).unwrap_or_default())),
+        body: ProxyBody::Full(Bytes::from(body)),
     }
 }
 

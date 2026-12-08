@@ -402,20 +402,13 @@ async fn regression_invalid_item_id_rejects_entire_batch_before_writing() {
     let error = handler
         .create_items(
             "default_tenant",
-            &conversation.conversation_id,
+            &conversation.id,
             vec![regression_message("valid"), invalid.clone()],
         )
         .await
         .unwrap_err();
     assert!(matches!(&error, ExecutorError::ClientItem(error) if error.param() == "items[1].id"));
-    assert!(
-        store
-            .rehydrate(&conversation.conversation_id)
-            .await
-            .unwrap()
-            .items
-            .is_empty()
-    );
+    assert!(store.rehydrate(&conversation.id).await.unwrap().items.is_empty());
     let error = handler
         .create("default_tenant", &ConversationMetadata::new(), &[invalid])
         .await

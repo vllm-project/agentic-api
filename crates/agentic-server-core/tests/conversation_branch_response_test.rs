@@ -85,7 +85,7 @@ async fn assert_branch_is_detached(streaming: bool) {
                 .create("default_tenant", &ConversationMetadata::new(), &[])
                 .await
                 .unwrap()
-                .conversation_id;
+                .id;
             let parent = run_turn(
                 &fixture,
                 None,

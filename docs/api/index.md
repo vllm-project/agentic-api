@@ -248,7 +248,8 @@ request fails: HTTP 424 with `type: "external_connector_error"`, `code: "http_er
 for a stream, the failed `mcp_list_tools` lifecycle, an `error` event, and `response.failed`. A continuation whose
 history already holds a successful listing for that server keeps going, since the Responses API does not list it
 again. An `allowed_tools` filter that matches none of the server's tools is not a failure: the listing is empty.
-A `tool_choice` of type `mcp` is not supported (see [Unsupported request parameters](#unsupported-request-parameters)).
+A `tool_choice` of type `mcp`, or an `allowed_tools` entry of type `mcp`, is not supported (see
+[Unsupported request parameters](#unsupported-request-parameters)).
 `execution: "client"` keeps client-executed search unchanged. Operator-configured `[mcp_servers]` entries may set
 `defer_loading` and `description` as defaults; with `defer_loading = true`, a request that uses the server must declare
 hosted tool search or set `defer_loading: false`, and the defaults appear in the response's `tools` echo.
@@ -522,6 +523,12 @@ and [#330](https://github.com/vllm-project/agentic-api/issues/330).
 | `prompt_cache_retention` | Allowed legacy values forwarded independently of options and salt; no continuation inheritance. | Invalid values or explicit model restriction; [#413](https://github.com/vllm-project/agentic-api/pull/413) and capability tests. |
 | Content breakpoints | Supported parts retain boundaries through history and normalization, including inline text files; explicit mode stays explicit. | Unsupported message files/content; [#467](https://github.com/vllm-project/agentic-api/pull/467). |
 | `service_tier` | Allowed current request tier forwarded; actual final answer/root tier retained in response and storage. | Unknown values or configured exclusion; upstream account/region errors preserved; [#389](https://github.com/vllm-project/agentic-api/pull/389) and capability tests. |
+| `metadata` | Forwarded unchanged on the current request and retained in the response snapshot. | Non-string members. |
+| `truncation` | Forwarded unchanged; an omitted value is reported as `disabled` in the response. | Non-string values. |
+| `parallel_tool_calls` | Forwarded; an omitted value is sent as `false`, matching the gateway default. | Non-boolean values. |
+| `include` | Forwarded unchanged; `file_search_call.results` also decides whether retained passages are returned. | Non-string entries. |
+| `tool_choice` | String variants and object selectors are normalized and forwarded; an MCP selector is rejected. | Unknown variants, undeclared tool names, MCP selectors; capability and WebSocket tests. |
+| Unmodeled provider extensions | `top_k`, `min_p`, `seed`, `stop`, `user`, `stream_options`, and other unknown members travel through `extra` and are forwarded unchanged. | The upstream decides whether to honor them; effective-parameter reporting is [#434](https://github.com/vllm-project/agentic-api/issues/434). |
 | Sampling, logprobs, reasoning effort | Known typed values forwarded subject to explicit model limits; top-logprobs omission/null preserved. | Type/enum errors and configured limits; capability and WebSocket retry tests. |
 | Cache-read/write usage | Upstream-reported reads and writes accumulate across inference rounds; missing writes remain omitted, explicit zero retained. | No inferred writes or billing; [#421](https://github.com/vllm-project/agentic-api/pull/421). |
 

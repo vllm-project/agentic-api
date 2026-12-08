@@ -20,6 +20,7 @@ use agentic_core::proxy::{
     ProxyAuth, ProxyBody, ProxyRequest, ProxyResponse, ProxyStreamRequest, error_response_for_auth,
     proxy_stream_with_path,
 };
+use agentic_core::types::error_envelope::AnthropicErrorEnvelope;
 
 use crate::app::AppState;
 
@@ -85,13 +86,18 @@ pub(super) async fn read_bytes_with_auth(body: Body, auth: ProxyAuth, limit: Non
         .map_err(|_| body_too_large(auth))
 }
 
-fn body_too_large(auth: ProxyAuth) -> Response {
-    convert_response(error_response_for_auth(
-        StatusCode::PAYLOAD_TOO_LARGE,
-        "body_too_large",
-        "request body too large",
-        auth,
-    ))
+pub(super) fn body_too_large(auth: ProxyAuth) -> Response {
+    match auth {
+        ProxyAuth::OpenAiBearer => {
+            executor_error_response(ExecutorError::PayloadTooLarge("request body too large".into()))
+        }
+        ProxyAuth::Anthropic => convert_response(error_response_for_auth(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "body_too_large",
+            "request body too large",
+            auth,
+        )),
+    }
 }
 
 /// Forward one request body to `path` on the configured upstream, unchanged.
@@ -216,14 +222,7 @@ impl UploadOverflow {
 #[allow(clippy::result_large_err)]
 pub(super) async fn read_json<T: DeserializeOwned>(body: Body, limit: NonZeroUsize) -> Result<T, Response> {
     let bytes = read_bytes(body, limit).await?;
-    serde_json::from_slice::<T>(&bytes).map_err(|error| executor_error_response(ExecutorError::from(error)))
-}
-
-pub(super) fn extract_store(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|j| j.get("store").and_then(serde_json::Value::as_bool))
-        .unwrap_or(true)
+    extract_json(&bytes)
 }
 
 #[allow(clippy::result_large_err)]
@@ -232,17 +231,11 @@ pub(super) fn extract_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Respo
 }
 
 pub(super) fn error_response(status: StatusCode, error_type: &str, message: &str) -> Response {
-    let body = serde_json::json!({
-        "type": "error",
-        "error": {
-            "type": error_type,
-            "message": message
-        }
-    });
+    let body = AnthropicErrorEnvelope::json_bytes(error_type, message, None);
     Response::builder()
         .status(status)
         .header("Content-Type", "application/json")
-        .body(Body::from(body.to_string()))
+        .body(Body::from(body))
         .expect("valid error response")
 }
 

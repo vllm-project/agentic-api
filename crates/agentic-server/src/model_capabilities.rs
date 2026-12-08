@@ -287,10 +287,9 @@ mod tests {
 
     #[test]
     fn reasoning_level_errors_name_the_wire_values() {
-        assert!(
-            ReasoningLevelsError::Empty
-                .to_string()
-                .contains("[\"low\", \"medium\", \"high\"]")
+        assert_eq!(
+            ReasoningLevelsError::Empty.to_string(),
+            "supported_reasoning_levels must list at least one level; accepted configuration names are [\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"]; select only levels supported by the served model and its chat template"
         );
         assert_eq!(
             ReasoningLevelsError::Duplicate(ReasoningEffortLevel::Xhigh).to_string(),

@@ -300,7 +300,10 @@ to finalization, so for a stream it includes client delivery.
   included), never from turn totals. When the upstream omits `usage` or a
   count, nothing is recorded — the gateway never substitutes zero. For the
   Messages API the input count adds `cache_creation_input_tokens` and
-  `cache_read_input_tokens` to `input_tokens`.
+  `cache_read_input_tokens` to `input_tokens`. A Messages round that fails
+  mid-stream still records the counters it reported before the failure, even
+  though the client receives no terminal `usage`; a cancelled stream records
+  nothing for the round in flight.
 - `gen_ai.request.model`, `gen_ai.response.model`, and `gen_ai.provider.name`
   are deliberately absent: model names are not a bounded dimension for a
   gateway, and the gateway cannot know which provider serves its upstream.

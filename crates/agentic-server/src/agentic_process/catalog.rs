@@ -12,7 +12,7 @@ use crate::agentic_cli::{Harness, SourceOptions};
 use crate::agentic_output::redact_url;
 use crate::model_capabilities::{CodexCatalogCapabilities, CodexModelCapabilities};
 
-use super::{PLACEHOLDER_MODEL, harness::harness_binary};
+use super::{PLACEHOLDER_MODEL, PollSchedule, harness::harness_binary};
 
 /// Operator-provided Codex version, used instead of probing the Codex binary.
 const CODEX_CLIENT_VERSION_ENV: &str = "AGENTIC_CODEX_CLIENT_VERSION";
@@ -334,8 +334,7 @@ pub(super) async fn resolve_codex_selection(
     gateway_url: &str,
     requested_model: Option<&str>,
     api_key: Option<&str>,
-    timeout: Duration,
-    interval: Duration,
+    poll: PollSchedule,
 ) -> Result<CodexModelSelection, Error> {
     let client_version = codex_client_version().await?;
     catalog_selection(
@@ -345,8 +344,8 @@ pub(super) async fn resolve_codex_selection(
         requested_model,
         api_key,
         CatalogBudget {
-            timeout,
-            interval,
+            timeout: poll.timeout,
+            interval: poll.interval,
             missing_grace: CATALOG_MODEL_GRACE,
         },
     )

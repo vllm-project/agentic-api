@@ -20,15 +20,14 @@ pub mod ownership;
 pub mod registry;
 pub mod shell;
 pub mod tool_search;
+pub mod upstream;
 pub mod web_fetch;
 pub mod web_search;
 
 pub use code_interpreter::CodeInterpreterHandler;
 pub use codex::{CodexNamespaceHandler, NamespaceMap, model_visible_namespace_member_name};
 pub use custom::CustomHandler;
-pub use declaration::{
-    ToolDeclaration, declares_async, record_discovered_mcp_tools, registry_tools, responses_declarations,
-};
+pub use declaration::{ToolDeclaration, record_discovered_mcp_tools, registry_tools, responses_declarations};
 pub use executors::{GatewayExecutorRegistration, GatewayExecutors};
 pub use function::FunctionHandler;
 pub use handler::{GatewayExecutor, GatewayToolEventPlan, ToolError, ToolHandler, ToolOutput, ToolOutputStatus};
@@ -38,11 +37,58 @@ pub use registry::{GatewayDispatchResult, ToolEntry, ToolRegistry, ToolType};
 pub use shell::ShellHandler;
 pub(crate) use tool_search::ToolSearchMetadata;
 pub use tool_search::{ToolSearchHandler, ToolSearchState};
+pub use upstream::UpstreamRequestError;
 pub use web_fetch::WebFetchHandler;
 pub use web_search::WebSearchHandler;
 pub use web_search::searxng::{SEARXNG_BASE_URL_HINT, validate_searxng_base_url};
 
-use crate::types::io::ToolChoice;
+use crate::types::io::{AllowedTool, ToolChoice};
+use crate::types::tools::BuiltInTool;
+
+/// An `allowed_tools` entry naming a shell or code interpreter must match a declared tool, as the Responses API
+/// requires; the web search and file search entries have their own checks. The gateway provides no image generation
+/// tool, so an `image_generation` entry is not supported.
+pub(crate) fn validate_allowed_built_in_tools(
+    declarations: Option<&[ToolDeclaration]>,
+    choice: &ToolChoice,
+) -> Result<(), ToolError> {
+    let ToolChoice::AllowedTools { tools, .. } = choice else {
+        return Ok(());
+    };
+    let has_declared = |kind: fn(&ToolDeclaration) -> bool| declarations.is_some_and(|tools| tools.iter().any(kind));
+    for tool in tools {
+        let declared = match tool {
+            AllowedTool::BuiltIn(selector) => match selector.tool() {
+                BuiltInTool::Shell => has_declared(|tool| matches!(tool, ToolDeclaration::Shell(_))),
+                BuiltInTool::CodeInterpreter => {
+                    has_declared(|tool| matches!(tool, ToolDeclaration::CodeInterpreter(_)))
+                }
+                BuiltInTool::WebSearch | BuiltInTool::FileSearch | BuiltInTool::WebFetch | BuiltInTool::ToolSearch => {
+                    continue;
+                }
+            },
+            AllowedTool::ImageGeneration => {
+                return Err(ToolError::Config(
+                    "Tool choice 'image_generation' is not supported: the gateway provides no image generation tool."
+                        .to_owned(),
+                ));
+            }
+            AllowedTool::Function { .. }
+            | AllowedTool::Custom { .. }
+            | AllowedTool::Mcp { .. }
+            | AllowedTool::Other(_) => {
+                continue;
+            }
+        };
+        if !declared {
+            return Err(ToolError::Config(format!(
+                "Tool choice '{}' not found in 'tools' parameter.",
+                tool.wire_type()
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// Validate a `web_search` `tool_choice` against the effective declarations.
 ///
@@ -57,7 +103,7 @@ pub(crate) fn validate_web_search_tool_choice(
 ) -> Result<(), ToolError> {
     let selected = match choice {
         ToolChoice::WebSearch => true,
-        ToolChoice::AllowedTools { tools, .. } => tools.iter().any(|tool| tool.type_.as_str() == "web_search"),
+        ToolChoice::AllowedTools { tools, .. } => tools.iter().any(|tool| tool.selects(BuiltInTool::WebSearch)),
         _ => false,
     };
     if selected

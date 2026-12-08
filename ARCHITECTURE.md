@@ -701,25 +701,8 @@ access happen — those live in `tool/`, `executor/`, and `storage/` respectivel
 goes through it, so it lowers the public records the model never read (search items, compaction checkpoints).
 
 - **`types/request_response.rs`** — `RequestPayload` is the deserialized incoming
-  request. Its `to_upstream_request(&self, stream: bool, files: &ResolvedFiles) -> Result<UpstreamRequest<'_>, UpstreamRequestError>`
-  is the seam between the OpenAI-shaped request and vLLM's contract. It validates
-  message content through `ResponsesInput::validate()` before normalization, then flattens Codex
-  namespace tool members to model-visible names (into the tool layer's `ToolDeclaration`s),
-  validates every declared tool (`ToolDeclaration::validate()`), and normalizes each
-  supported model-visible tool to `UpstreamTool::Function`
-  (`ToolDeclaration::to_function_tools()`). File search normalizes to a function taking `queries`;
-  unknown typed declarations normalize to no upstream tool. A code interpreter
-  declaration normalizes to a fixed function contract. The server request path
-  checks runtime availability before it calls this conversion. Every
-  declaration that does reach vLLM is `type: "function"`, because that's the only
-  tool type it speaks. The conversion also resolves/validates `tool_choice`
-  and applies `ResponsesInput::normalized_model_input`, the model projection: each
-  `tool_search_call`/`tool_search_output` becomes the function call and output the model saw. It's called from
-  `executor/upstream.rs`'s `fetch_blocking_payload` and `fetch_stream_payload` — the
-  two functions that actually build the outbound request to vLLM.
-  Input validation also runs before and after rehydration. It is separate from
-  deserialization because raw proxy routing preserves unsupported content for the
-  upstream to interpret; typed construction reports input and tool errors separately.
+  request, and `UpstreamRequest` the outbound wire shape. Its upstream conversion,
+  `to_upstream_request`, is implemented in the tool layer; see `tool/upstream.rs` below.
 - **`types/model_capabilities.rs`** — shared model settings and resolution for catalog
   presentation and Responses admission. Only explicit overrides restrict requests;
   the catalog's default reasoning levels are presentation defaults.
@@ -2333,6 +2316,26 @@ the operator enables it, and Eryx runtime readiness succeeds.
 | `GatewayExecutor` and `gateway.rs` | Execute gateway-owned calls and map their start, completion, failure, result, and public output lifecycle. |
 | `GatewayStreamAccumulator` | Project gateway and upstream lifecycle frames into one continuous, correctly indexed and sequenced client stream. |
 
+- **`upstream.rs`** — the request's upstream view.
+  `RequestPayload::to_upstream_request(&self, stream: bool, files: &ResolvedFiles)
+  -> Result<UpstreamRequest<'_>, UpstreamRequestError>`, an inherent impl defined here because every step reads tool
+  declarations, is the seam between the OpenAI-shaped request and vLLM's contract. It validates
+  message content through `ResponsesInput::validate()` before normalization, then flattens Codex
+  namespace tool members to model-visible names (into the tool layer's `ToolDeclaration`s),
+  validates every declared tool (`ToolDeclaration::validate()`), and normalizes each
+  supported model-visible tool to `UpstreamTool::Function`
+  (`ToolDeclaration::to_function_tools()`). File search normalizes to a function taking `queries`;
+  unknown typed declarations normalize to no upstream tool. A code interpreter
+  declaration normalizes to a fixed function contract. The server request path
+  checks runtime availability before it calls this conversion. Every
+  declaration that does reach vLLM is `type: "function"`, because that's the only
+  tool type it speaks. The conversion also resolves and validates `tool_choice`, lowers it once
+  (`UpstreamRequest.tool_choice` holds the result), and applies `ResponsesInput::normalized_model_input`, the model
+  projection: each `tool_search_call`/`tool_search_output` becomes the function call and output the model saw.
+  It's called from `executor/upstream.rs`'s `model_request`, which builds the outbound request to vLLM.
+  Input validation also runs before and after rehydration. It is separate from
+  deserialization because raw proxy routing preserves unsupported content for the
+  upstream to interpret; typed construction reports input and tool errors separately.
 - **`declaration.rs`** — the protocol-neutral `ToolDeclaration`, the one concrete type the
   registry and the declaration helpers accept, and each API's conversion into it at its
   adapter boundary: `responses_declarations` (and `From<ResponsesTool>`) for the Responses
@@ -2352,7 +2355,8 @@ the operator enables it, and Eryx runtime readiness succeeds.
   The code interpreter normalizes to one fixed function contract in every build, while
   request validation rejects unavailable runtimes before upstream inference.
   Feature-enabled builds bind the ready private `CodeInterpreterExecutor` to the provider.
-  `ToolDeclaration::declares_async` and `declares_unsupported_async` answer which
+  `ResponsesTool::declares_async` (a property of the wire declaration) and
+  `ToolDeclaration::declares_unsupported_async` answer which
   declarations make a tool async and which carry `async` where it is not accepted;
   `GatewayExecutors::validate_declarations` rejects the latter with its declared index.
 - **`file_search/`** — `FileSearchHandler` normalizes the built-in declaration and

@@ -220,19 +220,6 @@ impl Drop for WebSocketGuard {
     }
 }
 
-/// Parse the comma-separated `CORS_ALLOWED_ORIGINS` value.
-///
-/// `*` is kept verbatim as a sentinel so [`ServerConfig::cors_layer`] can map it
-/// to `AllowOrigin::any()`; passing it to `AllowOrigin::list` panics.
-fn parse_cors_allowed_origins(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|origin| !origin.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 /// Server-level configuration read from environment variables.
 pub struct ServerConfig {
     pub cors_allowed_origins: Vec<String>,
@@ -250,7 +237,7 @@ impl ServerConfig {
         let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS")
             .ok()
             .as_deref()
-            .map(parse_cors_allowed_origins)
+            .map(agentic_core::utils::parse_comma_list)
             .unwrap_or_default();
         #[cfg(feature = "openapi")]
         let enable_openapi_docs =
@@ -438,24 +425,23 @@ pub fn build_router_with_auth(
 
 #[cfg(test)]
 mod tests {
+    use agentic_core::utils::parse_comma_list;
+
     use super::*;
 
     #[test]
     fn cors_allowed_origins_parser_splits_trims_and_drops_empty_entries() {
         assert_eq!(
-            parse_cors_allowed_origins(" https://a.example , http://b.example ,, "),
+            parse_comma_list(" https://a.example , http://b.example ,, "),
             ["https://a.example", "http://b.example"]
         );
-        assert!(parse_cors_allowed_origins("").is_empty());
+        assert!(parse_comma_list("").is_empty());
     }
 
     #[test]
     fn cors_allowed_origins_parser_preserves_wildcard_sentinel() {
-        assert_eq!(parse_cors_allowed_origins("*"), ["*"]);
-        assert_eq!(
-            parse_cors_allowed_origins(" *, https://a.example "),
-            ["*", "https://a.example"]
-        );
+        assert_eq!(parse_comma_list("*"), ["*"]);
+        assert_eq!(parse_comma_list(" *, https://a.example "), ["*", "https://a.example"]);
     }
 
     /// A wildcard origin must not reach `AllowOrigin::list`, which panics on it.
@@ -463,7 +449,7 @@ mod tests {
     #[test]
     fn cors_layer_accepts_wildcard_without_panicking() {
         let config = ServerConfig {
-            cors_allowed_origins: parse_cors_allowed_origins("*"),
+            cors_allowed_origins: parse_comma_list("*"),
             rate_limit: None,
             #[cfg(feature = "openapi")]
             enable_openapi_docs: false,
@@ -474,7 +460,7 @@ mod tests {
     #[test]
     fn cors_layer_accepts_explicit_origins() {
         let config = ServerConfig {
-            cors_allowed_origins: parse_cors_allowed_origins("https://a.example,https://b.example"),
+            cors_allowed_origins: parse_comma_list("https://a.example,https://b.example"),
             rate_limit: None,
             #[cfg(feature = "openapi")]
             enable_openapi_docs: false,

@@ -14,6 +14,7 @@ use agentic_core::config::{
 };
 use agentic_core::error::Error;
 use agentic_core::types::file_search::FileSearchConfig;
+use agentic_core::utils::{parse_comma_list, trim_non_empty};
 use tracing::warn;
 
 #[cfg(feature = "embedded-code-interpreter")]
@@ -156,7 +157,7 @@ fn build_config(llm_api_base: String, common: &CommonArgs, file: &FileConfig) ->
     let web_search = resolve_web_search_config(&file.web_search, environment_value)?;
     let web_fetch = resolve_web_fetch_config(&file.web_fetch, environment_value)?;
     let mcp_allowed_hosts = environment_value("AGENTIC_MCP_ALLOWED_HOSTS")
-        .map_or_else(|| file.mcp.allowed_hosts.clone(), |value| parse_comma_separated(&value));
+        .map_or_else(|| file.mcp.allowed_hosts.clone(), |value| parse_comma_list(&value));
     let max_concurrent_gateway_calls_default = file
         .tools
         .max_concurrent_gateway_calls
@@ -236,7 +237,7 @@ fn generated_file_config(llm_api_base: String) -> FileConfig {
         web_search: generated_web_search_file_config(environment_value),
         mcp: McpFileConfig {
             allowed_hosts: environment_value("AGENTIC_MCP_ALLOWED_HOSTS")
-                .map_or_else(Vec::new, |value| parse_comma_separated(&value)),
+                .map_or_else(Vec::new, |value| parse_comma_list(&value)),
         },
         server: generated_server_file_config(environment_value),
         tools: ToolsFileConfig {
@@ -255,22 +256,7 @@ fn generated_file_config(llm_api_base: String) -> FileConfig {
 }
 
 fn environment_value(name: &str) -> Option<String> {
-    clean_value(std::env::var(name).ok())
-}
-
-fn clean_value(value: Option<String>) -> Option<String> {
-    value
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-}
-
-fn parse_comma_separated(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .collect()
+    trim_non_empty(std::env::var(name).ok().as_deref())
 }
 
 /// Upper bound for stopping the runtime once the gateway has drained. Request

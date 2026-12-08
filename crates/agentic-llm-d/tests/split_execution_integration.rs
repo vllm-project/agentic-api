@@ -746,6 +746,65 @@ async fn capability_parameters_survive_hydrate_seal_rebuild_and_persist() {
     }
 }
 
+/// Fields the gateway forwards unchanged must survive hydration, sealing, the
+/// wire rebuild, and upstream lowering. This is the regression guard for the
+/// `preserve`-class bugs where a stage silently dropped a request field.
+#[tokio::test]
+async fn forwarded_capability_fields_survive_hydrate_seal_rebuild() {
+    let ctx = exec_ctx().await;
+    let forwarded = [
+        "safety_identifier",
+        "prompt_cache_key",
+        "cache_salt",
+        "temperature",
+        "top_p",
+        "max_output_tokens",
+        "ignore_eos",
+        "parallel_tool_calls",
+        "truncation",
+        "metadata",
+    ];
+    for stream in [false, true] {
+        let wire = json!({
+            "model": "test-model",
+            "input": "remember this",
+            "store": true,
+            "stream": stream,
+            "safety_identifier": "end-user-1234",
+            "prompt_cache_key": "cache-key",
+            "cache_salt": "tenant-a",
+            "temperature": 0.5,
+            "top_p": 0.9,
+            "max_output_tokens": 128,
+            "ignore_eos": true,
+            "parallel_tool_calls": false,
+            "truncation": "auto",
+            "metadata": {"trace_id": "abc"},
+            // Unmodeled provider extensions travel through `extra`.
+            "top_k": 20
+        });
+        let hydrated = hydrate(serde_json::from_value(wire.clone()).unwrap(), &ctx)
+            .await
+            .unwrap();
+        let sent: Value = serde_json::from_str(hydrated.request.get()).unwrap();
+        let split = unseal(&hydrated.context, &signing_key()).unwrap();
+        let original = serde_json::to_value(&split.original_request).unwrap();
+        let rebuilt = RequestContext::from(split);
+        let rebuilt_body = upstream_request(&ctx, &rebuilt, stream, None, None).await.unwrap();
+        let rebuilt_request: Value = serde_json::from_str(&rebuilt_body).unwrap();
+        for request in [&sent, &original, &rebuilt_request] {
+            for field in forwarded {
+                assert_eq!(request.get(field), wire.get(field), "{field} was dropped: {request}");
+            }
+            assert_eq!(
+                request.get("top_k"),
+                wire.get("top_k"),
+                "unmodeled extra was dropped: {request}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn split_hydration_applies_explicit_model_capabilities_before_history_lookup() {
     let mut ctx = exec_ctx().await;

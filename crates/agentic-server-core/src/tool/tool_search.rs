@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::types::event::{MessageStatus, ResponseStatus};
-use crate::types::io::output::FunctionToolCall;
 use crate::types::io::{
-    AgentAttribution, FunctionTool, FunctionToolType, InputItem, ResponsesInput, ToolChoice, ToolSearchCall,
+    AgentAttribution, AllowedTool, FunctionTool, FunctionToolType, InputItem, ResponsesInput, ToolChoice,
+    ToolSearchCall, output::FunctionToolCall,
 };
 use crate::types::request_response::RequestPayload;
 use crate::types::tools::{
@@ -514,9 +514,9 @@ fn validate_effective_tool_choice(
             );
             withheld_function_names.contains(&model_name)
         }
-        Some(ToolChoice::AllowedTools { tools, .. }) => tools
-            .iter()
-            .any(|tool| tool.type_.as_str() == "function" && withheld_function_names.contains(tool.name.as_str())),
+        Some(ToolChoice::AllowedTools { tools, .. }) => tools.iter().any(
+            |tool| matches!(tool, AllowedTool::Function { name } if withheld_function_names.contains(name.as_str())),
+        ),
         _ => false,
     };
     if targets_withheld {

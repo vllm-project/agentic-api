@@ -209,10 +209,11 @@ when the catalog says the model is text-only, so a missing override blocks image
 upstream.
 
 `supported_reasoning_levels` lists the reasoning effort levels Codex offers and Responses requests may explicitly
-select for that served model, in catalog order. Levels use the shared vocabulary (`none`, `minimal`, `low`, `medium`,
-`high`, `xhigh`, and `max`); unknown names, empty lists, and repeated levels are rejected at startup. Each level's
-Codex-facing description comes from a fixed table. Without this setting, the catalog displays `["low", "medium",
-"high"]`, but that fallback does not restrict requests.
+select for that served model, in catalog order. These are the accepted configuration names from the shared vocabulary
+(`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`); they are not a promise that every served model
+supports every name. Select only the levels the served model and its chat template support. Unknown names, empty
+lists, and repeated levels are rejected at startup. Each level's Codex-facing description comes from a fixed table.
+Without this setting, the catalog displays `["low", "medium", "high"]`, but that fallback does not restrict requests.
 
 Existing explicit `supported_reasoning_levels` lists now also govern request admission, rather than only catalog
 display. Check that deployed lists include every effort clients should be allowed to request.

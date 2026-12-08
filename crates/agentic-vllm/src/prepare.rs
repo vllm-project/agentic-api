@@ -11,7 +11,7 @@ use self::stopping::StopConditions;
 use crate::Result;
 use agentic_core::executor::error::ExecutorError;
 use agentic_core::types::ServiceTier;
-use agentic_core::types::io::{AllowedToolsMode, ToolChoice};
+use agentic_core::types::io::{AllowedTool, AllowedToolsMode, ToolChoice};
 use agentic_core::types::request_response::{
     ResponseTextConfig, ResponseTextFormat, UnsupportedParameterError, UpstreamRequest, UpstreamTool,
 };
@@ -174,7 +174,7 @@ fn invalid_parameter(param: &'static str, source: impl Into<Box<dyn Error + Send
 }
 
 fn tool_choice(choice: &ToolChoice) -> Result<ChatToolChoice> {
-    match choice.normalized_for_upstream() {
+    match choice {
         ToolChoice::Auto => Ok(ChatToolChoice::Auto),
         ToolChoice::None => Ok(ChatToolChoice::None),
         ToolChoice::Required => Ok(ChatToolChoice::Required),
@@ -183,12 +183,10 @@ fn tool_choice(choice: &ToolChoice) -> Result<ChatToolChoice> {
         }),
         ToolChoice::AllowedTools { mode, tools } => {
             let names = tools
-                .into_iter()
-                .map(|tool| {
-                    if tool.type_.as_str() != "function" {
-                        return Err(unsupported("non-function allowed tool").into());
-                    }
-                    Ok(tool.name.as_str().to_owned())
+                .iter()
+                .map(|tool| match tool {
+                    AllowedTool::Function { name } => Ok(name.as_str().to_owned()),
+                    _ => Err(unsupported("non-function allowed tool").into()),
                 })
                 .collect::<Result<Vec<_>>>()?;
             Ok(ChatToolChoice::AllowedTools {
