@@ -17,7 +17,10 @@ CONSTANTS
     Idx,      \* finite output indices, e.g. {0,1,2}
     Ids,      \* finite item ids, e.g. {i1,i2,i3}
     Kinds,      \* finite kinds, e.g. {message,function}
-    FunctionIds \* Ids that are function calls; other ids are messages
+    FunctionIds, \* Ids that are function calls; other ids are messages
+    SANITY    \* TRUE: only the code's transitions. FALSE: also the regressions
+              \* that reopen a Done slot or clear uncertainty, so the
+              \* transition properties can be shown to catch them.
 
 NotAnIndex == -1
 None == "none"
@@ -141,6 +144,22 @@ LateEvent ==
     /\ lifecycle = "terminal"
     /\ UNCHANGED vars
 
+\* Regression transitions, enabled only when SANITY = FALSE. They are the bugs
+\* that NoReopen and UncertainMonotonic must reject: a Done slot returned to
+\* Active, and uncertainty cleared.
+ReopenDone(i) ==
+    /\ SANITY = FALSE
+    /\ i \in Idx
+    /\ slotState[i] = "done"
+    /\ slotState' = [slotState EXCEPT ![i] = "active"]
+    /\ UNCHANGED <<lifecycle, responseId, slotId, slotKind, idIndex, uncertain, terminalCount>>
+
+ClearUncertain ==
+    /\ SANITY = FALSE
+    /\ uncertain
+    /\ uncertain' = FALSE
+    /\ UNCHANGED <<lifecycle, responseId, slotState, slotId, slotKind, idIndex, terminalCount>>
+
 Next ==
     \/ \E d \in Ids: ResponseCreated(d)
     \/ \E d \in Ids: ResponseInProgress(d)
@@ -150,6 +169,8 @@ Next ==
     \/ \E i \in Idx, d \in Ids: LenientDoneOnly(i, d)
     \/ ResponseTerminal
     \/ LateEvent
+    \/ \E i \in Idx: ReopenDone(i)
+    \/ ClearUncertain
 
 Spec == Init /\ [][Next]_vars
 
@@ -174,9 +195,11 @@ IdentityBinding == \A i \in Idx, d \in Ids:
 KindBinding == \A i \in Idx:
     slotId[i] /= None => slotKind[i] = KindOf[slotId[i]]
 
-\* A completed slot cannot accept a delta: state stays Done (no reopening).
-NoReopen == \A i \in Idx: (slotState[i] = "done") => ~IsActive(i)
+\* A completed slot never reopens. This is a transition property: every step
+\* that starts from a Done slot must leave it Done, so a state predicate that
+\* only forbids done and active in the same state is not enough.
+NoReopen == [][\A i \in Idx: (slotState[i] = "done") => (slotState[i]' /= "active")]_vars
 
-\* uncertain is monotonic and, once set, never authorizes a terminal cut early.
-UncertainMonotonic == uncertain \in BOOLEAN
+\* uncertain is monotonic: once set it is never cleared on any transition.
+UncertainMonotonic == [][uncertain => uncertain']_vars
 ====

@@ -17,9 +17,9 @@ no runtime dependencies and change no wire behavior.
 | `PersistenceLedger.tla` | `store: false` policy, pending-call ledger, and checkpoints | checkpoint is written only when a session exists and no conversation exists; unresolved synchronous calls block persistence |
 | `OutputItemSlots.tla` | output-item slot identity binding and lenient recovery | a slot's id binding is consistent; lenient recovery does not rebind a live identity |
 | `WsControlBudget.tla` | control-task byte reservation accounting | reserved bytes equal outstanding reservations (the `SAFETY = FALSE` config reproduces the leak fixed in #640) |
-| `IngestionLifecycle.tla` | synchronous ingestion: response lifecycle + slot identity binding | strict response order; terminal drains all slots; id/index/kind binding immutable; no slot reopening; lenient done-only is flagged uncertain |
+| `IngestionLifecycle.tla` | synchronous ingestion: response lifecycle + slot identity binding | strict response order; terminal drains all slots; id/index/kind binding immutable; no slot reopening and no clearing of uncertainty (transition properties); lenient done-only is flagged uncertain |
 | `WsConnectionLifecycle.tla` | WebSocket connection drain/teardown | drain exits only when task sets empty; no work after drain; every rejected registration owner is joined |
-| `RelayDeferred.tla` | `StreamRelay` / `DeferredFrames` delivery | byte account equals buffered frames; ordered release; no double delivery; bounded buffer; terminal emitted only after drain |
+| `RelayDeferred.tla` | `StreamRelay` / `DeferredFrames` delivery | byte account equals buffered frames; distinct output indices; deferred frames delivered in index order (recorded delivered sequence); no double delivery; bounded buffer; terminal emitted only after drain |
 | `GatewayToolCalls.tla` | gateway tool call planning/admission/execution | refused calls never execute; bounded concurrency; permit count equals invoking calls; results emitted exactly once |
 
 ## Running TLC
@@ -36,8 +36,20 @@ java -cp /path/to/tla2tools.jar tlc2.TLC -workers 2 -config IngestionLifecycle.c
 java -cp /path/to/tla2tools.jar tlc2.TLC -workers 2 -config WsConnectionLifecycle.cfg WsConnectionLifecycle
 java -cp /path/to/tla2tools.jar tlc2.TLC -workers 2 -config RelayDeferred.cfg RelayDeferred
 java -cp /path/to/tla2tools.jar tlc2.TLC -workers 2 -config GatewayToolCalls.cfg GatewayToolCalls
+java -cp /path/to/tla2tools.jar tlc2.TLC -workers 2 -config WsSteering.unprepared.cfg WsSteering
 ```
 
-Each passing model reports `Model checking completed. No error has been found.` The negative config
-`WsControlBudget.cfg` (`SAFETY = FALSE`) intentionally reports the `Consistent` violation that corresponds to
-issue #638.
+Each passing model reports `Model checking completed. No error has been found.`
+
+Three configs are negative checks and intentionally fail:
+
+- `WsControlBudget.cfg` (`SAFETY = FALSE`) reports the `Consistent` violation that corresponds to issue #638.
+- `IngestionLifecycle.regression.cfg` (`SANITY = FALSE`) enables `ReopenDone` and `ClearUncertain`, so the
+  `NoReopen` and `UncertainMonotonic` transition properties must report a violation.
+- `RelayDeferred.regression.cfg` (`ORDER = FALSE`) pops deferred frames out of index order, so `ReleaseOrdered`
+  must report a violation.
+
+`WsSteering.unprepared.cfg` (`UnpreparedOnly = TRUE`) is a positive config: it disables successor reservation and
+checks under `FairSpec` that the unprepared failure is actually reached and acknowledged (`ReachesUnpreparedFailure`).
+Restoring the old contradictory `UNCHANGED outcomeAck` in `FailUnprepared` makes the transition infeasible and this
+property fails.

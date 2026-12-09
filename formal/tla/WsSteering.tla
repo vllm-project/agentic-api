@@ -17,8 +17,11 @@
 EXTENDS Naturals
 
 CONSTANTS
-    N,        \* max accepted steering inputs per batch, e.g. 3
-    SANITY    \* BOOLEAN: if TRUE, use guarded/fixed transitions
+    N,              \* max accepted steering inputs per batch, e.g. 3
+    SANITY,         \* BOOLEAN: if TRUE, use guarded/fixed transitions
+    UnpreparedOnly  \* BOOLEAN: if TRUE, disable the successor reservation so
+                    \* the only way to close is an unprepared failure; used to
+                    \* check that the failure path is reachable and acknowledged
 
 VARIABLES
     phase,        \* "running" | "ready" | "reserved" | "closed"
@@ -44,7 +47,7 @@ TypeOK ==
     /\ accepted \in 0..N
     /\ applied \in 0..N
     /\ failedOut \in 0..N
-    /\ outcomeAck \in 0..N
+    /\ outcomeAck \in 0..(2 * N)  \* one Accepted ack plus one failure echo per input
     /\ settings \in BOOLEAN
     /\ proofOK \in BOOLEAN
     /\ applied + failedOut <= accepted
@@ -94,6 +97,7 @@ FinishParent ==
 
 \* Prepare a successor: reserve the batch, move ready -> reserved.
 Reserve ==
+    /\ ~UnpreparedOnly
     /\ phase = "ready"
     /\ accepted > 0
     /\ phase' = "reserved"
@@ -132,7 +136,7 @@ FailUnprepared ==
     /\ failedOut' = accepted
     /\ outcomeAck' = outcomeAck + (accepted - failedOut)
     /\ settings' = FALSE
-    /\ UNCHANGED <<commit, created, joined, taskOwner, accepted, applied, outcomeAck, proofOK>>
+    /\ UNCHANGED <<commit, created, joined, taskOwner, accepted, applied, proofOK>>
 
 \* An error after preparation. With SANITY, one failure per accepted input is
 \* emitted. Without SANITY, a Reserved-phase admission failure is simply
@@ -181,6 +185,10 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
+\* Fair variant used by the reachability property below: a behavior may not
+\* stutter forever at a state where a transition is enabled.
+FairSpec == Spec /\ WF_vars(Next)
+
 \* ---- safety properties ----
 
 \* Every accepted input is either applied or answered by a failure echo,
@@ -203,4 +211,19 @@ CommitMonotonic ==
 
 \* A failed outcome must be delivered to the client.
 FailuresAcknowledged == failedOut <= outcomeAck
+
+\* A closed phase with no applied input can only be an unprepared failure,
+\* and it must have emitted one failure echo per accepted input, each delivered
+\* to the client. outcomeAck may exceed failedOut because an accepted input can
+\* carry both its Accepted acknowledgement and its failure echo.
+UnpreparedFailureSettled ==
+    (phase = "closed" /\ applied = 0) => (failedOut = accepted /\ failedOut <= outcomeAck)
+
+\* Reachability check, run with UnpreparedOnly = TRUE under FairSpec: every
+\* fair behavior reaches the unprepared failure and acknowledges it. If the
+\* transition is infeasible (for example when outcomeAck is both incremented
+\* and listed in UNCHANGED), the run cannot close and TLC reports this
+\* property as violated.
+ReachesUnpreparedFailure ==
+    <>((phase = "closed") /\ (failedOut > 0) /\ (failedOut <= outcomeAck))
 ====
