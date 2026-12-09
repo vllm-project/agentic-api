@@ -1,5 +1,7 @@
 //! Responses resource limits and operator-configured upstream capabilities.
 
+use std::time::Duration;
+
 use super::BackgroundConfig;
 use crate::error::Error;
 
@@ -14,6 +16,7 @@ pub const MAX_RETAINED_RESPONSE_BYTES_ENV: &str = "AGENTIC_MAX_RETAINED_RESPONSE
 pub const MAX_UPSTREAM_JSON_BYTES_ENV: &str = "AGENTIC_MAX_UPSTREAM_JSON_BYTES";
 pub const MAX_UPSTREAM_SSE_LINE_BYTES_ENV: &str = "AGENTIC_MAX_UPSTREAM_SSE_LINE_BYTES";
 pub const MAX_STREAM_EVENT_BYTES_ENV: &str = "AGENTIC_MAX_STREAM_EVENT_BYTES";
+pub const IDEMPOTENCY_KEY_TTL_SECONDS_ENV: &str = "AGENTIC_IDEMPOTENCY_KEY_TTL_SECONDS";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResponsesConfig {
@@ -24,6 +27,8 @@ pub struct ResponsesConfig {
     pub max_upstream_sse_line_bytes: usize,
     pub max_stream_event_bytes: usize,
     pub background: BackgroundConfig,
+    /// How long a completed `Idempotency-Key` record is kept. `None` turns idempotency records off.
+    pub idempotency_key_ttl: Option<Duration>,
 }
 
 impl Default for ResponsesConfig {
@@ -35,6 +40,7 @@ impl Default for ResponsesConfig {
             max_upstream_sse_line_bytes: DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES,
             max_stream_event_bytes: DEFAULT_MAX_STREAM_EVENT_BYTES,
             background: BackgroundConfig::default(),
+            idempotency_key_ttl: None,
         }
     }
 }

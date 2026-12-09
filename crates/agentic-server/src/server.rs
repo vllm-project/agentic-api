@@ -104,6 +104,7 @@ async fn serve_gateway(
     let shutdown_token = state.shutdown_token.clone();
     let websocket_tracker = state.websocket_tracker.clone();
     let messages_threads = state.exec_ctx.messages.threads.clone();
+    let idempotency = state.exec_ctx.idempotency.clone();
     let shutdown_on_error = shutdown_token.clone();
     let cleanup_service = state.exec_ctx.file_handler.service().cloned();
     let background_jobs = state.exec_ctx.background_jobs().clone();
@@ -154,6 +155,9 @@ async fn serve_gateway(
             if let Err(error) = messages_threads.maintain().await {
                 tracing::error!(%error, "Messages thread maintenance failed");
             }
+            if let Err(error) = idempotency.maintain().await {
+                tracing::error!(%error, "idempotency key maintenance failed");
+            }
         }
     };
     let result = tokio::select! {
@@ -175,6 +179,7 @@ async fn serve_gateway(
     }
     websocket_tracker.wait_until_idle().await;
     messages_threads.shutdown().await;
+    idempotency.shutdown().await;
     // Each stopped job records its row `failed` within the drain timeout.
     background_jobs.shutdown().await;
     result?;

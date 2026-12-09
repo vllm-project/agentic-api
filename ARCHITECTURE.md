@@ -212,7 +212,12 @@ Catalog display defaults do not become admission limits.
 | `GET /ready` | `ready` | `handler/http/models.rs` |
 
 The HTTP Responses handler parses a typed `RequestPayload` and always builds an
-`ExecuteRequest` against `state.exec_ctx`. Both `store: true` and `store: false`
+`ExecuteRequest` against `state.exec_ctx`. When idempotency records are configured, `handler/http/idempotency.rs`
+first validates a `store: true` request's `Idempotency-Key`, derives its scope from the verified tenant (or, without
+one, the forwarded credential), removes the header from the forwarded headers, and claims the key through
+`ExecutionContext::idempotency` (`executor/modes/idempotency.rs`). A retry is answered through
+`ResponseHandler::get_snapshot`, so the record holds only the response id. The claim is completed with the response
+id when JSON returns and when a stream ends; dropping it frees the key. Both `store: true` and `store: false`
 requests use input normalization, tool normalization, validation, and the tool loop.
 Unmodeled top-level provider parameters, such as `chat_template_kwargs` and `top_k`,
 are retained in `RequestPayload::extra` and borrowed by `UpstreamRequest` for forwarding
@@ -2075,6 +2080,11 @@ Retrieval reads by response ID with no principal check, like every stored-respon
   exact-search provider retains a 64 MiB serialized-corpus limit; sqlite-vec
   admits 256 MiB. Its keyword, hybrid, and filtered semantic paths use that
   same provider limit when they read chunks for exact ranking.
+- **`idempotency.rs`** — `Idempotency-Key` records in `idempotency_keys` (migration 0015): one row per scoped key
+  with the request body hash, an `in_flight` lease or the `completed` response id, and `expires_at`. Claims use
+  `INSERT ... ON CONFLICT DO NOTHING`, then a conditional takeover of an expired record or an abandoned claim of
+  the same body. Leases are renewed and expired records deleted by `maintain()`, which `server.rs` drives with
+  the Messages thread maintenance every 10 seconds.
 - **`conversation.rs` (tenant-scoped API)** — conversation and item CRUD. Item ownership is checked through
   the conversation so Responses-persisted items are visible too. Item writes share `lock_in_tx` with
   turn persistence, so concurrent writers get distinct sequence numbers.

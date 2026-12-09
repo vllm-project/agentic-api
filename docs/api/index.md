@@ -640,6 +640,44 @@ a database need clocks within a few seconds of each other. A graceful shutdown s
 admission and records every running and queued job `failed` within the shutdown
 drain. Jobs are not resumed after a restart.
 
+#### Idempotency-Key
+
+Off by default. When `idempotency_key_ttl_seconds` is set in the `[responses]` table
+(or `AGENTIC_IDEMPOTENCY_KEY_TTL_SECONDS`), a `store: true` request that sends an
+`Idempotency-Key` header claims that key before inference, and the gateway does not
+forward the header upstream. This is a gateway extension: the OpenAI and Anthropic SDKs
+do not send the header on their own, so a client must set it.
+
+| A request with the same key | Result |
+| --- | --- |
+| Same body, earlier request finished | `200` with the stored response, read as [`GET /v1/responses/{response_id}`](#get-v1responsesresponse_id) reads it with the request's `include`; no inference. A background response reports its current status; a deleted response returns `404` |
+| Different body | `409`, `code: "idempotency_key_reuse"`, before inference |
+| Earlier request still running, on any instance | `409`, `code: "idempotency_request_in_progress"`, with `Retry-After: 1`. A background request is running only until it is queued; after that a retry gets the queued response |
+| Same body, earlier request was streamed | `409`, `code: "idempotency_replay_unavailable"`; the gateway does not record event streams, so streamed responses are not replayed, including a stream that ended in `response.failed` or an `error` event |
+
+The body must be byte-for-byte identical. The key is visible ASCII of at most 255
+bytes; repeated `Idempotency-Key` headers must agree, or the request returns `400`.
+A request that ends in an HTTP error, or whose client disconnects before it finishes
+or before its stream ends, frees the key, so a retry runs it again. A finished
+request is recorded whatever its response `status`. A stream is recorded once it
+ends, including a stream that reported a failure after its first event, so retry a
+failed stream with a new key.
+
+Keys are scoped to the route and to the verified OIDC principal. Without OIDC, they
+belong to the credential forwarded upstream (`Authorization`, else `x-api-key`),
+which is hashed and never stored, so callers that share one configured upstream key
+share their keys. A record is kept for the
+configured lifetime after its request finishes, then deleted by the gateway's
+maintenance loop. A claim is held under a 60-second lease that its instance renews
+every 10 seconds; if an instance stops, a retry with the same body can take the key
+over once the lease expires. `store: false` requests, `POST /v1/responses/compact`,
+WebSocket `response.create` events, `POST /v1/messages`, and `POST /v1/conversations`
+ignore the header, which is forwarded as before: a keyed `store: false` retry is not
+deduplicated, because nothing is stored to replay.
+
+If the gateway stops after storing a response but before recording the key, a retry
+runs the request again.
+
 #### Unsupported request parameters
 
 Typed execution cannot honour a reusable `prompt` reference, `background_options`,

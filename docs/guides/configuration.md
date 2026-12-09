@@ -155,6 +155,10 @@ background_max_concurrent = 16
 background_max_queued = 64
 background_timeout_seconds = 1800
 
+# Keep Idempotency-Key records for POST /v1/responses this many seconds after each request finishes.
+# Unset (the default) turns idempotency records off.
+# idempotency_key_ttl_seconds = 86400
+
 [models."Qwen/Qwen3-VL-8B-Instruct"]
 # Input modalities to advertise for this served model ID.
 # Accepted values are "text" and "text" + "image"; text is always required.
@@ -297,6 +301,11 @@ Replicas sharing a database coordinate through renewable job leases; keep their
 clocks synchronized. Shutdown fails pending jobs, and jobs are not resumed after
 a restart. See [Background mode](../api/index.md#background-mode) for polling,
 cancellation, and the complete limitations.
+
+`idempotency_key_ttl_seconds` (or `AGENTIC_IDEMPOTENCY_KEY_TTL_SECONDS`, which overrides it) turns on
+`Idempotency-Key` records for `POST /v1/responses` and sets how long each is kept after its request finishes; it
+must be at least one. Unset, the header is forwarded upstream unchanged. See
+[Idempotency-Key](../api/index.md#idempotency-key).
 
 ## Messages server-tool execution
 
