@@ -96,6 +96,8 @@ pub(super) struct MultiAgentRun {
     budget: ExecutorResponseBudget,
     sealer: TranscriptSealer,
     payload: ResponsePayload,
+    /// The tenant the run's stored state belongs to, inherited from the request that started it.
+    tenant_id: String,
     rounds: usize,
     /// Every agent's upstream rounds, recorded once for the execution.
     round_counter: RoundCounter,
@@ -161,6 +163,7 @@ impl MultiAgentRun {
             budget,
             sealer: TranscriptSealer::new()?,
             payload,
+            tenant_id: request.tenant_id.clone(),
             rounds: 0,
             round_counter: exec.metrics.rounds(Api::Responses),
             clock: pipeline.execution_clock().cloned(),

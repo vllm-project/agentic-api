@@ -79,7 +79,14 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     assert_eq!(stored_future_timestamp, future_timestamp);
 
     ResponseStore::new(first_pool.clone())
-        .persist(&response_id, None, vec![input_item("first turn")], None, &metadata)
+        .persist(
+            "default_tenant",
+            &response_id,
+            None,
+            vec![input_item("first turn")],
+            None,
+            &metadata,
+        )
         .await
         .expect("persist first response");
     let first_conversation_store = ConversationStore::new(first_pool.clone());
@@ -108,7 +115,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     let second_store = ResponseStore::new(second_pool.clone());
     assert_eq!(
         second_store
-            .rehydrate(&response_id)
+            .rehydrate("default_tenant", &response_id)
             .await
             .expect("rehydrate first response after restart")
             .1
@@ -117,8 +124,15 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     );
     second_store
         .persist(
+            "default_tenant",
             &continuation_id,
-            Some(&second_store.get(&response_id).await.expect("parent").into()),
+            Some(
+                &second_store
+                    .get("default_tenant", &response_id)
+                    .await
+                    .expect("parent")
+                    .into(),
+            ),
             vec![input_item("second turn")],
             None,
             &metadata,
@@ -151,7 +165,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
         .expect("repeat migrations after second restart");
     assert_eq!(
         ResponseStore::new(third_pool.clone())
-            .rehydrate(&continuation_id)
+            .rehydrate("default_tenant", &continuation_id)
             .await
             .expect("rehydrate continuation after restart")
             .1
@@ -327,7 +341,10 @@ async fn postgres_racing_conversation_turns_both_append() {
     assert!(items == [one_items.clone(), two_items.clone()].concat() || items == [two_items, one_items].concat());
     let responses = ResponseStore::new(first_pool.clone());
     for response_id in [one_response_id, two_response_id] {
-        responses.get(&response_id).await.expect("both turns are stored");
+        responses
+            .get("default_tenant", &response_id)
+            .await
+            .expect("both turns are stored");
     }
 
     first_pool.close().await;
@@ -421,9 +438,20 @@ async fn enqueue_background_row(pool: &DbPool, owner: &str, lease_expires_at: i6
 
     let id = format!("resp_background_{}", uuid::Uuid::now_v7());
     let mut tx = pool.begin().await.expect("begin");
-    response::create_in_tx(&mut tx, &id, None, None, Some("[]"), Some("{}"), Some("{}"))
-        .await
-        .expect("insert the response");
+    response::create_in_tx(
+        &mut tx,
+        response::NewResponse {
+            id: &id,
+            tenant_id: crate::types::tenant::DEFAULT_TENANT_ID,
+            conversation_id: None,
+            previous_response_id: None,
+            history_item_ids: Some("[]"),
+            snapshot: Some("{}"),
+            metadata: Some("{}"),
+        },
+    )
+    .await
+    .expect("insert the response");
     claim_in_tx(
         &mut tx,
         &id,
@@ -469,8 +497,9 @@ async fn postgres_background_rows_change_only_through_their_allowed_writer() {
     assert_eq!(active_lease(pool, &id).await.unwrap(), Some(2_000));
 
     // Recovery may fail the row only after its lease expires.
-    assert!(!expired(pool, 2_000, 100).await.unwrap().contains(&id));
-    assert!(expired(pool, 2_001, 100).await.unwrap().contains(&id));
+    let expired_ids = |rows: Vec<(String, Option<String>)>| rows.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    assert!(!expired_ids(expired(pool, 2_000, 100).await.unwrap()).contains(&id));
+    assert!(expired_ids(expired(pool, 2_001, 100).await.unwrap()).contains(&id));
     let recovery = |now| Writer::Recovery { now };
     assert!(
         !transition(pool, &id, &active, recovery(2_000), Failed, "{}")

@@ -20,7 +20,7 @@ use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::persist::{TurnOutput, persist};
 use crate::executor::pipeline::AgentPipeline;
 use crate::executor::prepare::prepare_request_tools;
-use crate::executor::rehydrate::rehydrate;
+use crate::executor::rehydrate::rehydrate_with_continuation;
 use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::upstream::fetch_blocking_payload;
@@ -33,6 +33,7 @@ use crate::types::io::{
     ResponsesInput,
 };
 use crate::types::request_response::{CompactRequest, CompactedResponse, RequestPayload};
+use crate::types::tenant::DEFAULT_TENANT_ID;
 use crate::utils::common::{utcnow_str, uuid7_str};
 
 const COMPACTION_PROMPT: &str = "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a concise handoff summary that preserves current progress, decisions, constraints, unresolved work, and critical references for the next model. Return only the summary.";
@@ -164,7 +165,13 @@ pub(crate) async fn summarize_items(
         enriched_request.input = CodexNamespaceHandler
             .resolve_input(None, &functions, Cow::Owned(enriched_request.input))
             .into_owned();
-        let ctx = RequestContext::fresh(original_request, enriched_request, uuid7_str("resp_"));
+        // The summarization turn is never stored; its tenant is irrelevant to the compaction it produces.
+        let ctx = RequestContext::fresh(
+            original_request,
+            enriched_request,
+            uuid7_str("resp_"),
+            DEFAULT_TENANT_ID.to_owned(),
+        );
         let mut agent = AgentPipeline::new(ctx, None, StreamRelay::detached(), auth);
         let response = fetch_blocking_payload(&mut agent, exec_ctx, &ToolRegistry::default(), None).await?;
         exec_ctx.metrics.record_response_usage(response.usage.as_ref());
@@ -246,6 +253,7 @@ pub async fn compact_response(
     request: CompactRequest,
     exec_ctx: &ExecutionContext,
     upstream_headers: Option<http::HeaderMap>,
+    tenant_id: &str,
 ) -> ExecutorResult<CompactedResponse> {
     let auth = upstream_headers.map(|headers| Arc::new(UpstreamHeaders::Forwarded(headers)));
     if request.input.is_none() && request.previous_response_id.is_none() {
@@ -269,7 +277,7 @@ pub async fn compact_response(
         cache_salt: request.cache_salt,
         ..RequestPayload::default()
     };
-    let ctx = rehydrate(payload, exec_ctx, None).await?;
+    let ctx = rehydrate_with_continuation(payload, exec_ctx, None, tenant_id).await?;
     // OpenAI excludes multi-agent execution from the standalone compact endpoint,
     // including stored trees and public history attributed to a multi-agent run.
     if ctx.multi_agent_tree.is_some() || ctx.enriched_request.input.has_multi_agent_history() {
@@ -411,6 +419,7 @@ mod tests {
             enriched_request,
             new_input_items: Vec::new(),
             response_id: "resp_test".to_owned(),
+            tenant_id: "default_tenant".to_owned(),
             conversation_id: None,
             checkpoint: None,
             continuation: None,
@@ -1142,7 +1151,7 @@ mod tests {
     async fn disabled_storage_does_not_fail_compaction() {
         let (exec_ctx, _requests, server) = mock_execution_context(ResponseStore::disabled()).await;
 
-        let response = compact_response(standalone_request(), &exec_ctx, None)
+        let response = compact_response(standalone_request(), &exec_ctx, None, "default_tenant")
             .await
             .expect("disabled persistence should be ignored");
 
@@ -1168,7 +1177,7 @@ mod tests {
                 "input": input
             }))
             .expect("structurally valid compact request");
-            let error = compact_response(request, &exec_ctx, None)
+            let error = compact_response(request, &exec_ctx, None, "default_tenant")
                 .await
                 .expect_err("empty context must fail");
             assert!(matches!(error, crate::executor::ExecutorError::InvalidRequest(_)));
@@ -1194,7 +1203,7 @@ mod tests {
         }))
         .expect("valid compact request");
 
-        let compacted = compact_response(request, &exec_ctx, None)
+        let compacted = compact_response(request, &exec_ctx, None, "default_tenant")
             .await
             .expect("compaction prepares and summarizes public search history");
 
@@ -1216,11 +1225,11 @@ mod tests {
         let response_store = ResponseStore::new(pool);
         let (exec_ctx, _requests, server) = mock_execution_context(response_store.clone()).await;
 
-        let response = compact_response(standalone_request(), &exec_ctx, None)
+        let response = compact_response(standalone_request(), &exec_ctx, None, "default_tenant")
             .await
             .expect("compaction succeeds");
         let (_, history) = response_store
-            .rehydrate(&response.id)
+            .rehydrate("default_tenant", &response.id)
             .await
             .expect("compaction checkpoint can be rehydrated");
 
@@ -1238,6 +1247,7 @@ mod tests {
         let response_store = ResponseStore::new(pool);
         response_store
             .persist(
+                "default_tenant",
                 "resp_previous",
                 None,
                 vec![InOutItem::Input(user_message("remember banana"))],
@@ -1261,11 +1271,11 @@ mod tests {
         }))
         .expect("valid previous-response compact request");
 
-        let response = compact_response(request, &exec_ctx, None)
+        let response = compact_response(request, &exec_ctx, None, "default_tenant")
             .await
             .expect("previous response compacts");
         let (_, history) = response_store
-            .rehydrate(&response.id)
+            .rehydrate("default_tenant", &response.id)
             .await
             .expect("compacted continuation rehydrates");
         let model_input = ResponsesInput::from(InOutItem::into_input_items(history));

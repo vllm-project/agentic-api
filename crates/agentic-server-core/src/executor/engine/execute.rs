@@ -26,6 +26,7 @@ use crate::executor::telemetry::{Api, ExecutionSpan, Route};
 use crate::tool::ToolSearchState;
 use crate::types::io::ResponsesInput;
 use crate::types::request_response::{RequestPayload, ResponsePayload};
+use crate::types::tenant::DEFAULT_TENANT_ID;
 use crate::types::tools::ResponsesTool;
 
 /// Builder for a stateful conversation turn.
@@ -36,6 +37,7 @@ use crate::types::tools::ResponsesTool;
 pub struct ExecuteRequest {
     payload: RequestPayload,
     exec_ctx: Arc<ExecutionContext>,
+    tenant_id: String,
     client_auth: Option<UpstreamHeaders>,
     defer_http_status: bool,
     continuation: Option<ResponseContinuation>,
@@ -52,6 +54,7 @@ impl ExecuteRequest {
         Self {
             payload,
             exec_ctx,
+            tenant_id: DEFAULT_TENANT_ID.to_owned(),
             client_auth: None,
             defer_http_status: false,
             continuation: None,
@@ -91,6 +94,16 @@ impl ExecuteRequest {
     #[must_use]
     pub fn with_auth(mut self, token: Option<String>) -> Self {
         self.client_auth = token.map(UpstreamHeaders::Bearer);
+        self
+    }
+
+    /// Set the tenant that owns every stored response and item this turn reads or writes.
+    ///
+    /// The transport derives it from the verified principal; it is never read
+    /// from a client header. Without this call the turn uses the default tenant.
+    #[must_use]
+    pub fn with_tenant(mut self, tenant_id: impl Into<String>) -> Self {
+        self.tenant_id = tenant_id.into();
         self
     }
 
@@ -270,7 +283,7 @@ impl ExecuteRequest {
                     .tool_choice
                     .get_or_insert(crate::types::io::ToolChoice::Auto);
             }
-            prepare(self.payload, &self.exec_ctx, self.continuation, false).await
+            prepare(self.payload, &self.exec_ctx, self.continuation, false, &self.tenant_id).await
         };
         let (ctx, tools) = match prepared {
             Ok(prepared) => prepared,
@@ -335,6 +348,7 @@ impl ExecuteRequest {
         let request = BackgroundRequest {
             payload: self.payload,
             exec_ctx: self.exec_ctx,
+            tenant_id: self.tenant_id,
             client_auth: self.client_auth,
             in_session: self.continuation.is_some(),
         };
@@ -380,7 +394,14 @@ impl ExecuteRequest {
             "executor received responses request"
         );
         let max_stream_event_bytes = self.effective_max_stream_event_bytes();
-        let prepared = prepare(self.payload, &self.exec_ctx, self.continuation, self.control.is_some()).await;
+        let prepared = prepare(
+            self.payload,
+            &self.exec_ctx,
+            self.continuation,
+            self.control.is_some(),
+            &self.tenant_id,
+        )
+        .await;
         let (ctx, tool_search_state) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -434,8 +455,9 @@ pub(super) async fn prepare(
     exec: &ExecutionContext,
     continuation: Option<ResponseContinuation>,
     controlled: bool,
+    tenant_id: &str,
 ) -> ExecutorResult<(RequestContext, Option<ToolSearchState>)> {
-    let ctx = rehydrate_with_continuation(payload, exec, continuation).await?;
+    let ctx = rehydrate_with_continuation(payload, exec, continuation, tenant_id).await?;
     if controlled
         && (!ctx.original_request.stream
             || !ctx.enriched_request.multi_agent_enabled()
@@ -955,9 +977,15 @@ mod tests {
             let builder = ExecuteRequest::new(payload, Arc::clone(&exec))
                 .with_session(&session, Some(&pin))
                 .unwrap();
-            let (ctx, _) = prepare(builder.payload, &builder.exec_ctx, builder.continuation, false)
-                .await
-                .unwrap();
+            let (ctx, _) = prepare(
+                builder.payload,
+                &builder.exec_ctx,
+                builder.continuation,
+                false,
+                &builder.tenant_id,
+            )
+            .await
+            .unwrap();
             assert!(!ctx.original_request.store);
             assert_eq!(ctx.original_request.stream, stream);
             assert_eq!(
@@ -1017,9 +1045,15 @@ mod tests {
             .unwrap();
         // The acquired lease owns the parent; no pin borrow escapes the setter.
         drop(pin);
-        let (ctx, _) = prepare(builder.payload, &builder.exec_ctx, builder.continuation, false)
-            .await
-            .unwrap();
+        let (ctx, _) = prepare(
+            builder.payload,
+            &builder.exec_ctx,
+            builder.continuation,
+            false,
+            &builder.tenant_id,
+        )
+        .await
+        .unwrap();
         drop(ctx);
         drop(owner.begin(None).unwrap());
     }

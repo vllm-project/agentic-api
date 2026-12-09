@@ -16,6 +16,7 @@ use crate::storage::{
 };
 use crate::test_support::TestContext;
 use crate::types::io::{InOutItem, InputItem, OutputItem};
+use crate::types::tenant::DEFAULT_TENANT_ID;
 
 const LIMIT: Duration = Duration::from_secs(10);
 const SHORT: LeaseTiming = LeaseTiming {
@@ -100,7 +101,11 @@ async fn status(store: &ResponseStore, id: &str) -> String {
 }
 
 async fn stored(store: &ResponseStore, id: &str) -> ResponsePayload {
-    store.get_snapshot(id).await.unwrap().expect("background snapshot")
+    store
+        .get_snapshot(DEFAULT_TENANT_ID, id)
+        .await
+        .unwrap()
+        .expect("background snapshot")
 }
 
 fn snapshot(id: &str, status: &str) -> ResponsePayload {
@@ -130,7 +135,7 @@ async fn enqueue(
             lease_expires_at,
         },
     };
-    store.enqueue_background(None, turn).await.unwrap();
+    store.enqueue_background(DEFAULT_TENANT_ID, None, turn).await.unwrap();
 }
 
 fn message(id: &str) -> InOutItem {
@@ -163,7 +168,9 @@ async fn renewals_keep_a_long_job_owned_and_a_remote_cancel_stops_it() {
     assert_eq!(bounded("recovery", other.recover()).await.unwrap(), 0);
     assert_eq!(status(&store, &queued.id).await, "in_progress");
 
-    let cancelled = bounded("a remote cancel", other.cancel(&queued.id)).await.unwrap();
+    let cancelled = bounded("a remote cancel", other.cancel(DEFAULT_TENANT_ID, &queued.id))
+        .await
+        .unwrap();
     assert_eq!(cancelled.status, "cancelled");
     model.wait_dropped().await;
     bounded("the job to finish", async {
@@ -250,7 +257,10 @@ async fn a_queued_turn_lists_its_input_and_finishing_appends_its_output() {
             .map(str::to_owned)
             .collect()
     };
-    assert_eq!(listed(store.get_input_items("resp_turn").await.unwrap()), ["msg_input"]);
+    assert_eq!(
+        listed(store.get_input_items(DEFAULT_TENANT_ID, "resp_turn").await.unwrap()),
+        ["msg_input"]
+    );
 
     let running = with_status(queued, BackgroundStatus::InProgress, None);
     let claimed = store
@@ -273,6 +283,7 @@ async fn a_queued_turn_lists_its_input_and_finishing_appends_its_output() {
     completed.output = vec![output.clone()];
     let history = store
         .finish_background(
+            DEFAULT_TENANT_ID,
             "resp_turn",
             "bgo_live",
             FinishedTurn {
@@ -286,8 +297,11 @@ async fn a_queued_turn_lists_its_input_and_finishing_appends_its_output() {
         .await
         .unwrap();
     assert_eq!(history.len(), 2, "the queued input, then the output");
-    assert_eq!(listed(store.get_input_items("resp_turn").await.unwrap()), ["msg_input"]);
-    let (_, continued) = store.rehydrate("resp_turn").await.unwrap();
+    assert_eq!(
+        listed(store.get_input_items(DEFAULT_TENANT_ID, "resp_turn").await.unwrap()),
+        ["msg_input"]
+    );
+    let (_, continued) = store.rehydrate(DEFAULT_TENANT_ID, "resp_turn").await.unwrap();
     let continued: Vec<_> = continued.iter().filter_map(InOutItem::id).collect();
     assert_eq!(continued, ["msg_input", "msg_output"]);
     assert_eq!(status(&store, "resp_turn").await, "completed");
@@ -314,6 +328,7 @@ async fn a_turn_that_lost_its_row_stores_none_of_its_items() {
 
     let error = store
         .finish_background(
+            DEFAULT_TENANT_ID,
             "resp_lost",
             "bgo_live",
             FinishedTurn {

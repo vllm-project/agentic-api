@@ -283,6 +283,7 @@ mod tests {
             original_request: req,
             new_input_items: vec![],
             response_id: "resp_test".into(),
+            tenant_id: "default_tenant".to_owned(),
             conversation_id: conversation_id.map(str::to_string),
             checkpoint: None,
             continuation: None,

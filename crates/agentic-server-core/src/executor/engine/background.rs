@@ -35,6 +35,7 @@ use crate::types::request_response::{RequestPayload, ResponsePayload};
 pub(super) struct BackgroundRequest {
     pub payload: RequestPayload,
     pub exec_ctx: Arc<ExecutionContext>,
+    pub tenant_id: String,
     pub client_auth: Option<UpstreamHeaders>,
     /// The request is attached to a transient session, which background mode does not continue.
     pub in_session: bool,
@@ -75,7 +76,7 @@ async fn admit(request: BackgroundRequest) -> ExecutorResult<(Admission, Backgro
     }
     validate_request(&request.payload)?;
     let admission = request.exec_ctx.background_jobs().admit()?;
-    let (ctx, tools) = prepare(request.payload, &request.exec_ctx, None, false).await?;
+    let (ctx, tools) = prepare(request.payload, &request.exec_ctx, None, false, &request.tenant_id).await?;
     // Multi-agent settings can also arrive with the continued response.
     validate_request(&ctx.enriched_request)?;
     let turn = BackgroundTurn {

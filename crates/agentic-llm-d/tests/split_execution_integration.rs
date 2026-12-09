@@ -724,7 +724,11 @@ async fn capability_parameters_survive_hydrate_seal_rebuild_and_persist() {
                 UpstreamBody::Json(&body)
             };
             let persisted = persist(hydrated.context, upstream, &ctx).await.unwrap();
-            let snapshot = ctx.resp_handler.get_snapshot(&persisted.id).await.unwrap();
+            let snapshot = ctx
+                .resp_handler
+                .get_snapshot(agentic_core::types::tenant::DEFAULT_TENANT_ID, &persisted.id)
+                .await
+                .unwrap();
             assert_eq!(
                 snapshot.standard_fields.reasoning.as_ref().unwrap().effort.as_deref(),
                 Some("minimal"),

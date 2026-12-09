@@ -13,6 +13,7 @@ use agentic_core::executor::{ExecutorError, ExecutorResult};
 use agentic_core::types::io::tools::deserialize_stored_tool_choice_opt;
 use agentic_core::types::io::{ResponsesInput, ToolChoice};
 use agentic_core::types::request_response::RequestPayload;
+use agentic_core::types::tenant::DEFAULT_TENANT_ID;
 use agentic_core::types::tools::ResponsesTool;
 
 use crate::SigningKey;
@@ -38,6 +39,13 @@ pub struct SplitContext {
     /// Read leniently, so a context signed by an earlier version still continues.
     #[serde(default, deserialize_with = "deserialize_stored_tool_choice_opt")]
     pub effective_tool_choice: Option<ToolChoice>,
+    /// The tenant that owns the turn; a context signed before tenant scoping belongs to the default tenant.
+    #[serde(default = "default_tenant")]
+    pub tenant_id: String,
+}
+
+fn default_tenant() -> String {
+    DEFAULT_TENANT_ID.to_owned()
 }
 
 impl From<RequestContext> for SplitContext {
@@ -48,6 +56,7 @@ impl From<RequestContext> for SplitContext {
             conversation_id: ctx.conversation_id,
             effective_tools: ctx.enriched_request.tools,
             effective_tool_choice: ctx.enriched_request.tool_choice,
+            tenant_id: ctx.tenant_id,
         }
     }
 }
@@ -70,6 +79,7 @@ impl From<SplitContext> for RequestContext {
             checkpoint: None,
             continuation: None,
             multi_agent_tree: None,
+            tenant_id: wire.tenant_id,
         }
     }
 }

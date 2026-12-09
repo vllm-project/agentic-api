@@ -1474,7 +1474,7 @@ async fn assert_turn_appended_after_competing_turn(pool: &Arc<DbPool>, conversat
         "the later turn's items follow the competing turn"
     );
     let response = ResponseStore::new(Arc::clone(pool))
-        .get(response_id)
+        .get("default_tenant", response_id)
         .await
         .expect("the later turn is stored");
     assert_eq!(response.conversation_id.as_deref(), Some(conversation_id));
@@ -2292,6 +2292,7 @@ async fn test_websocket_generate_false_prewarm_redacts_mcp_runtime_credentials()
         enriched_request: request,
         new_input_items: vec![],
         response_id: "resp_lookup".to_owned(),
+        tenant_id: agentic_core::types::tenant::DEFAULT_TENANT_ID.to_owned(),
         conversation_id: None,
         checkpoint: None,
         continuation: None,
@@ -3710,7 +3711,14 @@ async fn websocket_generate_false_rejects_rehydrated_code_interpreter_before_per
         ..ResponseMetadata::default()
     };
     ResponseStore::new(Arc::clone(&fixture.pool))
-        .persist("resp_parent", None, Vec::new(), None, &parent_metadata)
+        .persist(
+            "default_tenant",
+            "resp_parent",
+            None,
+            Vec::new(),
+            None,
+            &parent_metadata,
+        )
         .await
         .expect("persist legacy parent response");
 

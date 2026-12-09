@@ -244,6 +244,7 @@ where
 
 struct RequestExecution<'a> {
     state: &'a AppState,
+    tenant: String,
     upstream_headers: HeaderMap,
     outbound_tx: &'a mpsc::Sender<WsOutboundEvent>,
     disposal: &'a CancellationToken,
@@ -281,9 +282,17 @@ async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>
             )));
         }
         debug!("handling non-generating websocket request locally");
-        let result = complete_without_inference(outbound_tx, state, payload, stream_id.as_ref(), session, event_limit)
-            .instrument(execution.span().clone())
-            .await;
+        let result = complete_without_inference(
+            outbound_tx,
+            state,
+            payload,
+            stream_id.as_ref(),
+            session,
+            &context.tenant,
+            event_limit,
+        )
+        .instrument(execution.span().clone())
+        .await;
         telemetry::finish_local(&mut execution, &result);
         return result;
     }
@@ -306,6 +315,7 @@ async fn handle_ws_request(request: WsRequest, mut context: RequestExecution<'_>
             .await?
     } else {
         let prepared = ExecuteRequest::new(payload, Arc::clone(&state.exec_ctx))
+            .with_tenant(context.tenant.as_str())
             .with_execution_span(execution)
             .with_upstream_headers(std::mem::take(&mut context.upstream_headers))
             .with_session(session, None)?
@@ -352,6 +362,7 @@ impl RequestExecution<'_> {
                 reply,
                 session: Arc::clone(session),
                 steering_supported,
+                tenant: self.tenant.clone(),
             })
             .await
         {

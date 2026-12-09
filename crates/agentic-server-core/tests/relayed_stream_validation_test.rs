@@ -27,6 +27,7 @@ fn request_context() -> RequestContext {
         enriched_request: request,
         new_input_items: Vec::new(),
         response_id: "resp_reserved".to_owned(),
+        tenant_id: agentic_core::types::tenant::DEFAULT_TENANT_ID.to_owned(),
         conversation_id: None,
         checkpoint: None,
         continuation: None,
