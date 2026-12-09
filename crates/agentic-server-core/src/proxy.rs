@@ -12,6 +12,8 @@ use tracing::warn;
 use crate::config::Config;
 use crate::error::Error;
 use crate::types::error_envelope::{AnthropicErrorEnvelope, OpenAiErrorEnvelope};
+use crate::upstream_breaker::{UpstreamBreaker, UpstreamRejected};
+use crate::utils::http::insert_retry_after;
 
 const HOP_BY_HOP: &[&str] = &[
     "connection",
@@ -97,9 +99,13 @@ pub struct ProxyState {
     pub config: Config,
     pub stream_client: Client,
     pub non_stream_client: Client,
+    upstream_breaker: UpstreamBreaker,
 }
 
 impl ProxyState {
+    /// Forwarded requests are not gated by an upstream breaker until one is set
+    /// with [`ProxyState::with_upstream_breaker`].
+    ///
     /// # Errors
     ///
     /// Returns an error if the HTTP clients cannot be built.
@@ -123,7 +129,15 @@ impl ProxyState {
             config,
             stream_client,
             non_stream_client,
+            upstream_breaker: UpstreamBreaker::default(),
         })
+    }
+
+    /// Admit forwarded requests through `breaker`, normally the executor's.
+    #[must_use]
+    pub fn with_upstream_breaker(mut self, breaker: UpstreamBreaker) -> Self {
+        self.upstream_breaker = breaker;
+        self
     }
 }
 
@@ -302,7 +316,12 @@ impl ProxyRequest {
             &state.non_stream_client
         };
 
+        let permit = match state.upstream_breaker.admit() {
+            Ok(permit) => permit,
+            Err(rejected) => return upstream_unavailable_response(rejected, auth),
+        };
         let sent = client.post(&url).headers(llm_headers).body(self.body).send().await;
+        permit.settle_sent(&sent);
         relay_upstream_response(sent, auth).await
     }
 }
@@ -326,6 +345,10 @@ where
     }
     let url = upstream_url(&state.config, path, request.query.as_deref());
 
+    let permit = match state.upstream_breaker.admit() {
+        Ok(permit) => permit,
+        Err(rejected) => return upstream_unavailable_response(rejected, auth),
+    };
     let sent = state
         .stream_client
         .post(&url)
@@ -333,7 +356,20 @@ where
         .body(reqwest::Body::wrap_stream(request.body))
         .send()
         .await;
+    permit.settle_sent(&sent);
     relay_upstream_response(sent, auth).await
+}
+
+/// The answer to a forwarded request the breaker refused, with retry hints.
+fn upstream_unavailable_response(rejected: UpstreamRejected, auth: ProxyAuth) -> ProxyResponse {
+    let mut response = error_response_for_auth(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "upstream_unavailable",
+        &rejected.to_string(),
+        auth,
+    );
+    insert_retry_after(&mut response.headers, rejected.retry_after());
+    response
 }
 
 fn upstream_url(config: &Config, path: &str, query: Option<&str>) -> String {

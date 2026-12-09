@@ -11,6 +11,21 @@ All notable changes to Agentic API are documented here.
 - Responses stored by earlier versions with `allowed_tools` entries still continue. A response stored by this version
   may hold an entry such as `{"type":"shell"}`, which an earlier version cannot read, so roll back only with fresh
   response storage or after those responses expire.
+- `agentic_core`'s `ResponsesConfig` and `ProxyState` gain an upstream breaker, and `FailureCategory` a variant;
+  embedders that build them with struct literals or match `FailureCategory` exhaustively should read the
+  `agentic_core` breaker entry under Changed.
+
+### Added
+
+- Opt-in upstream circuit breaking (#646). With `[responses] upstream_breaker_failure_threshold` or
+  `AGENTIC_UPSTREAM_BREAKER_FAILURE_THRESHOLD` set, that many consecutive connect failures, timeouts or configured
+  statuses (`upstream_breaker_failure_statuses`, default `502`, `503`, `504`) within
+  `upstream_breaker_window_seconds` open the circuit for `upstream_breaker_open_seconds`. While it is open, inference
+  requests are rejected without contacting the upstream: HTTP requests that have not streamed yet receive `503` with
+  `retry-after` and `retry-after-ms`, in the OpenAI format with code `upstream_unavailable` or the Anthropic format
+  with `api_error`; a stream already under way, a WebSocket `response.create` and a background job report the error
+  in their failure event or failed response. Off by default. New instruments:
+  `agentic.upstream.circuit.state` and `agentic.upstream.circuit.transitions`.
 
 ### Changed
 
@@ -20,6 +35,12 @@ All notable changes to Agentic API are documented here.
   `#[non_exhaustive]`. The built-in tools (`types::tools::BuiltInTool`) carry their wire type and model-visible name
   in one definition, which the built-in tool name constants and the selectable entry types derive from.
   `ToolChoice::is_supported` is no longer `const`: it also rejects an `allowed_tools` selector with an `mcp` entry.
+- `agentic_core`: `ResponsesConfig` has an `upstream_breaker: UpstreamBreakerConfig` field and `ProxyState` a
+  private breaker, so neither can be built with a struct literal that omits them; use `..ResponsesConfig::default()`
+  and `ProxyState::new`. `ExecutionContext::upstream_breaker` returns the context's breaker, which
+  `ProxyState::with_upstream_breaker` shares with forwarded routes. `ExecutorError::UpstreamUnavailable` and
+  `FailureCategory::UpstreamUnavailable` are new variants. `utils::http` adds `insert_retry_after`,
+  `retry_after_seconds` and `retry_after_millis` (#646).
 - `agentic_core`: the request's upstream lowering is defined in the tool layer (#550).
   `RequestPayload::to_upstream_request` and `tool_declarations` keep their names and signatures;
   `UpstreamRequestError` moves from `types::request_response` to `tool::UpstreamRequestError` (`tool::upstream`).

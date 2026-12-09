@@ -111,6 +111,7 @@ async fn open_round(
         let body = ctx.upstream_body()?;
         send_request(
             &exec_ctx.client,
+            exec_ctx.upstream_breaker(),
             upstream.url(),
             body,
             Some(&UpstreamHeaders::Forwarded(upstream.headers().clone())),

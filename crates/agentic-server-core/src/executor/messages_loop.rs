@@ -151,6 +151,7 @@ async fn run_messages_loop_traced(
             body,
             &upstream.url,
             &exec_ctx.client,
+            exec_ctx.upstream_breaker(),
             Some(&UpstreamHeaders::Forwarded(upstream.headers.clone())),
             exec_ctx.responses_config.max_upstream_json_bytes,
         )

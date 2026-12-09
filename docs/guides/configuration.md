@@ -155,6 +155,12 @@ background_max_concurrent = 16
 background_max_queued = 64
 background_timeout_seconds = 1800
 
+# Optional upstream circuit breaker; unset failure threshold disables it.
+# upstream_breaker_failure_threshold = 5
+# upstream_breaker_window_seconds = 60
+# upstream_breaker_open_seconds = 30
+# upstream_breaker_failure_statuses = [502, 503, 504]
+
 [models."Qwen/Qwen3-VL-8B-Instruct"]
 # Input modalities to advertise for this served model ID.
 # Accepted values are "text" and "text" + "image"; text is always required.
@@ -297,6 +303,50 @@ Replicas sharing a database coordinate through renewable job leases; keep their
 clocks synchronized. Shutdown fails pending jobs, and jobs are not resumed after
 a restart. See [Background mode](../api/index.md#background-mode) for polling,
 cancellation, and the complete limitations.
+
+## Upstream circuit breaking
+
+The gateway can stop sending inference requests to an upstream that keeps failing, so callers get an immediate error
+instead of each waiting for a timeout. It is off unless `upstream_breaker_failure_threshold` is set in `[responses]`
+or `AGENTIC_UPSTREAM_BREAKER_FAILURE_THRESHOLD` is given. `AGENTIC_UPSTREAM_BREAKER_WINDOW_SECONDS`,
+`AGENTIC_UPSTREAM_BREAKER_OPEN_SECONDS`, and `AGENTIC_UPSTREAM_BREAKER_FAILURE_STATUSES` (a comma-separated list such
+as `502,503,504`) override the other file values.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `upstream_breaker_failure_threshold` | unset (off) | Consecutive failures that open the circuit |
+| `upstream_breaker_window_seconds` | `60` | Time the run of failures may take; an older run starts over (1 to 86400) |
+| `upstream_breaker_open_seconds` | `30` | How long an open circuit rejects requests, and how long a probe holds its slot (1 to 86400) |
+| `upstream_breaker_failure_statuses` | `[502, 503, 504]` | Upstream statuses that count as failures: `429` or `500`-`599` |
+
+The breaker covers every inference call to `llm_api_base`: each Responses and Messages round on HTTP, WebSocket, and
+background requests, compaction, and the forwarded `/v1/messages`, `/v1/messages/count_tokens`,
+`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, and audio routes. `GET /v1/models` and `/ready` are not
+gated. Direct inference has no HTTP upstream and is never gated.
+
+**What counts.** The outcome is taken when the upstream's response headers arrive. A failure is a failure to connect,
+a timeout, or a status in `upstream_breaker_failure_statuses`. A `2xx` or `3xx` is a success and resets the count.
+Any other status, including client errors and `500` unless listed, does not count either way. Neither does a request
+the client cancelled before the headers arrived, an upload that failed, or a connection that broke after the request
+was sent. `429` counts only when listed: it is otherwise forwarded like any rate-limit error. A stream that fails
+after its headers is not counted, because the client already has a response.
+
+Timeouts come from the existing transport limits. Streaming Responses and Messages rounds time out when the response
+headers do not arrive within `STREAMING_CHUNK_TIMEOUT_S` (default 600 seconds); forwarded requests time out after 300 seconds without data (JSON) or 15
+minutes in total (streams). Non-streaming Responses and Messages rounds have no header timeout, so an upstream that
+accepts connections and never answers them is only detected by other requests.
+
+**Recovery.** After `upstream_breaker_open_seconds`, the next request is sent as a probe while every other request is
+still rejected. A successful probe closes the circuit, and a failed probe opens it again. If the latest probe ends
+without an outcome, the next request becomes the probe. While earlier probes are still waiting, such as long
+non-streaming generations, one more probe is let through every `upstream_breaker_open_seconds`, and the first success
+or failure from any of them decides. While a probe holds the slot, `retry-after` is the time until the slot frees, so a client can wait up to twice
+`upstream_breaker_open_seconds` even when the probe answers sooner.
+
+While the circuit is open, requests are rejected without contacting the upstream, with `503` and `retry-after` hints
+when nothing has been streamed yet; see [Upstream unavailable](../api/index.md#upstream-unavailable). The state is kept in each
+process, so every replica opens and closes its own circuit. `/ready` does not reflect it, because readiness drives
+load balancing and an unready pod would never see the request that closes its circuit.
 
 ## Messages server-tool execution
 

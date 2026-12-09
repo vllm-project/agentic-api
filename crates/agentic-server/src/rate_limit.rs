@@ -13,8 +13,9 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use agentic_core::utils::http::{insert_retry_after, retry_after_millis, retry_after_seconds};
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use tokio::time::Instant;
@@ -27,7 +28,6 @@ use crate::error_response::{ErrorFormat, GatewayError};
 const MAX_KEYS: usize = 100_000;
 /// Minimum spacing between warnings that new callers share the overflow bucket.
 const OVERFLOW_WARNING_INTERVAL: Duration = Duration::from_secs(60);
-const RETRY_AFTER_MS: HeaderName = HeaderName::from_static("retry-after-ms");
 const LIMIT_REQUESTS: HeaderName = HeaderName::from_static("x-ratelimit-limit-requests");
 const REMAINING_REQUESTS: HeaderName = HeaderName::from_static("x-ratelimit-remaining-requests");
 const RESET_REQUESTS: HeaderName = HeaderName::from_static("x-ratelimit-reset-requests");
@@ -290,33 +290,12 @@ fn rate_limited_response(
     }
     .into_response(format);
     let headers = response.headers_mut();
-    headers.insert(header::RETRY_AFTER, HeaderValue::from(retry_after_seconds(retry_after)));
-    headers.insert(RETRY_AFTER_MS, HeaderValue::from(retry_after_millis(retry_after)));
+    insert_retry_after(headers, retry_after);
     headers.insert(LIMIT_REQUESTS, HeaderValue::from(config.requests_per_minute().get()));
     headers.insert(REMAINING_REQUESTS, HeaderValue::from_static("0"));
     let reset = HeaderValue::try_from(reset_duration(reset)).expect("a formatted duration is a valid header value");
     headers.insert(RESET_REQUESTS, reset);
     response
-}
-
-/// Whole seconds a client should wait, for `retry-after`; never zero.
-pub(crate) fn retry_after_seconds(retry_after: Duration) -> u64 {
-    ceiling(retry_after, Duration::from_secs(1))
-}
-
-/// Milliseconds a client should wait, for `retry-after-ms`; never zero.
-pub(crate) fn retry_after_millis(retry_after: Duration) -> u64 {
-    ceiling(retry_after, Duration::from_millis(1))
-}
-
-/// Whole `unit`s covering `wait`, rounded up from nanoseconds so the hint is
-/// never shorter than the limiter requires; never zero.
-fn ceiling(wait: Duration, unit: Duration) -> u64 {
-    wait.as_nanos()
-        .div_ceil(unit.as_nanos())
-        .max(1)
-        .try_into()
-        .unwrap_or(u64::MAX)
 }
 
 /// The wait in the `x-ratelimit-reset-requests` style: `250ms`, `1.5s`, `2m3s`.
@@ -513,18 +492,8 @@ mod tests {
     }
 
     #[test]
-    fn retry_hints_round_up() {
-        assert_eq!(retry_after_seconds(Duration::from_millis(1)), 1);
-        assert_eq!(retry_after_seconds(Duration::from_millis(1000)), 1);
-        assert_eq!(retry_after_seconds(Duration::from_millis(1001)), 2);
-        assert_eq!(retry_after_millis(Duration::from_micros(1500)), 2);
-        assert_eq!(retry_after_seconds(Duration::ZERO), 1, "never zero");
-        assert_eq!(retry_after_millis(Duration::ZERO), 1, "never zero");
-        // A wait just past a boundary must not be advertised as shorter than it is.
+    fn reset_hints_round_up() {
         let nanosecond = Duration::from_nanos(1);
-        assert_eq!(retry_after_seconds(Duration::from_secs(1) + nanosecond), 2);
-        assert_eq!(retry_after_millis(Duration::from_millis(1) + nanosecond), 2);
-        assert_eq!(retry_after_millis(Duration::from_millis(1)), 1);
         assert_eq!(reset_duration(Duration::from_secs(2) + nanosecond), "2.001s");
         assert_eq!(reset_duration(Duration::from_millis(250)), "250ms");
         assert_eq!(reset_duration(Duration::from_millis(1500)), "1.5s");

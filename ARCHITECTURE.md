@@ -952,6 +952,11 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   JSON uses zero (no timeout), and there is no total inference deadline. Progress means
   wire bytes, not semantic tokens. Body byte ceilings remain enforced. See the
   [configuration guide](docs/guides/configuration.md#typed-upstream-timeouts) for the security tradeoff.
+  `send_request` asks the context's `UpstreamBreaker` (top-level `upstream_breaker.rs`) for a permit before
+  sending and settles it when the headers arrive, before any body is read. A refusal is
+  `ExecutorError::UpstreamUnavailable`, which the Responses stream defers into an HTTP status like the other
+  first-round upstream errors. `ProxyState` holds the same breaker, shared in `server.rs::build_state`, so
+  forwarded requests count toward the same circuit.
 - **`inference/direct/`** — the injected runtime boundary, attempt identity,
   cancellation, idle/admission timeouts, and event-size enforcement. `agentic-vllm`
   loads tokenizer/template/parser resources once; its shared frontend renders and

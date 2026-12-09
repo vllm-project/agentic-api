@@ -11,6 +11,7 @@ use agentic_core::executor::{
     DecodedMessagesBody, ExecutorError, MessagesRequestContext, MessagesUpstream, prepare_messages_count_tokens,
 };
 use agentic_core::proxy::{ProxyAuth, ProxyRequest, error_response_for_auth, upstream_request_headers};
+use agentic_core::utils::http::insert_retry_after;
 
 use super::super::common::{
     convert_response, read_bytes_with_auth, sse_response_with_headers, upstream_error_response,
@@ -58,12 +59,16 @@ fn messages_error_response(err: ExecutorError) -> Response {
     if let ExecutorError::LLMRequest { status, body, headers } = err {
         return upstream_error_response(status, body, headers);
     }
-    convert_response(error_response_for_auth(
+    let mut response = error_response_for_auth(
         err.http_status(),
         err.error_code(),
         &err.to_string(),
         ProxyAuth::Anthropic,
-    ))
+    );
+    if let ExecutorError::UpstreamUnavailable(rejected) = &err {
+        insert_retry_after(&mut response.headers, rejected.retry_after());
+    }
+    convert_response(response)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
