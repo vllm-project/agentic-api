@@ -234,6 +234,7 @@ mod tests {
     fn test_response_data_from_db_response() {
         let db_row = StorageDbResponse {
             id: "resp_123".to_string(),
+            tenant_id: None,
             conversation_id: Some("conv_456".to_string()),
             previous_response_id: None,
             history_item_ids: Some(r#"["item_1"]"#.to_string()),
@@ -257,6 +258,7 @@ mod tests {
     fn test_response_data_from_db_response_optional_fields() {
         let db_row = StorageDbResponse {
             id: "resp_789".to_string(),
+            tenant_id: None,
             conversation_id: None,
             previous_response_id: None,
             history_item_ids: None,
@@ -419,6 +421,7 @@ mod tests {
     fn test_response_data_multiple_history_items() {
         let db_row = StorageDbResponse {
             id: "resp_multi".to_string(),
+            tenant_id: None,
             conversation_id: Some("conv_1".to_string()),
             previous_response_id: Some("resp_prev".to_string()),
             history_item_ids: Some(r#"["item_1","item_2","item_3"]"#.to_string()),

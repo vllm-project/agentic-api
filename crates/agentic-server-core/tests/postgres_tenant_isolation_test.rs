@@ -292,7 +292,45 @@ async fn postgres_item_crud_uses_turn_locking_and_preserves_history() {
         .expect("a turn after an item deletion persists");
     store.delete("crud_tenant", &conv.conversation_id).await.unwrap();
     assert_eq!(
-        ResponseStore::new(pool).rehydrate(&response_id).await.unwrap().1,
+        ResponseStore::new(pool)
+            .rehydrate("crud_tenant", &response_id)
+            .await
+            .unwrap()
+            .1,
         vec![make_item()]
     );
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
+async fn postgres_response_isolation_follows_its_tenant() {
+    use agentic_core::storage::{ResponseMetadata, ResponseStore};
+
+    let pool = setup_postgres_pool().await;
+    let store = ResponseStore::new(Arc::clone(&pool));
+    let response_id = agentic_core::utils::common::uuid7_str("resp_");
+    store
+        .persist(
+            "tenant_a",
+            &response_id,
+            None,
+            vec![InOutItem::Input(InputItem::Message(InputMessage {
+                role: "user".into(),
+                content: InputMessageContent::Text("private".into()),
+                ..Default::default()
+            }))],
+            None,
+            &ResponseMetadata::default(),
+        )
+        .await
+        .expect("persist for tenant_a failed");
+
+    assert!(store.get("tenant_a", &response_id).await.is_ok());
+    assert!(store.get("tenant_b", &response_id).await.is_err());
+    assert!(store.rehydrate("tenant_b", &response_id).await.is_err());
+    assert!(store.delete("tenant_b", &response_id).await.is_err());
+    assert!(store.get("tenant_a", &response_id).await.is_ok());
+
+    store.delete("tenant_a", &response_id).await.unwrap();
+    assert!(store.get("tenant_a", &response_id).await.is_err());
 }

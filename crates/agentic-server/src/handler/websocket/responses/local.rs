@@ -13,9 +13,10 @@ pub(super) async fn complete_without_inference(
     payload: RequestPayload,
     stream_id: Option<&StreamId>,
     session: &ResponseSession,
+    tenant_id: &str,
     event_limit: WsEventLimit,
 ) -> Result<(), WsError> {
-    let turn = NonGeneratingTurn::prepare(payload, &state.exec_ctx, Some(session)).await?;
+    let turn = NonGeneratingTurn::prepare(payload, &state.exec_ctx, Some(session), tenant_id).await?;
     let (created_event, completed_event) = turn.lifecycle_events().map_err(WsError::SerializeJson)?;
 
     // Validate both lifecycle events, including routing metadata, before any

@@ -1051,6 +1051,7 @@ async fn tool_search_store_false_manual_replay_completes_without_reusable_respon
         enriched_request: make_request("lookup", true, false, Some(final_response.id), None),
         new_input_items: Vec::new(),
         response_id: "resp_lookup".to_owned(),
+        tenant_id: "default_tenant".to_owned(),
         conversation_id: None,
         checkpoint: None,
         continuation: None,
@@ -1124,6 +1125,7 @@ async fn test_previous_response_id_persists_inherited_tools_and_choice() {
         },
         new_input_items: vec![],
         response_id: "resp_lookup".into(),
+        tenant_id: "default_tenant".to_owned(),
         conversation_id: None,
         checkpoint: None,
         continuation: None,
@@ -1577,7 +1579,7 @@ async fn stored_history(
             .as_deref()
             .expect("previous response");
         let response = ResponseStore::new(Arc::clone(&fixture.pool))
-            .rehydrate(response_id)
+            .rehydrate("default_tenant", response_id)
             .await;
         response.expect("rehydrate response").1
     }
@@ -1591,6 +1593,7 @@ fn lookup_context(previous_response_id: Option<String>, conversation_id: Option<
         original_request: request,
         new_input_items: Vec::new(),
         response_id: "resp_lookup".to_owned(),
+        tenant_id: "default_tenant".to_owned(),
         conversation_id: None,
         checkpoint: None,
         continuation: None,
