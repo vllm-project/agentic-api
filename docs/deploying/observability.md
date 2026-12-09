@@ -120,7 +120,7 @@ inference rounds, persistence after the last round) is attributed to it.
 | `agentic.queue.wait` | WebSocket only: seconds between admission and dispatch, or discard while queued |
 | `agentic.execution.outcome` | `completed` \| `incomplete` \| `failed` \| `cancelled` |
 | `agentic.delivery.outcome` | `delivered` \| `disconnected` \| `not_started` |
-| `error.type` | On `failed` only, a bounded category derived from the error's *kind*, never its message: `storage`, `persistence`, `conversation_locked`, `upstream_status`, `upstream_transport`, `upstream_unavailable`, `upstream_error`, `network`, `parse`, `stream`, `not_found`, `invalid_request`, `payload_too_large`, `resource_limit`, `round_budget`, `conflict`, `compaction`, `tool`, or `panic` |
+| `error.type` | On `failed` only, a bounded category derived from the error's *kind*, never its message: `storage`, `persistence`, `conversation_locked`, `upstream_status`, `upstream_transport`, `upstream_circuit_open`, `upstream_error`, `network`, `parse`, `stream`, `not_found`, `invalid_request`, `payload_too_large`, `resource_limit`, `round_budget`, `conflict`, `compaction`, `tool`, or `panic` |
 
 Execution and delivery are recorded separately because they answer different
 questions:
@@ -351,7 +351,7 @@ Recorded only when the [upstream circuit breaker](../guides/configuration.md#ups
 
 A circuit leaves `open` on the first request after the open interval, so with no
 traffic the state stays `open` until a request arrives. An executor request the
-breaker rejects fails with `error.type` `upstream_unavailable`; a rejected
+breaker rejects fails with `error.type` `upstream_circuit_open`; a rejected
 forwarded request, such as `/v1/chat/completions`, is recorded as
 `upstream_status` like any other non-success answer. These instruments
 use the global meter provider, not an `ExecutorMetrics` an embedding application

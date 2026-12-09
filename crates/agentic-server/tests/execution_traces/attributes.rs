@@ -89,7 +89,7 @@ fn enum_values(key: &str) -> Option<&'static [&'static str]> {
             "conversation_locked",
             "upstream_status",
             "upstream_transport",
-            "upstream_unavailable",
+            "upstream_circuit_open",
             "upstream_error",
             "network",
             "parse",

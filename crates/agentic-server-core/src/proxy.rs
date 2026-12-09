@@ -318,7 +318,7 @@ impl ProxyRequest {
 
         let permit = match state.upstream_breaker.admit() {
             Ok(permit) => permit,
-            Err(rejected) => return upstream_unavailable_response(rejected, auth),
+            Err(rejected) => return circuit_open_response(rejected, auth),
         };
         let sent = client.post(&url).headers(llm_headers).body(self.body).send().await;
         permit.settle_sent(&sent);
@@ -347,7 +347,7 @@ where
 
     let permit = match state.upstream_breaker.admit() {
         Ok(permit) => permit,
-        Err(rejected) => return upstream_unavailable_response(rejected, auth),
+        Err(rejected) => return circuit_open_response(rejected, auth),
     };
     let sent = state
         .stream_client
@@ -361,10 +361,10 @@ where
 }
 
 /// The answer to a forwarded request the breaker refused, with retry hints.
-fn upstream_unavailable_response(rejected: UpstreamRejected, auth: ProxyAuth) -> ProxyResponse {
+fn circuit_open_response(rejected: UpstreamRejected, auth: ProxyAuth) -> ProxyResponse {
     let mut response = error_response_for_auth(
         StatusCode::SERVICE_UNAVAILABLE,
-        "upstream_unavailable",
+        "upstream_circuit_open",
         &rejected.to_string(),
         auth,
     );

@@ -337,14 +337,15 @@ minutes in total (streams). Non-streaming Responses and Messages rounds have no 
 accepts connections and never answers them is only detected by other requests.
 
 **Recovery.** After `upstream_breaker_open_seconds`, the next request is sent as a probe while every other request is
-still rejected. A successful probe closes the circuit, and a failed probe opens it again. If the latest probe ends
-without an outcome, the next request becomes the probe. While earlier probes are still waiting, such as long
-non-streaming generations, one more probe is let through every `upstream_breaker_open_seconds`, and the first success
-or failure from any of them decides. While a probe holds the slot, `retry-after` is the time until the slot frees, so a client can wait up to twice
-`upstream_breaker_open_seconds` even when the probe answers sooner.
+still rejected. A successful probe closes the circuit, and a failed probe opens it again. A probe whose answer does
+not count, such as a `400` or an unlisted `5xx`, or one that is cancelled, does neither: the circuit stays half-open,
+and if it was the latest probe the next request becomes the probe. While earlier probes are still waiting, such as
+long non-streaming generations, one more probe is let through every `upstream_breaker_open_seconds`, and the first
+success or failure from any of them decides. While a probe holds the slot, `retry-after` is the time until the slot
+frees, so a client can wait up to twice `upstream_breaker_open_seconds` even when the probe answers sooner.
 
 While the circuit is open, requests are rejected without contacting the upstream, with `503` and `retry-after` hints
-when nothing has been streamed yet; see [Upstream unavailable](../api/index.md#upstream-unavailable). The state is kept in each
+when nothing has been streamed yet; see [Upstream circuit open](../api/index.md#upstream-circuit-open). The state is kept in each
 process, so every replica opens and closes its own circuit. `/ready` does not reflect it, because readiness drives
 load balancing and an unready pod would never see the request that closes its circuit.
 

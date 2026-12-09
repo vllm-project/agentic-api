@@ -107,7 +107,7 @@ pub(super) async fn run_stream(
                                     e,
                                     ExecutorError::LLMRequest { .. }
                                         | ExecutorError::LLMTransport { .. }
-                                        | ExecutorError::UpstreamUnavailable(_)
+                                        | ExecutorError::UpstreamCircuitOpen(_)
                                 )
                             {
                                 execution.not_delivered();

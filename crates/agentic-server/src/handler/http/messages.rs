@@ -65,7 +65,7 @@ fn messages_error_response(err: ExecutorError) -> Response {
         &err.to_string(),
         ProxyAuth::Anthropic,
     );
-    if let ExecutorError::UpstreamUnavailable(rejected) = &err {
+    if let ExecutorError::UpstreamCircuitOpen(rejected) = &err {
         insert_retry_after(&mut response.headers, rejected.retry_after());
     }
     convert_response(response)

@@ -73,7 +73,7 @@ async fn opens_at_the_threshold_and_rejects_until_the_open_duration_passes() {
     let rejected = breaker.admit().err().unwrap();
     assert_eq!(
         rejected.to_string(),
-        "the inference upstream is unavailable; retry after 10 seconds"
+        "the upstream circuit is open and the request was not sent; retry after 10 seconds"
     );
     advance(Duration::from_secs(10)).await;
     assert!(

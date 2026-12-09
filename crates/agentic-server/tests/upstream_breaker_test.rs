@@ -183,7 +183,7 @@ async fn rejection(response: reqwest::Response) -> Value {
     let body: Value = response.json().await.unwrap();
     let message = body["error"]["message"].as_str().unwrap();
     assert!(
-        message.starts_with("the inference upstream is unavailable; retry after"),
+        message.starts_with("the upstream circuit is open and the request was not sent; retry after"),
         "{message}"
     );
     body
@@ -206,7 +206,7 @@ async fn responses_fail_fast_with_the_openai_envelope_once_the_circuit_opens() {
     for stream in [false, true] {
         let body = rejection(post(&url, "/v1/responses", &responses_request(stream)).await).await;
         assert_eq!(body["error"]["type"], "upstream_error", "{body}");
-        assert_eq!(body["error"]["code"], "upstream_unavailable", "{body}");
+        assert_eq!(body["error"]["code"], "upstream_circuit_open", "{body}");
     }
     assert_eq!(
         upstream.calls(),
@@ -230,9 +230,9 @@ async fn forwarded_routes_share_the_circuit_and_answer_in_their_own_envelope() {
     }
     let body = rejection(post(&url, "/v1/chat/completions", &chat_request()).await).await;
     assert_eq!(body["error"]["type"], "api_error", "{body}");
-    assert_eq!(body["error"]["code"], "upstream_unavailable", "{body}");
+    assert_eq!(body["error"]["code"], "upstream_circuit_open", "{body}");
     let body = rejection(post(&url, "/v1/responses", &responses_request(false)).await).await;
-    assert_eq!(body["error"]["code"], "upstream_unavailable", "{body}");
+    assert_eq!(body["error"]["code"], "upstream_circuit_open", "{body}");
     assert_eq!(
         upstream.calls(),
         2,

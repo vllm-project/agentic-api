@@ -22,7 +22,7 @@ All notable changes to Agentic API are documented here.
   statuses (`upstream_breaker_failure_statuses`, default `502`, `503`, `504`) within
   `upstream_breaker_window_seconds` open the circuit for `upstream_breaker_open_seconds`. While it is open, inference
   requests are rejected without contacting the upstream: HTTP requests that have not streamed yet receive `503` with
-  `retry-after` and `retry-after-ms`, in the OpenAI format with code `upstream_unavailable` or the Anthropic format
+  `retry-after` and `retry-after-ms`, in the OpenAI format with code `upstream_circuit_open` or the Anthropic format
   with `api_error`; a stream already under way, a WebSocket `response.create` and a background job report the error
   in their failure event or failed response. Off by default. New instruments:
   `agentic.upstream.circuit.state` and `agentic.upstream.circuit.transitions`.
@@ -38,8 +38,8 @@ All notable changes to Agentic API are documented here.
 - `agentic_core`: `ResponsesConfig` has an `upstream_breaker: UpstreamBreakerConfig` field and `ProxyState` a
   private breaker, so neither can be built with a struct literal that omits them; use `..ResponsesConfig::default()`
   and `ProxyState::new`. `ExecutionContext::upstream_breaker` returns the context's breaker, which
-  `ProxyState::with_upstream_breaker` shares with forwarded routes. `ExecutorError::UpstreamUnavailable` and
-  `FailureCategory::UpstreamUnavailable` are new variants. `utils::http` adds `insert_retry_after`,
+  `ProxyState::with_upstream_breaker` shares with forwarded routes. `ExecutorError::UpstreamCircuitOpen` and
+  `FailureCategory::UpstreamCircuitOpen` are new variants. `utils::http` adds `insert_retry_after`,
   `retry_after_seconds` and `retry_after_millis` (#646).
 - `agentic_core`: the request's upstream lowering is defined in the tool layer (#550).
   `RequestPayload::to_upstream_request` and `tool_declarations` keep their names and signatures;

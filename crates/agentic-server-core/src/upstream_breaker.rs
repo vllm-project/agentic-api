@@ -49,7 +49,10 @@ impl std::fmt::Debug for UpstreamBreaker {
 
 /// A request refused because the circuit is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the inference upstream is unavailable; retry after {} seconds", retry_after_seconds(*.retry_after))]
+#[error(
+    "the upstream circuit is open and the request was not sent; retry after {} seconds",
+    retry_after_seconds(*.retry_after)
+)]
 pub struct UpstreamRejected {
     retry_after: Duration,
 }

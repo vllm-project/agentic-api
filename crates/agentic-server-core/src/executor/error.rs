@@ -75,7 +75,7 @@ pub enum ExecutorError {
 
     /// The upstream breaker refused the call without sending it.
     #[error(transparent)]
-    UpstreamUnavailable(#[from] UpstreamRejected),
+    UpstreamCircuitOpen(#[from] UpstreamRejected),
 
     /// A direct model runtime failed; retain the source without exposing its internals.
     #[error("direct inference failed")]
@@ -265,7 +265,7 @@ impl ExecutorError {
             Self::LLMRequest { status, .. }
             | Self::LLMTransport { status, .. }
             | Self::DirectInference { status, .. } => *status,
-            Self::UpstreamUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::UpstreamCircuitOpen(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Tool(
                 ToolError::Execution(_)
                 | ToolError::InvalidUpstreamToolSearch
@@ -330,7 +330,7 @@ impl ExecutorError {
             Self::DirectInference { status, .. } if status.is_client_error() => "invalid_request_error",
             Self::LLMRequest { .. }
             | Self::LLMTransport { .. }
-            | Self::UpstreamUnavailable(_)
+            | Self::UpstreamCircuitOpen(_)
             | Self::CompactionFailed { .. }
             | Self::DirectInference { .. } => "upstream_error",
             Self::ResourceLimitExceeded { limit, .. } => match limit {
@@ -365,7 +365,7 @@ impl ExecutorError {
             Self::UnsupportedParameter(error) => error.code(),
             Self::Tool(ToolError::UnknownParameter { .. }) => "unknown_parameter",
             Self::McpListToolsFailed(_) => "http_error",
-            Self::UpstreamUnavailable(_) => "upstream_unavailable",
+            Self::UpstreamCircuitOpen(_) => "upstream_circuit_open",
             other => other.error_type(),
         }
     }

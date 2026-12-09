@@ -64,13 +64,13 @@ pub fn executor_error_response(err: ExecutorError) -> Response {
     }
     let status = err.http_status();
     // An open upstream circuit rejects every request; its transitions are logged once instead.
-    if status.is_client_error() || matches!(err, ExecutorError::UpstreamUnavailable(_)) {
+    if status.is_client_error() || matches!(err, ExecutorError::UpstreamCircuitOpen(_)) {
         debug!("executor error ({status}): {err}");
     } else {
         warn!("executor error ({status}): {err}");
     }
     let retry_after = match &err {
-        ExecutorError::UpstreamUnavailable(rejected) => Some(rejected.retry_after()),
+        ExecutorError::UpstreamCircuitOpen(rejected) => Some(rejected.retry_after()),
         _ => None,
     };
     let mut response = Response::builder()

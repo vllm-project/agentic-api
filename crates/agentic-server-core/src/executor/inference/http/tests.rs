@@ -432,11 +432,11 @@ async fn a_header_timeout_opens_the_breaker_and_later_calls_are_not_sent() {
     assert!(matches!(timed_out, ExecutorError::LLMTransport { .. }), "{timed_out:?}");
     let rejected = send().await.expect_err("the open breaker refuses the call");
     assert!(
-        matches!(rejected, ExecutorError::UpstreamUnavailable(_)),
+        matches!(rejected, ExecutorError::UpstreamCircuitOpen(_)),
         "{rejected:?}"
     );
     assert_eq!(rejected.http_status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(rejected.error_code(), "upstream_unavailable");
+    assert_eq!(rejected.error_code(), "upstream_circuit_open");
     server.abort();
 }
 
