@@ -80,7 +80,7 @@ pub struct ProviderThinkingConfig {
     pub extra: HashMap<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CacheControl {
     #[serde(rename = "type")]
@@ -91,6 +91,15 @@ pub struct CacheControl {
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
 }
+
+impl PartialEq for CacheControl {
+    fn eq(&self, other: &Self) -> bool {
+        // Older thread checkpoints omitted a null TTL. Both spellings select the same cache policy.
+        let Self { kind, ttl, extra } = self;
+        kind == &other.kind && ttl.as_ref() == other.ttl.as_ref() && extra == &other.extra
+    }
+}
+
 /// Known cache-control types stay typed; future spellings are preserved verbatim.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
