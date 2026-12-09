@@ -12,8 +12,8 @@ fn build_reads_no_execution_settings_from_the_environment() {
     if std::env::var_os(CHILD_ENV).is_some() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let context = runtime.block_on(TestContext::new("http://upstream.invalid").build());
-        assert!(!context.messages_gateway_tools.is_gateway_owned("WebSearch"));
-        assert!(context.messages_upstream_server_tools.is_empty());
+        assert!(!context.messages.gateway_tools.is_gateway_owned("WebSearch"));
+        assert!(context.messages.upstream_server_tools.is_empty());
         assert_eq!(context.streaming_timeout, DEFAULT_STREAMING_TIMEOUT);
         return;
     }

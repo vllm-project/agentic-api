@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use agentic_core::executor::MessagesResultKey;
 use agentic_core::test_support::TestContext;
 use agentic_core::tool::WebSearchHandler;
-use agentic_core::types::messages::{GatewayToolMap, UpstreamServerTools};
+use agentic_core::tool::messages::{GatewayToolMap, UpstreamServerTools};
 use axum::extract::{OriginalUri, State};
 use axum::http::Uri;
 use axum::response::IntoResponse;
@@ -180,8 +180,8 @@ async fn gateway_with(upstream_types: Option<&str>, aliases: &GatewayToolMap) ->
     let mut state = state;
     state.exec_ctx = Arc::new({
         let mut ctx = exec_ctx;
-        ctx.messages_gateway_tools = aliases.clone();
-        ctx.messages_upstream_server_tools = match upstream_types {
+        ctx.messages.gateway_tools = aliases.clone();
+        ctx.messages.upstream_server_tools = match upstream_types {
             Some(raw) => UpstreamServerTools::parse(raw).unwrap(),
             None => UpstreamServerTools::default(),
         };

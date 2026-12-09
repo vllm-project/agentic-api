@@ -6,11 +6,13 @@ use futures::poll;
 use tokio::sync::Semaphore;
 
 use super::*;
+use crate::executor::gateway::GATEWAY_TOOL_TIMEOUT;
 use crate::executor::messages_server_tools::sealing::process_result_key;
-use crate::executor::messages_tools::{Admission, GATEWAY_TOOL_TIMEOUT, run};
+use crate::executor::messages_tools::{Admission, run};
 use crate::executor::telemetry::metrics::ExecutorMetrics;
+use crate::tool::messages::{GatewayToolMap, tool_use_to_call};
 use crate::tool::{GatewayExecutors, ToolDeclaration, ToolOwnership};
-use crate::types::messages::tool_seam;
+use crate::types::messages::GatewayToolResult;
 
 async fn registry() -> (ToolRegistry, mpsc::Receiver<Started>, Arc<AtomicUsize>) {
     let (sender, receiver) = mpsc::channel(4);
@@ -35,7 +37,7 @@ async fn registry() -> (ToolRegistry, mpsc::Receiver<Started>, Arc<AtomicUsize>)
 
 fn admission(name: &str) -> Admission {
     Admission::Run {
-        call: tool_seam::tool_use_to_call("call", name, &json!({"query":"test"}), &GatewayToolMap::default()),
+        call: tool_use_to_call("call", name, &json!({"query":"test"}), &GatewayToolMap::default()),
         name: name.to_owned(),
         native: None,
     }
@@ -190,7 +192,7 @@ async fn messages_scheduling_unexecuted_results_do_not_wait_for_capacity() {
     let metrics = ExecutorMetrics::from_global();
     let slots = policy.new_round_execution_slots();
     let _busy = slots.acquire().await.unwrap();
-    let refused = Admission::Answered(tool_seam::tool_result_block("refused", "budget exceeded".into(), true));
+    let refused = Admission::Answered(GatewayToolResult::new("refused", "budget exceeded".into(), true));
     for admission in [refused, admission("missing")] {
         let mut call = Box::pin(run(
             admission,

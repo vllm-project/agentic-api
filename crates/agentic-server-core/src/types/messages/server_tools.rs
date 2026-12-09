@@ -241,20 +241,7 @@ enum PlainTextMediaType {
     TextPlain,
 }
 
-/// The documented `web_fetch_tool_result_error` codes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WebFetchErrorCode {
-    InvalidToolInput,
-    UrlTooLong,
-    UrlNotAllowed,
-    UrlNotInPriorContext,
-    UrlNotAccessible,
-    TooManyRequests,
-    UnsupportedContentType,
-    MaxUsesExceeded,
-    Unavailable,
-}
+pub use crate::types::tools::web_fetch::WebFetchErrorCode;
 
 #[cfg(test)]
 mod tests {

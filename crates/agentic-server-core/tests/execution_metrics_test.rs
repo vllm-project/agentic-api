@@ -414,7 +414,7 @@ async fn messages_fixture(metrics: &Metrics, responses: Vec<MockResponse>) -> Me
 }
 
 fn messages_request(stream: bool) -> MessagesRequestContext {
-    MessagesRequestContext::from_value(json!({
+    agentic_core::test_support::messages_context(json!({
         "model": "test-model", "max_tokens": 64, "stream": stream,
         "messages": [{"role": "user", "content": "say one word"}]
     }))
@@ -821,7 +821,7 @@ async fn messages_web_fetch_is_a_web_fetch_tool_stage() {
                 agentic_core::config::DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
             ),
         )));
-    let ctx = MessagesRequestContext::from_value(json!({
+    let ctx = agentic_core::test_support::messages_context(json!({
         "model": "test-model", "max_tokens": 64,
         "messages": [{"role": "user", "content": format!("read {url}")}],
         "tools": [{"type": "web_fetch_20250910", "name": "web_fetch"}]
@@ -829,8 +829,8 @@ async fn messages_web_fetch_is_a_web_fetch_tool_stage() {
     .unwrap();
     let mut params = agentic_core::tool::registry_tools(
         ctx.tools(),
-        &exec_ctx.messages_gateway_tools,
-        &exec_ctx.messages_upstream_server_tools,
+        &exec_ctx.messages.gateway_tools,
+        &exec_ctx.messages.upstream_server_tools,
         &[],
     )
     .expect("valid declarations");

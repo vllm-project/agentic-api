@@ -1,34 +1,47 @@
-//! The protocol-neutral seam between Anthropic Messages tool blocks and the
-//! internal tool layer (`tool::registry`).
-//!
-//! The Messages-native loop never touches `RequestPayload`/`ResponsePayload`; it
-//! only needs to (1) classify declared tools as gateway-owned vs client-owned so
-//! it knows what to execute, (2) turn an assistant `tool_use` block into the
-//! `FunctionToolCall` used to resolve a typed gateway binding, and (3) turn the
-//! resulting `ToolOutput` back into a `tool_result` block to feed the next round.
-//! Mapping declared tools to the registry's declarations is the tool layer's
-//! (`tool::registry_tools`).
-//!
-//! These are pure conversions with no I/O — the loop (`executor::messages_loop`)
-//! and the registry supply the behaviour around them.
+//! Binding and routing for tools declared through the Anthropic Messages API.
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
+use crate::tool::{ToolRegistry, ToolType};
 use crate::types::event::MessageStatus;
 use crate::types::io::output::FunctionToolCall;
+use crate::types::messages::ToolParam;
+use crate::types::messages::tools::{NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS};
 use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
-use super::request::{GatewayToolResult, ToolParam};
-use super::tool_call::parse_input;
+/// Only model-emitted `tool_use` blocks participate in the gateway tool loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RoundBlockKind {
+    Other,
+    ClientTool,
+    GatewayTool,
+    McpTool,
+}
 
-// Preserve the public import paths for the shared version policy.
-pub use super::tools::{NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS, NativeToolVersion};
+impl RoundBlockKind {
+    pub(crate) fn classify(block: &Value, registry: &ToolRegistry, map: &GatewayToolMap) -> Self {
+        if block["type"] != "tool_use" {
+            return Self::Other;
+        }
+        Self::for_tool_name(block["name"].as_str().unwrap_or_default(), registry, map)
+    }
 
-/// Claude's basic native web-search server tool version. Every version the
-/// gateway executes is listed in [`NATIVE_WEB_SEARCH_VERSIONS`].
-pub use super::tools::NATIVE_WEB_SEARCH_TYPE;
+    pub(crate) fn for_tool_name(name: &str, registry: &ToolRegistry, map: &GatewayToolMap) -> Self {
+        if registry.mcp_tool(name).is_some() {
+            Self::McpTool
+        } else if registry.is_gateway_owned_name(map.canonical_executor(name).unwrap_or(name)) {
+            Self::GatewayTool
+        } else {
+            Self::ClientTool
+        }
+    }
+
+    pub(crate) fn is_gateway(self) -> bool {
+        matches!(self, Self::GatewayTool | Self::McpTool)
+    }
+}
 
 /// Env var naming the native server-tool versions the upstream endpoint runs
 /// itself, e.g. `MESSAGES_UPSTREAM_SERVER_TOOLS=web_search_20250305`. Empty by
@@ -94,10 +107,6 @@ impl UpstreamServerTools {
     }
 }
 
-/// Claude's basic native web-fetch server tool version. Every version the
-/// gateway executes is listed in [`NATIVE_WEB_FETCH_VERSIONS`].
-pub use super::tools::NATIVE_WEB_FETCH_TYPE;
-
 /// Whether a declared tool `type` names a native web-fetch server tool, of
 /// any version. Version support is decided when the request is normalized.
 #[must_use]
@@ -105,23 +114,10 @@ pub fn is_native_web_fetch_type(tool_type: Option<&str>) -> bool {
     tool_type.is_some_and(|tool_type| tool_type.starts_with("web_fetch_"))
 }
 
-/// Operator-configured map of client-declared tool names to gateway executors.
-///
-/// Empty by default: a client `function` stays client-owned unless the operator
-/// configures it here — this is the "unless configured as gateway-owned" clause
-/// of the ownership doctrine (see `docs/design/codex-integration.md`), applied
-/// structurally rather than by a hardcoded name heuristic. It lets a client
-/// like Claude Code — which declares its web search as a client function named
-/// `WebSearch` — have that call executed server-side by the gateway's
-/// `web_search` executor, mirroring how Codex's typed `web_search` tool already
-/// routes through the Responses loop.
-///
-/// The canonical executor `web_search` is always recognised; the map only adds
-/// operator-approved *aliases* on top. The `web_fetch` executor is recognised
-/// per request: the Messages loop marks it owned
-/// ([`with_web_fetch_owned`](Self::with_web_fetch_owned)) when the
-/// request-scoped registry bound the name to the gateway executor, which only
-/// a native `web_fetch_*` declaration does.
+/// Resolves Messages tool names to gateway executors. The built-in `web_search`
+/// is recognized directly. Client names such as Claude Code's `WebSearch` need
+/// an operator-configured alias. A native `web_fetch` is gateway-owned only if
+/// the request's registry bound it to the gateway.
 #[derive(Clone, Debug, Default)]
 pub struct GatewayToolMap {
     /// client tool name (as the model calls it) → canonical executor key.
@@ -132,6 +128,14 @@ pub struct GatewayToolMap {
 }
 
 impl GatewayToolMap {
+    /// The operator aliases plus the native web-fetch binding resolved for this request.
+    pub(crate) fn for_registry(&self, registry: &ToolRegistry) -> Self {
+        let owned = registry
+            .lookup(WEB_FETCH_TOOL_NAME)
+            .is_some_and(|entry| entry.tool_type == ToolType::WebFetch && entry.ownership.is_gateway());
+        self.clone().with_web_fetch_owned(owned)
+    }
+
     /// Build from `name=executor` pairs (e.g. `WebSearch=web_search`). Pairs
     /// naming an unknown executor are skipped. Whitespace is trimmed.
     #[must_use]
@@ -203,22 +207,15 @@ pub fn has_gateway_tool(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap, up
     })
 }
 
-/// Turn an assistant `tool_use` block into the `FunctionToolCall` that
-/// `ToolRegistry::dispatch` consumes.
-///
-/// M1: Anthropic `input` is a JSON object; internal `arguments` is a stringified
-/// JSON. M3: the Anthropic `tool_use.id` seeds both `id` and `call_id` so the
-/// dispatch result and the fed-back `tool_result` pair by the same id. The name
-/// is canonicalised to the executor key (so a configured alias like Claude
-/// Code's `WebSearch` dispatches to the `web_search` executor), and its
-/// arguments are adapted to the executor's schema ([`adapt_web_search_input`]).
+/// Project an Anthropic call into the gateway executor's schema. Preserve the
+/// tool-use ID for result pairing and translate arguments for configured aliases.
 #[must_use]
 pub fn tool_use_to_call(id: &str, name: &str, input: &Value, map: &GatewayToolMap) -> FunctionToolCall {
     let canonical = map.canonical_executor(name).unwrap_or(name);
-    let adapted = if canonical == WEB_SEARCH_TOOL_NAME && name != WEB_SEARCH_TOOL_NAME {
-        adapt_web_search_input(input)
+    let arguments = if canonical == WEB_SEARCH_TOOL_NAME && name != WEB_SEARCH_TOOL_NAME {
+        adapt_web_search_input(input).to_string()
     } else {
-        input.clone()
+        input.to_string()
     };
     FunctionToolCall {
         async_execution: false,
@@ -227,7 +224,7 @@ pub fn tool_use_to_call(id: &str, name: &str, input: &Value, map: &GatewayToolMa
         call_id: id.to_owned(),
         name: canonical.to_owned(),
         namespace: None,
-        arguments: serde_json::to_string(&adapted).unwrap_or_else(|_| "{}".to_owned()),
+        arguments,
         status: MessageStatus::Completed,
     }
 }
@@ -244,7 +241,7 @@ pub fn tool_use_to_call(id: &str, name: &str, input: &Value, map: &GatewayToolMa
 /// an error `tool_result` (fed back to the model — graceful, not a failure).
 /// Not worked around here so the constraint stays in one place (the executor).
 #[must_use]
-pub fn adapt_web_search_input(input: &Value) -> Value {
+fn adapt_web_search_input(input: &Value) -> Value {
     let Some(obj) = input.as_object() else {
         return input.clone();
     };
@@ -258,70 +255,12 @@ pub fn adapt_web_search_input(input: &Value) -> Value {
     Value::Object(out)
 }
 
-/// Build the Anthropic `tool_result` content block fed back to the model on the
-/// next round, from a dispatched tool's output. `is_error` marks a failed/invalid
-/// call so the model knows the tool did not run normally.
-#[must_use]
-pub fn tool_result_block(tool_use_id: &str, output: String, is_error: bool) -> GatewayToolResult {
-    GatewayToolResult::new(tool_use_id, output, is_error)
-}
-
-/// Parse a reconstructed `tool_use` input (a JSON string) into the object the
-/// tool expects. Returns `Err` for malformed/incomplete JSON or a non-object —
-/// the caller must NOT dispatch with fabricated `{}` args the model never sent
-/// (F4); it should feed back an error `tool_result` instead.
-///
-/// # Errors
-/// Returns a human-readable reason when the input is not a valid JSON object.
-pub fn parse_tool_input(input_json: &str) -> Result<Value, String> {
-    parse_input(input_json)
-        .map(Value::Object)
-        .map_err(|error| error.to_string())
-}
-
-/// Split an assistant turn's content blocks into (client-visible, gateway
-/// `tool_use` present?). Gateway-owned `tool_use` blocks are removed so the
-/// client never sees a call it cannot execute (hide-the-call); every other
-/// block — text, thinking, signature, client-owned `tool_use` — is preserved in
-/// order. Used for the client-facing response on a mixed round (F5).
-#[must_use]
-pub fn strip_gateway_tool_use(content: &[Value], map: &GatewayToolMap) -> Vec<Value> {
-    content
-        .iter()
-        .filter(|b| {
-            !(b.get("type").and_then(Value::as_str) == Some("tool_use")
-                && map.is_gateway_owned(b.get("name").and_then(Value::as_str).unwrap_or_default()))
-        })
-        .cloned()
-        .collect()
-}
-
-/// Build the assistant `tool_use` content block that mirrors a call the gateway
-/// executed — appended to the assistant turn in the next-round history so the
-/// model sees its own call paired with the `tool_result`.
-///
-/// M1 reverse: internal `arguments` is a stringified JSON; parse it back to an
-/// object, falling back to `{}` rather than failing.
-#[must_use]
-pub fn call_to_tool_use_block(call: &FunctionToolCall) -> Value {
-    let input: Value = serde_json::from_str(&call.arguments).unwrap_or_else(|_| Value::Object(Map::new()));
-    let id = if call.call_id.is_empty() {
-        &call.id
-    } else {
-        &call.call_id
-    };
-    json!({
-        "type": "tool_use",
-        "id": id,
-        "name": call.name,
-        "input": input,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::messages::GatewayToolResult;
     use crate::types::messages::request::MessagesRequest;
+    use serde_json::json;
 
     fn has_gateway_tool(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap) -> bool {
         super::has_gateway_tool(tools, map, &UpstreamServerTools::default())
@@ -438,10 +377,16 @@ mod tests {
     }
 
     #[test]
-    fn adapt_web_search_input_is_noop_for_native_fields() {
-        let out = adapt_web_search_input(&json!({"query": "x", "include_domains": ["a.com"]}));
-        assert_eq!(out["query"], "x");
-        assert_eq!(out["include_domains"], json!(["a.com"]));
+    fn search_argument_aliases_apply_only_to_alias_calls_and_prefer_canonical_fields() {
+        let input = json!({"query": "x", "allowed_domains": ["other.com"], "include_domains": ["a.com"]});
+        let map = alias_map();
+        let alias = tool_use_to_call("c", "WebSearch", &input, &map);
+        assert_eq!(
+            serde_json::from_str::<Value>(&alias.arguments).unwrap(),
+            json!({"query": "x", "include_domains": ["a.com"]})
+        );
+        let native = tool_use_to_call("c", "web_search", &input, &map);
+        assert_eq!(serde_json::from_str::<Value>(&native.arguments).unwrap(), input);
     }
 
     #[test]
@@ -518,67 +463,14 @@ mod tests {
 
     #[test]
     fn tool_result_block_pairs_by_id() {
-        let block = serde_json::to_value(tool_result_block("toolu_1", "the answer".to_owned(), false)).unwrap();
+        let block = serde_json::to_value(GatewayToolResult::new("toolu_1", "the answer".to_owned(), false)).unwrap();
         assert_eq!(block["type"], "tool_result");
         assert_eq!(block["tool_use_id"], "toolu_1");
         assert_eq!(block["content"], "the answer");
         assert_eq!(block["is_error"], false);
         // Error results carry is_error: true (F4).
-        let error = serde_json::to_value(tool_result_block("t", "bad args".to_owned(), true)).unwrap();
+        let error = serde_json::to_value(GatewayToolResult::new("t", "bad args".to_owned(), true)).unwrap();
         assert_eq!(error["is_error"], true);
-    }
-
-    #[test]
-    fn parse_tool_input_rejects_malformed_and_non_object() {
-        assert!(parse_tool_input(r#"{"query":"x"}"#).is_ok());
-        assert!(parse_tool_input(r#"{"query":"#).is_err(), "incomplete JSON rejected");
-        assert!(parse_tool_input(r#""just a string""#).is_err(), "non-object rejected");
-    }
-
-    #[test]
-    fn strip_gateway_tool_use_removes_only_gateway_calls() {
-        let content = vec![
-            json!({"type": "text", "text": "hi"}),
-            json!({"type": "tool_use", "name": "web_search", "id": "g"}),
-            json!({"type": "tool_use", "name": "get_weather", "id": "c"}),
-        ];
-        let out = strip_gateway_tool_use(&content, &default_map());
-        let names: Vec<&str> = out
-            .iter()
-            .filter(|b| b["type"] == "tool_use")
-            .filter_map(|b| b["name"].as_str())
-            .collect();
-        assert_eq!(
-            names,
-            vec!["get_weather"],
-            "gateway web_search stripped, client + text kept"
-        );
-        assert_eq!(out.len(), 2);
-    }
-
-    // M1 reverse: stringified args -> object; call_id preferred as the block id.
-    #[test]
-    fn call_to_tool_use_block_round_trips() {
-        let call = tool_use_to_call(
-            "toolu_9",
-            "web_search",
-            &json!({"query": "x", "count": 2}),
-            &default_map(),
-        );
-        let block = call_to_tool_use_block(&call);
-        assert_eq!(block["type"], "tool_use");
-        assert_eq!(block["id"], "toolu_9");
-        assert_eq!(block["name"], "web_search");
-        assert_eq!(block["input"]["query"], "x");
-        assert_eq!(block["input"]["count"], 2);
-    }
-
-    #[test]
-    fn call_to_tool_use_block_falls_back_on_bad_args() {
-        let mut call = tool_use_to_call("t", "x", &json!({}), &default_map());
-        call.arguments = "not json".to_owned();
-        let block = call_to_tool_use_block(&call);
-        assert_eq!(block["input"], json!({}));
     }
 
     #[test]
@@ -624,12 +516,6 @@ mod tests {
         assert!(!has_gateway_tool(tools.as_ref(), &default_map()));
         let map = default_map();
         assert!(!map.is_gateway_owned("web_fetch"));
-        let content = vec![json!({"type": "tool_use", "name": "web_fetch", "id": "c"})];
-        assert_eq!(
-            strip_gateway_tool_use(&content, &map).len(),
-            1,
-            "the client's call stays visible"
-        );
     }
 
     #[test]
@@ -640,14 +526,5 @@ mod tests {
         assert_eq!(call.call_id, "toolu_f");
         let args: Value = serde_json::from_str(&call.arguments).unwrap();
         assert_eq!(args["url"], "https://example.com/a");
-        let content = vec![
-            json!({"type": "text", "text": "t"}),
-            json!({"type": "tool_use", "name": "web_fetch", "id": "g"}),
-        ];
-        assert_eq!(
-            strip_gateway_tool_use(&content, &map).len(),
-            1,
-            "the gateway fetch is hidden"
-        );
     }
 }

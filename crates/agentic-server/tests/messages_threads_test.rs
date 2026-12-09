@@ -148,7 +148,7 @@ async fn setup_database() -> (String, Requests, Server, Server, String) {
     let pool = agentic_core::storage::create_pool_with_schema(Some(&database_url))
         .await
         .unwrap();
-    Arc::make_mut(&mut state.exec_ctx).messages_threads =
+    Arc::make_mut(&mut state.exec_ctx).messages.threads =
         agentic_core::executor::messages_threads::MessagesThreadStore::new(pool);
     let client = Arc::clone(&state.exec_ctx.client);
     Arc::make_mut(&mut state.exec_ctx).gateway_executors.insert(Arc::new(
@@ -190,6 +190,15 @@ fn stream_id(body: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+async fn response_id(response: reqwest::Response, stream: bool) -> String {
+    assert_eq!(response.status(), StatusCode::OK);
+    if stream {
+        return stream_id(&response.text().await.unwrap());
+    }
+    let message = response.json::<Value>().await.unwrap();
+    message["id"].as_str().unwrap().to_owned()
 }
 
 #[tokio::test]
@@ -270,50 +279,38 @@ async fn claude_code_continues_with_full_or_inherited_fields_without_changing_th
     for streaming in [false, true] {
         for repeat_fields in [false, true] {
             let (url, requests, _upstream, _gateway) = setup().await;
-            let send_cli = |body: Value| {
-                let client = reqwest::Client::new();
-                let url = url.clone();
-                async move {
-                    client
-                        .post(format!("{url}/v1/messages"))
-                        .header("anthropic-beta", format!("{MESSAGE_THREADS_BETA},{CLAUDE_CODE_BETA}"))
-                        .header("x-api-key", "alice")
-                        .json(&body)
-                        .send()
-                        .await
-                        .unwrap()
-                }
+            let send_cli = |body: &Value| {
+                reqwest::Client::new()
+                    .post(format!("{url}/v1/messages"))
+                    .header("anthropic-beta", format!("{MESSAGE_THREADS_BETA},{CLAUDE_CODE_BETA}"))
+                    .header("x-api-key", "alice")
+                    .json(body)
+                    .send()
             };
             let metadata = json!({"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.317; cch=abc;"});
             let mut first = create(streaming);
             first["system"].as_array_mut().unwrap().insert(0, metadata.clone());
-            let response = send_cli(first.clone()).await;
-            assert_eq!(response.status(), StatusCode::OK);
-            let body = response.text().await.unwrap();
-            let id = if streaming {
-                stream_id(&body)
-            } else {
-                serde_json::from_str::<Value>(&body).unwrap()["id"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            };
+            first["tools"][0]["cache_control"] = json!({"type":"ephemeral"});
+            let id = response_id(send_cli(&first).await.unwrap(), streaming).await;
             let mut next = continuation(&id, streaming);
-            next["system"] = if repeat_fields {
+            if repeat_fields {
                 next["tools"] = first["tools"].clone();
-                first["system"].clone()
+                next["system"] = first["system"].clone();
+                // Older checkpoints omitted even explicitly null TTLs on both fields.
+                next["system"][1]["cache_control"]["ttl"] = Value::Null;
+                next["tools"][0]["cache_control"]["ttl"] = Value::Null;
             } else {
-                json!([metadata])
-            };
+                next["system"] = json!([metadata]);
+            }
             let mut invalid = next.clone();
             invalid["tools"] = json!([{"name":"changed","input_schema":{"type":"object"}}]);
-            let response = send_cli(invalid).await;
+            let response = send_cli(&invalid).await.unwrap();
             assert_eq!(response.status(), StatusCode::BAD_REQUEST);
             assert_eq!(
                 response.json::<Value>().await.unwrap()["error"]["details"]["error_code"],
                 "thread_fingerprint_mismatch"
             );
-            let response = send_cli(next.clone()).await;
+            let response = send_cli(&next).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
             let body = response.text().await.unwrap();
             if streaming {
@@ -577,19 +574,15 @@ async fn streamed_citations_are_preserved_in_the_next_model_request() {
 
 #[tokio::test]
 async fn continuation_survives_gateway_and_execution_context_restart() {
-    for stream in [false, true] {
+    // Older checkpoints stored a null TTL as an absent field.
+    for (stream, cache, repeated_ttl) in [
+        (false, json!({"type":"ephemeral"}), Value::Null),
+        (true, json!({"type":"ephemeral","ttl":"5m"}), json!("5m")),
+    ] {
         let (url, requests, upstream, mut gateway, database_url) = setup_database().await;
-        let response = send(&url, &create(stream)).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = response.text().await.unwrap();
-        let id = if stream {
-            stream_id(&body)
-        } else {
-            serde_json::from_str::<Value>(&body).unwrap()["id"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        };
+        let mut first = create(stream);
+        first["cache_control"] = cache;
+        let id = response_id(send(&url, &first).await, stream).await;
         let directory = gateway.1.take();
         gateway.0.abort();
         let _ = (&mut gateway.0).await;
@@ -615,11 +608,22 @@ async fn continuation_survives_gateway_and_execution_context_restart() {
         );
         let (restarted_url, handle) = common::spawn_gateway(state).await;
         let _restarted_gateway = Server(handle, directory);
-        let response = send(&restarted_url, &continuation(&id, stream)).await;
+        let mut next = continuation(&id, stream);
+        next["cache_control"] = json!({"type":"ephemeral","ttl":"1h"});
+        let rejected = send(&restarted_url, &next).await;
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            rejected.json::<Value>().await.unwrap()["error"]["details"]["error_code"],
+            "thread_fingerprint_mismatch"
+        );
+        next["cache_control"]["ttl"] = repeated_ttl;
+        let response = send(&restarted_url, &next).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert!(response.text().await.unwrap().contains("remembered 雪"));
         let requests = requests.lock().await;
         let recovered = restarted_requests.lock().await;
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0]["cache_control"], next["cache_control"]);
         assert_eq!(recovered[0]["messages"].as_array().unwrap().len(), 3);
         assert_eq!(recovered[0]["messages"][0], requests[0]["messages"][0]);
         assert_eq!(recovered[0]["messages"][1]["content"][0]["text"], "remembered 雪");
@@ -661,7 +665,7 @@ async fn failed_delivery_never_emits_or_records_successful_completion() {
         );
         let mut state = common::test_state(&common::test_config(&backend_url)).await;
         Arc::make_mut(&mut state.exec_ctx).metrics = metrics.executor();
-        Arc::make_mut(&mut state.exec_ctx).messages_threads =
+        Arc::make_mut(&mut state.exec_ctx).messages.threads =
             agentic_core::executor::messages_threads::MessagesThreadStore::new(pool);
         let (url, handle) = common::spawn_gateway(state).await;
         let _gateway = Server(handle, directory);

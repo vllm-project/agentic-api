@@ -2,9 +2,12 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::content::{ContentBlock, KnownContentBlock};
+use super::parameters::present_value;
+use super::request::GatewayToolResult;
 use crate::types::tools::NonEmptyToolName;
 
 /// The tagged union accepted by the Messages `tool_choice` field.
@@ -31,15 +34,37 @@ pub enum MessagesToolChoice {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct MessagesToolChoiceOptions {
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_bool")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_value")]
     pub disable_parallel_tool_use: Option<bool>,
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
 }
 
-// Omission is allowed; a present value must be a Boolean, not null.
-fn present_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
-    bool::deserialize(deserializer).map(Some)
+impl MessagesToolChoice {
+    pub(crate) fn fulfilled_by(&self, assistant: &[ContentBlock], results: &[GatewayToolResult]) -> bool {
+        match self {
+            Self::Any(_) => !results.is_empty(),
+            Self::Tool { name, .. } => assistant.iter().any(|block| {
+                let (id, called) = match block {
+                    ContentBlock::Known(KnownContentBlock::ToolUse { id, name, .. }) => {
+                        (Some(id.as_str()), Some(name.as_str()))
+                    }
+                    ContentBlock::Upstream(value) if value["type"] == "tool_use" => {
+                        (value["id"].as_str(), value["name"].as_str())
+                    }
+                    _ => return false,
+                };
+                called == Some(name.as_str()) && results.iter().any(|result| Some(result.tool_use_id.as_str()) == id)
+            }),
+            Self::Auto(_) | Self::None { .. } => false,
+        }
+    }
+
+    pub(crate) fn relax(&mut self) {
+        if let Self::Any(options) | Self::Tool { options, .. } = self {
+            *self = Self::Auto(std::mem::take(options));
+        }
+    }
 }
 
 #[cfg(test)]

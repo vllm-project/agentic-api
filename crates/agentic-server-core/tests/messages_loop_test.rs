@@ -14,15 +14,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agentic_core::executor::{
-    ConversationHandler, ExecutionContext, ExecutorResult, MessagesRequestContext, MessagesUpstream, ResponseHandler,
-    run_messages_loop,
+    ConversationHandler, ExecutionContext, ExecutorResult, MessagesUpstream, ResponseHandler, run_messages_loop,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
 use agentic_core::test_support::TestContext;
+use agentic_core::tool::messages::GatewayToolMap;
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{ToolRegistry, WebSearchHandler};
+use agentic_core::types::messages::ToolParam;
 use agentic_core::types::messages::tool_seam::NATIVE_WEB_SEARCH_VERSIONS;
-use agentic_core::types::messages::{GatewayToolMap, ToolParam};
 use axum::extract::State;
 use axum::http::Uri;
 use axum::routing::{get, post};
@@ -36,7 +36,9 @@ mod support;
 
 #[tokio::test]
 async fn json_round_decisions_preserve_execution_history_and_terminal_policy() {
-    for case in messages_round_cases::cases() {
+    for mut case in messages_round_cases::cases() {
+        case.content
+            .insert(0, serde_json::json!({"type":"text", "text":"proof", "citations":[{}]}));
         let message = case.message();
         let (vllm_url, upstream, _v) =
             spawn_mock_vllm_messages(vec![message, messages_round_cases::final_message()]).await;
@@ -261,8 +263,8 @@ async fn build_exec_ctx(vllm_url: &str, search_url: &str) -> ExecutionContext {
 async fn build_tool_registry(tools: &Vec<ToolParam>, exec_ctx: &ExecutionContext) -> ToolRegistry {
     let mut registry_tool_params = registry_tools(
         Some(tools),
-        &exec_ctx.messages_gateway_tools,
-        &exec_ctx.messages_upstream_server_tools,
+        &exec_ctx.messages.gateway_tools,
+        &exec_ctx.messages.upstream_server_tools,
         &[],
     )
     .expect("valid declarations");
@@ -280,7 +282,7 @@ async fn run_test_messages_loop(
 ) -> ExecutorResult<Value> {
     let upstream = MessagesUpstream::new(&exec_ctx.llm_base_url, None, reqwest::header::HeaderMap::new());
     run_messages_loop(
-        MessagesRequestContext::from_value(request)?,
+        agentic_core::test_support::messages_context(request)?,
         registry,
         exec_ctx,
         &upstream,
@@ -368,7 +370,7 @@ async fn native_web_search_applies_domain_and_location_configuration() {
     let registry = build_tool_registry(&tools, &exec_ctx).await;
 
     let transport = MessagesUpstream::new(&exec_ctx.llm_base_url, None, reqwest::header::HeaderMap::new());
-    let ctx = MessagesRequestContext::from_value(request).expect("request context");
+    let ctx = agentic_core::test_support::messages_context(request).expect("request context");
     run_messages_loop(ctx, &registry, &exec_ctx, &transport)
         .await
         .expect("loop runs");
@@ -459,7 +461,7 @@ async fn native_web_search_applies_blocked_domains() {
     let registry = build_tool_registry(&tools, &exec_ctx).await;
 
     let transport = MessagesUpstream::new(&exec_ctx.llm_base_url, None, reqwest::header::HeaderMap::new());
-    let ctx = MessagesRequestContext::from_value(request).expect("request context");
+    let ctx = agentic_core::test_support::messages_context(request).expect("request context");
     run_messages_loop(ctx, &registry, &exec_ctx, &transport)
         .await
         .expect("loop runs");
@@ -495,7 +497,7 @@ async fn native_web_search_enforces_max_uses() {
     let registry = build_tool_registry(&tools, &exec_ctx).await;
 
     let transport = MessagesUpstream::new(&exec_ctx.llm_base_url, None, reqwest::header::HeaderMap::new());
-    let ctx = MessagesRequestContext::from_value(request).expect("request context");
+    let ctx = agentic_core::test_support::messages_context(request).expect("request context");
     run_messages_loop(ctx, &registry, &exec_ctx, &transport)
         .await
         .expect("loop runs");
@@ -1230,7 +1232,7 @@ async fn messages_loop_preserves_claude_code_cache_control_across_rounds() {
     let (vllm_url, upstream, _v) = spawn_mock_vllm_messages(vec![round0, round1]).await;
     let (search_url, mut search_requests, _s) = spawn_mock_search().await;
     let mut exec_ctx = build_exec_ctx(&vllm_url, &search_url).await;
-    exec_ctx.messages_gateway_tools = GatewayToolMap::from_pairs([("WebSearch", "web_search")]);
+    exec_ctx.messages.gateway_tools = GatewayToolMap::from_pairs([("WebSearch", "web_search")]);
 
     let request: Value = serde_json::from_str(CLAUDE_CODE_CACHE_CONTROL_REQUEST).unwrap();
     let original_system = request["system"].clone();
@@ -1293,7 +1295,7 @@ async fn messages_loop_preserves_unmodeled_blocks_and_tool_result_fields_across_
     let (vllm_url, upstream, _v) = spawn_mock_vllm_messages(vec![round0, round1]).await;
     let (search_url, _search_requests, _s) = spawn_mock_search().await;
     let mut exec_ctx = build_exec_ctx(&vllm_url, &search_url).await;
-    exec_ctx.messages_gateway_tools = GatewayToolMap::from_pairs([("WebSearch", "web_search")]);
+    exec_ctx.messages.gateway_tools = GatewayToolMap::from_pairs([("WebSearch", "web_search")]);
 
     // Every block here is either unmodeled by `ContentBlock` (`image`,
     // `redacted_thinking`) or carries fields it does not model (`citations`,

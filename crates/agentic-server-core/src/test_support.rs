@@ -10,14 +10,24 @@ use crate::executor::messages_threads::MessagesThreadStore;
 use crate::executor::request::{DEFAULT_STREAMING_TIMEOUT, EnvironmentSettings};
 use crate::executor::telemetry::ExecutorMetrics;
 use crate::executor::{
-    ConversationHandler, DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES, ExecutionContext, FileHandler, MessagesResultKey,
-    ResponseHandler,
+    ConversationHandler, DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES, ExecutionContext, ExecutorResult, FileHandler,
+    MessagesRequestContext, MessagesResultKey, ParsedMessagesRequest, ResponseHandler,
 };
 use crate::storage::{ConversationStore, ResponseStore};
+use crate::tool::messages::UpstreamServerTools;
 use crate::tool::{GatewayExecutorRegistration, GatewayExecutors};
 use crate::types::file_search::FileSearchConfig;
-use crate::types::messages::{GatewayToolMap, UpstreamServerTools};
 use crate::types::model_capabilities::ModelCapabilities;
+
+/// Parses a Messages test request through the same parser and context constructor used by the gateway.
+///
+/// # Errors
+/// Returns the encoding, request validation, or context preparation error.
+pub fn messages_context(body: serde_json::Value) -> ExecutorResult<MessagesRequestContext> {
+    let bytes = serde_json::to_vec(&body)?;
+    drop(body);
+    MessagesRequestContext::new(ParsedMessagesRequest::parse(&bytes)?, &UpstreamServerTools::default())
+}
 
 /// Builds an [`ExecutionContext`] for a test through the constructor [`ExecutionContext::from_config`] uses.
 ///
@@ -117,9 +127,10 @@ impl TestContext {
     /// Panics when the in-memory database cannot be opened.
     pub async fn build(self) -> ExecutionContext {
         let settings = EnvironmentSettings {
-            messages_gateway_tools: GatewayToolMap::default(),
-            messages_upstream_server_tools: UpstreamServerTools::default(),
-            messages_result_key: self.messages_result_key,
+            messages: crate::executor::messages_context::MessagesState {
+                result_key: self.messages_result_key.map(Arc::new),
+                ..Default::default()
+            },
             streaming_timeout: DEFAULT_STREAMING_TIMEOUT,
         };
         let mut context = ExecutionContext::from_config_and_settings(&self.config, settings)
@@ -136,7 +147,7 @@ impl TestContext {
         }
         context.file_handler = FileHandler::default();
         context.replace_handlers(self.conv_handler, self.resp_handler);
-        context.messages_threads = MessagesThreadStore::default();
+        context.messages.threads = MessagesThreadStore::default();
         context.detach_storage_pool();
         if let Some(metrics) = self.metrics {
             context.metrics = metrics;
