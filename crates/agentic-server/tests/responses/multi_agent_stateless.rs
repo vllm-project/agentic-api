@@ -203,6 +203,7 @@ async fn assert_reference_contract(mode: &str, actual_turns: &[Value]) {
                 multi_agent_tree: None,
                 new_input_items: Vec::new(),
                 response_id: "resp_strict_replay".to_owned(),
+                tenant_id: agentic_core::types::tenant::DEFAULT_TENANT_ID.to_owned(),
                 conversation_id: None,
                 checkpoint: None,
                 continuation: None,

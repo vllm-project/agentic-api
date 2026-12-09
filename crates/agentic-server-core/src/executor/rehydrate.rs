@@ -20,6 +20,7 @@ use crate::types::io::InOutItem;
 use crate::types::io::input::{is_search_item, retain_window};
 use crate::types::io::{InputItem, ResponsesInput, resolve_tool_choice, resolve_tools};
 use crate::types::request_response::RequestPayload;
+use crate::types::tenant::DEFAULT_TENANT_ID;
 use crate::types::tools::ResponsesTool;
 use crate::utils::uuid7_str;
 
@@ -46,10 +47,20 @@ pub async fn rehydrate(
     exec_ctx: &ExecutionContext,
     session: Option<&ResponseSession>,
 ) -> ExecutorResult<RequestContext> {
+    rehydrate_for_tenant(request, exec_ctx, session, DEFAULT_TENANT_ID).await
+}
+
+/// [`rehydrate`] for a request whose stored state belongs to `tenant_id`.
+pub(crate) async fn rehydrate_for_tenant(
+    request: RequestPayload,
+    exec_ctx: &ExecutionContext,
+    session: Option<&ResponseSession>,
+    tenant_id: &str,
+) -> ExecutorResult<RequestContext> {
     let continuation = session
         .map(|session| session.begin(request.previous_response_id.as_deref()))
         .transpose()?;
-    rehydrate_with_continuation(request, exec_ctx, continuation).await
+    rehydrate_with_continuation(request, exec_ctx, continuation, tenant_id).await
 }
 
 /// Rehydrate Responses or Agents session history with a continuation already admitted by the WebSocket session.
@@ -60,6 +71,7 @@ pub(crate) async fn rehydrate_with_continuation(
     request: RequestPayload,
     exec_ctx: &ExecutionContext,
     continuation: Option<ResponseContinuation>,
+    tenant_id: &str,
 ) -> ExecutorResult<RequestContext> {
     let timer = exec_ctx.metrics.stage(Stage::Rehydrate);
     // Keep the large request future off the caller's stack.
@@ -85,7 +97,7 @@ pub(crate) async fn rehydrate_with_continuation(
         let mut ctx = RequestContext {
             new_input_items,
             continuation,
-            ..RequestContext::fresh(original_request, request, response_id)
+            ..RequestContext::fresh(original_request, request, response_id, tenant_id.to_owned())
         };
 
         let conversation = ctx.original_request.conversation.is_some();

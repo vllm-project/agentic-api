@@ -2,6 +2,7 @@ use super::*;
 use agentic_core::types::conversations::ConversationMetadata;
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn compaction_traces_distinguish_triggers_and_state_sources_without_content() {
     for trigger in ["context_management", "input_item", "explicit"] {
         let traces = Traces::new();
@@ -23,6 +24,7 @@ async fn compaction_traces_distinguish_triggers_and_state_sources_without_conten
                     payload,
                     &fixture.exec_ctx,
                     None,
+                    "default_tenant",
                 )))
                 .await
                 .unwrap();

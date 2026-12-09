@@ -42,6 +42,7 @@ fn context() -> RequestContext {
         enriched_request: request,
         new_input_items: Vec::new(),
         response_id: "resp_reserved".to_owned(),
+        tenant_id: agentic_core::types::tenant::DEFAULT_TENANT_ID.to_owned(),
         conversation_id: None,
         checkpoint: None,
         continuation: None,
@@ -232,7 +233,7 @@ async fn client_computer_loop_blocking_and_streaming() {
                 .any(|item| item["type"].as_str().is_some_and(|kind| kind.starts_with("computer")))
         );
         let (_, stored) = ResponseStore::new(Arc::clone(&fixture.pool))
-            .rehydrate(&answer.id)
+            .rehydrate(agentic_core::types::tenant::DEFAULT_TENANT_ID, &answer.id)
             .await
             .unwrap();
         assert!(
