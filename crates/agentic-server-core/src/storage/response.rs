@@ -8,11 +8,10 @@ use super::models::background::{Claim, claim_in_tx};
 use super::models::{item, response};
 use super::pool::DbPool;
 use super::types::item::{decode_public, encode};
-use super::types::response::snapshot_output_count;
+use super::types::response::{encode_history, snapshot_output_count};
 use super::types::{ResponseCheckpoint, ResponseData, ResponseMetadata, StorageError, StoreResult};
 use crate::types::io::InOutItem;
 use crate::types::request_response::ResponsePayload;
-use crate::utils::common::serialize_to_string;
 
 mod background;
 
@@ -59,7 +58,7 @@ impl ResponseStore {
             })
     }
 
-    /// Retrieves and decodes a stored response by ID.
+    /// Retrieves typed continuation metadata and history references without decoding the response snapshot.
     ///
     /// # Errors
     ///
@@ -221,7 +220,7 @@ impl ResponseStore {
         // History rows get their own row IDs, so repeated public IDs keep every position.
         let created = item::create_in_tx(&mut tx, new_items, None).await?;
         item_ids.extend(created.into_iter().map(|item| item.id));
-        let history_item_ids_json = serialize_to_string(&item_ids)?;
+        let history_item_ids_json = encode_history(&item_ids)?;
 
         response::create_in_tx(
             &mut tx,
