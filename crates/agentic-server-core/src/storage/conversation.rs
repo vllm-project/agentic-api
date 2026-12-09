@@ -18,6 +18,7 @@ use crate::types::conversations::ConversationMetadata;
 use crate::types::io::InOutItem;
 use crate::types::io::ItemOrder;
 use crate::types::request_response::ResponsePayload;
+use crate::types::tenant::DEFAULT_TENANT_ID;
 use crate::utils::common::uuid7_str;
 
 /// One turn's writes: its response row, items, snapshot and metadata, and the claim of a queued background turn.
@@ -206,15 +207,20 @@ impl ConversationStore {
         history_item_ids.extend(created.into_iter().map(|row| row.id));
         let history_item_ids_json = encode_history(&history_item_ids)?;
 
+        // The turn's response belongs to the conversation's tenant, so a tenant-scoped read finds it.
+        let tenant_id = conversation.tenant_id.as_deref().unwrap_or(DEFAULT_TENANT_ID);
         response::create_in_tx(
             &mut tx,
-            response_id,
-            Some(conversation_id),
-            // A conversation turn never continues a previous response.
-            None,
-            Some(&history_item_ids_json),
-            snapshot_json.as_deref(),
-            Some(&metadata_json),
+            response::NewResponse {
+                id: response_id,
+                tenant_id,
+                conversation_id: Some(conversation_id),
+                // A conversation turn never continues a previous response.
+                previous_response_id: None,
+                history_item_ids: Some(&history_item_ids_json),
+                snapshot: snapshot_json.as_deref(),
+                metadata: Some(&metadata_json),
+            },
         )
         .await?;
         match claim {

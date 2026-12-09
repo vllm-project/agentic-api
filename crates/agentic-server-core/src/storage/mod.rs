@@ -62,3 +62,6 @@ mod postgres_storage_integration;
 #[cfg(test)]
 #[path = "tests/response_deletion_storage_test.rs"]
 mod response_deletion_storage_test;
+#[cfg(test)]
+#[path = "tests/response_tenant_isolation_storage_test.rs"]
+mod response_tenant_isolation_storage_test;

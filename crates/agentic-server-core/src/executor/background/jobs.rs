@@ -122,13 +122,13 @@ impl BackgroundJobs {
     /// Returns not found for an unknown ID, [`BackgroundError::NotBackground`]
     /// for a foreground response, [`BackgroundError::NotCancellable`] for any
     /// other terminal status, or a storage error.
-    pub async fn cancel(&self, response_id: &str) -> ExecutorResult<ResponsePayload> {
+    pub async fn cancel(&self, tenant_id: &str, response_id: &str) -> ExecutorResult<ResponsePayload> {
         // A failed update means another writer finished the row first; the next read reports it.
         for _ in 0..2 {
             let snapshot = self
                 .inner
                 .responses
-                .snapshot(response_id)
+                .snapshot(tenant_id, response_id)
                 .await?
                 .ok_or(BackgroundError::NotBackground)?;
             let status = status_of(&snapshot).ok_or(BackgroundError::NotBackground)?;
@@ -189,8 +189,8 @@ impl BackgroundJobs {
         loop {
             let ids = responses.expired_background(now, RECOVERY_BATCH).await?;
             let mut progressed = false;
-            for id in &ids {
-                let snapshot = match responses.snapshot(id).await {
+            for (id, tenant_id) in &ids {
+                let snapshot = match responses.snapshot(tenant_id, id).await {
                     Ok(snapshot) => snapshot,
                     Err(error) => {
                         warn!(response_id = %id, error = %error, "cannot read an expired background response");

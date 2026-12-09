@@ -216,7 +216,13 @@ async fn execute(
             .await);
         }
         ("POST", ["v1", "responses", "compact"]) => serde_json::to_value(
-            compact_response(serde_json::from_value(body).unwrap(), &fixture.exec_ctx, None).await?,
+            compact_response(
+                serde_json::from_value(body).unwrap(),
+                &fixture.exec_ctx,
+                None,
+                "default_tenant",
+            )
+            .await?,
         )
         .unwrap(),
         ("POST", ["v1", "conversations"]) => {
@@ -232,9 +238,14 @@ async fn execute(
                 .await?;
             serde_json::to_value(conversation).unwrap()
         }
-        ("GET", ["v1", "responses", id]) => {
-            serde_json::to_value(fixture.exec_ctx.resp_handler.get_snapshot(&ids.forward[*id]).await?).unwrap()
-        }
+        ("GET", ["v1", "responses", id]) => serde_json::to_value(
+            fixture
+                .exec_ctx
+                .resp_handler
+                .get_snapshot("default_tenant", &ids.forward[*id])
+                .await?,
+        )
+        .unwrap(),
         ("GET", ["v1", resource, id, collection]) => {
             let query = remap_ids(&turn.request.query_params, ids);
             let page = ItemPage {
@@ -251,7 +262,7 @@ async fn execute(
                     fixture
                         .exec_ctx
                         .resp_handler
-                        .list_input_items(&ids.forward[*id], page)
+                        .list_input_items("default_tenant", &ids.forward[*id], page)
                         .await?
                 }
                 ("conversations", "items") => {

@@ -233,7 +233,7 @@ async fn check_compaction(provider: Provider) -> Vec<Value> {
     let request: CompactRequest =
         serde_json::from_value(json!({"model": model, "input": [source]})).expect("valid compact request");
 
-    let compacted = compact_response(request, &fixture.exec_ctx, None)
+    let compacted = compact_response(request, &fixture.exec_ctx, None, "default_tenant")
         .await
         .expect("compact recorded history");
     let summary_text = support::expected_text(&summary.turns[0]);

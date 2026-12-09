@@ -10,11 +10,13 @@ pub mod model_capabilities;
 mod parameters;
 pub use parameters::{ReasoningEffortLevel, RequestField, ServiceTier};
 pub mod request_response;
+pub mod tenant;
 pub mod tools;
 
 pub use conversations::{
-    ConversationResponse, CreateConversationRequest, CreateItemRequest, DEFAULT_TENANT_ID, UpdateConversationRequest,
+    ConversationResponse, CreateConversationRequest, CreateItemRequest, UpdateConversationRequest,
 };
+pub use tenant::{DEFAULT_TENANT_ID, principal_tenant_id};
 
 pub use io::{
     AllowedTool, AllowedToolsMode, BuiltInSelector, CodeInterpreterCall, CodeInterpreterCallOutput,

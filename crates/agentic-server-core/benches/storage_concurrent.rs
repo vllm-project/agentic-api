@@ -40,6 +40,7 @@ use agentic_core::storage::{ConversationStore, ResponseMetadata, ResponseStore, 
 use agentic_core::types::event::MessageStatus;
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::io::{InputItem, InputMessage, InputMessageContent, OutputItem, OutputMessage};
+use agentic_core::types::tenant::DEFAULT_TENANT_ID;
 
 /// Persist a turn at the conversation's current version, as the executor does after rehydrating.
 async fn persist_turn(
@@ -437,6 +438,7 @@ fn bench_concurrent_response_persist(c: &mut Criterion, store: &ResponseStore) {
                                     tokio::spawn(async move {
                                         store
                                             .persist(
+                                                DEFAULT_TENANT_ID,
                                                 &response_id,
                                                 None,
                                                 black_box(make_items()),
@@ -469,7 +471,7 @@ fn bench_concurrent_response_rehydrate(c: &mut Criterion, store: &ResponseStore)
     let response_id = rt.block_on(async {
         let id = next_id();
         store
-            .persist(&id, None, make_items(), None, &make_metadata())
+            .persist(DEFAULT_TENANT_ID, &id, None, make_items(), None, &make_metadata())
             .await
             .expect("setup persist");
         id
@@ -494,7 +496,7 @@ fn bench_concurrent_response_rehydrate(c: &mut Criterion, store: &ResponseStore)
                                     let id = rid.clone();
                                     tokio::spawn(async move {
                                         store
-                                            .rehydrate(&black_box(id))
+                                            .rehydrate(DEFAULT_TENANT_ID, &black_box(id))
                                             .await
                                             .expect("concurrent rehydrate failed")
                                     })

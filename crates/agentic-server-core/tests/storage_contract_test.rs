@@ -2,6 +2,7 @@
 
 mod support;
 
+const TENANT: &str = agentic_core::types::tenant::DEFAULT_TENANT_ID;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
@@ -12,9 +13,10 @@ use agentic_core::storage::{
     ConversationStore, DbPool, ResponseMetadata, ResponseStore, create_pool_with_schema_and_configs,
 };
 use agentic_core::test_support::TestContext;
-use agentic_core::types::conversations::{ConversationMetadata, DEFAULT_TENANT_ID};
+use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::io::{InOutItem, InputItem, OutputItem, ResponsesInput};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
+use agentic_core::types::tenant::DEFAULT_TENANT_ID;
 use serde_json::{Value, json};
 use support::{MockServer, make_request, text_response, unwrap_blocking};
 use tracing::field::{Field, Visit};
@@ -139,18 +141,18 @@ async fn response_contract(
 
     queries.reset();
     responses
-        .persist(&parent, None, history.to_vec(), Some(&payload), metadata)
+        .persist(TENANT, &parent, None, history.to_vec(), Some(&payload), metadata)
         .await
         .unwrap();
     queries.budget("persist first response", 2);
     queries.reset();
-    let (stored, restored) = responses.rehydrate(&parent).await.unwrap();
+    let (stored, restored) = responses.rehydrate(TENANT, &parent).await.unwrap();
     queries.budget("response rehydration", 2);
     assert_eq!(restored, history);
     assert_eq!(stored.metadata.effective_instructions.as_deref(), Some("keep this"));
     assert_rows(pool, &stored.history_item_ids, history).await;
     assert_eq!(
-        responses.get_input_items(&parent).await.unwrap().unwrap(),
+        responses.get_input_items(TENANT, &parent).await.unwrap().unwrap(),
         vec![user("msg_first")]
     );
     let (stored_metadata, stored_snapshot): (String, String) =
@@ -188,12 +190,13 @@ async fn response_contract(
             )
         );
     }
-    assert_eq!(responses.rehydrate(&parent).await.unwrap().1, history);
+    assert_eq!(responses.rehydrate(TENANT, &parent).await.unwrap().1, history);
 
     let child = format!("resp_contract_{}", uuid::Uuid::now_v7());
     queries.reset();
     responses
         .persist(
+            TENANT,
             &child,
             Some(&stored),
             vec![user("msg_second")],
@@ -205,8 +208,11 @@ async fn response_contract(
     queries.budget("persist continued response", 3);
     let mut continued = history.to_vec();
     continued.push(user("msg_second"));
-    assert_eq!(responses.get_input_items(&child).await.unwrap().unwrap(), continued);
-    assert_eq!(responses.rehydrate(&child).await.unwrap().1, continued);
+    assert_eq!(
+        responses.get_input_items(TENANT, &child).await.unwrap().unwrap(),
+        continued
+    );
+    assert_eq!(responses.rehydrate(TENANT, &child).await.unwrap().1, continued);
 
     // Retrieval snapshots must stay out of the continuation decoder, even when malformed or large.
     sqlx::query("UPDATE responses SET snapshot = $1 WHERE id = $2")
@@ -215,8 +221,8 @@ async fn response_contract(
         .execute(pool.as_ref())
         .await
         .unwrap();
-    assert_eq!(responses.rehydrate(&parent).await.unwrap().1, history);
-    assert!(responses.get_snapshot(&parent).await.is_err());
+    assert_eq!(responses.rehydrate(TENANT, &parent).await.unwrap().1, history);
+    assert!(responses.get_snapshot(TENANT, &parent).await.is_err());
 }
 
 async fn conversation_contract(
@@ -263,7 +269,11 @@ async fn conversation_contract(
     assert_eq!(restored_conversation.items, history);
     assert_rows(pool, &restored_conversation.checkpoint.history_item_ids, history).await;
     assert_eq!(
-        responses.get_input_items(&conv_response).await.unwrap().unwrap(),
+        responses
+            .get_input_items(TENANT, &conv_response)
+            .await
+            .unwrap()
+            .unwrap(),
         vec![user("msg_first")]
     );
     let conv_child = format!("resp_contract_{}", uuid::Uuid::now_v7());
@@ -279,7 +289,7 @@ async fn conversation_contract(
         .await
         .unwrap();
     assert_eq!(
-        responses.get_input_items(&conv_child).await.unwrap().unwrap(),
+        responses.get_input_items(TENANT, &conv_child).await.unwrap().unwrap(),
         continued
     );
     assert_eq!(
@@ -332,7 +342,15 @@ async fn executor_contract(pool: &Arc<DbPool>, queries: &Queries, postgres: bool
         .unwrap(),
     );
     queries.budget("complete previous_response_id turn", 5);
-    assert_eq!(responses.get_input_items(&child.id).await.unwrap().unwrap().len(), 3);
+    assert_eq!(
+        responses
+            .get_input_items(TENANT, &child.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .len(),
+        3
+    );
 
     let conversation = conversations
         .create(DEFAULT_TENANT_ID, &ConversationMetadata::new(), &[])
@@ -357,7 +375,15 @@ async fn executor_contract(pool: &Arc<DbPool>, queries: &Queries, postgres: bool
     );
     // One rehydration statement plus four (PostgreSQL) or five (SQLite) persistence statements.
     queries.budget("complete conversation turn", if postgres { 5 } else { 6 });
-    assert_eq!(responses.get_input_items(&child.id).await.unwrap().unwrap().len(), 3);
+    assert_eq!(
+        responses
+            .get_input_items(TENANT, &child.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .len(),
+        3
+    );
     let requests = upstream.request_bodies().await;
     for index in [1, 3] {
         let items = requests[index]["input"].as_array().unwrap();

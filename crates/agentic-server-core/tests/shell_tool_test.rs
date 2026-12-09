@@ -44,6 +44,7 @@ fn context() -> RequestContext {
         enriched_request: request,
         new_input_items: Vec::new(),
         response_id: "resp_reserved".to_owned(),
+        tenant_id: "default_tenant".to_owned(),
         conversation_id: None,
         checkpoint: None,
         continuation: None,
@@ -253,7 +254,7 @@ async fn client_shell_continuation_blocking_and_streaming() {
                 .any(|item| item["type"] == "shell_call" || item["type"] == "shell_call_output")
         );
         let (_, stored) = ResponseStore::new(Arc::clone(&fixture.pool))
-            .rehydrate(&final_response.id)
+            .rehydrate("default_tenant", &final_response.id)
             .await
             .unwrap();
         assert!(
@@ -304,7 +305,7 @@ async fn submitted_shell_items_preserve_public_fields_in_storage() {
             fixture.exec_ctx.conv_handler.rehydrate(&ctx).await.unwrap().items
         } else {
             let store = ResponseStore::new(Arc::clone(&fixture.pool));
-            store.rehydrate(&response.id).await.unwrap().1
+            store.rehydrate("default_tenant", &response.id).await.unwrap().1
         };
         let inputs = stored
             .iter()

@@ -8,12 +8,12 @@ use crate::storage::{BackgroundStatus, FinishedTurn, QueuedTurn};
 use crate::types::request_response::ResponsePayload;
 
 impl ResponseHandler {
-    /// The stored snapshot of `response_id`, or `None` for a record without one.
+    /// The stored snapshot of `response_id` owned by `tenant_id`, or `None` for a record without one.
     ///
     /// # Errors
     /// Returns not found for an unknown ID, or a storage error.
-    pub(crate) async fn snapshot(&self, response_id: &str) -> ExecutorResult<Option<ResponsePayload>> {
-        Ok(self.store.get_snapshot(response_id).await?)
+    pub(crate) async fn snapshot(&self, tenant_id: &str, response_id: &str) -> ExecutorResult<Option<ResponsePayload>> {
+        Ok(self.store.get_snapshot(tenant_id, response_id).await?)
     }
 
     /// Stores a background turn as `queued`, extending the history rehydration captured in `ctx.checkpoint`.
@@ -22,7 +22,7 @@ impl ResponseHandler {
     /// Returns a storage error when the turn cannot be stored.
     pub(crate) async fn enqueue_background(&self, ctx: &RequestContext, turn: QueuedTurn<'_>) -> ExecutorResult<()> {
         let parent = ctx.checkpoint.as_ref().filter(|checkpoint| checkpoint.durable);
-        self.store.enqueue_background(parent, turn).await?;
+        self.store.enqueue_background(&ctx.tenant_id, parent, turn).await?;
         Ok(())
     }
 
@@ -37,7 +37,10 @@ impl ResponseHandler {
         owner: &str,
         turn: FinishedTurn<'_>,
     ) -> ExecutorResult<Vec<String>> {
-        Ok(self.store.finish_background(&ctx.response_id, owner, turn).await?)
+        Ok(self
+            .store
+            .finish_background(&ctx.tenant_id, &ctx.response_id, owner, turn)
+            .await?)
     }
 
     /// Moves the active background row `response_id` to `to` with `snapshot`, if `writer` may. Returns whether the
@@ -87,7 +90,7 @@ impl ResponseHandler {
     ///
     /// # Errors
     /// Returns a storage error.
-    pub(crate) async fn expired_background(&self, now: i64, limit: i64) -> ExecutorResult<Vec<String>> {
+    pub(crate) async fn expired_background(&self, now: i64, limit: i64) -> ExecutorResult<Vec<(String, String)>> {
         Ok(self.store.expired_background(now, limit).await?)
     }
 }

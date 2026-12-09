@@ -32,6 +32,8 @@ fn create_output_item(id: &str) -> InOutItem {
     InOutItem::Output(OutputItem::Message(OutputMessage::new(id, MessageStatus::Completed)))
 }
 
+const TENANT: &str = agentic_core::types::tenant::DEFAULT_TENANT_ID;
+
 #[tokio::test]
 async fn test_conversation_store_create_and_get() {
     let pool = setup_pool().await;
@@ -290,7 +292,7 @@ async fn turn_appends_after_a_turn_stored_while_it_ran() -> Result<(), Box<dyn s
         store.rehydrate(&conversation.conversation_id).await?.items,
         [competing_items, later_items].concat()
     );
-    response_store.get("resp_later").await?;
+    response_store.get(TENANT, "resp_later").await?;
 
     Ok(())
 }
@@ -362,11 +364,11 @@ async fn test_response_store_persist_and_rehydrate() {
     let metadata = ResponseMetadata::default();
 
     store
-        .persist("resp_1", None, items, None, &metadata)
+        .persist(TENANT, "resp_1", None, items, None, &metadata)
         .await
         .expect("persist failed");
 
-    let rehydrated = store.rehydrate("resp_1").await.expect("rehydrate failed");
+    let rehydrated = store.rehydrate(TENANT, "resp_1").await.expect("rehydrate failed");
 
     assert_eq!(rehydrated.1.len(), 2);
 }
@@ -380,11 +382,11 @@ async fn test_response_store_get() {
     let metadata = ResponseMetadata::default();
 
     store
-        .persist("resp_get_test", None, items, None, &metadata)
+        .persist(TENANT, "resp_get_test", None, items, None, &metadata)
         .await
         .expect("persist failed");
 
-    let response = store.get("resp_get_test").await.expect("get failed");
+    let response = store.get(TENANT, "resp_get_test").await.expect("get failed");
 
     assert_eq!(response.response_id, "resp_get_test");
     assert_eq!(response.history_item_ids.len(), 1);
@@ -396,6 +398,7 @@ async fn response_rehydration_rejects_invalid_or_missing_history() -> Result<(),
     let store = ResponseStore::new(Arc::clone(&pool));
     store
         .persist(
+            TENANT,
             "resp_corrupt",
             None,
             vec![create_input_item("query")],
@@ -403,7 +406,7 @@ async fn response_rehydration_rejects_invalid_or_missing_history() -> Result<(),
             &ResponseMetadata::default(),
         )
         .await?;
-    let item_id = store.get("resp_corrupt").await?.history_item_ids.remove(0);
+    let item_id = store.get(TENANT, "resp_corrupt").await?.history_item_ids.remove(0);
 
     // Reasoning that even the legacy projection cannot read fails closed, not silently.
     let malformed = serde_json::json!({
@@ -416,7 +419,7 @@ async fn response_rehydration_rejects_invalid_or_missing_history() -> Result<(),
         .bind(&item_id)
         .execute(pool.as_ref())
         .await?;
-    let error = store.rehydrate("resp_corrupt").await.unwrap_err();
+    let error = store.rehydrate(TENANT, "resp_corrupt").await.unwrap_err();
     assert!(matches!(error, StorageError::InvalidHistoryItem { item_id: ref invalid } if invalid == &item_id));
     assert!(!error.to_string().contains("sensitive-state"));
 
@@ -424,7 +427,7 @@ async fn response_rehydration_rejects_invalid_or_missing_history() -> Result<(),
         .bind(&item_id)
         .execute(pool.as_ref())
         .await?;
-    let error = store.rehydrate("resp_corrupt").await.unwrap_err();
+    let error = store.rehydrate(TENANT, "resp_corrupt").await.unwrap_err();
     assert!(matches!(error, StorageError::InvalidHistoryItem { item_id: missing } if missing == item_id));
     Ok(())
 }
@@ -465,14 +468,22 @@ async fn test_response_store_with_previous_response() {
     let metadata = ResponseMetadata::default();
 
     store
-        .persist("resp_1", None, vec![create_input_item("first")], None, &metadata)
+        .persist(
+            TENANT,
+            "resp_1",
+            None,
+            vec![create_input_item("first")],
+            None,
+            &metadata,
+        )
         .await
         .expect("persist first failed");
 
     store
         .persist(
+            TENANT,
             "resp_2",
-            Some(&store.get("resp_1").await.expect("parent").into()),
+            Some(&store.get(TENANT, "resp_1").await.expect("parent").into()),
             vec![create_output_item("out_2")],
             None,
             &metadata,
@@ -480,12 +491,12 @@ async fn test_response_store_with_previous_response() {
         .await
         .expect("persist second failed");
 
-    let response = store.get("resp_2").await.expect("get failed");
+    let response = store.get(TENANT, "resp_2").await.expect("get failed");
 
     assert_eq!(response.previous_response_id, Some("resp_1".to_string()));
     assert_eq!(response.history_item_ids.len(), 2);
 
-    let rehydrated = store.rehydrate("resp_2").await.expect("rehydrate failed");
+    let rehydrated = store.rehydrate(TENANT, "resp_2").await.expect("rehydrate failed");
     assert_eq!(rehydrated.1.len(), 2);
 }
 
@@ -566,7 +577,14 @@ async fn test_response_store_chaining_respects_foreign_key() {
 
     // Create resp_1
     store
-        .persist("resp_1", None, vec![create_input_item("first")], None, &metadata)
+        .persist(
+            TENANT,
+            "resp_1",
+            None,
+            vec![create_input_item("first")],
+            None,
+            &metadata,
+        )
         .await
         .expect("resp_1 persist failed");
 
@@ -574,6 +592,7 @@ async fn test_response_store_chaining_respects_foreign_key() {
     // This should fail due to foreign key constraint
     let result = store
         .persist(
+            TENANT,
             "resp_3",
             Some(&ResponseCheckpoint {
                 response_id: Some("resp_2".to_owned()),
@@ -829,7 +848,7 @@ async fn test_response_store_rehydrate_nonexistent() {
     let pool = setup_pool().await;
     let store = ResponseStore::new(pool);
 
-    let result = store.rehydrate("nonexistent_resp").await;
+    let result = store.rehydrate("default_tenant", "nonexistent_resp").await;
     assert!(result.is_err(), "expected error for non-existent response");
 }
 
@@ -850,7 +869,7 @@ async fn test_response_store_disabled() {
 
     let metadata = ResponseMetadata::default();
     let result = store
-        .persist("resp_1", None, vec![create_input_item("test")], None, &metadata)
+        .persist(TENANT, "resp_1", None, vec![create_input_item("test")], None, &metadata)
         .await;
 
     assert!(result.is_err(), "expected error from disabled store");
@@ -868,11 +887,14 @@ async fn test_response_store_get_after_persist() {
     let metadata = ResponseMetadata::default();
 
     store
-        .persist("resp_stored", None, items.clone(), None, &metadata)
+        .persist(TENANT, "resp_stored", None, items.clone(), None, &metadata)
         .await
         .expect("persist failed");
 
-    let retrieved = store.get("resp_stored").await.expect("response should be found");
+    let retrieved = store
+        .get(TENANT, "resp_stored")
+        .await
+        .expect("response should be found");
 
     assert_eq!(retrieved.response_id, "resp_stored");
     assert_eq!(retrieved.history_item_ids.len(), 2);
