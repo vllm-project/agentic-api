@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::request_response::ServingHintsBackend;
+use super::serving_policy::ServingHintPolicy;
 use super::{ReasoningEffortLevel, ServiceTier};
 
 /// Upstream capability string recognized as image input support.
@@ -234,6 +236,8 @@ impl UpstreamCapabilities {
 /// Capability overrides configured for one served model.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ModelOverride {
+    /// Opt-in automatic serving decisions derived from execution lifecycle.
+    pub serving_hint_policy: Option<ServingHintPolicy>,
     /// Input modalities to advertise, or `None` to infer them.
     pub input_modalities: Option<InputModalities>,
     /// Explicit reasoning levels shared by catalog display and request admission.
@@ -249,6 +253,15 @@ pub struct ModelOverride {
     pub prompt_cache_options_supported: Option<bool>,
     /// Whether requests may set the legacy retention field.
     pub prompt_cache_retention_supported: Option<bool>,
+    /// Default upstream priority for Responses inference offering tools. Explicit request priority wins.
+    /// Enable only after qualifying the engine's priority polarity and cache-eviction configuration.
+    pub tool_request_priority: Option<i32>,
+    /// Priority for a tool-enabled round immediately consuming a tool result; falls back to tool priority.
+    pub tool_result_priority: Option<i32>,
+    /// Fallback priority, including rounds with no tools or `tool_choice: "none"`.
+    pub default_request_priority: Option<i32>,
+    /// Explicit serving-hint wire format; unset preserves top-level backend fields.
+    pub serving_hints_backend: Option<ServingHintsBackend>,
 }
 
 /// Local capability overrides, keyed by served model ID.

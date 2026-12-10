@@ -15,6 +15,7 @@ use crate::executor::{
     response_budget::ExecutorResponseBudget,
 };
 use crate::tool::{ToolError, ToolSearchHandler};
+use crate::types::serving_policy::ServingLifecycleEvent;
 use crate::types::{
     agent::{AgentCompletion, AgentIdentity, AgentMail, AgentMailContent, AgentTurnKey},
     agent_tree::{StoredAgent, StoredTreeSnapshot},
@@ -24,7 +25,7 @@ use crate::types::{
 use crate::utils::common::serialized_size_up_to;
 
 use super::{
-    AgentContext, DEFAULT_COMPACT_THRESHOLD, MAX_AGENTS, MAX_CALLS, MAX_MAIL, MAX_ROUNDS, call_error, invalid,
+    AgentContext, DEFAULT_COMPACT_THRESHOLD, MAX_AGENTS, MAX_CALLS, MAX_MAIL, MAX_ROUNDS, call_error, invalid, now_ms,
     registry_error,
 };
 
@@ -163,6 +164,14 @@ impl RestoredAgents {
             self.registry
                 .set_phase(&key, AgentPhase::Runnable)
                 .map_err(registry_error)?;
+            if let Some(state) = self
+                .agents
+                .iter_mut()
+                .find(|agent| agent.identity == key.agent)
+                .and_then(|agent| agent.serving_lifecycle.as_mut())
+            {
+                state.observe(ServingLifecycleEvent::ToolResultsReceived, now_ms());
+            }
         }
         // Client outputs resume only their owners. Parents parked at the previous
         // response boundary remain asleep until registry mailbox delivery wakes them.
@@ -226,6 +235,7 @@ pub(super) fn restore_agents(
     } else {
         let root = registry.resume_root();
         vec![StoredAgent {
+            serving_lifecycle: None,
             identity: root.agent,
             parent: None,
             turn: root.turn,
@@ -280,7 +290,8 @@ pub(super) async fn prepare_agent(
     )?;
     // Preparation loads the definitions its public search pairs carry; the upstream projection lowers the pairs.
     stored.history = request.input.input_items().map(Cow::into_owned).collect();
-    let ctx = RequestContext::fresh(request.clone(), request, parent.response_id.clone());
+    let mut ctx = RequestContext::fresh(request.clone(), request, parent.response_id.clone());
+    ctx.serving_lifecycle.clone_from(&stored.serving_lifecycle);
     // Preparation discovers tools and makes no inference call, so it sends no upstream headers.
     let mut pipeline = AgentPipeline::new(ctx, tool_search, StreamRelay::detached(), None);
     let turn = AgentTurn::new(
@@ -292,6 +303,7 @@ pub(super) async fn prepare_agent(
     )
     .await?;
     let mut execution = turn.execution_state();
+    stored.serving_lifecycle.clone_from(&execution.serving_lifecycle);
     let discovery = execution.take_discovery_output(&parent.enriched_request.input);
     // Later agents reuse this response's discovery without inheriting another agent's conversation.
     parent

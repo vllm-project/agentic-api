@@ -72,7 +72,7 @@ async fn run_until_gateway_tools_complete(
         relay.present_compaction(&payload.output[0], 0).await?;
         return Ok((payload, tool_search_metadata));
     }
-    Box::pin(EngineOrchestration::new(agent, exec_ctx).await?.run()).await
+    Box::pin(Box::pin(EngineOrchestration::new(agent, exec_ctx)).await?.run()).await
 }
 
 /// Response-level orchestration. Owns the shared retained-byte budget and
@@ -91,7 +91,7 @@ enum EngineOrchestration<'a> {
 impl<'a> EngineOrchestration<'a> {
     async fn new(agent: &'a mut AgentPipeline, exec_ctx: &'a ExecutionContext) -> ExecutorResult<Self> {
         if agent.request.enriched_request.multi_agent_enabled() {
-            let coordinator = Box::new(MultiAgentRun::new(agent, exec_ctx).await?);
+            let coordinator = Box::new(Box::pin(MultiAgentRun::new(agent, exec_ctx)).await?);
             Ok(Self::Multi {
                 coordinator,
                 pipeline: agent,
@@ -401,6 +401,7 @@ mod tests {
         }))
         .expect("valid request");
         let request = RequestContext {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             original_request: payload.clone(),
             enriched_request: payload,
@@ -460,6 +461,7 @@ mod tests {
         }))
         .expect("valid MCP request");
         let mcp_request = RequestContext {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             original_request: mcp_payload.clone(),
             enriched_request: mcp_payload,
@@ -476,6 +478,7 @@ mod tests {
         }))
         .expect("valid request without tools");
         let plain_request = RequestContext {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             original_request: plain_payload.clone(),
             enriched_request: plain_payload,
@@ -559,6 +562,7 @@ mod tests {
         }))
         .expect("valid MCP request");
         let request = RequestContext {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             original_request: payload.clone(),
             enriched_request: payload,

@@ -16,10 +16,12 @@ pub use compaction::{CompactRequest, CompactedResponse, ContextManagement};
 #[cfg(test)]
 mod capability_tests;
 mod prompt_cache;
-pub use prompt_cache::{PromptCacheMode, PromptCacheOptions, PromptCacheTtl};
+pub use prompt_cache::{PromptCacheMode, PromptCacheOptions, PromptCacheRetention, PromptCacheTtl};
 mod max_tool_calls;
 mod response_stream;
 mod serde_helpers;
+mod serving_hints;
+pub use serving_hints::{DynamoAgentHints, NvidiaExtensions, ServingHintsBackend, VllmKvHints};
 mod standard_response;
 mod text_config;
 mod unsupported;
@@ -49,16 +51,6 @@ pub struct ReasoningConfig {
     pub mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
-}
-
-/// Legacy upstream prompt-cache retention policy. Cache lifetime remains upstream-owned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub enum PromptCacheRetention {
-    #[serde(rename = "in_memory")]
-    InMemory,
-    #[serde(rename = "24h")]
-    TwentyFourHours,
 }
 
 /// A Responses request. Rust's derived default uses `store: false`; JSON deserialization
@@ -123,6 +115,14 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     pub service_tier: Option<ServiceTier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_salt: Option<String>,
+    /// Upstream request priority. Its polarity and effect on KV eviction are engine-configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
+    /// Upstream cache-session identity, independent of Responses continuation and cache isolation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nvext: Option<NvidiaExtensions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_management: Option<Vec<ContextManagement>>,
     /// Detection only, never serialized: the HTTP background driver takes `true`
@@ -195,6 +195,17 @@ pub struct UpstreamRequest<'a> {
     pub service_tier: Option<ServiceTier>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_salt: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kv_hints: Option<VllmKvHints<'a>>,
+    /// Dynamo uses an HTTP header for session identity.
+    #[serde(skip)]
+    pub dynamo_session_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nvext: Option<Cow<'a, NvidiaExtensions>>,
     #[serde(flatten)]
     pub extra: &'a HashMap<String, Value>,
 }
@@ -325,6 +336,9 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             service_tier: self.service_tier,
             multi_agent: self.multi_agent,
             cache_salt: self.cache_salt,
+            priority: self.priority,
+            session_id: self.session_id,
+            nvext: self.nvext,
             context_management: self.context_management,
             background: self.background,
             background_options: self.background_options,

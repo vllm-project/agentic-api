@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-api-agentx-cache-hints"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["agentx-harness==1.0.14"]
+
+[project.entry-points."aiperf.plugins"]
+agentic_cache_hints = "agentic_cache_hints:plugins.yaml"
+
+[tool.setuptools.package-data]
+agentic_cache_hints = ["plugins.yaml"]

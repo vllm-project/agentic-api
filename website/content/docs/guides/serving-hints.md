@@ -1,0 +1,204 @@
+# Lifecycle-aware serving hints
+
+Agentic API derives a retention priority and TTL from its agent loop and forwards
+these through the upstream Responses API. This integration targets
+[vLLM PR #38514](https://github.com/vllm-project/vllm/pull/38514), commit
+`1d73d5fae37d0b126365d1712760407f6f23d809`, plus Responses ingress support.
+The PR is unmerged. Its current action is `vllm.set_priority`; the older
+`kv.retain` example in the PR description is not its current wire contract.
+
+## Configuration
+
+```toml
+[models."Qwen/Qwen3-8B"]
+serving_hints_backend = "vllm_kv_hints"
+serving_hint_policy = "lifecycle"
+```
+
+Run vLLM with prefix caching and `--scheduling-policy priority`. The tested PR
+implements retention in the GPU block pool for full-attention models. Its Python
+Chat Completions endpoint accepts hints; the local Responses extension shares
+that validation and forwards the envelope on every inference round. No additional
+allocator changes are required. See [benchmark findings](serving-hints-benchmark.md)
+for the tested revision, setup and results.
+
+`serving_hints_backend = "vllm"` forwards scheduling priority, salt and session
+identity without generating retention actions. Use this mode with released engines
+that lack the KV-hints retention executor. Neither mode is inferred from a URL.
+Messages and raw proxy routes keep their existing forwarding behavior.
+The direct EngineCore adapter supports scheduling metadata but rejects generated
+retention envelopes; use the HTTP Responses backend for `vllm_kv_hints`.
+
+## Lifecycle policy
+
+The gateway observes task activation, tool dispatch and accepted results, parent/child
+mailbox waits, completion, failure, interruption and context replacement. It computes
+a decision before each inference round, including internal tool rounds.
+
+Let `w` be the observed tool wait in milliseconds, initially 10,000. The moving
+average uses one quarter of each new observation and three quarters of the previous
+estimate. The reuse horizon `h` is 10,000 ms, or 20,000 ms when a child's parent is
+waiting for mailbox updates:
+
+- Retention priority: `max(1, floor(100 * h / (h + w)))`, bounded to **1–100**.
+- Retention TTL: twice the expected wait, bounded to **1–60 seconds**.
+- Baseline policy and rounds with no offered tools: no automatic retention action.
+
+Higher retention priority survives longer under memory pressure. This is a bounded
+heuristic, not a guarantee of a cache hit. Shorter expected waits receive higher
+priority. TTL begins when vLLM applies the hint at successful completion, before
+freeing the request's blocks, so it covers the subsequent tool wait.
+
+The gateway sends the same score with a negative sign in vLLM's separate request
+scheduling field, where lower values run earlier. Explicit caller `priority`,
+including zero, overrides automatic hints. Explicit `kv_hints` envelopes are
+forwarded unchanged and take precedence over the generated retention envelope.
+`serving_hint_policy = "baseline"` emits scheduling priority zero without retention
+hints. Consequently, the A/B benchmark changes both scheduling and retention metadata;
+it does not isolate their individual contributions to TTFT.
+
+Without an automatic policy, the optional `tool_request_priority`,
+`tool_result_priority` and `default_request_priority` settings remain native
+scheduling defaults. They do not generate retention actions.
+
+## Wire format
+
+For a lifecycle score of 80 and expected wait of 2,500 ms, the generated metadata is:
+
+```json
+{
+  "priority": -80,
+  "session_id": "user-a/session-1",
+  "cache_salt": "user-a",
+  "kv_hints": {
+    "protocol_version": "0.1",
+    "message_id": "resp_example",
+    "actions": [{
+      "action_id": "retain-prefix",
+      "action_type": "vllm.set_priority",
+      "action_version": "1.0",
+      "payload": {
+        "apply_at": "completion",
+        "blocks": {"type": "token_range", "start": 0, "end": null},
+        "location": "GPU",
+        "priority": 80,
+        "ttl_unit": "ms",
+        "ttl_value": 5000
+      }
+    }]
+  }
+}
+```
+
+The range covers the completed sequence, including generated tool calls. The
+engine retains full cached blocks, with LRU ordering among equally protected blocks.
+Unprotected blocks are evicted first; protected blocks remain evictable when needed.
+Expired holds return to ordinary cache management. Each session owns its hold;
+a later hint replaces that session's hold on the named blocks without clearing
+other sessions' holds.
+
+## Cache and session identities
+
+Send stable identities on each client request, including continuations:
+
+```json
+{
+  "model": "Qwen/Qwen3-8B",
+  "input": "Continue the investigation",
+  "cache_salt": "user-a",
+  "session_id": "user-a/session-1"
+}
+```
+
+The salt identifies a cache-reuse namespace. The same user's sessions can reuse
+identical prefixes when their salts match. Different salts isolate reuse within
+the same physical pool; matching salt does not make different prefixes equivalent.
+A deployment's gateway `tenant_id` is not substituted for a salt or session ID.
+
+The session ID owns retention hints and is independent of Responses history.
+It does not reconstruct history or replace `previous_response_id`. Use distinct
+IDs for independently managed sessions. Without a caller session ID, automatic
+retention uses the current response ID, shared across its internal rounds. Later
+HTTP requests should provide a stable session ID to renew the same ownership scope.
+
+Request metadata is preserved through internal tool rounds. Clients resend it on
+external continuations. Stored Responses and agent checkpoints retain compact
+observed-wait state. `store:false` requests still execute the gateway tool loop and
+receive hints, but full history alone cannot recover elapsed waits across separate
+HTTP requests. Client timing includes queueing and delivery; it is not pure tool
+execution time. Negative clock differences and waits over an hour do not train the
+estimate.
+
+The tested contract supplies completion-time hints, not out-of-band refresh,
+release or prefetch. A task's final response cannot immediately withdraw a hint
+already applied to an earlier request; the bounded TTL limits that hold. Existing
+`prompt_cache_options` and `prompt_cache_retention` fields retain their separate,
+capability-gated semantics.
+
+## Live cassette recording
+
+Build with the embedded code interpreter and install the existing recorder dependencies.
+Against a dedicated local engine running the tested revision:
+
+```bash
+cargo build -p agentic-server --features embedded-code-interpreter
+.venv-recorder/bin/python crates/agentic-server-core/tests/cassettes/record_serving_hints.py \
+  --binary target/debug/agentic-server --backend vllm --scenario mixed-tools \
+  --upstream http://127.0.0.1:30008 --model Qwen/Qwen3-8B \
+  --provider-version 'PR38514 1d73d5fae + Responses ingress' --tool-delay 0.5
+cargo test -p agentic-server-core --test serving_hints_cassette_test
+```
+
+Each JSON/SSE workflow executes web search, file search, Python, client shell
+commands and two child agents with six sequential function calls each. The recorder
+validates live tool results, changing priorities and TTLs before installing the
+four YAML captures. Raw logs and provenance remain outside the repository.
+
+## Dynamo
+
+Select Dynamo's native request format with the same lifecycle policy:
+
+```toml
+[models."Qwen/Qwen3-8B"]
+serving_hints_backend = "dynamo"
+serving_hint_policy = "lifecycle"
+```
+
+The gateway maps the common fields on every Responses inference round:
+
+| Gateway metadata | Dynamo wire field |
+| --- | --- |
+| `priority` | `nvext.agent_hints.priority` |
+| `cache_salt` | `nvext.cache_salt` |
+| `session_id` | `X-Dynamo-Session-ID` HTTP header |
+
+Lifecycle scores remain positive (1–100); Dynamo normalizes priority for its
+worker backend. Native `nvext.agent_hints.priority` overrides top-level priority,
+including explicit zero. A nonempty native salt overrides the common salt. An
+incoming canonical session header overrides the body session ID. The HTTP adapter
+preserves authentication and other forwarded headers.
+
+Typed native `osl`, `strict_priority` and `speculative_prefill` fields, plus unknown
+`nvext` extensions, survive gateway tool rounds and compaction. The gateway does
+not enable speculative prefill automatically. Caller fields are request-scoped;
+send them again on external continuations.
+
+The qualified Dynamo 1.4.1 runtime consumes priority at its router and supported
+workers; worker configuration determines eviction behavior. The benchmark enables
+priority radix eviction on Dynamo's SGLang worker. Session affinity is configured
+separately in the router. Dynamo's documented SGLang integration does not forward
+salt end to end, so `nvext.cache_salt` is not a backend isolation guarantee on that
+stack. See [Dynamo upstream setup](dynamo-upstream.md).
+
+This public Dynamo contract has no per-request KV retention TTL, renewal or release
+operation. The lifecycle policy computes a wait estimate, but the Dynamo adapter
+sends only supported metadata. It does not translate the vLLM retention envelope
+into an invented Dynamo lease.
+
+References: [NVIDIA request extensions](https://docs.nvidia.com/dynamo/v1.3.0/additional-resources/nvidia-request-extensions-nvext),
+[session IDs](https://docs.nvidia.com/dynamo/v1.3.0/user-guides/agents/session-i-ds),
+and [agentic inference](https://docs.nvidia.com/dynamo/v1.3.0/digest/agentic-inference#closing-the-gap).
+
+The live recorder command above also accepts `--backend dynamo`. Dynamo captures
+cover the same thirteen-turn mixed-tool workflow in JSON and SSE, with observed
+lifecycle priorities and native hints preserved. See the [recording notes](../../crates/agentic-server-core/tests/cassettes/serving_hints/README.md).

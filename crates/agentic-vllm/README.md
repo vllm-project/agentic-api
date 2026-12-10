@@ -131,3 +131,14 @@ those limits do not establish an end-to-end memory bound under slow consumers.
 The queue fix belongs upstream in vLLM; see the [dependency and acceptance checks](../../docs/design/shared-responses-library.md#current-control-semantics).
 The gateway keeps its current dependency pin until that fix lands. Direct admission and event polling use the
 existing idle timeout, not a total turn deadline; the gateway does not retry failed native inference automatically.
+
+## Serving metadata
+
+The direct adapter preserves request `cache_salt`, `session_id`, and native `priority`
+when constructing the shared frontend `ChatRequest`. Lower vLLM priorities schedule
+earlier; enable priority scheduling in the engine. The gateway's optional lifecycle
+policy negates its generated score when `serving_hints_backend = "vllm"`, while caller
+priorities remain unchanged. These fields do not provide GPU KV retention, TTL leases,
+or prefetch. The `vllm_kv_hints` retention mode requires the HTTP Responses backend;
+the direct adapter rejects generated retention envelopes. See
+[serving hints](../../docs/guides/serving-hints.md).

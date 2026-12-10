@@ -1,7 +1,8 @@
 use crate::types::ServiceTier;
 
 use super::{
-    MultiAgentConfig, PromptCacheOptions, PromptCacheRetention, RequestPayload, ResponsePayload, ResponseTextFormat,
+    MultiAgentConfig, NvidiaExtensions, PromptCacheOptions, PromptCacheRetention, RequestPayload, ResponsePayload,
+    ResponseTextFormat,
 };
 use utoipa::openapi::schema::{
     AdditionalProperties, AllOfBuilder, ArrayBuilder, ObjectBuilder, OneOfBuilder, SchemaType, Type,
@@ -135,6 +136,14 @@ impl utoipa::PartialSchema for RequestPayload {
                     .item(null_type()),
             )
             .property("cache_salt", nullable_str())
+            .property("priority", nullable_int())
+            .property("session_id", nullable_str())
+            .property(
+                "nvext",
+                OneOfBuilder::new()
+                    .item(<NvidiaExtensions as utoipa::PartialSchema>::schema())
+                    .item(null_type()),
+            )
             .property(
                 "context_management",
                 nullable_array(Ref::from_schema_name("ContextManagement").into()),

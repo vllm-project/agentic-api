@@ -1,0 +1,16 @@
+schema_version: "1.0"
+endpoint:
+  responses:
+    class: agentic_cache_hints:ServingHintsResponsesEndpoint
+    priority: 100
+    description: Responses tool-item mapping for the cache-hints benchmark; inactive outside that benchmark.
+    metadata:
+      endpoint_path: /v1/responses
+      supports_streaming: true
+      produces_tokens: true
+      tokenizes_input: true
+      supports_images: true
+      supports_audio: true
+      consumes_system_message: true
+      supports_cache_bust: true
+      metrics_title: LLM Metrics

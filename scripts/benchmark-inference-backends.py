@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 
 from benchmark_cpu import interrupted, measure, process, summarize_samples
+from benchmark_cache_hints import cache_usage, reset_cache
 
 AGENTX_VERSION = "1.0.14"
 DATASET_SHA256 = "e39cd2ff3eba21d4a3664be51da743ac3d2149a1933898cafc7bfeac8147eeef"
@@ -55,6 +56,12 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--http-url", type=gateway_url, help="agentic-server gateway origin (not the vLLM server)")
     parser.add_argument("--native-description", default="Unverified native engine configuration")
     parser.add_argument("--http-description", default="Unverified HTTP engine configuration")
+    parser.add_argument("--cache-hints", action="store_true", help="compare baseline/hints on --http-url using the AgentX endpoint plugin")
+    parser.add_argument("--reset-url", help="dedicated engine cache reset URL (POST before each cache-hints arm)")
+    parser.add_argument("--reset-command", nargs="+", help="alternative synchronous reset argv, executed without a shell")
+    parser.add_argument("--allow-cache-flush", action="store_true", help="confirm the engine is dedicated and may have its cache cleared")
+    parser.add_argument("--trace-id", action="append", default=[], help="select whole trace IDs without changing their contents")
+    parser.add_argument("--legacy-tool-overlay", action="store_true", help="explicitly synthesize tool pairs for legacy unlabelled trace turns; not original tool semantics")
     for arm in ("native", "http"):
         parser.add_argument(f"--{arm}-frontend", action="append", type=process, default=[],
                             help="NAME=PID; repeat for each local frontend worker to collect CPU")
@@ -72,7 +79,7 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dataset-entries", type=positive_int, default=393)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--repetitions", type=positive_int, default=1, help="alternates arm order between repetitions")
-    parser.add_argument("--first", choices=("native", "http"), default="native")
+    parser.add_argument("--first", choices=("native", "http", "baseline", "hints"))
     parser.add_argument("--grace-period", type=positive_int, default=120)
     parser.add_argument("--request-timeout", type=positive_int, default=600)
     parser.add_argument("--wall-timeout", type=positive_int, default=7200, help="hard wall-clock limit per subprocess")
@@ -80,6 +87,18 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--smoke", action="store_true", help="allow duration <900s for integration validation")
     parser.add_argument("--dry-run", action="store_true", help="prepare traces and commands without contacting gateways")
     args = parser.parse_args(argv)
+    if args.cache_hints:
+        if (not args.http_url or args.native_url or bool(args.reset_url) == bool(args.reset_command)
+                or not args.allow_cache_flush):
+            parser.error("--cache-hints requires --http-url, exactly one reset URL/command, --allow-cache-flush, and no --native-url")
+        if args.first not in (None, "baseline", "hints"):
+            parser.error("--cache-hints --first must be baseline or hints")
+        args.first = args.first or "baseline"
+    else:
+        if (args.first not in (None, "native", "http") or args.reset_url or args.reset_command
+                or args.allow_cache_flush or args.legacy_tool_overlay):
+            parser.error("baseline/hints and cache reset options require --cache-hints")
+        args.first = args.first or "native"
     if not args.native_url and not args.http_url:
         parser.error("supply --native-url and/or --http-url")
     if args.native_url and args.native_url == args.http_url:
@@ -104,7 +123,7 @@ def write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
 
 
-def prepare_traces(source: Path, destination: Path) -> dict:
+def prepare_traces(source: Path, destination: Path, selected: list[str] | None = None) -> dict:
     """Split HF JSONL into the individual JSON files the Weka file loader accepts.
 
     Keep corpus order and every trace field intact. AgentX owns schema validation,
@@ -113,6 +132,7 @@ def prepare_traces(source: Path, destination: Path) -> dict:
     destination.mkdir()
     digest = hashlib.sha256()
     count = 0
+    tool_annotations = 0
     ids = set()
     with source.open("rb") as stream:
         for line_number, line in enumerate(stream, 1):
@@ -125,12 +145,23 @@ def prepare_traces(source: Path, destination: Path) -> dict:
             if trace["id"] in ids:
                 raise ValueError(f"line {line_number}: duplicate trace ID {trace['id']}")
             ids.add(trace["id"])
+            if selected and trace["id"] not in selected:
+                continue
+            pending = list(trace["requests"])
+            while pending:
+                request = pending.pop()
+                pending.extend(request.get("requests", []))
+                tool_annotations += int("tool_result" in request.get("input_types", []) or request.get("stop") == "tool_use")
             (destination / f"{count:06d}.json").write_bytes(line)
             count += 1
     if not count:
         raise ValueError("trace file contains no traces")
+    if selected and set(selected) - ids:
+        raise ValueError(f"unknown trace IDs: {sorted(set(selected) - ids)}")
     sha = digest.hexdigest()
-    return {"source": str(source), "sha256": sha, "root_traces": count,
+    return {"source": str(source), "sha256": sha, "root_traces": count, "source_root_traces": len(ids),
+            "selected_trace_ids": selected or [],
+            "tool_result_annotations": tool_annotations,
             "matches_pinned_062126_256k": sha == DATASET_SHA256}
 
 
@@ -281,6 +312,16 @@ def report(output: Path, runs: list[dict]) -> None:
                      f"{run.get('failed_requests', 'n/a')} | {cell('osl_mismatch_count')} | {cell('time_to_first_token', 'p50')} | "
                      f"{cell('time_to_first_token', 'p95')} | {cell('inter_token_latency', 'p50')} | "
                      f"{cell('output_token_throughput')} |")
+    if any("cache" in run for run in runs):
+        lines += ["", "## Observed server cache usage", "",
+                  "Token hit rate = sum(cached input tokens) / sum(input tokens), profiling requests only.",
+                  "Missing usage is an error, never a zero hit rate. Salt/session mapping is identical in both arms.", "",
+                  "| Run | Requests | Cached tokens | Input tokens | Token hit rate |",
+                  "| --- | ---: | ---: | ---: | ---: |"]
+        for run in runs:
+            if cache := run.get("cache"):
+                lines.append(f"| {run['name']} | {cache['requests']} | {cache['cached_tokens']} | "
+                             f"{cache['input_tokens']} | {cache['token_hit_rate']:.2%} |")
     if any("cpu" in run for run in runs):
         lines += ["", "## Frontend CPU during AgentX profiling", "",
                   "CPU excludes EngineCore and the replay client. The profiling window includes idle gaps and drain.",
@@ -298,7 +339,7 @@ def report(output: Path, runs: list[dict]) -> None:
                          f"{cost} | {cpu['frontend_mean_cores']:.3f} | {cpu['frontend_peak_sum_rss_mib']:.1f} |")
     lines += ["", "## Inference replay diagnostics", "", *latency_lines]
     for run in runs:
-        for problem in run.get("problems", []):
+        for problem in run.get("problems", []) + run.get("limitations", []):
             lines.append("")
             lines.append(f"{run['name']}: {problem}")
     (output / "comparison.md").write_text("\n".join(lines) + "\n")
@@ -308,20 +349,26 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, interrupted)
     args = arguments(argv)
     args.output.mkdir(parents=True, exist_ok=False)
-    dataset = prepare_traces(args.traces_jsonl, args.output / "traces")
+    dataset = prepare_traces(args.traces_jsonl, args.output / "traces", args.trace_id)
+    if args.cache_hints and not dataset["tool_result_annotations"] and not args.legacy_tool_overlay:
+        raise ValueError("selected traces lack tool annotations; use an enriched corpus or explicitly select --legacy-tool-overlay")
     arms = {name: {"url": getattr(args, name + "_url"), "description": getattr(args, name + "_description")}
             for name in ("native", "http") if getattr(args, name + "_url")}
+    if args.cache_hints:
+        arms = {name: dict(arms["http"]) for name in ("baseline", "hints")}
     # Hidden AIPERF overrides would invalidate matched runs. Use explicit CLI and
     # scenario defaults, with the same tool-shape setting in both subprocesses.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("AIPERF_")}
-    env["AIPERF_DATASET_WEKA_TOOL_SHAPED_MESSAGES"] = "false"
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("AIPERF_", "AGENTIC_CACHE_HINTS_"))}
+    env["AIPERF_DATASET_WEKA_TOOL_SHAPED_MESSAGES"] = str(args.cache_hints).lower()
     manifest = {"harness": f"agentx-harness=={AGENTX_VERSION}", "dataset": dataset,
                 "settings": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
                 "arms": arms, "client_transport": "HTTP/SSE", "token_counts": "client tokenizer",
                 "store": False, "official_submission": False, "started_at_unix": time.time(), "plans": []}
     runs = []
     for repetition in range(args.repetitions):
-        order = [args.first, "http" if args.first == "native" else "native"]
+        pair = ("baseline", "hints") if args.cache_hints else ("native", "http")
+        order = [args.first, next(arm for arm in pair if arm != args.first)]
         if repetition % 2:
             order.reverse()
         for concurrency in args.concurrency:
@@ -347,22 +394,39 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Running {plan['name']}; log: {directory / 'agentx.log'}", flush=True)
             result = {"status": "failed", "metrics": {}, "problems": []}
             try:
-                frontend = getattr(args, plan["arm"] + "_frontend")
-                engine = getattr(args, plan["arm"] + "_engine")
+                process_arm = "http" if args.cache_hints else plan["arm"]
+                frontend = getattr(args, process_arm + "_frontend")
+                engine = getattr(args, process_arm + "_engine")
+                run_env = dict(env)
+                if args.cache_hints:
+                    reset_result = reset_cache(args.reset_url, args.model, args.reset_command)
+                    (args.output / f"{plan['name']}-reset.txt").write_text(reset_result)
+                    run_env["AGENTIC_CACHE_HINTS_ARM"] = plan["arm"]
+                    run_env["AGENTIC_CACHE_HINTS_AUDIT_DIR"] = str(directory)
+                    run_env["AGENTIC_CACHE_HINTS_LEGACY_TOOL_OVERLAY"] = str(args.legacy_tool_overlay).lower()
                 if frontend:
                     code, _ = measure(plan["command"], directory, dict(frontend + engine),
                                       [name for name, _ in frontend], args.wall_timeout, 0.1,
-                                      env=env, log_name="agentx.log")
+                                      env=run_env, log_name="agentx.log")
                 else:
                     directory.mkdir()
-                    code = run_process(plan["command"], directory / "agentx.log", env, args.wall_timeout)
+                    code = run_process(plan["command"], directory / "agentx.log", run_env, args.wall_timeout)
                 result = collect_result(directory, code)
+                if args.cache_hints:
+                    result["cache"] = cache_usage(directory, result.get("successful_requests", 0))
+                    mismatches = result["metrics"].get("osl_mismatch_count", {}).get("avg", 0) or 0
+                    result["trace_output_lengths_matched"] = mismatches == 0
+                    if mismatches:
+                        result["limitations"] = [
+                            f"{mismatches} output-length mismatches; observed cache/latency are valid for this replay, "
+                            "but it does not reproduce the trace's full decode work. Do not attribute throughput differences solely to hints."
+                        ]
                 if frontend:
                     result["cpu"] = profiling_cpu(directory, [name for name, _ in frontend])
                     if result["status"] == "ok" and result["cpu"]["profiling_records"] != result["successful_requests"]:
                         result["status"] = "failed"
                         result["problems"].append("profiling record count differs from the successful request count")
-            except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 # CPU attribution must not discard already-collected AgentX diagnostics.
                 result["status"] = "failed"
                 result["problems"].append(str(error))

@@ -39,6 +39,7 @@ fn shell_output() -> Value {
 fn context() -> RequestContext {
     let request = request(true);
     RequestContext {
+        serving_lifecycle: None,
         multi_agent_tree: None,
         original_request: request.clone(),
         enriched_request: request,

@@ -219,6 +219,13 @@ The same `[models."<served-model-id>"]` table accepts optional Responses capabil
 | `service_tiers` | Allow explicitly requested tiers from this deployment's list: `auto`, `default`, `flex`, `scale`, `priority`, `fast`, or `ultrafast`. Empty lists, repeated tiers, and unknown tier names are rejected at startup. |
 | `prompt_cache_options_supported` | Override `[responses] prompt_cache_options_supported` for this model; the deployment default is `false`. |
 | `prompt_cache_retention_supported = false` | Reject non-null legacy `prompt_cache_retention`. |
+| `serving_hints_backend = "vllm"`, `"vllm_kv_hints"`, or `"dynamo"` | Select vLLM scheduling metadata, or additionally generate priority/TTL retention envelopes for a compatible KV-hints Responses endpoint. Retention uses positive scores 1–100; scheduling uses their negatives. Dynamo maps priority/salt into `nvext` and session identity into its HTTP header. Explicit and configured scheduling values stay native. |
+| `serving_hint_policy = "baseline"` or `"lifecycle"` | Opt-in automatic priority using observed tool waits and live parent dependencies. Baseline uses zero; caller priority wins. Compatible `vllm_kv_hints` endpoints also receive the bounded retention TTL. See [serving hints](serving-hints.md#lifecycle-policy). |
+| `tool_request_priority = 80` | Opt-in priority default for Responses inference offering tools. Explicit request priority, including zero, wins. Qualify upstream scheduling and eviction flags before enabling. |
+| `tool_result_priority = 90` | Priority for tool-enabled inference resuming after a function result; falls back to tool-request/default priority. |
+| `default_request_priority = 20` | Fallback priority, including inference with no enabled tools. All defaults yield to explicit caller priority. |
+
+See [serving hints](serving-hints.md) for session and cache-salt semantics, upstream limitations, recordings, and the cache-pressure benchmark.
 
 Only explicit settings restrict their corresponding request fields; model names do not enable built-in profiles.
 The typed request parser still applies to every model. Set service-tier limits only for known deployment restrictions;

@@ -95,6 +95,9 @@ RECORDED_HEADERS = {
     "accept",
     "x-run-id",
     "openai-beta",
+    "x-dynamo-session-id",
+    "x-dynamo-parent-session-id",
+    "x-dynamo-session-final",
 }
 
 

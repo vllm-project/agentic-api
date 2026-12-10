@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 fn context() -> RequestContext {
     let request: RequestPayload = serde_json::from_value(json!({"model":"test", "input":"hi"})).unwrap();
     RequestContext {
+        serving_lifecycle: None,
         multi_agent_tree: None,
         original_request: request.clone(),
         enriched_request: request,

@@ -1,0 +1,84 @@
+use super::*;
+
+#[test]
+fn actual_waits_replace_the_prior_and_change_priority() {
+    let mut state = ServingLifecycleState::default();
+    let initial = state.decision(ServingHintPolicy::Lifecycle, true, false);
+    state.observe(Event::ClientToolsDispatched, 100);
+    state.observe(Event::ToolResultsReceived, 1_100);
+    let measured = state.decision(ServingHintPolicy::Lifecycle, true, false);
+    assert!(measured.priority > initial.priority);
+    assert_eq!(measured.expected_tool_wait_ms, 1_000);
+    assert!(measured.resumed);
+    assert_eq!(state.tool_wait_samples, 1);
+    state.observe(Event::ClientToolsDispatched, 2_000);
+    state.observe(Event::ToolResultsReceived, 62_000);
+    assert!(state.decision(ServingHintPolicy::Lifecycle, true, false).priority < measured.priority);
+}
+
+#[test]
+fn actual_parent_dependencies_increase_priority_but_baseline_and_no_tools_do_not() {
+    let state = ServingLifecycleState::default();
+    let lifecycle = state.decision(ServingHintPolicy::Lifecycle, true, false);
+    assert_eq!(lifecycle.expected_tool_wait_ms, 10_000);
+    assert!(state.decision(ServingHintPolicy::Lifecycle, true, true).priority > lifecycle.priority);
+    assert_eq!(state.decision(ServingHintPolicy::Lifecycle, false, true).priority, 0);
+    assert_eq!(state.decision(ServingHintPolicy::Baseline, true, true).priority, 0);
+}
+
+#[test]
+fn expiry_clock_changes_mailbox_waits_and_task_cleanup_do_not_train_tool_latency() {
+    for (start, end, event) in [
+        (100, 50, Event::ClientToolsDispatched),
+        (0, 3_600_001, Event::ClientToolsDispatched),
+        (0, 100, Event::MailboxWaitStarted),
+    ] {
+        let mut state = ServingLifecycleState::default();
+        state.observe(event, start);
+        state.observe(Event::ToolResultsReceived, end);
+        assert_eq!(state.tool_wait_samples, 0);
+        assert!(state.observed_tool_wait_ms.is_none());
+    }
+    let mut state = ServingLifecycleState::default();
+    state.observe(Event::ClientToolsDispatched, 100);
+    state.observe(Event::TaskInterrupted, 200);
+    assert!(state.wait.is_none());
+    state.observe(Event::ToolResultsReceived, 300);
+    assert_eq!(state.tool_wait_samples, 0);
+}
+
+#[test]
+fn continuation_round_trip_preserves_pending_wait_and_accepts_older_state() {
+    let mut state = ServingLifecycleState::default();
+    state.observe(Event::ClientToolsDispatched, 100);
+    let json = serde_json::to_string(&state).unwrap();
+    let mut restored: ServingLifecycleState = serde_json::from_str(&json).unwrap();
+    restored.observe(Event::ToolResultsReceived, 2_100);
+    assert_eq!(restored.observed_tool_wait_ms, Some(2_000));
+    assert_eq!(
+        serde_json::from_str::<ServingLifecycleState>("{}").unwrap(),
+        ServingLifecycleState::default()
+    );
+}
+
+#[test]
+fn restart_keeps_measured_history_but_clears_the_previous_wait() {
+    let mut state = ServingLifecycleState::default();
+    state.observe(Event::GatewayToolsStarted, 0);
+    state.observe(Event::ToolResultsReceived, 2_000);
+    state.observe(Event::ClientToolsDispatched, 2_100);
+    state.restart();
+    assert!(state.wait.is_none());
+    assert!(!state.resumed);
+    assert_eq!(state.observed_tool_wait_ms, Some(2_000));
+}
+
+#[test]
+fn compaction_preserves_an_unresolved_tools_wait() {
+    let mut state = ServingLifecycleState::default();
+    state.observe(Event::ClientToolsDispatched, 100);
+    state.observe(Event::ContextReplaced, 900);
+    state.observe(Event::ToolResultsReceived, 1_100);
+    assert_eq!(state.observed_tool_wait_ms, Some(1_000));
+    assert_eq!(state.tool_wait_samples, 1);
+}

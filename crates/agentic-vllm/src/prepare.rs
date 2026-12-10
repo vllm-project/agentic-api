@@ -75,12 +75,12 @@ pub(crate) fn chat_request(
         decode_options: TextDecodeOptions::default(),
         intermediate: true,
         prompt_truncation: None,
-        priority: 0,
+        priority: request.priority.unwrap_or_default(),
         documents: None,
         cache_salt: request.cache_salt.map(str::to_owned),
         add_special_tokens: false,
         data_parallel_rank: None,
-        session_id: None,
+        session_id: request.session_id.map(str::to_owned),
         lora_request: None,
         return_prompt_text: false,
     })
@@ -97,6 +97,12 @@ fn sampling_float(value: Option<f64>, field: &str) -> Result<Option<f32>> {
 }
 
 fn validate_options(request: &UpstreamRequest<'_>) -> Result<()> {
+    if request.nvext.is_some() || request.dynamo_session_id.is_some() {
+        return Err(unsupported("Dynamo serving hints").into());
+    }
+    if request.kv_hints.is_some() {
+        return Err(unsupported("kv_hints").into());
+    }
     if request.prompt_cache_retention.is_some() {
         return Err(ExecutorError::from(UnsupportedParameterError::PromptCacheRetention).into());
     }

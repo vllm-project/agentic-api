@@ -60,6 +60,8 @@ use utoipa::OpenApi;
         agentic_core::types::io::FileCitation,
         agentic_core::types::io::OutputAnnotation,
         agentic_core::types::request_response::PromptCacheOptions,
+        agentic_core::types::request_response::NvidiaExtensions,
+        agentic_core::types::request_response::DynamoAgentHints,
         agentic_core::types::request_response::PromptCacheMode,
         agentic_core::types::request_response::PromptCacheTtl,
         agentic_core::types::request_response::RequestPayload,
@@ -753,12 +755,21 @@ mod tests {
             "metadata": null,
             "parallel_tool_calls": null,
             "cache_salt": null,
+            "priority": null,
+            "session_id": null,
+            "nvext": null,
             "context_management": null,
             "ignore_eos": null,
         });
         validate("RequestPayload", &with_nulls);
         let _: agentic_core::types::request_response::RequestPayload =
             serde_json::from_value(with_nulls).expect("serde must accept explicit nulls");
+
+        let hints = serde_json::json!({"model":"m", "input":"hi", "priority":80, "session_id":"session-a",
+            "nvext":{"cache_salt":"user-a", "extra_fields":["timing"],
+                "agent_hints":{"priority":0,"strict_priority":2,"osl":256,"speculative_prefill":false}}});
+        validate("RequestPayload", &hints);
+        let _: agentic_core::types::request_response::RequestPayload = serde_json::from_value(hints).unwrap();
 
         // -- ApiErrorResponse: code may be a string or null --
         validate(
