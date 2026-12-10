@@ -1,6 +1,10 @@
 //! Serving metadata remains separate from conversation state and cache isolation.
 
+use std::borrow::Cow;
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::UpstreamRequest;
 use crate::types::io::{InputItem, ToolChoice};
@@ -11,9 +15,40 @@ use crate::types::serving_policy::ServingDecision;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServingHintsBackend {
+    Dynamo,
     Vllm,
     /// vLLM's versioned KV-hints protocol, requiring a compatible Responses endpoint.
     VllmKvHints,
+}
+
+/// Dynamo's public per-request scheduling and prefill hints. These are not a KV retention lease.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DynamoAgentHints {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strict_priority: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub osl: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speculative_prefill: Option<bool>,
+    /// Preserve extensions added by newer upstream versions.
+    #[serde(flatten)]
+    pub extra: HashMap<String, Value>,
+}
+
+/// Typed serving controls within NVIDIA's extensible request envelope.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NvidiaExtensions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_salt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_hints: Option<DynamoAgentHints>,
+    /// Routing, diagnostics, and other provider fields retain their original values.
+    #[serde(flatten)]
+    pub extra: HashMap<String, Value>,
 }
 
 /// Gateway-generated vLLM retention envelope. Caller envelopes retain opaque forwarding.
@@ -102,7 +137,34 @@ impl UpstreamRequest<'_> {
                 .or(model.tool_request_priority)
                 .or(model.default_request_priority)
         });
-        if self.priority.is_none() {
+        if model.and_then(|model| model.serving_hints_backend) == Some(ServingHintsBackend::Dynamo) {
+            let explicit_priority = self
+                .nvext
+                .as_ref()
+                .and_then(|nvext| nvext.agent_hints.as_ref())
+                .and_then(|hints| hints.priority);
+            let priority = explicit_priority.or(self.priority).or(default_priority);
+            let has_salt = self
+                .nvext
+                .as_ref()
+                .and_then(|nvext| nvext.cache_salt.as_deref())
+                .is_some_and(|salt| !salt.is_empty());
+            if priority.is_some() || (!has_salt && self.cache_salt.is_some()) {
+                let nvext = self
+                    .nvext
+                    .get_or_insert_with(|| Cow::Owned(NvidiaExtensions::default()))
+                    .to_mut();
+                if let Some(priority) = priority {
+                    nvext.agent_hints.get_or_insert_with(DynamoAgentHints::default).priority = Some(priority);
+                }
+                if !has_salt {
+                    nvext.cache_salt = self.cache_salt.map(str::to_owned);
+                }
+            }
+            self.priority = None;
+            self.cache_salt = None;
+            self.dynamo_session_id = self.session_id.take();
+        } else if self.priority.is_none() {
             self.priority = default_priority;
         }
     }

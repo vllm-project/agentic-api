@@ -48,3 +48,18 @@ cargo test -p agentic-server-core --test serving_hints_cassette_test
 See [serving hints](../../../../../docs/guides/serving-hints.md#live-cassette-recording)
 for the recording command. The recorder verifies the binary hash before and after
 capture and only installs fully validated workflows.
+
+## Dynamo captures
+
+The four `dynamo-mixed-tools-*` files were recorded against Dynamo 1.4.1 with its
+SGLang 0.5.16 worker and the same Qwen3-8B model. Both JSON and SSE workflows have
+13 client turns, 25 inference rounds, two child agents and twelve completed child
+function calls: 76 captured HTTP exchanges across both recording boundaries.
+They execute web search, file search, Python, client shell commands and child-agent
+function calls. Live validation checks actual tool outputs and changing lifecycle
+priorities (50–96), while Rust replay checks native `nvext` metadata, session headers
+and full input history. Dynamo captures do not contain a KV retention TTL lease.
+
+Use `--backend dynamo --scenario mixed-tools` with the shared recorder. These
+captures were made before splitting the provider branches and are retained without
+hand-editing. The Dynamo adapter and lifecycle policy are unchanged by the split.

@@ -72,6 +72,8 @@ def run_workflow(client, url, args, stream, *, send=None, before_continuation=No
                                          "required": ["branch", "stage"]}}]}
     if previous_response_id:
         request["previous_response_id"] = previous_response_id
+    if args.backend == "dynamo":
+        request["nvext"] = {"agent_hints": {"osl": 128, "speculative_prefill": False}}
     pending, supplied, stages, owners = {}, set(), {"alpha": 0, "beta": 0}, {}
     for continuation in range(24):
         result = send(request)
@@ -206,16 +208,24 @@ def validate_metadata(upstream, backend):
         body = turn["request"]["body"]
         if "previous_response_id" in body:
             raise RuntimeError("Upstream history was not hydrated")
-        priority = body["priority"]
-        assert body["cache_salt"] == SALT
-        assert body["session_id"] == SESSION
-        if priority < 0:
-            hint = body["kv_hints"]["actions"][0]
-            assert hint["action_type"] == "vllm.set_priority"
-            assert hint["payload"]["priority"] == -priority
-            assert 1 <= hint["payload"]["priority"] <= 100
-            assert hint["payload"]["ttl_unit"] == "ms"
-            assert 1_000 <= hint["payload"]["ttl_value"] <= 60_000
-            assert hint["payload"]["blocks"] == {"type": "token_range", "start": 0, "end": None}
+        if backend == "dynamo":
+            priority = body["nvext"]["agent_hints"]["priority"]
+            assert body["nvext"]["cache_salt"] == SALT
+            assert body["nvext"]["agent_hints"]["osl"] == 128
+            assert body["nvext"]["agent_hints"]["speculative_prefill"] is False
+            assert turn["request"]["headers"]["x-dynamo-session-id"] == SESSION
+            assert all(key not in body for key in ("priority", "cache_salt", "session_id"))
+        else:
+            priority = body["priority"]
+            assert body["cache_salt"] == SALT
+            assert body["session_id"] == SESSION
+            if priority < 0:
+                hint = body["kv_hints"]["actions"][0]
+                assert hint["action_type"] == "vllm.set_priority"
+                assert hint["payload"]["priority"] == -priority
+                assert 1 <= hint["payload"]["priority"] <= 100
+                assert hint["payload"]["ttl_unit"] == "ms"
+                assert 1_000 <= hint["payload"]["ttl_value"] <= 60_000
+                assert hint["payload"]["blocks"] == {"type": "token_range", "start": 0, "end": None}
         priorities.add(priority)
     return priorities

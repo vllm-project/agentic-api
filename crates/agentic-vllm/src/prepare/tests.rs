@@ -187,6 +187,7 @@ fn unsupported_requests_fail_before_engine_submission() {
         json!({"service_tier":"priority"}),
         json!({"prompt_cache_options":{}}),
         json!({"unsupported_option":true}),
+        json!({"nvext":{"agent_hints":{"priority":80}}}),
         json!({"include":["message.output_text.logprobs"]}),
         json!({"text":{"verbosity":"high","format":{"type":"json_object"}}}),
         json!({"text":{"future_option":true,"format":{"type":"json_object"}}}),

@@ -97,6 +97,9 @@ fn sampling_float(value: Option<f64>, field: &str) -> Result<Option<f32>> {
 }
 
 fn validate_options(request: &UpstreamRequest<'_>) -> Result<()> {
+    if request.nvext.is_some() || request.dynamo_session_id.is_some() {
+        return Err(unsupported("Dynamo serving hints").into());
+    }
     if request.kv_hints.is_some() {
         return Err(unsupported("kv_hints").into());
     }

@@ -115,7 +115,7 @@ def parser():
     p.add_argument("--gateway-config", type=Path, required=True,
                    help="Configuration used to start the gateway; only serving policy fields are recorded")
     p.add_argument("--gateway-log", type=Path, help="Local gateway log for auditing computed priorities")
-    p.add_argument("--backend", choices=("vllm",), required=True)
+    p.add_argument("--backend", choices=("vllm", "dynamo"), required=True)
     p.add_argument("--provider-version", required=True)
     p.add_argument("--priority-forwarding", choices=("verified", "not-forwarded", "unknown"), required=True)
     p.add_argument("--model", required=True)

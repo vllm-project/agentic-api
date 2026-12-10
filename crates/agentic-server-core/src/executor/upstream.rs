@@ -3,7 +3,7 @@ use futures::StreamExt;
 use crate::executor::accumulator::Validation;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::direct::{self, DirectInferenceBackend};
-use crate::executor::inference::http::encode_request;
+use crate::executor::inference::http::{encode_request, with_dynamo_session};
 use crate::executor::inference::{fetch_response_json, response_lines, send_request};
 use crate::executor::multi_agent::collaboration;
 use crate::executor::pipeline::AgentPipeline;
@@ -127,7 +127,16 @@ async fn model_request<'a>(
             .model_capabilities
             .for_model(request.model)
             .and_then(|model| model.serving_hints_backend);
-        let explicit = request.priority;
+        let native_priority = if backend == Some(ServingHintsBackend::Dynamo) {
+            request
+                .nvext
+                .as_ref()
+                .and_then(|value| value.agent_hints.as_ref())
+                .and_then(|hints| hints.priority)
+        } else {
+            None
+        };
+        let explicit = native_priority.or(request.priority);
         // Only gateway-generated, bounded scores are translated. Explicit values
         // already use the selected backend's native scheduling polarity.
         let priority = if matches!(
@@ -195,7 +204,7 @@ pub(super) async fn fetch_blocking_payload(
     }
     let request = round_model_request(agent, exec_ctx, registry, false)?.await?;
     let upstream_json = encode_request(&request)?;
-    let auth = agent.upstream_headers().cloned();
+    let auth = with_dynamo_session(agent.upstream_headers().cloned(), request.dynamo_session_id)?;
     let (body, _) = fetch_response_json(
         upstream_json,
         &exec_ctx.responses_url(),
@@ -263,7 +272,7 @@ pub(super) async fn fetch_stream_payload(
     }
     let request = round_model_request(agent, exec_ctx, registry, true)?.await?;
     let upstream_json = encode_request(&request)?;
-    let auth = agent.upstream_headers().cloned();
+    let auth = with_dynamo_session(agent.upstream_headers().cloned(), request.dynamo_session_id)?;
     // Keep sending lazy so the pipeline can cancel header waits at a steering boundary.
     let lines = async_stream::try_stream! {
         let resp = send_request(

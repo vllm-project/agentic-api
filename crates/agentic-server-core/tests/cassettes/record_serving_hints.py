@@ -1,4 +1,4 @@
-"""Record a multi-agent tool workflow against a real vLLM upstream.
+"""Record a multi-agent tool workflow against a real vLLM or Dynamo upstream.
 
 Capture both gateway-facing requests and upstream inference using the shared
 recorder proxy. Validate each complete workflow before installing its cassettes.
@@ -56,7 +56,7 @@ def record_case(args, staging, stream):
     mode = "streaming" if stream else "nonstreaming"
     prefix = f"{args.backend}-{args.scenario}-{mode}"
     mixed = args.scenario == "mixed-tools"
-    backend = "vllm_kv_hints" if mixed else args.backend
+    backend = "vllm_kv_hints" if mixed and args.backend == "vllm" else args.backend
     upstream = staging / f"{prefix}-upstream.yaml"
     gateway = staging / f"{prefix}-gateway.yaml"
     with tempfile.TemporaryDirectory(prefix="agentic-serving-hints-") as directory:
@@ -112,7 +112,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=("multi-agent", "mixed-tools"), default="mixed-tools")
     parser.add_argument("--binary", required=True, type=Path)
-    parser.add_argument("--backend", required=True, choices=("vllm",))
+    parser.add_argument("--backend", required=True, choices=("vllm", "dynamo"))
     parser.add_argument("--upstream", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--provider-version", required=True)

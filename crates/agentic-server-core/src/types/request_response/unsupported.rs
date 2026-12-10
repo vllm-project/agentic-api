@@ -171,9 +171,28 @@ impl RequestPayload {
         if self.extra.contains_key("top_logprobs") {
             return Err(UnsupportedParameterError::TopLogprobsExtension);
         }
-        for field in ["priority", "session_id"] {
+        for field in ["priority", "session_id", "nvext"] {
             if self.extra.contains_key(field) {
                 return Err(UnsupportedParameterError::ServingHintExtension(field));
+            }
+        }
+        if let Some(nvext) = &self.nvext {
+            for (key, field) in [("agent_hints", "nvext.agent_hints"), ("cache_salt", "nvext.cache_salt")] {
+                if nvext.extra.contains_key(key) {
+                    return Err(UnsupportedParameterError::ServingHintExtension(field));
+                }
+            }
+            if let Some(hints) = &nvext.agent_hints {
+                for (key, field) in [
+                    ("priority", "nvext.agent_hints.priority"),
+                    ("strict_priority", "nvext.agent_hints.strict_priority"),
+                    ("osl", "nvext.agent_hints.osl"),
+                    ("speculative_prefill", "nvext.agent_hints.speculative_prefill"),
+                ] {
+                    if hints.extra.contains_key(key) {
+                        return Err(UnsupportedParameterError::ServingHintExtension(field));
+                    }
+                }
             }
         }
         // Rehydration builds the item history and the gateway assembles the response, so forwarding

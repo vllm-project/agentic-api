@@ -183,3 +183,49 @@ above and the gateway's lifecycle configuration, then run:
 The run's raw records, reset acknowledgements, payload audits and policy log remain
 under `/tmp/agentic-agentx-vllm-pr38514` on the benchmark host. The runner preserves
 its failed status even when successful-request cache diagnostics are available.
+
+## Dynamo lifecycle comparison
+
+The same controlled workflow was also measured on **Dynamo 1.4.1 with its SGLang
+0.5.16 worker**, using its native priority mapping. This measurement predates the
+branch split; the split preserves that Dynamo policy and adapter. It is a synthetic
+workflow result, not an AgentX result, and does not exercise a Dynamo TTL API.
+
+| Metric | Without hints | Lifecycle priority |
+| --- | ---: | ---: |
+| Resumed responses | 28 | 28 |
+| Input tokens | 174,412 | 174,412 |
+| Cached input tokens | 63,029 | 96,216 |
+| Token cache hit rate | 36.14% | 55.17% |
+| TTFT p50 | 1,657.9 ms | 1,474.4 ms |
+| TTFT p95 | 3,096.5 ms | 2,915.6 ms |
+| Output tokens | 2,048 | 2,264 |
+| Whole-workflow duration p50 | 30,383.7 ms | 30,389.3 ms |
+| Competing requests | 192 | 192 |
+| Competing-request TTFT p50 | 861.4 ms | 859.6 ms |
+
+Cache reuse increased **19.03 percentage points**, and median gateway TTFT fell
+**11.1%**. All eight workflows completed the twelve required child probes and final
+synthesis. Input counts match, but generated output counts differ; decode work was
+not identical. The competing requests reused about 0.12% of input tokens in both
+arms. This does not establish fairness for other cache-dependent sessions.
+
+The engine used Qwen/Qwen3-8B revision `b968826d9c46dd6066d109eabc6255188de91218`
+on an A800 80 GB, context 8,192, 16,384 KV slots, at most eight requests, priority
+scheduling, priority radix eviction, CUDA graphs and cache reporting. Thinking was
+disabled. Compare policies within each engine; the vLLM runtime uses eager execution.
+
+- Runtime image: `nvcr.io/nvidia/ai-dynamo/sglang-runtime@sha256:63823227a8a9852fccfc450a05368c5f603629cb231c7d57106548c1c3c07e5a`.
+- Gateway binary SHA-256: `7d3873a6be4ca6014ca4fd11cfe745d2f3a2c1f14b7e35b39b8ac3c069f99527`.
+- Raw results: `/tmp/agentic-lifecycle-dynamo-pressure` on the benchmark host.
+- Priorities observed: 0, 50, 85–93 and 95. No TTL update was sent.
+
+The cache was cleared before each arm through native worker administration. The
+benchmark accepts `--backend dynamo` and `--reset-command` with an argument vector
+for `scripts/dynamo-clear-cache.py` running in the worker's runtime and discovery
+namespace. It verifies successful replies from every discovered worker. Keep the
+same workload flags as the vLLM command above and use a dedicated benchmark engine.
+
+A lighter-pressure pilot with 200-word competing prefixes had **69.30% cache reuse
+in both arms**. Four repetitions of one pressure scenario do not establish a
+universally useful priority policy.

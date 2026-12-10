@@ -11,6 +11,25 @@ use super::*;
 use crate::config::{DEFAULT_MAX_UPSTREAM_JSON_BYTES, DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES};
 const MAX_SSE_LINE_BYTES: usize = DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES;
 
+#[test]
+fn dynamo_session_mapping_preserves_auth_and_explicit_header_precedence() {
+    let original = Arc::new(UpstreamHeaders::Bearer("secret".into()));
+    let unchanged = with_dynamo_session(Some(Arc::clone(&original)), None).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&original, &unchanged));
+    let mapped = with_dynamo_session(Some(original), Some("session-a")).unwrap().unwrap();
+    let UpstreamHeaders::Forwarded(headers) = mapped.as_ref() else {
+        panic!("expected headers")
+    };
+    assert_eq!(headers[http::header::AUTHORIZATION], "Bearer secret");
+    assert!(headers[http::header::AUTHORIZATION].is_sensitive());
+    assert_eq!(headers["x-dynamo-session-id"], "session-a");
+    let unchanged = with_dynamo_session(Some(Arc::clone(&mapped)), Some("session-b"))
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(&mapped, &unchanged));
+    assert!(with_dynamo_session(None, Some("invalid\r\nheader")).is_err());
+}
+
 fn drain_complete_utf8_lines(buffer: &mut Vec<u8>) -> ExecutorResult<Vec<String>> {
     let mut scanned = 0;
     drain_complete_utf8_lines_limited(buffer, &mut scanned, MAX_SSE_LINE_BYTES)

@@ -218,13 +218,14 @@ Unmodeled top-level provider parameters, such as `chat_template_kwargs` and `top
 are retained in `RequestPayload::extra` and borrowed by `UpstreamRequest` for forwarding
 on each inference round. Known fields keep their typed validation and conversion;
 gateway state controls and WebSocket event metadata are not provider extensions.
-Serving metadata (`priority` and `session_id`) is typed in
+Serving metadata (`priority`, `session_id`, and Dynamo `nvext`) is typed in
 `types/request_response/serving_hints.rs`. `executor/upstream.rs` applies the model's
 opt-in priorities for tool requests, tool results, and other inference to the model
 projection only. The `vllm_kv_hints` format additionally emits a typed retention
 envelope with a 1–100 priority and bounded TTL. The tool-layer constructor preserves
 caller metadata. Cache salt remains caller-owned; no cache identity is inferred
-from the gateway tenant ID.
+from the gateway tenant ID. Dynamo projects common fields into `nvext`; the HTTP
+transport adds its canonical session header while preserving incoming header precedence.
 The optional `serving_hint_policy` selects baseline or lifecycle-derived priorities.
 It assigns upstream metadata per agent; it does not create a gateway-wide inference
 queue. `GatewaySchedulerPolicy` independently controls gateway tool concurrency.

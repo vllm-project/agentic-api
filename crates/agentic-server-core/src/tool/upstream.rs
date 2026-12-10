@@ -114,6 +114,8 @@ impl RequestPayload {
             priority: self.priority,
             session_id: self.session_id.as_deref(),
             kv_hints: None,
+            dynamo_session_id: None,
+            nvext: self.nvext.as_ref().map(Cow::Borrowed),
             extra: &self.extra,
         })
     }

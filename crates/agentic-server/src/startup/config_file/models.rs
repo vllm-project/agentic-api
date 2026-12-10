@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn serving_backend_is_explicit_and_round_trips() {
-        for backend in ["vllm", "vllm_kv_hints"] {
+        for backend in ["vllm", "vllm_kv_hints", "dynamo"] {
             let source = format!(
                 "serving_hints_backend = {backend:?}\ntool_request_priority = 80\ntool_result_priority = 90\ndefault_request_priority = 20"
             );

@@ -21,7 +21,7 @@ mod max_tool_calls;
 mod response_stream;
 mod serde_helpers;
 mod serving_hints;
-pub use serving_hints::{ServingHintsBackend, VllmKvHints};
+pub use serving_hints::{DynamoAgentHints, NvidiaExtensions, ServingHintsBackend, VllmKvHints};
 mod standard_response;
 mod text_config;
 mod unsupported;
@@ -122,6 +122,8 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nvext: Option<NvidiaExtensions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_management: Option<Vec<ContextManagement>>,
     /// Detection only, never serialized: the HTTP background driver takes `true`
     /// ([`Self::take_background`]); every other entry point rejects it, and a non-boolean value.
@@ -199,6 +201,11 @@ pub struct UpstreamRequest<'a> {
     pub session_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kv_hints: Option<VllmKvHints<'a>>,
+    /// Dynamo uses an HTTP header for session identity.
+    #[serde(skip)]
+    pub dynamo_session_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nvext: Option<Cow<'a, NvidiaExtensions>>,
     #[serde(flatten)]
     pub extra: &'a HashMap<String, Value>,
 }
@@ -331,6 +338,7 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             cache_salt: self.cache_salt,
             priority: self.priority,
             session_id: self.session_id,
+            nvext: self.nvext,
             context_management: self.context_management,
             background: self.background,
             background_options: self.background_options,

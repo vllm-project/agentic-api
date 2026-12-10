@@ -269,6 +269,7 @@ pub async fn compact_response(
         cache_salt: request.cache_salt,
         priority: request.priority,
         session_id: request.session_id,
+        nvext: request.nvext,
         ..RequestPayload::default()
     };
     let ctx = rehydrate(payload, exec_ctx, None).await?;

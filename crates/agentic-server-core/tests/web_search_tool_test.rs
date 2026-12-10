@@ -1211,7 +1211,11 @@ fn json_object_text_config() -> ResponseTextConfig {
 
 #[tokio::test]
 async fn cache_retention_hints_survive_every_gateway_tool_round() {
-    for backend in [ServingHintsBackend::Vllm, ServingHintsBackend::VllmKvHints] {
+    for backend in [
+        ServingHintsBackend::VllmKvHints,
+        ServingHintsBackend::Dynamo,
+        ServingHintsBackend::Vllm,
+    ] {
         for priority in [None, Some(0)] {
             for stream in [false, true] {
                 assert_cache_hints_round_trip(backend, priority, stream).await;
@@ -1254,7 +1258,8 @@ async fn assert_cache_hints_round_trip(backend: ServingHintsBackend, priority: O
     let request: RequestPayload = serde_json::from_value(serde_json::json!({
         "model":"test-model", "input":[{"role":"user","content":parts}], "store":true, "stream":stream,
         "tools":[{"type":"web_search_preview"}], "prompt_cache_options":options, "prompt_cache_retention":"24h",
-        "priority":priority, "session_id":"tenant/user/session", "cache_salt":"user-a"
+        "priority":priority, "session_id":"tenant/user/session", "cache_salt":"user-a",
+        "nvext":{"agent_hints":{"osl":256,"speculative_prefill":false},"extra_fields":["timing"]}
     }))
     .unwrap();
     match ExecuteRequest::new(request, exec).run().await.unwrap() {
@@ -1272,9 +1277,18 @@ async fn assert_cache_hints_round_trip(backend: ServingHintsBackend, priority: O
         assert_eq!(request["input"][0]["content"], parts);
         assert_eq!(request["prompt_cache_options"], options);
         assert_eq!(request["prompt_cache_retention"], "24h");
-        assert_eq!(request["priority"], priority.unwrap_or(80));
-        assert_eq!(request["session_id"], "tenant/user/session");
-        assert_eq!(request["cache_salt"], "user-a");
+        assert_eq!(request["nvext"]["agent_hints"]["osl"], 256);
+        assert_eq!(request["nvext"]["agent_hints"]["speculative_prefill"], false);
+        if backend == ServingHintsBackend::Dynamo {
+            assert_eq!(request["nvext"]["agent_hints"]["priority"], priority.unwrap_or(80));
+            assert_eq!(request["nvext"]["cache_salt"], "user-a");
+            assert!(request.get("session_id").is_none());
+            assert!(request.get("priority").is_none());
+        } else {
+            assert_eq!(request["priority"], priority.unwrap_or(80));
+            assert_eq!(request["session_id"], "tenant/user/session");
+            assert_eq!(request["cache_salt"], "user-a");
+        }
     }
     assert!(
         requests[1]["input"]
@@ -1283,6 +1297,12 @@ async fn assert_cache_hints_round_trip(backend: ServingHintsBackend, priority: O
             .iter()
             .any(|item| item["type"] == "function_call_output")
     );
+    for headers in model.request_headers().await {
+        assert_eq!(
+            headers.get("x-dynamo-session-id").map(|value| value.to_str().unwrap()),
+            (backend == ServingHintsBackend::Dynamo).then_some("tenant/user/session")
+        );
+    }
     you.abort();
 }
 

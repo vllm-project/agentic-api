@@ -1,4 +1,4 @@
-# Lifecycle-aware KV retention for vLLM
+# Lifecycle-aware serving hints
 
 Agentic API derives a retention priority and TTL from its agent loop and forwards
 these through the upstream Responses API. This integration targets
@@ -153,3 +153,52 @@ Each JSON/SSE workflow executes web search, file search, Python, client shell
 commands and two child agents with six sequential function calls each. The recorder
 validates live tool results, changing priorities and TTLs before installing the
 four YAML captures. Raw logs and provenance remain outside the repository.
+
+## Dynamo
+
+Select Dynamo's native request format with the same lifecycle policy:
+
+```toml
+[models."Qwen/Qwen3-8B"]
+serving_hints_backend = "dynamo"
+serving_hint_policy = "lifecycle"
+```
+
+The gateway maps the common fields on every Responses inference round:
+
+| Gateway metadata | Dynamo wire field |
+| --- | --- |
+| `priority` | `nvext.agent_hints.priority` |
+| `cache_salt` | `nvext.cache_salt` |
+| `session_id` | `X-Dynamo-Session-ID` HTTP header |
+
+Lifecycle scores remain positive (1–100); Dynamo normalizes priority for its
+worker backend. Native `nvext.agent_hints.priority` overrides top-level priority,
+including explicit zero. A nonempty native salt overrides the common salt. An
+incoming canonical session header overrides the body session ID. The HTTP adapter
+preserves authentication and other forwarded headers.
+
+Typed native `osl`, `strict_priority` and `speculative_prefill` fields, plus unknown
+`nvext` extensions, survive gateway tool rounds and compaction. The gateway does
+not enable speculative prefill automatically. Caller fields are request-scoped;
+send them again on external continuations.
+
+The qualified Dynamo 1.4.1 runtime consumes priority at its router and supported
+workers; worker configuration determines eviction behavior. The benchmark enables
+priority radix eviction on Dynamo's SGLang worker. Session affinity is configured
+separately in the router. Dynamo's documented SGLang integration does not forward
+salt end to end, so `nvext.cache_salt` is not a backend isolation guarantee on that
+stack. See [Dynamo upstream setup](dynamo-upstream.md).
+
+This public Dynamo contract has no per-request KV retention TTL, renewal or release
+operation. The lifecycle policy computes a wait estimate, but the Dynamo adapter
+sends only supported metadata. It does not translate the vLLM retention envelope
+into an invented Dynamo lease.
+
+References: [NVIDIA request extensions](https://docs.nvidia.com/dynamo/v1.3.0/additional-resources/nvidia-request-extensions-nvext),
+[session IDs](https://docs.nvidia.com/dynamo/v1.3.0/user-guides/agents/session-i-ds),
+and [agentic inference](https://docs.nvidia.com/dynamo/v1.3.0/digest/agentic-inference#closing-the-gap).
+
+The live recorder command above also accepts `--backend dynamo`. Dynamo captures
+cover the same thirteen-turn mixed-tool workflow in JSON and SSE, with observed
+lifecycle priorities and native hints preserved. See the [recording notes](../../crates/agentic-server-core/tests/cassettes/serving_hints/README.md).

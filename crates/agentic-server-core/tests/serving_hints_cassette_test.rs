@@ -11,6 +11,11 @@ use serde_json::Value;
 mod support;
 
 #[tokio::test]
+async fn dynamo_serving_hints_recordings() {
+    replay_provider("dynamo", ServingHintsBackend::Dynamo, "mixed-tools").await;
+}
+
+#[tokio::test]
 async fn vllm_serving_hints_recordings() {
     replay_provider("vllm", ServingHintsBackend::VllmKvHints, "mixed-tools").await;
 }
@@ -64,7 +69,13 @@ async fn replay_case(provider: &str, backend: ServingHintsBackend, scenario: &st
         let mut request: RequestPayload = serde_json::from_value(turn["request"]["body"].clone()).unwrap();
         request.store = false;
         // Reconstruct the common client metadata, so replay also tests the adapter/default.
-        let captured_priority = turn["request"]["body"]["priority"].as_i64().unwrap();
+        let captured_priority = if backend == ServingHintsBackend::Dynamo {
+            turn["request"]["body"]["nvext"]["agent_hints"]["priority"]
+                .as_i64()
+                .unwrap()
+        } else {
+            turn["request"]["body"]["priority"].as_i64().unwrap()
+        };
         // Live mixed-tool captures validate the actual lifecycle and timings in Python.
         // Replay validates each real model round and its metadata/history projection;
         // replaying wall-clock waits cannot reproduce the original generated score.
@@ -75,6 +86,12 @@ async fn replay_case(provider: &str, backend: ServingHintsBackend, scenario: &st
         };
         request.cache_salt = Some("recording-user".into());
         request.session_id = Some("recording-team".into());
+        if let Some(nvext) = request.nvext.as_mut() {
+            nvext.cache_salt = None;
+            if let Some(hints) = nvext.agent_hints.as_mut() {
+                hints.priority = None;
+            }
+        }
         let request_stream = request.stream;
         let result = ExecuteRequest::new(request, Arc::clone(&exec)).run().await.unwrap();
         let result = if request_stream {
@@ -86,8 +103,13 @@ async fn replay_case(provider: &str, backend: ServingHintsBackend, scenario: &st
         let requests = server.request_bodies().await;
         let sent = &requests[index];
         let captured = &turn["request"]["body"];
-        for field in ["priority", "cache_salt", "session_id", "kv_hints"] {
+        for field in ["priority", "cache_salt", "session_id", "nvext", "kv_hints"] {
             assert_eq!(sent.get(field), captured.get(field), "{path} turn {index}: {field}");
+        }
+        if backend == ServingHintsBackend::Dynamo {
+            let headers = server.request_headers().await;
+            assert_eq!(headers[index]["x-dynamo-session-id"], "recording-team");
+            assert_eq!(turn["request"]["headers"]["x-dynamo-session-id"], "recording-team");
         }
         assert_eq!(
             sent["input"], captured["input"],

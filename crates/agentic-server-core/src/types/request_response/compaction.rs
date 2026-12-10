@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{PromptCacheOptions, PromptCacheRetention, RequestPayload};
+use super::{NvidiaExtensions, PromptCacheOptions, PromptCacheRetention, RequestPayload};
 use crate::types::ServiceTier;
 use crate::types::io::{InputItem, ResponseUsage, ResponsesInput};
 
@@ -44,6 +44,8 @@ pub struct CompactRequest {
     pub priority: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    #[serde(default)]
+    pub nvext: Option<NvidiaExtensions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety_identifier: Option<String>,
     /// Compatibility fields sent by current SDK and Codex clients.
@@ -111,6 +113,7 @@ impl RequestPayload {
             cache_salt: self.cache_salt.clone(),
             priority: self.priority,
             session_id: self.session_id.clone(),
+            nvext: self.nvext.clone(),
             ..Self::default()
         }
     }

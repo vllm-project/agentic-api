@@ -11,6 +11,10 @@ at a standalone `vllm serve`.
 The short version: nothing in Agentic API needs to change. Start the gateway with `--llm-api-base` pointing at the
 Dynamo frontend and it works, including stateful `previous_response_id` chaining and client-executed function tools.
 
+For gateway-generated priority and mapping cache/session metadata to Dynamo's native format,
+configure [serving hints](serving-hints.md). That guide also covers native `nvext.agent_hints`,
+upstream limitations, live recordings, and the cache-pressure benchmark.
+
 ## What Dynamo does and does not provide
 
 | Capability | Dynamo frontend | Agentic API adds |

@@ -56,6 +56,8 @@ def run_mixed_workflow(client, url, args, stream, *, setup_url):
                 "instructions": "Execute the requested tool exactly once, then answer briefly using its actual output."}
         if previous:
             body["previous_response_id"] = previous
+        if args.backend == "dynamo":
+            body["nvext"] = {"agent_hints": {"osl": 128, "speculative_prefill": False}}
         body.update(fields)
         result = completed_response(client.post(url + "/v1/responses", json=body), stream)
         previous = result["id"]
