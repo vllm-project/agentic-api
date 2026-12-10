@@ -35,11 +35,15 @@ def cache_usage(directory: Path, expected_requests: int) -> dict:
     if not any(item["function_outputs"] > 0 for item in audits):
         raise ValueError("replay emitted no tool-result items; it did not exercise tool-dependent priorities")
     records = []
+    failed = 0
     with (directory / "profile_export.jsonl").open() as stream:
         for line in stream:
             record = json.loads(line)
             metadata = record["metadata"]
             if metadata.get("benchmark_phase") != "profiling":
+                continue
+            if record.get("error"):
+                failed += 1
                 continue
             metrics = record.get("metrics", {})
             prompt = metrics.get("usage_prompt_tokens", {}).get("value")
@@ -56,7 +60,8 @@ def cache_usage(directory: Path, expected_requests: int) -> dict:
         raise ValueError("no server input tokens in profiling records")
     (directory / "cache-requests.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
     return {"requests": len(records), "input_tokens": prompt, "cached_tokens": cached,
-            "token_hit_rate": cached / prompt, "source": "server response usage",
+            "token_hit_rate": cached / prompt, "source": "successful profiling response usage",
+            "failed_profiling_requests_excluded": failed,
             "requests_with_cached_tokens": sum(record["cached_tokens"] > 0 for record in records),
             "payloads_with_tool_results_including_warmup": sum(item["function_outputs"] > 0 for item in audits),
             "payloads_ending_in_tool_result_including_warmup": sum(

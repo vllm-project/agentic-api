@@ -220,7 +220,7 @@ The same `[models."<served-model-id>"]` table accepts optional Responses capabil
 | `prompt_cache_options_supported` | Override `[responses] prompt_cache_options_supported` for this model; the deployment default is `false`. |
 | `prompt_cache_retention_supported = false` | Reject non-null legacy `prompt_cache_retention`. |
 | `serving_hints_backend = "vllm"` or `"vllm_kv_hints"` | Select vLLM scheduling metadata, or additionally generate priority/TTL retention envelopes for a compatible KV-hints Responses endpoint. Retention uses positive scores 1–100; scheduling uses their negatives. Explicit and configured scheduling values stay native. |
-| `serving_hint_policy = "baseline"` or `"lifecycle"` | Opt-in automatic priority using observed tool waits and live parent dependencies. Baseline uses zero; caller priority wins. Upstream TTL leases are not part of this policy. See [serving hints](serving-hints.md#lifecycle-derived-policy). |
+| `serving_hint_policy = "baseline"` or `"lifecycle"` | Opt-in automatic priority using observed tool waits and live parent dependencies. Baseline uses zero; caller priority wins. Compatible `vllm_kv_hints` endpoints also receive the bounded retention TTL. See [serving hints](serving-hints.md#lifecycle-policy). |
 | `tool_request_priority = 80` | Opt-in priority default for Responses inference offering tools. Explicit request priority, including zero, wins. Qualify upstream scheduling and eviction flags before enabling. |
 | `tool_result_priority = 90` | Priority for tool-enabled inference resuming after a function result; falls back to tool-request/default priority. |
 | `default_request_priority = 20` | Fallback priority, including inference with no enabled tools. All defaults yield to explicit caller priority. |

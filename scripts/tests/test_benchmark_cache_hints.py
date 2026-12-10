@@ -53,6 +53,12 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(result["token_hit_rate"], 0.5)
             self.assertEqual(result["input_tokens"], 400)
             self.assertEqual(result["requests_with_cached_tokens"], 1)
+            rows.insert(1, {"metadata": {"benchmark_phase": "profiling"},
+                            "error": {"type": "InvalidInferenceResultError"}, "metrics": {}})
+            path.write_text("\n".join(map(json.dumps, rows)))
+            result = cache_usage(root, 2)
+            self.assertEqual(result["token_hit_rate"], 0.5)
+            self.assertEqual(result["failed_profiling_requests_excluded"], 1)
             del rows[-1]["metrics"]["usage_prompt_cache_read_tokens"]
             path.write_text("\n".join(map(json.dumps, rows)))
             with self.assertRaisesRegex(ValueError, "missing/invalid"):
