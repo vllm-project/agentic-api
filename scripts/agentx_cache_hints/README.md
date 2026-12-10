@@ -30,3 +30,14 @@ use the same overlay. An enriched corpus can use its supplied annotations instea
 
 See [benchmark findings](../../docs/guides/serving-hints-benchmark.md) for benchmark commands and
 interpretation. The real multi-agent cassette workflow is a separate execution test.
+
+Cache comparisons export raw request/response records. A short decode budget can
+end inside an automatic tool-call header before the server emits any content.
+AgentX reports an empty-response error in this case. The comparison runner counts
+its cache usage only when the raw HTTP 200 response proves an empty
+`response.incomplete` with reason `max_output_tokens`, valid cache usage, and an
+output-token count equal to the requested budget. Such a response has no TTFT
+sample. A comparison whose only AgentX errors satisfy these checks is labelled
+`partial_ttft`; original AgentX errors remain in the report. Missing raw evidence,
+other errors, cancellation and context overflow remain failures. Trace token
+budgets, sampling and histories are unchanged.

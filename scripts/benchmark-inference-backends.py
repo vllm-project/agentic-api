@@ -186,7 +186,7 @@ def command(args: argparse.Namespace, url: str, directory: Path, concurrency: in
         "--benchmark-grace-period", str(args.grace_period),
         "--request-timeout-seconds", str(args.request_timeout),
         "--cache-bust", "first-turn-prefix",
-        "--no-gpu-telemetry", "--ui", "none", "--export-level", "records",
+        "--no-gpu-telemetry", "--ui", "none", "--export-level", "raw" if args.cache_hints else "records",
         "--artifact-dir", str(directory),
     ]
     return result
@@ -245,6 +245,26 @@ def collect_result(directory: Path, returncode: int) -> dict:
     if not result["problems"]:
         result["status"] = "ok"
     return result
+
+
+def classify_empty_truncations(result: dict) -> None:
+    """Keep AgentX's errors visible while qualifying a cache comparison with TTFT gaps."""
+    empty = result["cache"]["empty_length_limited_responses"]
+    if not empty:
+        return
+    result.setdefault("limitations", []).append(
+        f"{empty} verified empty length-limited responses have server cache usage but no observable TTFT. "
+        "AgentX's original request/error counts and metrics are retained; TTFT describes content-bearing requests only."
+    )
+    if (result["returncode"] == 0 and not result.get("was_cancelled")
+            and result["cache"]["failed_profiling_requests_excluded"] == 0
+            and result.get("failed_requests") == empty and result.get("context_overflows") == 0
+            and result["problems"] == [
+                f"{result['failed_requests']} request errors, {result['context_overflows']} context overflows"]):
+        result["agentx_status"] = result["status"]
+        result["agentx_problems"] = result["problems"]
+        result["problems"] = []
+        result["status"] = "partial_ttft"
 
 
 def profiling_cpu(directory: Path, frontend_names: list[str]) -> dict:
@@ -316,12 +336,14 @@ def report(output: Path, runs: list[dict]) -> None:
         lines += ["", "## Observed server cache usage", "",
                   "Token hit rate = sum(cached input tokens) / sum(input tokens), profiling requests only.",
                   "Missing usage is an error, never a zero hit rate. Salt/session mapping is identical in both arms.", "",
-                  "| Run | Requests | Cached tokens | Input tokens | Token hit rate |",
-                  "| --- | ---: | ---: | ---: | ---: |"]
+                  "Empty length-limited responses count only with verified raw terminal usage; their TTFT is unavailable.", "",
+                  "| Run | Requests | Cached tokens | Input tokens | Token hit rate | TTFT samples | Empty truncations |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
         for run in runs:
             if cache := run.get("cache"):
                 lines.append(f"| {run['name']} | {cache['requests']} | {cache['cached_tokens']} | "
-                             f"{cache['input_tokens']} | {cache['token_hit_rate']:.2%} |")
+                             f"{cache['input_tokens']} | {cache['token_hit_rate']:.2%} | "
+                             f"{cache.get('ttft_requests', 'n/a')} | {cache.get('empty_length_limited_responses', 0)} |")
     if any("cpu" in run for run in runs):
         lines += ["", "## Frontend CPU during AgentX profiling", "",
                   "CPU excludes EngineCore and the replay client. The profiling window includes idle gaps and drain.",
@@ -333,7 +355,7 @@ def report(output: Path, runs: list[dict]) -> None:
             if "cpu" not in run:
                 continue
             cpu = run["cpu"]
-            count = run.get("successful_requests", 0)
+            count = run.get("cache", {}).get("requests", run.get("successful_requests", 0))
             cost = f"{cpu['frontend_cpu_seconds'] * 1000 / count:.2f}" if count else "n/a"
             lines.append(f"| {run['name']} | {run['status']} | {count} | {cpu['frontend_cpu_seconds']:.3f} | "
                          f"{cost} | {cpu['frontend_mean_cores']:.3f} | {cpu['frontend_peak_sum_rss_mib']:.1f} |")
@@ -414,16 +436,18 @@ def main(argv: list[str] | None = None) -> int:
                 result = collect_result(directory, code)
                 if args.cache_hints:
                     result["cache"] = cache_usage(directory, result.get("successful_requests", 0))
+                    classify_empty_truncations(result)
                     mismatches = result["metrics"].get("osl_mismatch_count", {}).get("avg", 0) or 0
                     result["trace_output_lengths_matched"] = mismatches == 0
                     if mismatches:
-                        result["limitations"] = [
-                            f"{mismatches} output-length mismatches; observed cache/latency are valid for this replay, "
-                            "but it does not reproduce the trace's full decode work. Do not attribute throughput differences solely to hints."
-                        ]
+                        result.setdefault("limitations", []).append(
+                            f"{mismatches} client-tokenized output-length mismatches. Tool framing and hidden tokens can "
+                            "differ from visible output; these warnings alone do not establish how many tokens the engine decoded."
+                        )
                 if frontend:
                     result["cpu"] = profiling_cpu(directory, [name for name, _ in frontend])
-                    if result["status"] == "ok" and result["cpu"]["profiling_records"] != result["successful_requests"]:
+                    expected = result.get("cache", {}).get("requests", result["successful_requests"])
+                    if result["status"] in ("ok", "partial_ttft") and result["cpu"]["profiling_records"] != expected:
                         result["status"] = "failed"
                         result["problems"].append("profiling record count differs from the successful request count")
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
@@ -437,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         report(args.output, runs)
         return 130
     print(f"Report: {args.output / 'comparison.md'}")
-    return int(any(run["status"] != "ok" for run in runs))
+    return int(any(run["status"] not in ("ok", "partial_ttft") for run in runs))
 
 
 if __name__ == "__main__":

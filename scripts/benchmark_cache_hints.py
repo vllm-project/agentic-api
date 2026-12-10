@@ -27,6 +27,49 @@ def reset_cache(url: str | None, model: str, command: list[str] | None = None) -
         return body or f"HTTP {response.status}\n"
 
 
+def empty_truncations(directory: Path, failed_ids: set[str]) -> dict:
+    """Verify usage-only completions from raw SSE without inventing a first token."""
+    path = directory / "profile_export_raw.jsonl"
+    verified = {}
+    if not path.exists() or not failed_ids:
+        return verified
+    with path.open() as stream:
+        for line in stream:
+            record = json.loads(line)
+            metadata = record["metadata"]
+            request_id = metadata.get("x_request_id")
+            error = record.get("error") or {}
+            if (request_id not in failed_ids or metadata.get("benchmark_phase") != "profiling"
+                    or record.get("status") != 200 or error.get("type") != "InvalidInferenceResultError"
+                    or "No responses with actual content" not in error.get("message", "")):
+                continue
+            events = [json.loads(packet["value"]) for chunk in record["responses"]
+                      for packet in chunk["packets"]
+                      if packet["name"] == "data" and packet["value"] != "[DONE]"]
+            terminal = [event for event in events if event.get("type") in {
+                "response.completed", "response.incomplete", "response.failed", "error"}]
+            if (len(terminal) != 1 or terminal[0]["type"] != "response.incomplete"
+                    or any(event.get("delta") for event in events)):
+                continue
+            response = terminal[0]["response"]
+            usage = response.get("usage") or {}
+            limit = record.get("payload", {}).get("max_output_tokens")
+            prompt = usage.get("input_tokens")
+            cached = (usage.get("input_tokens_details") or {}).get("cached_tokens")
+            if (response.get("status") != "incomplete" or response.get("error")
+                    or response.get("output") != []
+                    or (response.get("incomplete_details") or {}).get("reason") != "max_output_tokens"
+                    or type(limit) is not int or limit <= 0 or type(usage.get("output_tokens")) is not int
+                    or usage["output_tokens"] != limit
+                    or type(prompt) is not int or type(cached) is not int or not 0 <= cached <= prompt):
+                continue
+            if request_id in verified:
+                raise ValueError("duplicate raw record for an empty truncated response")
+            verified[request_id] = {"metadata": metadata, "input_tokens": prompt, "cached_tokens": cached,
+                                    "output_tokens": limit, "ttft": None, "empty_length_limited": True}
+    return verified
+
+
 def cache_usage(directory: Path, expected_requests: int) -> dict:
     audits = [json.loads(line) for path in directory.glob("payload-audit-*.jsonl")
               for line in path.read_text().splitlines()]
@@ -36,6 +79,7 @@ def cache_usage(directory: Path, expected_requests: int) -> dict:
         raise ValueError("replay emitted no tool-result items; it did not exercise tool-dependent priorities")
     records = []
     failed = 0
+    failed_ids = set()
     with (directory / "profile_export.jsonl").open() as stream:
         for line in stream:
             record = json.loads(line)
@@ -44,6 +88,8 @@ def cache_usage(directory: Path, expected_requests: int) -> dict:
                 continue
             if record.get("error"):
                 failed += 1
+                if request_id := metadata.get("x_request_id"):
+                    failed_ids.add(request_id)
                 continue
             metrics = record.get("metrics", {})
             prompt = metrics.get("usage_prompt_tokens", {}).get("value")
@@ -54,14 +100,18 @@ def cache_usage(directory: Path, expected_requests: int) -> dict:
                             "ttft": metrics.get("time_to_first_token")})
     if not records or len(records) != expected_requests:
         raise ValueError("server cache usage count differs from successful profiling requests")
+    truncated = empty_truncations(directory, failed_ids)
+    records.extend(truncated.values())
     prompt = sum(record["input_tokens"] for record in records)
     cached = sum(record["cached_tokens"] for record in records)
     if prompt <= 0:
         raise ValueError("no server input tokens in profiling records")
     (directory / "cache-requests.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
     return {"requests": len(records), "input_tokens": prompt, "cached_tokens": cached,
-            "token_hit_rate": cached / prompt, "source": "successful profiling response usage",
-            "failed_profiling_requests_excluded": failed,
+            "token_hit_rate": cached / prompt, "source": "verified profiling response usage",
+            "content_requests": expected_requests, "empty_length_limited_responses": len(truncated),
+            "failed_profiling_requests_excluded": failed - len(truncated),
+            "ttft_requests": sum(record["ttft"] is not None for record in records),
             "requests_with_cached_tokens": sum(record["cached_tokens"] > 0 for record in records),
             "payloads_with_tool_results_including_warmup": sum(item["function_outputs"] > 0 for item in audits),
             "payloads_ending_in_tool_result_including_warmup": sum(
