@@ -336,6 +336,45 @@ Responses API uses: both `always` and `never`, `null` when absent.
 Web search provider settings are described in [Web search providers](web-search.md), and the gateway-run web search
 and web fetch tools for Claude Code in [Gateway server tools on `/v1/messages`](messages-server-tools.md).
 
+### Example: web search with a remote MCP server
+
+Use [Parallel MCP](https://docs.parallel.ai/integrations/mcp/quickstart) to add web search to a Responses API
+request. vLLM serves the model, and Agentic API discovers and calls the remote MCP tool. Start with the
+[Quickstart](quickstart.md) and use a model configured for automatic function tool calling through `/v1/responses`.
+If your model uses a tool-call parser, start vLLM with `--enable-auto-tool-choice` and the model's
+`--tool-call-parser`. See the [vLLM tool calling guide](https://docs.vllm.ai/en/stable/features/tool_calling/)
+for model-specific settings.
+
+Add this entry to the gateway's `config.toml` and restart the gateway. The hosted endpoint supports anonymous
+search subject to its rate limits. The allowlist exposes only `web_search`, and `require_approval = "never"`
+allows the gateway to send search queries to the configured server without a per-call approval step.
+
+```toml
+[mcp_servers.parallel]
+url = "https://mcp.parallel.ai/mcp"
+allowed_tools = ["web_search"]
+require_approval = "never"
+```
+
+Send the request to the gateway on port 9000. Replace `MODEL_ID` with the served model ID from the Quickstart.
+
+```bash
+curl --fail-with-body -sS http://127.0.0.1:9000/v1/responses \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "MODEL_ID",
+    "input": "Use web search to find the official vLLM documentation. Answer with its URL.",
+    "tools": [{"type": "mcp", "server_label": "parallel"}]
+  }'
+```
+
+In `output`, look for `mcp_list_tools` with `server_label: "parallel"` and the single allowed tool. When the
+model searches, a `mcp_call` item names `web_search` and contains its output or an error. A successful call has a
+non-null `output` and a null `error`. Discovery alone means that the tool was available to the model for the request.
+
+If the request fails with an `input_tokens` error, increase vLLM's `--max-model-len` within the model's supported
+context length to make room for the search output.
+
 ### Typed upstream timeouts
 
 The shared HTTP client constructed by `ExecutionContext::from_config` has a fixed
