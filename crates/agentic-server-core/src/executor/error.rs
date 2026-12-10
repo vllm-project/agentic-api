@@ -10,6 +10,7 @@ use crate::types::io::ClientItemError;
 use crate::types::io::input::InputValidationError;
 use crate::types::io::output::McpListTools;
 use crate::types::request_response::{MAX_TOOL_CALLS_PARAM, MaxToolCallsError, UnsupportedParameterError};
+use crate::upstream_breaker::UpstreamRejected;
 use crate::utils::common::{serialize_to_value, serialize_to_vec_or_default};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +72,10 @@ pub enum ExecutorError {
     /// The LLM backend could not be reached or timed out before responding.
     #[error("{message}")]
     LLMTransport { status: StatusCode, message: &'static str },
+
+    /// The upstream breaker refused the call without sending it.
+    #[error(transparent)]
+    UpstreamCircuitOpen(#[from] UpstreamRejected),
 
     /// A direct model runtime failed; retain the source without exposing its internals.
     #[error("direct inference failed")]
@@ -260,6 +265,7 @@ impl ExecutorError {
             Self::LLMRequest { status, .. }
             | Self::LLMTransport { status, .. }
             | Self::DirectInference { status, .. } => *status,
+            Self::UpstreamCircuitOpen(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Tool(
                 ToolError::Execution(_)
                 | ToolError::InvalidUpstreamToolSearch
@@ -324,6 +330,7 @@ impl ExecutorError {
             Self::DirectInference { status, .. } if status.is_client_error() => "invalid_request_error",
             Self::LLMRequest { .. }
             | Self::LLMTransport { .. }
+            | Self::UpstreamCircuitOpen(_)
             | Self::CompactionFailed { .. }
             | Self::DirectInference { .. } => "upstream_error",
             Self::ResourceLimitExceeded { limit, .. } => match limit {
@@ -358,6 +365,7 @@ impl ExecutorError {
             Self::UnsupportedParameter(error) => error.code(),
             Self::Tool(ToolError::UnknownParameter { .. }) => "unknown_parameter",
             Self::McpListToolsFailed(_) => "http_error",
+            Self::UpstreamCircuitOpen(_) => "upstream_circuit_open",
             other => other.error_type(),
         }
     }
