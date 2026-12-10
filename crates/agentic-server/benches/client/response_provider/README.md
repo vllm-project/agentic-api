@@ -455,3 +455,13 @@ Useful metrics are:
 latency. `p99` targets rarer tail behavior and needs substantially more samples before it is stable. Compare latency
 only between successful turns, while also reporting correctness and failure rates so faster failures are never counted
 as wins.
+
+### Serving-hint trace comparison
+
+The same `scripts/benchmark-inference-backends.py` runner accepts `--cache-hints` to
+compare priority 0 against gateway defaults on one HTTP-backed gateway. Install its
+optional `scripts/agentx_cache_hints` plugin to map WEKA synthetic tool pairs to native
+Responses items. The loader, scheduler, trace timing, and TTFT metrics remain AgentX's.
+The comparison uses server-observed cache usage, not theoretical prefix overlap.
+See [serving hints](../../../../../docs/guides/serving-hints.md#agentx--weka-trace-benchmark)
+for installation, whole-trace selection, dedicated-worker reset, and limitations.

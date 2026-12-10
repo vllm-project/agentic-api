@@ -111,6 +111,9 @@ impl RequestPayload {
             prompt_cache_options: self.prompt_cache_options.as_ref(),
             service_tier: self.service_tier,
             cache_salt: self.cache_salt.as_deref(),
+            priority: self.priority,
+            session_id: self.session_id.as_deref(),
+            kv_hints: None,
             extra: &self.extra,
         })
     }

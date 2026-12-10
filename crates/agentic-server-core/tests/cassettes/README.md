@@ -1,5 +1,13 @@
 # Cassette Recorder
 
+For vLLM priority, retention TTL, cache salt, and session metadata, use
+`record_serving_hints.py` as described in the
+[serving-hints guide](../../../../docs/guides/serving-hints.md#live-cassette-recording).
+It reuses this recorder's proxy at both HTTP boundaries and validates complete JSON/SSE
+workflows with two sub-agents, six tool stages per child, and changing priorities.
+`--scenario mixed-tools` also executes real web search, file search, sandboxed Python,
+and client shell commands, using the lifecycle policy rather than configured priorities.
+
 `record_cassette.py` runs an embedded proxy between the script and an upstream API (OpenAI, vLLM, or the agentic-api gateway). Every request and response is captured into a YAML cassette for use in replay tests.
 
 ## How it works

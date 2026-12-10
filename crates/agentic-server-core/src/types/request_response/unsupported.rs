@@ -100,6 +100,8 @@ pub enum UnsupportedParameterError {
     PromptCacheOptions,
     #[error("top_logprobs must use its typed request field, not extra")]
     TopLogprobsExtension,
+    #[error("{0} must use its typed request field, not extra")]
+    ServingHintExtension(&'static str),
     #[error(
         "previous_input_messages is not supported; send earlier turns as `input` items, or continue with `previous_response_id` or `conversation`"
     )]
@@ -125,6 +127,7 @@ impl UnsupportedParameterError {
             Self::Temperature => "temperature",
             Self::TopP => "top_p",
             Self::TopLogprobs | Self::TopLogprobsExtension => "top_logprobs",
+            Self::ServingHintExtension(param) => param,
             Self::LogprobsInclude => "include",
             Self::ReasoningEffort => "reasoning.effort",
             Self::ServiceTier => "service_tier",
@@ -150,6 +153,7 @@ impl UnsupportedParameterError {
             | Self::ReasoningEffort
             | Self::ServiceTier
             | Self::PromptCacheRetention
+            | Self::ServingHintExtension(_)
             | Self::TopLogprobsExtension => "unsupported_value",
             Self::BackgroundType(_) => "invalid_type",
             Self::BackgroundOptions
@@ -166,6 +170,11 @@ impl RequestPayload {
     pub(crate) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
         if self.extra.contains_key("top_logprobs") {
             return Err(UnsupportedParameterError::TopLogprobsExtension);
+        }
+        for field in ["priority", "session_id"] {
+            if self.extra.contains_key(field) {
+                return Err(UnsupportedParameterError::ServingHintExtension(field));
+            }
         }
         // Rehydration builds the item history and the gateway assembles the response, so forwarding
         // these vLLM extensions would add a second item history upstream or drop the requested messages.

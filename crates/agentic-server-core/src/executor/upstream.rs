@@ -12,8 +12,10 @@ use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::TranslationContext;
 use crate::tool::{ToolRegistry, ToolSearchState};
+use crate::types::io::ToolChoice;
 use crate::types::io::{InputItem, InputMessage, MultiAgentAction};
-use crate::types::request_response::{ResponsePayload, UpstreamRequest, UpstreamTool};
+use crate::types::request_response::{ResponsePayload, ServingHintsBackend, UpstreamRequest, UpstreamTool};
+use crate::types::serving_policy::ServingLifecycleState;
 use crate::utils::common::serialized_size_up_to;
 use std::sync::Arc;
 
@@ -111,6 +113,46 @@ async fn model_request<'a>(
         }
         tools.extend(collaboration::tools());
     }
+    if let Some(policy) = exec_ctx
+        .model_capabilities
+        .for_model(request.model)
+        .and_then(|model| model.serving_hint_policy)
+    {
+        let empty = ServingLifecycleState::default();
+        let state = ctx.serving_lifecycle.as_ref().unwrap_or(&empty);
+        let offers_tools = request.tools.as_ref().is_some_and(|tools| !tools.is_empty())
+            && request.tool_choice.as_ref() != Some(&ToolChoice::None);
+        let decision = state.decision(policy, offers_tools, state.parent_waiting);
+        let backend = exec_ctx
+            .model_capabilities
+            .for_model(request.model)
+            .and_then(|model| model.serving_hints_backend);
+        let explicit = request.priority;
+        // Only gateway-generated, bounded scores are translated. Explicit values
+        // already use the selected backend's native scheduling polarity.
+        let priority = if matches!(
+            backend,
+            Some(ServingHintsBackend::Vllm | ServingHintsBackend::VllmKvHints)
+        ) {
+            -decision.priority
+        } else {
+            decision.priority
+        };
+        if explicit.is_none() {
+            request.priority = Some(priority);
+            if backend == Some(ServingHintsBackend::VllmKvHints) {
+                request.apply_vllm_retention_hints(decision, &ctx.response_id);
+            }
+        }
+        tracing::info!(target: "agentic_api::serving_hints", response_id = %ctx.response_id,
+            policy = ?policy, computed_priority = decision.priority, effective_priority = explicit.unwrap_or(priority),
+            expected_wait_ms = decision.expected_tool_wait_ms, retention_intent_ms = decision.retention_duration_ms,
+            resumed = decision.resumed,
+            retention_update_sent = request.kv_hints.is_some() || request.extra.contains_key("kv_hints"),
+            "serving decision");
+    }
+    // Wire projection preserves caller values and applies legacy defaults only when unset.
+    request.apply_serving_hints(exec_ctx.model_capabilities.for_model(request.model));
     if let Some(guidance) = guidance {
         request.input.to_mut().push(InputItem::Message(guidance.clone()));
     }
@@ -151,13 +193,14 @@ pub(super) async fn fetch_blocking_payload(
     if let Some(backend) = &exec_ctx.direct_inference {
         return fetch_direct_payload(agent, exec_ctx, backend, registry, 0, response_budget).await;
     }
-    let upstream_json = encode_request(&round_model_request(agent, exec_ctx, registry, false)?.await?)?;
-    let auth = agent.upstream_headers().map(Arc::as_ref);
+    let request = round_model_request(agent, exec_ctx, registry, false)?.await?;
+    let upstream_json = encode_request(&request)?;
+    let auth = agent.upstream_headers().cloned();
     let (body, _) = fetch_response_json(
         upstream_json,
         &exec_ctx.responses_url(),
         &exec_ctx.client,
-        auth,
+        auth.as_deref(),
         exec_ctx.responses_config.max_upstream_json_bytes,
     )
     .await?;
@@ -218,7 +261,8 @@ pub(super) async fn fetch_stream_payload(
     if let Some(backend) = &exec_ctx.direct_inference {
         return fetch_direct_payload(agent, exec_ctx, backend, registry, output_offset, Some(response_budget)).await;
     }
-    let upstream_json = encode_request(&round_model_request(agent, exec_ctx, registry, true)?.await?)?;
+    let request = round_model_request(agent, exec_ctx, registry, true)?.await?;
+    let upstream_json = encode_request(&request)?;
     let auth = agent.upstream_headers().cloned();
     // Keep sending lazy so the pipeline can cancel header waits at a steering boundary.
     let lines = async_stream::try_stream! {
@@ -650,6 +694,7 @@ pub(super) mod tests {
             ..Default::default()
         };
         RequestContext {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             original_request: request.clone(),
             enriched_request: request,

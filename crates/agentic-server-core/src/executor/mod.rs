@@ -33,6 +33,7 @@ mod pending_calls;
 mod pipeline;
 mod relay;
 mod response_budget;
+mod serving;
 mod upstream;
 
 pub use background::{BACKGROUND_FOLLOW_UP, BackgroundError, BackgroundJobs};

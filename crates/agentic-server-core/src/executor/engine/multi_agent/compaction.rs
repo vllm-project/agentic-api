@@ -1,5 +1,5 @@
 //! Explicit root compaction uses the same safe-prefix plan as automatic compaction.
-use super::{MultiAgentRun, invalid, registry_error, restore_agents};
+use super::{MultiAgentRun, invalid, now_ms, registry_error, restore_agents};
 use crate::executor::{
     error::ExecutorResult,
     multi_agent::{CheckpointLimits, CompactionPlan, ValidatedTreeCheckpoint, collaboration::attribution},
@@ -10,6 +10,7 @@ use crate::executor::{
 use crate::types::{
     agent_tree::StoredTreeSnapshot,
     io::{CompactionItem, InOutItem, InputItem, ResponseUsage},
+    serving_policy::ServingLifecycleEvent,
 };
 impl MultiAgentRun {
     // No agent tasks are running during this operation: the restored snapshot is
@@ -42,6 +43,9 @@ impl MultiAgentRun {
         let compaction = result
             .commit(0, &mut root.history)
             .ok_or_else(|| invalid("root context changed during explicit compaction"))?;
+        if let Some(state) = &mut root.serving_lifecycle {
+            state.observe(ServingLifecycleEvent::ContextReplaced, now_ms());
+        }
         for agent in &mut restored.agents {
             restored.registry.checkpoint_agent(agent).map_err(registry_error)?;
         }

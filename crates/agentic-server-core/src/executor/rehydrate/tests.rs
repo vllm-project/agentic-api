@@ -239,6 +239,7 @@ async fn inherited_multi_agent_preserves_checkpoint_and_validates_limits() {
                 max_concurrent_subagents: Some(3),
             },
             agents: vec![StoredAgent {
+                serving_lifecycle: None,
                 identity: AgentIdentity::root(),
                 parent: None,
                 turn: AgentTurnId::new(),
@@ -962,6 +963,7 @@ fn agent_tree(pending_call: Option<&str>) -> ResponseMetadata {
                 max_concurrent_subagents: Some(3),
             },
             agents: vec![StoredAgent {
+                serving_lifecycle: None,
                 identity: AgentIdentity::root(),
                 parent: None,
                 turn,
@@ -1247,6 +1249,7 @@ async fn restored_agent_history_resolves_its_file_references_per_round() -> Resu
                 max_concurrent_subagents: Some(2),
             },
             agents: vec![StoredAgent {
+                serving_lifecycle: None,
                 identity: AgentIdentity::root(),
                 parent: None,
                 turn: AgentTurnId::new(),

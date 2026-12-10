@@ -1,0 +1,144 @@
+"""Cache measurements for the existing AgentX comparison runner."""
+import json
+import os
+import random
+import time
+from pathlib import Path
+import subprocess
+import urllib.request
+
+
+def reset_cache(url: str | None, model: str, command: list[str] | None = None) -> str:
+    if command:
+        result = subprocess.run(command, text=True, capture_output=True, timeout=120, check=True)
+        return result.stdout + result.stderr
+    request = urllib.request.Request(url, data=json.dumps({"model": model}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(request, timeout=60) as response:
+        if response.status not in (200, 204):
+            raise ValueError(f"cache reset failed: HTTP {response.status}")
+        # Qualified runtimes acknowledge completion synchronously. Do not
+        # accept a generic asynchronous endpoint that merely schedules a reset.
+        body = response.read().decode()
+        if body and body.strip().startswith("{"):
+            result = json.loads(body)
+            if result.get("success") is False or result.get("status") in ("error", "failed"):
+                raise ValueError(f"cache reset rejected: {body}")
+        return body or f"HTTP {response.status}\n"
+
+
+def cache_usage(directory: Path, expected_requests: int) -> dict:
+    audits = [json.loads(line) for path in directory.glob("payload-audit-*.jsonl")
+              for line in path.read_text().splitlines()]
+    if not audits:
+        raise ValueError("AgentX cache-hints endpoint plugin did not run; install scripts/agentx_cache_hints")
+    if not any(item["function_outputs"] > 0 for item in audits):
+        raise ValueError("replay emitted no tool-result items; it did not exercise tool-dependent priorities")
+    records = []
+    with (directory / "profile_export.jsonl").open() as stream:
+        for line in stream:
+            record = json.loads(line)
+            metadata = record["metadata"]
+            if metadata.get("benchmark_phase") != "profiling":
+                continue
+            metrics = record.get("metrics", {})
+            prompt = metrics.get("usage_prompt_tokens", {}).get("value")
+            cached = metrics.get("usage_prompt_cache_read_tokens", {}).get("value")
+            if not isinstance(prompt, int) or not isinstance(cached, int) or not 0 <= cached <= prompt:
+                raise ValueError("missing/invalid server cache usage on a profiling request")
+            records.append({"metadata": metadata, "input_tokens": prompt, "cached_tokens": cached,
+                            "ttft": metrics.get("time_to_first_token")})
+    if not records or len(records) != expected_requests:
+        raise ValueError("server cache usage count differs from successful profiling requests")
+    prompt = sum(record["input_tokens"] for record in records)
+    cached = sum(record["cached_tokens"] for record in records)
+    if prompt <= 0:
+        raise ValueError("no server input tokens in profiling records")
+    (directory / "cache-requests.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
+    return {"requests": len(records), "input_tokens": prompt, "cached_tokens": cached,
+            "token_hit_rate": cached / prompt, "source": "server response usage",
+            "requests_with_cached_tokens": sum(record["cached_tokens"] > 0 for record in records),
+            "payloads_with_tool_results_including_warmup": sum(item["function_outputs"] > 0 for item in audits),
+            "payloads_ending_in_tool_result_including_warmup": sum(
+                item["last_input_type"] == "function_call_output" for item in audits)}
+
+
+TOKEN_EVENTS = {
+    "response.output_text.delta",
+    "response.reasoning_text.delta",
+    "response.reasoning_summary_text.delta",
+    "response.function_call_arguments.delta",
+}
+
+
+def read_stream(lines, started, clock=time.perf_counter):
+    """Measure the first generated delta, ignoring response lifecycle events."""
+    first = None
+    completed = None
+    data = []
+
+    def consume():
+        nonlocal first, completed
+        if not data or "\n".join(data) == "[DONE]":
+            data.clear()
+            return
+        event = json.loads("\n".join(data))
+        data.clear()
+        kind = event.get("type")
+        if kind in TOKEN_EVENTS and event.get("delta") and first is None:
+            first = (clock() - started) * 1000
+        if kind in {"error", "response.failed", "response.incomplete"}:
+            raise RuntimeError(f"Inference did not complete: {kind}")
+        if kind == "response.completed":
+            completed = event["response"]
+
+    for raw in lines:
+        line = raw.decode("utf-8").rstrip("\r\n")
+        if not line:
+            consume()
+        elif line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+    consume()
+    if completed is None or completed.get("status") != "completed":
+        raise RuntimeError("Missing completed response; refusing partial measurements")
+    if first is None:
+        raise RuntimeError("No generated delta; TTFT is unavailable")
+    usage = completed.get("usage") or {}
+    cached = (usage.get("input_tokens_details") or {}).get("cached_tokens")
+    inputs = usage.get("input_tokens")
+    if type(cached) is not int or type(inputs) is not int or not 0 <= cached <= inputs or inputs == 0:
+        raise RuntimeError("Valid cached_tokens/input_tokens are required; enable upstream cache reporting")
+    return completed, {"ttft_ms": first, "latency_ms": (clock() - started) * 1000,
+                       "input_tokens": inputs, "cached_tokens": cached,
+                       "output_tokens": usage.get("output_tokens")}
+
+
+def open_url(url, token, timeout, body=None, method=None):
+    headers = {"Accept": "text/event-stream" if body else "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    payload = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        if body.get("multi_agent", {}).get("enabled"):
+            headers["OpenAI-Beta"] = "responses_multi_agent=v1"
+        payload = json.dumps(body).encode()
+    request = urllib.request.Request(url, data=payload, headers=headers, method=method)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def infer(args, body, metadata):
+    started = time.perf_counter()
+    metadata = dict(metadata)
+    if "tool_finished_at" in metadata:
+        metadata["tool_wait_s"] = started - metadata.pop("tool_finished_at")
+    with open_url(args.gateway_url.rstrip("/") + "/v1/responses",
+                  os.environ.get(args.api_key_env), args.timeout, body) as response:
+        output, metrics = read_stream(response, started)
+    return output, {**metadata, **metrics, "finished_at": time.perf_counter(),
+                    "hints": {key: body[key] for key in ("priority", "cache_salt", "session_id") if key in body}}
+
+
+def prefix(seed, words):
+    rng = random.Random(seed)
+    return f"Document {seed}: " + " ".join(f"word{rng.randrange(100000)}" for _ in range(words))

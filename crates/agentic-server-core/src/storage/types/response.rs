@@ -12,12 +12,16 @@ use crate::types::agent_tree::StoredTreeSnapshot;
 use crate::types::io::tools::deserialize_stored_tool_choice;
 use crate::types::io::{ApplyInclude, InputItem, ItemInclude, ToolChoice};
 use crate::types::request_response::ResponsePayload;
+use crate::types::serving_policy::ServingLifecycleState;
 use crate::types::tools::ResponsesTool;
 use crate::utils::common::serialize_to_string;
 
 /// Response metadata with effective configuration.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ResponseMetadata {
+    /// Bounded execution facts needed to resume a tool wait; contains no prompt text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serving_lifecycle: Option<ServingLifecycleState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_tree: Option<StoredTreeSnapshot>,
     pub model: String,
@@ -274,6 +278,7 @@ mod tests {
     #[test]
     fn test_response_metadata_serialization() {
         let metadata = ResponseMetadata {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             model: "gpt-4".to_string(),
             previous_response_id: Some("resp_1".to_string()),

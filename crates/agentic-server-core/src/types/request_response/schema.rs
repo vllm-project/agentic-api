@@ -135,6 +135,8 @@ impl utoipa::PartialSchema for RequestPayload {
                     .item(null_type()),
             )
             .property("cache_salt", nullable_str())
+            .property("priority", nullable_int())
+            .property("session_id", nullable_str())
             .property(
                 "context_management",
                 nullable_array(Ref::from_schema_name("ContextManagement").into()),

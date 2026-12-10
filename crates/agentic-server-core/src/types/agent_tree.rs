@@ -2,6 +2,7 @@
 use super::agent::{AgentIdentity, AgentMail, AgentTurnId};
 use super::client_calls::{ClientCallId, ClientCallOwner};
 use super::io::{InputItem, MultiAgentConfig};
+use super::serving_policy::ServingLifecycleState;
 use super::tools::ResponsesTool;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +26,8 @@ pub enum AgentState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredAgent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serving_lifecycle: Option<ServingLifecycleState>,
     pub identity: AgentIdentity,
     pub parent: Option<AgentIdentity>,
     pub turn: AgentTurnId,

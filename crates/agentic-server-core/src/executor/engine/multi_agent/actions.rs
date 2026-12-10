@@ -3,6 +3,7 @@ use crate::executor::{
     multi_agent::{AgentPhase, AgentState, collaboration::attribution},
     pipeline::AgentPipeline,
 };
+use crate::types::serving_policy::{ServingLifecycleEvent, ServingLifecycleState};
 use crate::types::{
     agent::{AgentCompletion, AgentIdentity, AgentTurnKey},
     agent_commands::{AgentCommand, AgentListing, AgentTarget, CollaborationResult, SpawnAgent},
@@ -92,6 +93,9 @@ impl MultiAgentRun {
                 context.generation += 1;
                 context.stored.last_task.clone_from(&task.message);
                 if !active {
+                    if let Some(state) = &mut context.stored.serving_lifecycle {
+                        state.restart();
+                    }
                     context.execution.restart();
                     context.stored.final_answer = None;
                 }
@@ -133,6 +137,7 @@ impl MultiAgentRun {
                 self.registry
                     .set_phase(turn, AgentPhase::WaitingForMailbox)
                     .map_err(registry_error)?;
+                self.observe_serving(turn, ServingLifecycleEvent::MailboxWaitStarted);
                 Ok(None)
             }
         }
@@ -155,6 +160,11 @@ impl MultiAgentRun {
             ));
         }
         let source = &self.contexts[&turn.agent];
+        let serving_lifecycle = source
+            .stored
+            .serving_lifecycle
+            .as_ref()
+            .map(|_| ServingLifecycleState::default());
         let history = fork_history(&source.stored.history, &task.fork_turns)?;
         let loaded_tools = source.stored.loaded_tools.clone();
         let bytes = serialized_size_up_to(&history, self.max_retained_bytes)
@@ -181,6 +191,7 @@ impl MultiAgentRun {
                 compacting: false,
                 inputs_during_round: Vec::new(),
                 stored: StoredAgent {
+                    serving_lifecycle,
                     identity: child.agent.clone(),
                     parent: Some(turn.agent.clone()),
                     turn: child.turn,

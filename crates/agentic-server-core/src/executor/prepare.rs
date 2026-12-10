@@ -77,6 +77,7 @@ mod tests {
         }))
         .unwrap();
         let mut ctx = RequestContext {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             original_request: request.clone(),
             enriched_request: request,

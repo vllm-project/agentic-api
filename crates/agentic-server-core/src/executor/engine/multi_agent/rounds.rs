@@ -13,6 +13,7 @@ use crate::executor::{
     request::{ExecutionContext, RequestContext},
 };
 use crate::tool::ToolSearchHandler;
+use crate::types::serving_policy::ServingLifecycleEvent;
 use crate::types::{
     agent::{AgentCompletion, AgentTurnKey},
     client_calls::{ClientCallId, ClientCallKind, ClientCallOwner, ClientCallRegistration},
@@ -24,7 +25,8 @@ use crate::types::{
 use std::borrow::Cow;
 
 use super::{
-    CompletedRound, CompletedWork, MAX_RUN_ROUNDS, MultiAgentRun, call_error, invalid, mail_input, registry_error,
+    CompletedRound, CompletedWork, MAX_RUN_ROUNDS, MultiAgentRun, call_error, invalid, mail_input, now_ms,
+    registry_error,
 };
 
 impl MultiAgentRun {
@@ -120,7 +122,16 @@ impl MultiAgentRun {
         } else {
             context.tool_search.clone()
         };
-        let ctx = RequestContext::fresh(request.clone(), request, self.payload.id.clone());
+        let mut ctx = RequestContext::fresh(request.clone(), request, self.payload.id.clone());
+        ctx.serving_lifecycle.clone_from(&context.stored.serving_lifecycle);
+        if let Some(state) = &mut ctx.serving_lifecycle {
+            state.parent_waiting = context
+                .stored
+                .parent
+                .as_ref()
+                .and_then(|parent| self.registry.get(parent))
+                .is_some_and(|parent| parent.state == AgentState::Active(AgentPhase::WaitingForMailbox));
+        }
         // Round tasks present through the response owner's relay, never the client queue.
         let streaming = pipeline.is_streaming();
         let relay = if streaming {
@@ -187,6 +198,7 @@ impl MultiAgentRun {
                 self.registry
                     .settle_turn(&turn, &AgentCompletion::Interrupted)
                     .map_err(registry_error)?;
+                self.observe_serving(&turn, ServingLifecycleEvent::TaskInterrupted);
                 // The interrupted turn frees a subagent slot.
                 self.resume_unread_agents();
                 return Ok(());
@@ -200,6 +212,7 @@ impl MultiAgentRun {
                     .compacting = false;
                 self.interrupted.remove(&turn);
                 if turn.agent.is_root() || pipeline.relay().has_live_agent_items(&turn.agent) {
+                    self.observe_serving(&turn, ServingLifecycleEvent::TaskFailed);
                     return Err(error);
                 }
                 self.settle_turn(&turn, &AgentCompletion::Failed(error.to_string()))
@@ -207,6 +220,7 @@ impl MultiAgentRun {
                 return Ok(());
             }
             AgentTaskOutcome::JoinFailed(error) => {
+                self.observe_serving(&turn, ServingLifecycleEvent::TaskFailed);
                 tracing::warn!(response_id = %self.payload.id, agent = %turn.agent,
                     turn = ?turn.turn, "agent task join failed");
                 return Err(ExecutorError::StreamError(format!("agent round task failed: {error}")));
@@ -247,7 +261,7 @@ impl MultiAgentRun {
         let CompletedRound {
             source,
             result: RoundResult { mut payload, decision },
-            execution,
+            mut execution,
             request,
             tool_search,
         } = completed;
@@ -262,6 +276,7 @@ impl MultiAgentRun {
             .contexts
             .get_mut(&turn.agent)
             .expect("completed work has a canonical context");
+        context.stored.serving_lifecycle = execution.serving_lifecycle.take();
         context.execution = execution;
         context.stored.history = request.input.input_items().map(Cow::into_owned).collect();
         context.stored.history.append(&mut context.inputs_during_round);
@@ -305,6 +320,7 @@ impl MultiAgentRun {
             return Ok(());
         }
         if has_client_calls {
+            self.observe_serving(turn, ServingLifecycleEvent::ClientToolsDispatched);
             self.registry
                 .set_phase(turn, AgentPhase::WaitingForClientOutputs)
                 .map_err(registry_error)?;
@@ -410,6 +426,9 @@ impl MultiAgentRun {
             return Ok(CompactionCommit::Stale);
         };
         context.compacted_generation = Some(context.generation);
+        if let Some(state) = &mut context.stored.serving_lifecycle {
+            state.observe(ServingLifecycleEvent::ContextReplaced, now_ms());
+        }
         let mut item = OutputItem::Compaction(item);
         item.set_agent(attribution(&agent));
         self.publish(item, pipeline).await?;

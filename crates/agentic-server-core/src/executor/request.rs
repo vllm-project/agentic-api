@@ -26,12 +26,15 @@ use crate::tool::{GatewayExecutorRegistration, GatewayExecutors, file_search::Fi
 use crate::types::io::{InOutItem, ToolChoice};
 use crate::types::model_capabilities::ModelCapabilities;
 use crate::types::request_response::RequestPayload;
+use crate::types::serving_policy::ServingLifecycleState;
 
 mod identity;
 
 /// Context built by `rehydrate`, threaded through the execute pipeline.
 #[derive(Debug)]
 pub struct RequestContext {
+    /// Bounded executor state used by an opt-in serving policy; never upstream request JSON.
+    pub serving_lifecycle: Option<ServingLifecycleState>,
     /// Private canonical tree for stored or connection-local continuation.
     pub multi_agent_tree: Option<ValidatedTreeCheckpoint>,
     /// Client request. Before relaxing the inference selector, an omitted `tool_choice`
@@ -63,6 +66,7 @@ impl RequestContext {
         response_id: String,
     ) -> Self {
         Self {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             original_request,
             enriched_request,

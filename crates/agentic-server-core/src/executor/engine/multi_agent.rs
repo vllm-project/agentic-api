@@ -9,6 +9,7 @@ mod delivery;
 mod guidance;
 mod history;
 mod rounds;
+mod serving;
 pub(super) use context::prepare_without_inference;
 use context::{RestoredAgents, fork_history, mail_input, prepare_agent, restore_agents};
 
@@ -135,7 +136,7 @@ impl MultiAgentRun {
         }
         let mut contexts = IndexMap::new();
         for stored in agents {
-            let context = prepare_agent(stored, &mut pipeline.request, exec, &budget).await?;
+            let context = Box::pin(prepare_agent(stored, &mut pipeline.request, exec, &budget)).await?;
             contexts.insert(context.stored.identity.clone(), context);
         }
         let request = &pipeline.request;

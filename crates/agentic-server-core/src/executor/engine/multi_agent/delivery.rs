@@ -16,6 +16,7 @@ use crate::types::{
         AgentMessage, AgentMessageContent, FunctionToolResultMessage, InputItem, MultiAgentAction,
         MultiAgentCallOutput, MultiAgentCallOutputContent, OutputItem, ToolCallOutput,
     },
+    serving_policy::ServingLifecycleEvent,
 };
 use crate::utils::common::{serialize_to_string, uuid7_str};
 
@@ -113,6 +114,7 @@ impl MultiAgentRun {
             self.registry
                 .set_phase(&turn, AgentPhase::Runnable)
                 .map_err(registry_error)?;
+            self.observe_serving(&turn, ServingLifecycleEvent::MailboxReady);
         }
         Ok(())
     }
@@ -124,11 +126,20 @@ impl MultiAgentRun {
     ) -> Result<(), RegistryError> {
         let parent = self.registry.get(&turn.agent).and_then(|agent| agent.parent.cloned());
         self.registry.settle_turn(turn, completion)?;
+        let event = match completion {
+            AgentCompletion::Finished(_) => ServingLifecycleEvent::TaskFinished,
+            AgentCompletion::Interrupted => ServingLifecycleEvent::TaskInterrupted,
+            AgentCompletion::Failed(_) => ServingLifecycleEvent::TaskFailed,
+        };
+        self.observe_serving(turn, event);
         if let Some(parent) = parent {
             self.contexts.get_mut(&parent).expect("parent exists").generation += 1;
         }
         if self.registry.resume_queued_task(&turn.agent) {
             let context = self.contexts.get_mut(&turn.agent).expect("agent exists");
+            if let Some(state) = &mut context.stored.serving_lifecycle {
+                state.restart();
+            }
             context.execution.restart();
             context.generation += 1;
             context.stored.final_answer = None;

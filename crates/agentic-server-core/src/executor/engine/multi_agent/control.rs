@@ -1,10 +1,12 @@
 //! Apply live input synchronously in the same owner that finalizes the tree.
 
 use super::MultiAgentRun;
+use super::now_ms;
 use crate::executor::multi_agent::{
     AgentPhase, AgentState, RunControlReceiver,
     control::{OutputCommand, OutputDecision},
 };
+use crate::types::serving_policy::ServingLifecycleEvent;
 use crate::types::{
     agent::AgentTurnKey,
     client_calls::{ClientToolOutput, ClientToolOutputBatch},
@@ -57,6 +59,9 @@ impl MultiAgentRun {
                     .awaiting_outputs()
                     .any(|call| call.owner.agent_turn.agent == identity)
             {
+                if let Some(serving) = &mut context.stored.serving_lifecycle {
+                    serving.observe(ServingLifecycleEvent::ToolResultsReceived, now_ms());
+                }
                 let turn = AgentTurnKey { agent: identity, turn };
                 // Membership, current turn, and active phase were checked above.
                 self.registry

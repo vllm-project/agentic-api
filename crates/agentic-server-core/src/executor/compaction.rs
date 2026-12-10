@@ -267,6 +267,8 @@ pub async fn compact_response(
         prompt_cache_retention: request.prompt_cache_retention,
         prompt_cache_options: request.prompt_cache_options,
         cache_salt: request.cache_salt,
+        priority: request.priority,
+        session_id: request.session_id,
         ..RequestPayload::default()
     };
     let ctx = rehydrate(payload, exec_ctx, None).await?;
@@ -406,6 +408,7 @@ mod tests {
             compact_threshold: Some(threshold),
         }]);
         RequestContext {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             original_request,
             enriched_request,
@@ -1243,6 +1246,7 @@ mod tests {
                 vec![InOutItem::Input(user_message("remember banana"))],
                 None,
                 &ResponseMetadata {
+                    serving_lifecycle: None,
                     multi_agent_tree: None,
                     model: "test-model".to_owned(),
                     previous_response_id: None,
