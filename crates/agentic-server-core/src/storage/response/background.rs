@@ -3,10 +3,10 @@
 use super::super::models::background::{self, FinishedRow, Writer};
 use super::super::models::{conversation, item, response};
 use super::super::types::item::encode;
+use super::super::types::response::encode_history;
 use super::super::types::{BackgroundStatus, FinishedTurn, QueuedTurn, ResponseCheckpoint, StorageError, StoreResult};
 use super::ResponseStore;
 use crate::types::request_response::ResponsePayload;
-use crate::utils::common::serialize_to_string;
 
 impl ResponseStore {
     /// Store a background turn as `queued` for `claim`'s owner, as [`Self::persist`] stores a finished turn: the
@@ -87,7 +87,7 @@ impl ResponseStore {
             item::create_in_tx(&mut tx, new_items, None).await?
         };
         item_ids.extend(created.into_iter().map(|item| item.id));
-        let history_item_ids_json = serialize_to_string(&item_ids)?;
+        let history_item_ids_json = encode_history(&item_ids)?;
         let finished = FinishedRow {
             id: response_id,
             history_item_ids: &history_item_ids_json,

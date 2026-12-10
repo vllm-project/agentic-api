@@ -84,6 +84,9 @@ flowchart LR
 Planned: stateful Messages and the Interactions API. See the [API reference](docs/api/index.md) for routing,
 authentication, retrieval, and WebSocket details.
 
+Export the generated OpenAPI contract with `cargo run -p agentic-server --example export_openapi > openapi.json`.
+The same routes register in Axum; CI checks the contract and uploads it as `agentic-api-openapi`.
+
 ## 🚀 Quickstart
 
 **1. Serve a model with vLLM.** Any recipe from [recipes.vllm.ai](https://recipes.vllm.ai) works:
