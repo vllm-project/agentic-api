@@ -79,7 +79,7 @@ pub async fn upstream_request(
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
 ) -> ExecutorResult<String> {
-    encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld).await?)
+    encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld, &ctx.response_id).await?)
 }
 
 async fn model_request<'a>(
@@ -88,6 +88,7 @@ async fn model_request<'a>(
     stream: bool,
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
+    retention_owner: &'a str,
 ) -> ExecutorResult<UpstreamRequest<'a>> {
     let files = exec_ctx.file_handler.resolve(&ctx.enriched_request.input).await?;
     let mut request = ctx.enriched_request.to_upstream_request(stream, &files)?;
@@ -141,7 +142,7 @@ async fn model_request<'a>(
         if explicit.is_none() {
             request.priority = Some(priority);
             if backend == Some(ServingHintsBackend::VllmKvHints) {
-                request.apply_vllm_retention_hints(decision, &ctx.response_id);
+                request.apply_vllm_retention_hints(decision, &ctx.response_id, retention_owner);
             }
         }
         tracing::info!(target: "agentic_api::serving_hints", response_id = %ctx.response_id,
@@ -181,6 +182,7 @@ fn round_model_request<'a>(
         stream,
         agent.agent_guidance(),
         withheld,
+        agent.retention_owner(),
     ))
 }
 

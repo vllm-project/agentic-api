@@ -152,6 +152,7 @@ impl MultiAgentRun {
             agent.set_execution_clock(clock.clone());
         }
         agent.set_agent_guidance(self.round_guidance(turn));
+        agent.set_retention_owner(&turn.agent);
         let mut execution = context.execution.clone();
         let source = AgentRoundId {
             agent: turn.agent.clone(),

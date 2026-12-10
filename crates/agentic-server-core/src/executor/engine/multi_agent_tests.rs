@@ -13,6 +13,8 @@ mod metrics;
 mod root_completion;
 #[path = "multi_agent_tests/service_tier.rs"]
 mod service_tier;
+#[path = "multi_agent_tests/serving_hints.rs"]
+mod serving_hints;
 #[path = "multi_agent_tests/shell_continuation.rs"]
 mod shell_continuation;
 #[path = "multi_agent_tests/stateless_replay.rs"]
@@ -34,7 +36,7 @@ use root_completion::{reasoning_only_recovery_output, root_completion_output};
 use serde_json::{Value, json};
 use shell_continuation::shell_review_output;
 use std::fmt::Write;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::{Barrier, Semaphore};
 
 #[test]
@@ -132,20 +134,25 @@ async fn setup_with_options(
     gate: Option<Arc<Semaphore>>,
     live_control: bool,
 ) -> (Arc<ExecutionContext>, tokio::task::JoinHandle<()>) {
-    setup_with_compaction_gate(gate, live_control, None).await
+    setup_with_compaction_gate(gate, live_control, None, None).await
 }
 
 async fn setup_with_compaction_gate(
     gate: Option<Arc<Semaphore>>,
     live_control: bool,
     compaction_gate: Option<(Arc<tokio::sync::Notify>, Arc<Semaphore>)>,
+    requests: Option<Arc<Mutex<Vec<Value>>>>,
 ) -> (Arc<ExecutionContext>, tokio::task::JoinHandle<()>) {
     let barrier = Arc::new(Barrier::new(2));
     let app = Router::new().route("/v1/responses", post(move |Json(request): Json<Value>| {
         let barrier = barrier.clone();
         let gate = gate.clone();
         let compaction_gate = compaction_gate.clone();
+        let requests = requests.clone();
         async move {
+            if let Some(requests) = requests {
+                requests.lock().unwrap().push(request.clone());
+            }
             assert!(request.get("multi_agent").is_none());
             assert!(!request.to_string().contains("enc_"), "encrypted replay state must not reach inference");
             assert!(request["input"].as_array().unwrap().iter().all(|item| !matches!(
@@ -187,7 +194,11 @@ async fn setup_with_compaction_gate(
                     vec![message(&format!("{child} assessment"))]
                 } else {
                     barrier.wait().await; // Fails if children are executed sequentially.
-                    vec![function(&call_id, "get_proposal", json!({"proposal": child}))]
+                    if input.iter().any(|item| has_message_text(item, "Compare proposals retention owners")) {
+                        vec![function(&call_id, "list_agents", json!({}))]
+                    } else {
+                        vec![function(&call_id, "get_proposal", json!({"proposal": child}))]
+                    }
                 }
             } else if input.iter().any(|item| item["type"] == "function_call_output" && item["call_id"] == "spawn_alpha") {
                 if input.iter().filter(|item| item["content"].as_str().is_some_and(|text| text.contains("Message Type: FINAL_ANSWER"))).count() == 2 {

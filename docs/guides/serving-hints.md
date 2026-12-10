@@ -118,8 +118,11 @@ A deployment's gateway `tenant_id` is not substituted for a salt or session ID.
 The session ID owns retention hints and is independent of Responses history.
 It does not reconstruct history or replace `previous_response_id`. Use distinct
 IDs for independently managed sessions. Without a caller session ID, automatic
-retention uses the current response ID, shared across its internal rounds. Later
-HTTP requests should provide a stable session ID to renew the same ownership scope.
+retention uses the current response ID, scoped to each agent in a multi-agent run.
+Each agent reuses its fallback owner across internal rounds, so sibling agents
+cannot overwrite one another's retention priority or TTL. Explicit caller session
+IDs are forwarded unchanged. Later HTTP requests should provide a stable session
+ID to renew the same ownership scope.
 
 Request metadata is preserved through internal tool rounds. Clients resend it on
 external continuations. Stored Responses and agent checkpoints retain compact

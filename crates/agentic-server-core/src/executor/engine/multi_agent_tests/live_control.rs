@@ -851,7 +851,8 @@ async fn control_injection_before_during_and_after_compaction_keeps_call_linkage
     ] {
         let started = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(Semaphore::new(0));
-        let (exec, server) = setup_with_compaction_gate(None, false, Some((started.clone(), release.clone()))).await;
+        let (exec, server) =
+            setup_with_compaction_gate(None, false, Some((started.clone(), release.clone())), None).await;
         let work = async {
             let ctx = crate::executor::rehydrate::rehydrate(request(), &exec, None)
                 .await
@@ -935,7 +936,8 @@ async fn sibling_output_and_mail_are_preserved_during_root_compaction() {
     for send_mail in [false, true] {
         let started = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(Semaphore::new(0));
-        let (exec, server) = setup_with_compaction_gate(None, false, Some((started.clone(), release.clone()))).await;
+        let (exec, server) =
+            setup_with_compaction_gate(None, false, Some((started.clone(), release.clone())), None).await;
         let work =
             async {
                 let ctx = crate::executor::rehydrate::rehydrate(request(), &exec, None)
@@ -1031,7 +1033,7 @@ async fn sibling_output_and_mail_are_preserved_during_root_compaction() {
 async fn disconnect_during_compaction_cancels_control_without_publishing() {
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(Semaphore::new(0));
-    let (exec, server) = setup_with_compaction_gate(None, false, Some((started.clone(), release.clone()))).await;
+    let (exec, server) = setup_with_compaction_gate(None, false, Some((started.clone(), release.clone())), None).await;
     let work = async {
         let mut payload = request();
         payload.input = ResponsesInput::Text("simple compaction test".into());

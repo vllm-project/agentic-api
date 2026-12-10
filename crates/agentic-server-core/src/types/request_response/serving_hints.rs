@@ -52,11 +52,16 @@ struct VllmTokenRange {
 
 impl<'a> UpstreamRequest<'a> {
     /// Protect the completed prefix, including generated tool calls, during the expected wait.
-    pub(crate) fn apply_vllm_retention_hints(&mut self, decision: ServingDecision, response_id: &'a str) {
+    pub(crate) fn apply_vllm_retention_hints(
+        &mut self,
+        decision: ServingDecision,
+        response_id: &'a str,
+        retention_owner: &'a str,
+    ) {
         if decision.priority == 0 || self.extra.contains_key("kv_hints") {
             return;
         }
-        self.session_id.get_or_insert(response_id);
+        self.session_id.get_or_insert(retention_owner);
         self.kv_hints = Some(VllmKvHints {
             protocol_version: "0.1",
             message_id: response_id,

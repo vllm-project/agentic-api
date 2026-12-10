@@ -16,6 +16,7 @@ use crate::executor::response_events::ResponseEventSink;
 use crate::executor::telemetry::metrics::ExecutionClock;
 use crate::executor::translate::{Translation, TranslationContext};
 use crate::tool::{ToolRegistry, ToolSearchMetadata, ToolSearchState};
+use crate::types::agent::AgentIdentity;
 use crate::types::io::InputMessage;
 use crate::types::request_response::ResponsePayload;
 use crate::types::tools::ResponsesTool;
@@ -49,6 +50,8 @@ pub(super) struct AgentPipeline {
     round: Option<RoundIngestion>,
     cancellation: CancellationToken,
     agent_guidance: Option<InputMessage>,
+    /// Model-facing fallback scope; sibling agents must not replace each other's KV holds.
+    retention_owner: Option<String>,
     /// Set after a `max_tool_calls` refusal; later rounds omit gateway-executed tools.
     builtin_tools_withheld: bool,
     /// Timing state of the execution this pipeline serves, when it streams.
@@ -79,6 +82,14 @@ impl AgentPipeline {
 
     pub(super) fn agent_guidance(&self) -> Option<&InputMessage> {
         self.agent_guidance.as_ref()
+    }
+
+    pub(super) fn set_retention_owner(&mut self, agent: &AgentIdentity) {
+        self.retention_owner = Some(format!("{}{agent}", self.request.response_id));
+    }
+
+    pub(super) fn retention_owner(&self) -> &str {
+        self.retention_owner.as_deref().unwrap_or(&self.request.response_id)
     }
 
     pub(super) fn withhold_builtin_tools(&mut self) {
@@ -116,6 +127,7 @@ impl AgentPipeline {
             round: None,
             cancellation: CancellationToken::new(),
             agent_guidance: None,
+            retention_owner: None,
             control: None,
             steering: None,
             builtin_tools_withheld: false,
