@@ -1175,7 +1175,7 @@ fn terminal_output_rejects_duplicate_tool_search_call_ids() {
 }
 
 #[test]
-fn native_done_cannot_reuse_synthetic_identity_after_terminal_event() {
+fn native_done_after_terminal_is_absorbed_and_cannot_reuse_synthetic_identity() {
     let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
     let context = test_context(HashMap::from([("tool_search".to_owned(), ToolType::ToolSearch)]));
     let mut translator = TranslationDispatcher::new(context);
@@ -1210,12 +1210,12 @@ fn native_done_cannot_reuse_synthetic_identity_after_terminal_event() {
         }
     });
 
-    let error = RoundIngestion::translate_line(&mut accumulator, SseLine::parse(&sse(&native_done)), &mut translator)
-        .expect_err("native done must not reuse a synthetic call identity");
-    assert!(matches!(
-        error,
-        ExecutorError::Tool(crate::tool::ToolError::InvalidUpstreamToolSearch)
-    ));
+    let absorbed =
+        RoundIngestion::translate_line(&mut accumulator, SseLine::parse(&sse(&native_done)), &mut translator)
+            .expect("a late event after a terminal is absorbed, not rejected");
+    assert!(absorbed.is_none());
+    let payload = accumulator.finalize("test", None);
+    assert!(matches!(payload.output.as_slice(), [OutputItem::FunctionCall(_)]));
 }
 
 #[test]

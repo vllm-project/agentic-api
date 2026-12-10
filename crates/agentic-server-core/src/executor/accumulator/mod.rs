@@ -151,11 +151,29 @@ impl ResponseAccumulator {
         self.process_event_frame(frame)
     }
 
+    /// Whether this round has already settled on its first terminal event and
+    /// can discard everything that follows.
+    fn absorbs_post_terminal_input(&self) -> bool {
+        self.validation == Validation::Lenient && self.stream_lifecycle == StreamLifecycle::Terminal
+    }
+
     pub(super) fn normalize_line(&self, line: ClassifiedSseLine) -> ExecutorResult<Option<EventFrame>> {
         let ClassifiedSseLine::Data(data) = line else {
             return Ok(None);
         };
-        let Some(frame) = normalize_sse_data_checked(&data).map_err(|error| invalid_stream(error.to_string()))? else {
+        let frame = match normalize_sse_data_checked(&data) {
+            Ok(frame) => frame,
+            Err(error) => {
+                // A lenient round keeps its first terminal outcome even when a
+                // late frame cannot be normalized, such as an invalid
+                // `output_index`. Strict rounds still reject the frame.
+                if self.absorbs_post_terminal_input() {
+                    return Ok(None);
+                }
+                return Err(invalid_stream(error.to_string()));
+            }
+        };
+        let Some(frame) = frame else {
             if self.validation == Validation::Strict {
                 return Err(invalid_stream("upstream stream contains a malformed data frame"));
             }
@@ -188,6 +206,28 @@ impl ResponseAccumulator {
     }
 
     fn process_normalized_event(&mut self, frame: &EventFrame) -> ExecutorResult<EventDisposition> {
+        if self.stream_lifecycle == StreamLifecycle::Terminal {
+            if self.validation == Validation::Strict {
+                return Err(invalid_stream(
+                    "upstream stream contains an event after its terminal event",
+                ));
+            }
+            let repeated_terminal = match (&frame.payload, frame.event_type) {
+                (EventPayload::Response { id, .. }, SSEEventType::ResponseCompleted) => {
+                    self.status == ResponseStatus::Completed && self.same_response(id)
+                }
+                (EventPayload::Response { id, .. }, SSEEventType::ResponseFailed) => {
+                    self.status == ResponseStatus::Error && self.same_response(id)
+                }
+                (EventPayload::Response { id, .. }, SSEEventType::ResponseIncomplete) => {
+                    self.status == ResponseStatus::Incomplete && self.same_response(id)
+                }
+                _ => false,
+            };
+            if !repeated_terminal {
+                return Ok(EventDisposition::Ignore);
+            }
+        }
         let validated = match self.validation {
             Validation::Strict => {
                 let validated = validate_frame(frame).map_err(|error| invalid_stream(error.to_string()))?;
@@ -200,14 +240,16 @@ impl ResponseAccumulator {
         self.process_event_checked(frame, validated.as_ref())
     }
 
+    /// Whether a terminal event belongs to the response this stream captured.
+    /// An empty captured or event id cannot be compared, so it is accepted; a
+    /// different non-empty id is a second response leaking into the stream, and
+    /// its terminal is absorbed instead of overwriting the first one.
+    fn same_response(&self, id: &str) -> bool {
+        self.response_id.is_empty() || id.is_empty() || id == self.response_id.as_str()
+    }
+
     fn validate_strict_transition(&mut self, frame: &EventFrame) -> ExecutorResult<()> {
         let event_name = frame.wire.event_type.as_deref().unwrap_or("streaming event");
-        if self.stream_lifecycle == StreamLifecycle::Terminal {
-            return Err(invalid_stream(
-                "upstream stream contains an event after its terminal event",
-            ));
-        }
-
         match (&frame.event_type, &frame.payload) {
             (SSEEventType::ResponseCreated, EventPayload::Response { .. }) => {
                 if self.stream_lifecycle != StreamLifecycle::AwaitingCreated {

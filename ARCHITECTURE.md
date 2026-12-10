@@ -1445,6 +1445,14 @@ streaming, and `active_text.rs` owns message parts and reasoning text/summary ac
 `terminal.rs` owns terminal reconciliation, finalization, and steering cuts. Both JSON
 and SSE use the same finalization state.
 
+The response lifecycle is absorbing at its terminal for both validation policies:
+strict rejects any event after a terminal event, and lenient ignores late events
+except a repeated terminal of the same status, which refreshes usage and terminal
+details without resurrecting the stream, changing the response identity, appending
+output, or altering the terminal outcome the client already received. Absorption also
+covers late frames that normalization rejects, such as an invalid `output_index`,
+because normalization runs before the lifecycle guard; strict rounds still reject them.
+
 Shared `response.content_part.*` events identify an item by output index and item ID,
 not by content type. Normalization parses a typed completed part; the existing slot
 resolves whether it belongs to a message or an agent message. Each owner's state
