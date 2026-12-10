@@ -3,6 +3,7 @@
 pub mod background;
 pub mod conversation;
 pub(crate) mod file_search;
+pub(crate) mod idempotency_key;
 pub mod item;
 pub(crate) mod message_thread;
 pub mod response;

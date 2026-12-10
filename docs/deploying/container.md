@@ -208,10 +208,11 @@ check and fails for populated databases below the migration-9 cutoff, if require
 nullability, primary/foreign-key/CHECK constraints, or the conversation sequence index are missing, or if persistence integer
 columns still need widening. Every startup requires `message_threads` from migration `0012_message_threads.sql`,
 including its state/checkpoint/lease CHECK constraints and SELECT/INSERT/UPDATE/DELETE privileges, even when clients
-send no thread requests. It also requires the `file_search_files.purpose` column from migration 0013 and the
-background-response columns from migration 0014. Apply the repository migrations through
-`0011_file_search_vec_map.sql` to an empty schema with a DDL-capable migration role, then apply migrations 0012–0014
-in order and widen the integer columns in one transaction before starting the DML-only gateway role. For an existing
+send no thread requests. It also requires the `file_search_files.purpose` column from migration 0013, the
+background-response columns from migration 0014, and the `idempotency_keys` table from migration 0015, with its
+CHECK constraints and SELECT/INSERT/UPDATE/DELETE privileges, even when idempotency records are off. Apply the
+repository migrations through `0011_file_search_vec_map.sql` to an empty schema with a DDL-capable migration role,
+then apply migrations 0012–0015 in order and widen the integer columns in one transaction before starting the DML-only gateway role. For an existing
 compatible schema, apply only the migrations not already installed. Run the example below from the repository root with
 `psql -v ON_ERROR_STOP=1` so any statement failure stops the script:
 
@@ -220,6 +221,7 @@ BEGIN;
 \i crates/agentic-server-core/migrations/0012_message_threads.sql
 \i crates/agentic-server-core/migrations/0013_file_search_purpose.sql
 \i crates/agentic-server-core/migrations/0014_background_responses.sql
+\i crates/agentic-server-core/migrations/0015_idempotency_keys.sql
 ALTER TABLE conversations
     ALTER COLUMN created_at TYPE BIGINT USING created_at::BIGINT;
 ALTER TABLE items
@@ -232,7 +234,8 @@ COMMIT;
 
 Migration 0013 adds and backfills `file_search_files.purpose` as `TEXT NOT NULL`. Migration 0014 adds the nullable
 `responses.background_status`, `background_owner`, and `background_lease_expires_at` columns and a partial index.
-The compatibility check requires both migrations before rollout, even when background jobs are unused.
+Migration 0015 creates the `idempotency_keys` table and its expiry index. The compatibility check requires all three
+migrations before rollout, even when background jobs and idempotency records are unused.
 
 Enable automated backups and point-in-time recovery in the managed database service according to the deployment's recovery-point and recovery-time requirements. Test restores separately; gateway replicas do not create database backups.
 

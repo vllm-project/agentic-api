@@ -3,6 +3,7 @@ use thiserror::Error;
 
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
+use crate::executor::modes::idempotency::IdempotencyError;
 use crate::tool::{ToolError, UpstreamRequestError};
 use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
@@ -181,6 +182,9 @@ pub enum ExecutorError {
 
     #[error(transparent)]
     Background(#[from] BackgroundError),
+
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
 }
 
 impl From<UpstreamRequestError> for ExecutorError {
@@ -239,6 +243,7 @@ impl ExecutorError {
                 StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
             }
             Self::Background(error) => error.http_status(),
+            Self::Idempotency(error) => error.http_status(),
             Self::Storage(StorageError::PreviousResponseNotFound { .. })
             | Self::ConversationLocked { .. }
             | Self::Tool(
@@ -293,7 +298,8 @@ impl ExecutorError {
                 },
             },
             Self::Background(error) => error.error_type(),
-            Self::ConversationLocked { .. }
+            Self::Idempotency(_)
+            | Self::ConversationLocked { .. }
             | Self::Tool(
                 ToolError::Config(_)
                 | ToolError::MissingOutput { .. }
@@ -344,6 +350,7 @@ impl ExecutorError {
     pub fn error_code(&self) -> &'static str {
         match self.client_visible_error() {
             Self::Background(error) => error.code(),
+            Self::Idempotency(error) => error.code(),
             Self::ConversationLocked { .. } => "conversation_locked",
             Self::Storage(StorageError::PreviousResponseNotFound { .. }) => "previous_response_not_found",
             Self::Conflict(_) => "response_already_stored",

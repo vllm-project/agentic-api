@@ -13,7 +13,7 @@ use crate::executor::gateway::GatewaySchedulerPolicy;
 use crate::executor::inference::direct::DirectInferenceBackend;
 use crate::executor::messages_context::MessagesState;
 use crate::executor::messages_server_tools::sealing::MessagesResultKey;
-use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
+use crate::executor::modes::{ConversationHandler, FileHandler, IdempotencyHandler, ResponseHandler};
 use crate::executor::multi_agent::ValidatedTreeCheckpoint;
 use crate::executor::session::ResponseContinuation;
 use crate::executor::telemetry::ExecutorMetrics;
@@ -126,6 +126,8 @@ pub struct ExecutionContext {
     pub gateway_executors: GatewayExecutors,
     /// Messages-specific runtime services and tool policy.
     pub messages: MessagesState,
+    /// Opt-in `Idempotency-Key` records for `POST /v1/responses`.
+    pub idempotency: IdempotencyHandler,
     /// Base URL for the LLM backend, e.g. `"http://localhost:8000"`.
     pub llm_base_url: String,
     /// Maximum wait for the next body chunk in a streaming request, including HTTP error bodies.
@@ -316,6 +318,7 @@ impl ExecutionContext {
                 threads: MessagesThreadStore::new(Arc::clone(&pool)),
                 ..settings.messages
             },
+            idempotency: IdempotencyHandler::new(Arc::clone(&pool), cfg.responses.idempotency_key_ttl),
             llm_base_url: cfg.llm_api_base.clone(),
             streaming_timeout: settings.streaming_timeout,
             gateway_scheduler_policy: GatewaySchedulerPolicy::new(cfg.tools.max_concurrent_gateway_calls),

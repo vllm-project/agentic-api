@@ -27,6 +27,7 @@ pub mod schema;
 pub(crate) mod models;
 
 // Response storage operations
+pub mod idempotency;
 pub mod messages;
 pub mod response;
 

@@ -99,6 +99,10 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
                          ('message_threads', 'INSERT'), \
                          ('message_threads', 'UPDATE'), \
                          ('message_threads', 'DELETE'), \
+                         ('idempotency_keys', 'SELECT'), \
+                         ('idempotency_keys', 'INSERT'), \
+                         ('idempotency_keys', 'UPDATE'), \
+                         ('idempotency_keys', 'DELETE'), \
                          ('conversations', 'SELECT'), \
                          ('conversations', 'INSERT'), \
                          ('conversations', 'UPDATE'), \
@@ -128,7 +132,7 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
                          ('file_search_vec_map', 'DELETE') \
                  ) \
                  SELECT current_setting('transaction_read_only') = 'off' \
-                    AND COUNT(table_relation.oid) = 31 \
+                    AND COUNT(table_relation.oid) = 35 \
                     AND COALESCE(BOOL_AND( \
                         has_table_privilege(current_user, table_relation.oid, required.privilege) \
                     ), false) \
@@ -155,6 +159,7 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
             }
             for statement in [
                 "SELECT message_id, owner_hash, checkpoint, state, lease_token, lease_until, expires_at FROM message_threads LIMIT 0",
+                "SELECT key_hash, request_hash, state, lease_token, lease_until, response_id, expires_at FROM idempotency_keys LIMIT 0",
                 "SELECT id FROM conversations LIMIT 0",
                 "SELECT id FROM items LIMIT 0",
                 "SELECT id, background_status, background_owner, background_lease_expires_at FROM responses LIMIT 0",

@@ -6,11 +6,21 @@ All notable changes to Agentic API are documented here.
 
 ### Upgrade notes
 
+- Migration `0015_idempotency_keys.sql` creates the `idempotency_keys` table. Supervisor-managed schemas must apply it
+  before the upgraded gateway starts, even when idempotency records are off.
 - `agentic_core`'s `AllowedTool` changes from a `type_`/`name` struct to an enum by entry kind; embedders that build
   or match `allowed_tools` entries should read the `agentic_core` entry under Changed.
 - Responses stored by earlier versions with `allowed_tools` entries still continue. A response stored by this version
   may hold an entry such as `{"type":"shell"}`, which an earlier version cannot read, so roll back only with fresh
   response storage or after those responses expire.
+
+### Added
+
+- `POST /v1/responses` honours an `Idempotency-Key` header when `idempotency_key_ttl_seconds` (or
+  `AGENTIC_IDEMPOTENCY_KEY_TTL_SECONDS`) is set (#658). A retry of a `store: true` request with the same key and body
+  returns the stored response without running inference; another body, a duplicate while the first request runs,
+  and a retry of a streamed request return `409`. Keys belong to the OIDC principal, or else to the forwarded credential, and are
+  not forwarded upstream. Records are off by default and expire after the configured lifetime.
 
 ### Changed
 
