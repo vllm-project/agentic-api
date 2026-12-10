@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Replay SemiAnalysis AgentX traces through native and HTTP-backed gateways.
+
+Uses the pinned AgentX harness for reconstruction, scheduling, and metrics. This
+script only prepares its file input, runs matched arms, and collects reports.
+See crates/agentic-server/benches/client/response_provider/README.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+from benchmark_cpu import interrupted, measure, process, summarize_samples
+
+AGENTX_VERSION = "1.0.14"
+DATASET_SHA256 = "e39cd2ff3eba21d4a3664be51da743ac3d2149a1933898cafc7bfeac8147eeef"
+METRICS = (
+    "request_count", "error_request_count", "context_overflow_count",
+    "time_to_first_token", "inter_token_latency", "request_latency",
+    "request_throughput", "output_token_throughput", "input_sequence_length",
+    "output_sequence_length", "osl_mismatch_count", "osl_mismatch_diff_pct",
+)
+
+
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return number
+
+
+def gateway_url(value: str) -> str:
+    parsed = urllib.parse.urlsplit(value)
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname
+            or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or parsed.path.rstrip("/") not in ("", "/v1")):
+        raise argparse.ArgumentTypeError("use a gateway HTTP(S) origin, optionally ending in /v1")
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
+
+
+def arguments(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--agentx", default="agentx", help="AgentX 1.0.14 executable in an isolated environment")
+    parser.add_argument("--native-url", type=gateway_url, help="agentic-server-native gateway origin")
+    parser.add_argument("--http-url", type=gateway_url, help="agentic-server gateway origin (not the vLLM server)")
+    parser.add_argument("--native-description", default="Unverified native engine configuration")
+    parser.add_argument("--http-description", default="Unverified HTTP engine configuration")
+    for arm in ("native", "http"):
+        parser.add_argument(f"--{arm}-frontend", action="append", type=process, default=[],
+                            help="NAME=PID; repeat for each local frontend worker to collect CPU")
+        parser.add_argument(f"--{arm}-engine", action="append", type=process, default=[],
+                            help="NAME=PID; reported separately from frontend CPU")
+    parser.add_argument("--model", required=True, help="same served model ID on both gateways")
+    parser.add_argument("--tokenizer", help="tokenizer repository or local snapshot; defaults to --model")
+    parser.add_argument("--tokenizer-revision", default="main", help="prefer an immutable revision or local snapshot")
+    parser.add_argument("--traces-jsonl", type=Path, required=True, help="downloaded AgentX Weka traces.jsonl")
+    parser.add_argument("--max-context-length", type=positive_int, required=True,
+                        help="filter whole trajectories by recorded prompt+output size; leave template headroom")
+    parser.add_argument("--concurrency", type=positive_int, nargs="+", default=[1, 4, 10], help="trajectory lanes per run")
+    parser.add_argument("--duration", type=positive_int, default=900, help="profiling seconds per arm and concurrency")
+    parser.add_argument("--warmup-per-lane", type=positive_int, default=10)
+    parser.add_argument("--dataset-entries", type=positive_int, default=393)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--repetitions", type=positive_int, default=1, help="alternates arm order between repetitions")
+    parser.add_argument("--first", choices=("native", "http"), default="native")
+    parser.add_argument("--grace-period", type=positive_int, default=120)
+    parser.add_argument("--request-timeout", type=positive_int, default=600)
+    parser.add_argument("--wall-timeout", type=positive_int, default=7200, help="hard wall-clock limit per subprocess")
+    parser.add_argument("--output", type=Path, required=True, help="new artifact directory; never overwrites a run")
+    parser.add_argument("--smoke", action="store_true", help="allow duration <900s for integration validation")
+    parser.add_argument("--dry-run", action="store_true", help="prepare traces and commands without contacting gateways")
+    args = parser.parse_args(argv)
+    if not args.native_url and not args.http_url:
+        parser.error("supply --native-url and/or --http-url")
+    if args.native_url and args.native_url == args.http_url:
+        parser.error("the two arms must use distinct gateway origins")
+    if args.duration < 900 and not args.smoke:
+        parser.error("AgentX requires >=900 profiling seconds; use --smoke for a shorter validation run")
+    if args.wall_timeout <= args.duration:
+        parser.error("--wall-timeout must exceed --duration to allow setup, warmup, and drain")
+    for arm in ("native", "http"):
+        entries = getattr(args, arm + "_frontend") + getattr(args, arm + "_engine")
+        if entries and (not getattr(args, arm + "_url") or not getattr(args, arm + "_frontend")):
+            parser.error(f"--{arm}-frontend and --{arm}-url are required for CPU measurement")
+        if len(dict(entries)) != len(entries) or len({pid for _, pid in entries}) != len(entries):
+            parser.error(f"{arm}: process labels and PIDs must be unique")
+    args.output = args.output.resolve()
+    args.traces_jsonl = args.traces_jsonl.resolve()
+    args.tokenizer = args.tokenizer or args.model
+    return args
+
+
+def write_json(path: Path, value: object) -> None:
+    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+
+
+def prepare_traces(source: Path, destination: Path) -> dict:
+    """Split HF JSONL into the individual JSON files the Weka file loader accepts.
+
+    Keep corpus order and every trace field intact. AgentX owns schema validation,
+    whole-trajectory context filtering, model mapping, and fork/join reconstruction.
+    """
+    destination.mkdir()
+    digest = hashlib.sha256()
+    count = 0
+    ids = set()
+    with source.open("rb") as stream:
+        for line_number, line in enumerate(stream, 1):
+            digest.update(line)
+            if not line.strip():
+                continue
+            trace = json.loads(line)
+            if not isinstance(trace, dict) or not isinstance(trace.get("id"), str) or "requests" not in trace:
+                raise ValueError(f"line {line_number}: expected a Weka trace object with id and requests")
+            if trace["id"] in ids:
+                raise ValueError(f"line {line_number}: duplicate trace ID {trace['id']}")
+            ids.add(trace["id"])
+            (destination / f"{count:06d}.json").write_bytes(line)
+            count += 1
+    if not count:
+        raise ValueError("trace file contains no traces")
+    sha = digest.hexdigest()
+    return {"source": str(source), "sha256": sha, "root_traces": count,
+            "matches_pinned_062126_256k": sha == DATASET_SHA256}
+
+
+def command(args: argparse.Namespace, url: str, directory: Path, concurrency: int) -> list[str]:
+    result = [
+        # AgentX cannot certify local corpus identity, even when its bytes match
+        # the pinned HF download. Keep its scheduler but label these local runs
+        # as custom comparisons, never official submissions.
+        args.agentx, "profile", "--scenario", "agentx", "--unsafe-override",
+        "--model", args.model, "--tokenizer", args.tokenizer,
+        "--tokenizer-revision", args.tokenizer_revision,
+        "--url", url, "--endpoint-type", "responses", "--endpoint", "/v1/responses",
+        "--streaming", "--use-server-token-count=false", "--extra-inputs",
+        '{"store":false,"temperature":0,"top_p":1,"ignore_eos":true}',
+        "--custom-dataset-type", "weka-trace", "--input-file", str(args.output / "traces"),
+        "--max-context-length", str(args.max_context_length),
+        "--num-dataset-entries", str(args.dataset_entries),
+        "--random-seed", str(args.seed), "--concurrency", str(concurrency),
+        "--benchmark-duration", str(args.duration),
+        "--warmup-requests-per-lane", str(args.warmup_per_lane),
+        "--warmup-grace-period", str(args.request_timeout),
+        "--benchmark-grace-period", str(args.grace_period),
+        "--request-timeout-seconds", str(args.request_timeout),
+        "--cache-bust", "first-turn-prefix",
+        "--no-gpu-telemetry", "--ui", "none", "--export-level", "records",
+        "--artifact-dir", str(directory),
+    ]
+    return result
+
+
+def probe(url: str, model: str) -> dict:
+    with urllib.request.urlopen(url + "/ready", timeout=10) as response:
+        if response.status != 200:
+            raise ValueError(f"{url}: gateway is not ready")
+    with urllib.request.urlopen(url + "/v1/models", timeout=10) as response:
+        models = json.load(response)
+    if model not in [item.get("id") for item in models.get("data", [])]:
+        raise ValueError(f"{url}: served model {model!r} is missing")
+    return models
+
+
+def run_process(argv: list[str], log: Path, env: dict[str, str], timeout: int) -> int:
+    with log.open("w") as output:
+        process = subprocess.Popen(argv, stdout=output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        try:
+            return process.wait(timeout=timeout)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+
+
+def collect_result(directory: Path, returncode: int) -> dict:
+    path = directory / "profile_export_aiperf.json"
+    result = {"returncode": returncode, "status": "failed", "metrics": {}, "problems": []}
+    if not path.exists():
+        result["problems"].append("AgentX did not write its metrics summary; inspect agentx.log")
+        return result
+    data = json.loads(path.read_text())
+    result.update({"metrics": {key: data[key] for key in METRICS if key in data},
+                   "metadata": data.get("metadata", {}), "error_summary": data.get("error_summary"),
+                   "was_cancelled": data.get("was_cancelled", False), "summary": str(path)})
+    successful = data.get("request_count", {}).get("avg", 0) or 0
+
+    errors = data.get("error_request_count", {}).get("avg", 0) or 0
+    overflows = data.get("context_overflow_count", {}).get("avg", 0) or 0
+    # AgentX omits zero-valued error counters from its JSON export.
+    result.update(successful_requests=successful, failed_requests=errors, context_overflows=overflows)
+    if returncode:
+        result["problems"].append(f"AgentX exited {returncode}")
+    if not successful:
+        result["problems"].append("no successful profiling requests")
+    if errors or overflows:
+        result["problems"].append(f"{errors} request errors, {overflows} context overflows")
+    if result["was_cancelled"]:
+        result["problems"].append("run was cancelled")
+    if not result["problems"]:
+        result["status"] = "ok"
+    return result
+
+
+def profiling_cpu(directory: Path, frontend_names: list[str]) -> dict:
+    """Bracket the profiling requests with CPU samples, excluding harness setup.
+
+    Use exported Unix timestamps rather than timezone-dependent summary strings.
+    The at-most-one-sample boundary overhang is explicit in the result; the CPU
+    window includes idle gaps between profiling requests and the final drain.
+    """
+    with (directory / "profile_export.jsonl").open() as stream:
+        records = [json.loads(line) for line in stream]
+    metadata = [record["metadata"] for record in records
+                if record["metadata"].get("benchmark_phase") == "profiling"]
+    if not metadata:
+        raise ValueError("no AgentX profiling request timestamps for CPU attribution")
+    start = min(item["request_start_ns"] for item in metadata) / 1e9
+    end = max(item["request_end_ns"] for item in metadata) / 1e9
+    if any(record["metadata"].get("benchmark_phase") == "warmup"
+           and record["metadata"]["request_end_ns"] / 1e9 > start for record in records):
+        raise ValueError("warmup requests overlap profiling; CPU cannot be attributed independently")
+    with (directory / "cpu-samples.jsonl").open() as stream:
+        samples = [json.loads(line) for line in stream]
+    before = [i for i, sample in enumerate(samples) if sample["unix"] <= start]
+    after = [i for i, sample in enumerate(samples) if sample["unix"] >= end]
+    if not before or not after or before[-1] >= after[0]:
+        raise ValueError("CPU samples do not bracket the complete profiling interval")
+    selected = samples[before[-1]:after[0] + 1]
+    result = summarize_samples(selected, frontend_names)
+    result.update(window="first profiling request send through last profiling request completion",
+                  profiling_records=len(metadata), start_overhang_ms=(start - selected[0]["unix"]) * 1000,
+                  end_overhang_ms=(selected[-1]["unix"] - end) * 1000)
+    # Detect missing telemetry rather than silently attributing setup/warmup CPU
+    # to profiling. Normal polling is 100 ms; allow modest scheduling jitter.
+    if max(result["start_overhang_ms"], result["end_overhang_ms"]) > 500:
+        raise ValueError("CPU boundary samples are more than 500 ms from profiling")
+    write_json(directory / "cpu-profile.json", result)
+    return result
+
+
+def report(output: Path, runs: list[dict]) -> None:
+    write_json(output / "comparison.json", runs)
+    lines = [
+        "# Gateway inference backend comparison", "",
+        "Both arms use POST /v1/responses with SSE and store:false. Tokens are client-tokenized estimates.",
+        "AgentX replays traffic shape with synthetic content; it does not execute the original tools.",
+        "Compare engine/model/template/cache settings in manifest.json before interpreting differences.",
+        "Time-bounded replay can complete different request mixes. Inspect counts, lengths, errors, and per-request records.",
+        "Output-length mismatches can reflect retokenization or generation differences and limit throughput comparisons.",
+        "Local corpus runs are custom comparisons, not official AgentX submissions; inspect scenario metadata.",
+        "Smoke runs are integration validation only, not performance conclusions.", "",
+    ]
+    latency_lines = [
+        "| Run | Status | Requests | Errors | Output length mismatches | TTFT p50 | TTFT p95 | ITL p50 | Output tokens/s |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for run in runs:
+        metrics = run.get("metrics", {})
+        def cell(key: str, stat: str = "avg") -> str:
+            metric = metrics.get(key, {})
+            value = metric.get(stat)
+            if value is None:
+                return "n/a"
+            return f"{value:.3f} {metric.get('unit', '')}".strip()
+        latency_lines.append(f"| {run['name']} | {run['status']} | {run.get('successful_requests', 'n/a')} | "
+                     f"{run.get('failed_requests', 'n/a')} | {cell('osl_mismatch_count')} | {cell('time_to_first_token', 'p50')} | "
+                     f"{cell('time_to_first_token', 'p95')} | {cell('inter_token_latency', 'p50')} | "
+                     f"{cell('output_token_throughput')} |")
+    if any("cpu" in run for run in runs):
+        lines += ["", "## Frontend CPU during AgentX profiling", "",
+                  "CPU excludes EngineCore and the replay client. The profiling window includes idle gaps and drain.",
+                  "Setup/warmup is excluded except the reported boundary overhang (normally at most 100 ms per edge).",
+                  "Requests are inference replays, not completed tool loops. Compare work counts and token lengths.", "",
+                  "| Run | Status | Profiling requests | Frontend CPU s | CPU ms/request | Mean cores | Peak summed RSS MiB |",
+                  "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]
+        for run in runs:
+            if "cpu" not in run:
+                continue
+            cpu = run["cpu"]
+            count = run.get("successful_requests", 0)
+            cost = f"{cpu['frontend_cpu_seconds'] * 1000 / count:.2f}" if count else "n/a"
+            lines.append(f"| {run['name']} | {run['status']} | {count} | {cpu['frontend_cpu_seconds']:.3f} | "
+                         f"{cost} | {cpu['frontend_mean_cores']:.3f} | {cpu['frontend_peak_sum_rss_mib']:.1f} |")
+    lines += ["", "## Inference replay diagnostics", "", *latency_lines]
+    for run in runs:
+        for problem in run.get("problems", []):
+            lines.append("")
+            lines.append(f"{run['name']}: {problem}")
+    (output / "comparison.md").write_text("\n".join(lines) + "\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    signal.signal(signal.SIGTERM, interrupted)
+    args = arguments(argv)
+    args.output.mkdir(parents=True, exist_ok=False)
+    dataset = prepare_traces(args.traces_jsonl, args.output / "traces")
+    arms = {name: {"url": getattr(args, name + "_url"), "description": getattr(args, name + "_description")}
+            for name in ("native", "http") if getattr(args, name + "_url")}
+    # Hidden AIPERF overrides would invalidate matched runs. Use explicit CLI and
+    # scenario defaults, with the same tool-shape setting in both subprocesses.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("AIPERF_")}
+    env["AIPERF_DATASET_WEKA_TOOL_SHAPED_MESSAGES"] = "false"
+    manifest = {"harness": f"agentx-harness=={AGENTX_VERSION}", "dataset": dataset,
+                "settings": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
+                "arms": arms, "client_transport": "HTTP/SSE", "token_counts": "client tokenizer",
+                "store": False, "official_submission": False, "started_at_unix": time.time(), "plans": []}
+    runs = []
+    for repetition in range(args.repetitions):
+        order = [args.first, "http" if args.first == "native" else "native"]
+        if repetition % 2:
+            order.reverse()
+        for concurrency in args.concurrency:
+            for arm in order:
+                if arm not in arms:
+                    continue
+                name = f"r{repetition + 1}-c{concurrency}-{arm}"
+                manifest["plans"].append({"name": name, "arm": arm, "concurrency": concurrency,
+                                           "command": command(args, arms[arm]["url"], args.output / name, concurrency)})
+    write_json(args.output / "manifest.json", manifest)
+    if args.dry_run:
+        print(f"Prepared {len(manifest['plans'])} runs: {args.output / 'manifest.json'}")
+        return 0
+    version = subprocess.check_output([args.agentx, "--version"], text=True, env=env, timeout=60).strip()
+    if version != AGENTX_VERSION:
+        raise ValueError(f"expected AgentX {AGENTX_VERSION}, got {version!r}")
+    for arm in arms.values():
+        arm["models"] = probe(arm["url"], args.model)
+    write_json(args.output / "manifest.json", manifest)
+    try:
+        for plan in manifest["plans"]:
+            directory = args.output / plan["name"]
+            print(f"Running {plan['name']}; log: {directory / 'agentx.log'}", flush=True)
+            result = {"status": "failed", "metrics": {}, "problems": []}
+            try:
+                frontend = getattr(args, plan["arm"] + "_frontend")
+                engine = getattr(args, plan["arm"] + "_engine")
+                if frontend:
+                    code, _ = measure(plan["command"], directory, dict(frontend + engine),
+                                      [name for name, _ in frontend], args.wall_timeout, 0.1,
+                                      env=env, log_name="agentx.log")
+                else:
+                    directory.mkdir()
+                    code = run_process(plan["command"], directory / "agentx.log", env, args.wall_timeout)
+                result = collect_result(directory, code)
+                if frontend:
+                    result["cpu"] = profiling_cpu(directory, [name for name, _ in frontend])
+                    if result["status"] == "ok" and result["cpu"]["profiling_records"] != result["successful_requests"]:
+                        result["status"] = "failed"
+                        result["problems"].append("profiling record count differs from the successful request count")
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+                # CPU attribution must not discard already-collected AgentX diagnostics.
+                result["status"] = "failed"
+                result["problems"].append(str(error))
+            runs.append({"name": plan["name"], "arm": plan["arm"], "concurrency": plan["concurrency"], **result})
+            report(args.output, runs)
+    except KeyboardInterrupt:
+        runs.append({"name": plan["name"], "status": "interrupted", "problems": ["interrupted by user"]})
+        report(args.output, runs)
+        return 130
+    print(f"Report: {args.output / 'comparison.md'}")
+    return int(any(run["status"] != "ok" for run in runs))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        sys.exit(1)
