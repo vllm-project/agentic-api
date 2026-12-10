@@ -122,87 +122,21 @@ synthetic call/result pairs without claiming original tool semantics. This repla
 does not execute the original tools. Full history preserves tool items but cannot
 supply observed cross-request tool durations to a stateless gateway.
 
-### Recorded AgentX replay
+### Running a comparison
 
-The 2026-12-10 rerun used AgentX 1.0.14 and the pinned
+Use the pinned
 [`semianalysisai/cc-traces-weka-062126-256k`](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126-256k/tree/8fecd2fc56694469f758f0afbbb6335ad3043740)
 corpus. The `traces.jsonl` SHA-256 is
 `e39cd2ff3eba21d4a3664be51da743ac3d2149a1933898cafc7bfeac8147eeef`.
-Seven complete traces, containing 157 source requests, met the 61,440-token filter
-out of 393 source traces. Two concurrent replay lanes ran for 900 profiling seconds
-per arm, baseline first, with snapshot warmup and first-turn prefix cache busting.
-This local-corpus replay is a custom comparison, not an official AgentX submission.
+The runner filters whole traces by the context limit and records the selected
+corpus and settings in its manifest. Local-corpus runs are custom comparisons,
+not official AgentX submissions.
 
-The same patched PR #38514 engine used context 65,536 and 8,193 blocks of 16 tokens
-(131,072 usable KV slots), with YaRN factor 2, original context 32,768 and rope theta
-1,000,000. Other parser/model settings match the workflow benchmark. The cache was
-cleared before each arm. The gateway included commit `9e5a1f49`; no local builds or
-tests overlapped either profiling window. Neither arm logged event-loop stalls.
-The shared host was not CPU-isolated.
-
-**Both arms completed with full cache accounting and partial TTFT coverage.** Each
-had one nine-token request that stopped inside an automatic tool-call header,
-producing no content delta. Raw HTTP/SSE records verified `response.incomplete`,
-reason `max_output_tokens`, valid cache usage and nine decoded tokens. These
-responses count toward cache totals and have no TTFT sample. The report labels
-both arms `partial_ttft` and preserves AgentX's original empty-response errors.
-No other profiling requests failed or were excluded from cache accounting.
-
-| Metric | Without hints | Lifecycle hints |
-| --- | ---: | ---: |
-| Verified profiling requests | 86 | 89 |
-| TTFT samples | 85 | 88 |
-| Verified empty length-limited responses | 1 | 1 |
-| Other profiling failures | 0 | 0 |
-| Cached / input tokens | 2,943,968 / 3,298,221 | 3,090,384 / 3,446,151 |
-| Token cache hit rate | 89.26% | 89.68% |
-| TTFT p50 | 484.6 ms | 426.9 ms |
-| TTFT p95 | 3,672.9 ms | 3,570.7 ms |
-| Server-decoded output tokens | 27,558 | 28,512 |
-| Client-tokenized output-length mismatches | 26 | 27 |
-
-All 175 profiling responses decoded exactly their requested output-token budgets.
-Client-tokenized lengths can differ because tool framing and hidden tokens are not
-visible content; these warnings do not establish reduced engine decode work.
-The corpus, sampling settings and requested token budgets were unchanged.
-
-#### Matched source requests
-
-Time-bounded replay completed different request mixes. Intersecting the exported
-records by `(source_trace_id, conversation_id, source_outer_idx, source_inner_idx,
-source_kind)` yields 86 unique source requests in each arm, with no repeated keys.
-The hinted run's other three requests had 146,464 cached tokens out of 147,987
-input tokens, accounting for the apparent aggregate cache-rate increase.
-
-| Matched-request metric | Without hints | Lifecycle hints |
-| --- | ---: | ---: |
-| Requests / TTFT samples | 86 / 85 | 86 / 85 |
-| Cached / input tokens | 2,943,968 / 3,298,221 | 2,943,920 / 3,298,164 |
-| Token cache hit rate | 89.25927% | 89.25936% |
-| TTFT p50 | 484.6 ms | 454.0 ms |
-| Server-decoded output tokens | 27,558 | 27,558 |
-
-**This replay shows no material cache-hit improvement on matched requests.** The
-single pair does not establish a repeatable TTFT improvement. The full-workflow
-gain reported earlier must not be presented as an AgentX result.
-
-With `store:false`, the gateway observed no cross-request tool-wait samples in this
-replay: treatment used priority 50 and a 20-second TTL, derived from the initial
-wait estimate. Reconstructed tool items exercise protocol mapping, while the stored
-workflow benchmark exercises changing priorities from actual tool waits.
-
-#### Earlier exploratory run
-
-An earlier run completed 81/78 content-bearing requests, with one empty-response
-error per arm. Its successful-request cache rates were 88.61%/87.85%, and TTFT p50
-was 469.2/477.7 ms. Builds and tests overlapped that replay and event-loop stalls
-were logged. Those artifacts retain their failed qualification status; they are
-not a clean performance comparison.
-
-#### Reproduction
-
-Start the engine with the context/cache settings above and the gateway's lifecycle
-configuration, then run:
+For this example, configure the compatible vLLM engine described above with
+context 65,536 and 8,193 blocks of 16 tokens (131,072 usable KV slots), with YaRN
+factor 2, original context 32,768 and rope theta 1,000,000. Enable the gateway's
+lifecycle policy. Use a dedicated engine: `--allow-cache-flush` authorizes clearing
+its prefix cache before each arm.
 
 ```bash
 .venv-agentx/bin/python scripts/benchmark-inference-backends.py \
@@ -217,14 +151,6 @@ configuration, then run:
   --output /tmp/agentx-vllm-results
 ```
 
-Cache comparisons export raw request/response records. The runner accepts an empty
-length-limited response into cache accounting only with verified raw terminal
-usage and an output-token count equal to the requested budget. It never invents a
-TTFT. Missing evidence, other request errors, cancellation and context overflow
-remain failures. Original AgentX metrics and errors stay in the report.
-
-The rerun's raw records, reset acknowledgements, payload audits and per-request
-cache records are under `/tmp/agentic-agentx-vllm-pr38514-rerun` on the benchmark
-host. `audit-summary.md` contains the matched-request and decode-budget audit;
-the audit script is `/tmp/agentic-cache-retention-upstream/audit-agentx-rerun.py`.
-The earlier artifacts remain under `/tmp/agentic-agentx-vllm-pr38514`.
+The report includes server-reported cache usage, TTFT, request/error counts and
+output-length diagnostics. Inspect completed request mixes and timing coverage
+before comparing arms. Artifacts are written to the selected output directory.
