@@ -345,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         for plan in manifest["plans"]:
             directory = args.output / plan["name"]
             print(f"Running {plan['name']}; log: {directory / 'agentx.log'}", flush=True)
+            result = {"status": "failed", "metrics": {}, "problems": []}
             try:
                 frontend = getattr(args, plan["arm"] + "_frontend")
                 engine = getattr(args, plan["arm"] + "_engine")
@@ -362,7 +363,9 @@ def main(argv: list[str] | None = None) -> int:
                         result["status"] = "failed"
                         result["problems"].append("profiling record count differs from the successful request count")
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-                result = {"status": "failed", "metrics": {}, "problems": [str(error)]}
+                # CPU attribution must not discard already-collected AgentX diagnostics.
+                result["status"] = "failed"
+                result["problems"].append(str(error))
             runs.append({"name": plan["name"], "arm": plan["arm"], "concurrency": plan["concurrency"], **result})
             report(args.output, runs)
     except KeyboardInterrupt:

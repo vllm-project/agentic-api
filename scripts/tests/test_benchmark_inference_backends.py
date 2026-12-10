@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -93,6 +94,61 @@ class BenchmarkTests(unittest.TestCase):
             benchmark.report(root, [{"name": "native", **result}])
             self.assertIn("n/a", (root / "comparison.md").read_text())
             self.assertIn("failed", (root / "comparison.md").read_text())
+
+    def test_cpu_failure_preserves_exported_agentx_diagnostics(self):
+        profiling_record = {"metadata": {"benchmark_phase": "profiling",
+                                         "request_start_ns": 10**9, "request_end_ns": 2 * 10**9}}
+        cases = [
+            (0, 2, [], "no AgentX profiling request timestamps for CPU attribution"),
+            (7, 2, [profiling_record], "CPU samples do not bracket the complete profiling interval"),
+            (0, 0, [], "no AgentX profiling request timestamps for CPU attribution"),
+        ]
+        for returncode, errors, records, cpu_error in cases:
+            with self.subTest(returncode=returncode, errors=errors, records=records), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source = root / "traces.jsonl"
+                source.write_text('{"id":"trace","requests":[]}\n')
+                output = root / "comparison"
+                exported = {"request_count": {"avg": 3}, "error_request_count": {"avg": errors},
+                            "osl_mismatch_count": {"avg": 1, "unit": "requests"},
+                            "metadata": {"scenario": "agentx"},
+                            "error_summary": [{"error_details": {"type": "TimeoutError"}, "count": errors}]
+                            if errors else []}
+
+                def replay_fixture(command, directory, *args, **kwargs):
+                    directory.mkdir()
+                    (directory / "profile_export_aiperf.json").write_text(json.dumps(exported))
+                    (directory / "profile_export.jsonl").write_text("\n".join(map(json.dumps, records)))
+                    (directory / "cpu-samples.jsonl").write_text("")
+                    return returncode, {}
+
+                with (mock.patch.object(benchmark, "measure", side_effect=replay_fixture),
+                      mock.patch.object(benchmark, "probe", return_value={"data": [{"id": "model"}]}),
+                      mock.patch.object(benchmark.subprocess, "check_output", return_value=benchmark.AGENTX_VERSION),
+                      mock.patch.object(benchmark.signal, "signal")):
+                    code = benchmark.main([
+                        "--native-url", "http://localhost:9066", "--native-frontend", "gateway=1",
+                        "--model", "model", "--traces-jsonl", str(source), "--max-context-length", "61440",
+                        "--concurrency", "1", "--output", str(output),
+                    ])
+                self.assertEqual(code, 1)
+                result, = json.loads((output / "comparison.json").read_text())
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["returncode"], returncode)
+                self.assertEqual(result["successful_requests"], 3)
+                self.assertEqual(result["failed_requests"], errors)
+                self.assertEqual(result["metrics"]["osl_mismatch_count"], exported["osl_mismatch_count"])
+                self.assertEqual(result["error_summary"], exported["error_summary"])
+                self.assertEqual(result["metadata"], exported["metadata"])
+                self.assertNotIn("cpu", result)
+                expected_problems = ([f"AgentX exited {returncode}"] if returncode else [])
+                if errors:
+                    expected_problems.append(f"{errors} request errors, 0 context overflows")
+                self.assertEqual(result["problems"], [*expected_problems, cpu_error])
+                markdown = (output / "comparison.md").read_text()
+                self.assertIn(f"| r1-c1-native | failed | 3 | {errors} | 1.000 requests |", markdown)
+                for problem in result["problems"]:
+                    self.assertIn(problem, markdown)
 
 
 if __name__ == "__main__":

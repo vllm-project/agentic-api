@@ -186,6 +186,8 @@ overhang (normally at most one 100 ms sample at either edge). Missing samples, o
 gaps above 500 ms fail CPU attribution. The selected interval includes idle gaps between requests and the final
 drain. EngineCore is reported separately from frontend CPU. When PIDs are supplied, `comparison.md` leads with
 CPU seconds, CPU milliseconds per successful profiling request, mean cores, and peak summed RSS.
+If CPU attribution fails, the run is marked failed and omits CPU metrics while retaining the collected AgentX
+request/error counts, mismatch metrics, return code, and original failure diagnostics alongside the CPU error.
 
 An AgentX profiling request is one inference replay, not a completed tool loop. In particular, CPU per AgentX
 request and CPU per correct `transport` turn have different denominators. Do not assign tool-loop measurements
