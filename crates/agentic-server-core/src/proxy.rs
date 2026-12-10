@@ -307,6 +307,23 @@ pub async fn proxy_request_with_path(
 impl ProxyRequest {
     /// Forward bytes using the streaming preference already observed by the caller.
     pub async fn forward(self, path: &str, auth: ProxyAuth, is_streaming: bool, state: &ProxyState) -> ProxyResponse {
+        self.try_forward(path, auth, is_streaming, state)
+            .await
+            .unwrap_or_else(|rejected| circuit_open_response(rejected, auth))
+    }
+
+    /// Like [`Self::forward`], but returns the upstream breaker's rejection instead of answering it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UpstreamRejected`] when the circuit is open; nothing was sent upstream.
+    pub async fn try_forward(
+        self,
+        path: &str,
+        auth: ProxyAuth,
+        is_streaming: bool,
+        state: &ProxyState,
+    ) -> Result<ProxyResponse, UpstreamRejected> {
         let llm_headers = upstream_request_headers(&self.headers, &state.config, auth);
         let url = upstream_url(&state.config, path, self.query.as_deref());
 
@@ -316,13 +333,10 @@ impl ProxyRequest {
             &state.non_stream_client
         };
 
-        let permit = match state.upstream_breaker.admit() {
-            Ok(permit) => permit,
-            Err(rejected) => return circuit_open_response(rejected, auth),
-        };
+        let permit = state.upstream_breaker.admit()?;
         let sent = client.post(&url).headers(llm_headers).body(self.body).send().await;
         permit.settle_sent(&sent);
-        relay_upstream_response(sent, auth).await
+        Ok(relay_upstream_response(sent, auth).await)
     }
 }
 
@@ -361,7 +375,8 @@ where
 }
 
 /// The answer to a forwarded request the breaker refused, with retry hints.
-fn circuit_open_response(rejected: UpstreamRejected, auth: ProxyAuth) -> ProxyResponse {
+#[must_use]
+pub fn circuit_open_response(rejected: UpstreamRejected, auth: ProxyAuth) -> ProxyResponse {
     let mut response = error_response_for_auth(
         StatusCode::SERVICE_UNAVAILABLE,
         "upstream_circuit_open",

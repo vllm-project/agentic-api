@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use agentic_core::executor::telemetry::{Api, ExecutionSpan, FailureCategory, Route};
-use agentic_core::proxy::{ProxyAuth, ProxyBody, ProxyRequest, ProxyResponse};
+use agentic_core::proxy::{ProxyAuth, ProxyBody, ProxyRequest, ProxyResponse, circuit_open_response};
 use bytes::Bytes;
 use futures::Stream;
 use tracing::Instrument as _;
@@ -33,13 +33,22 @@ pub(crate) async fn trace_proxy_with_stream(
         Api::Responses | Api::ChatCompletions | Api::Completions | Api::Embeddings => ProxyAuth::OpenAiBearer,
         Api::Messages => ProxyAuth::Anthropic,
     };
-    let response = request
-        .forward(path, auth, stream, &state.proxy_state)
+    let response = match request
+        .try_forward(path, auth, stream, &state.proxy_state)
         .instrument(execution.span().clone())
-        .await;
-    if !response.status.is_success() {
-        execution.failed_with(FailureCategory::UpstreamStatus);
-    }
+        .await
+    {
+        Ok(response) => {
+            if !response.status.is_success() {
+                execution.failed_with(FailureCategory::UpstreamStatus);
+            }
+            response
+        }
+        Err(rejected) => {
+            execution.failed_with(FailureCategory::UpstreamCircuitOpen);
+            circuit_open_response(rejected, auth)
+        }
+    };
     let body = match response.body {
         ProxyBody::Full(bytes) => {
             execution.completed();

@@ -39,7 +39,8 @@ All notable changes to Agentic API are documented here.
   private breaker, so neither can be built with a struct literal that omits them; use `..ResponsesConfig::default()`
   and `ProxyState::new`. `ExecutionContext::upstream_breaker` returns the context's breaker, which
   `ProxyState::with_upstream_breaker` shares with forwarded routes. `ExecutorError::UpstreamCircuitOpen` and
-  `FailureCategory::UpstreamCircuitOpen` are new variants. `utils::http` adds `insert_retry_after`,
+  `FailureCategory::UpstreamCircuitOpen` are new variants. `ProxyRequest::try_forward` returns a breaker
+  rejection to the caller and `proxy::circuit_open_response` answers it. `utils::http` adds `insert_retry_after`,
   `retry_after_seconds` and `retry_after_millis` (#646).
 - `agentic_core`: the request's upstream lowering is defined in the tool layer (#550).
   `RequestPayload::to_upstream_request` and `tool_declarations` keep their names and signatures;

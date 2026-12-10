@@ -217,7 +217,9 @@ the caller's outbound trace headers with that execution span's context
 without changing the request or response bytes.
 
 Proxy outcomes describe **transport**, not model execution: a non-success
-HTTP status is `failed` with `error.type=upstream_status`; successfully
+HTTP status is `failed` with `error.type=upstream_status`, except a request
+the open [circuit breaker](#upstream-circuit-breaker) refuses, which is
+`upstream_circuit_open`; successfully
 forwarding the body is `completed`/`delivered`. Streaming completion is
 detected at EOF or when the declared content length is exhausted. An early
 drop is `cancelled`/`disconnected`; a body read failure is
@@ -350,10 +352,9 @@ Recorded only when the [upstream circuit breaker](../guides/configuration.md#ups
 | `agentic.upstream.circuit.transitions` | counter | `{transition}` | `agentic.circuit.state`: the state entered |
 
 A circuit leaves `open` on the first request after the open interval, so with no
-traffic the state stays `open` until a request arrives. An executor request the
-breaker rejects fails with `error.type` `upstream_circuit_open`; a rejected
-forwarded request, such as `/v1/chat/completions`, is recorded as
-`upstream_status` like any other non-success answer. These instruments
+traffic the state stays `open` until a request arrives. A request the breaker
+rejects fails with `error.type` `upstream_circuit_open` rather than
+`upstream_status`. These instruments
 use the global meter provider, not an `ExecutorMetrics` an embedding application
 sets on its context.
 
