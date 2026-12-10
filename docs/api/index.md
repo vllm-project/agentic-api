@@ -75,8 +75,17 @@ Forwarded-for headers are not trusted either, since any client can set them. Beh
 arrives from the proxy's address, so all callers share one bucket. Enable OIDC to enforce per-caller limits against
 untrusted clients. A WebSocket's `response.create` messages are charged to the caller of its upgrade request.
 
-Every API route is limited except `/health`, `/ready`, and Swagger. A limited request never reaches the upstream.
-It receives `429 Too Many Requests` with these headers:
+Every API route is limited except `/health`, `/ready`, and Swagger. An admitted request carries the caller's
+remaining budget so a client can pace itself before it is rejected:
+
+| Header | Value |
+| --- | --- |
+| `x-ratelimit-limit-requests` | The configured requests per minute |
+| `x-ratelimit-remaining-requests` | Requests the caller may still send immediately, after this one |
+| `x-ratelimit-reset-requests` | Time until the caller's full burst is available again, such as `1.5s` or `2m3s` |
+
+A limited request never reaches the upstream. It receives `429 Too Many Requests` with the same three headers, plus
+the retry hints:
 
 | Header | Value |
 | --- | --- |
@@ -102,7 +111,8 @@ The body uses the OpenAI format:
 On the Responses WebSocket, the upgrade request is charged, and so is each `response.create` the client sends. A
 limited create receives an `error` event with `status: 429` and the same `type` and `code`, and the connection stays
 open. `response.steer` and `response.inject` act on a response that was already admitted and are not charged, nor are
-continuations the gateway starts itself.
+continuations the gateway starts itself. The upgrade response carries the budget headers for the upgrade charge;
+individual `response.create` messages cannot carry headers, so their budget is only reported when one is limited.
 
 The limit is kept in each process's memory: with N replicas, a caller can send up to N times the configured rate. The
 gateway tracks up to 100,000 callers. When that many are tracked, it forgets idle callers at most once a second, and new
