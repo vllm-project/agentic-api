@@ -61,6 +61,8 @@ zero was reserved for baseline or tool-free rounds. The competing workload verif
 continued service under pressure but does not establish fairness between multiple
 sessions that all need reusable prefixes. Results depend on workload, concurrency,
 cache capacity and retention expiry; they are not a general performance guarantee.
+The host also ran CPU builds/tests during part of the measurement; this was not a
+CPU-isolated latency experiment.
 
 ## Reproduction
 
@@ -120,5 +122,64 @@ synthetic call/result pairs without claiming original tool semantics. This repla
 does not execute the original tools. Full history preserves tool items but cannot
 supply observed cross-request tool durations to a stateless gateway.
 
-The full-workflow result above is not an AgentX result. No completed AgentX
-performance comparison on PR #38514 is included in this report yet.
+### Recorded AgentX diagnostics
+
+The 2026-12-10 replay used AgentX 1.0.14 and the pinned
+[`semianalysisai/cc-traces-weka-062126-256k`](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126-256k/tree/8fecd2fc56694469f758f0afbbb6335ad3043740)
+corpus. The `traces.jsonl` SHA-256 is
+`e39cd2ff3eba21d4a3664be51da743ac3d2149a1933898cafc7bfeac8147eeef`.
+Seven complete traces, containing 157 source requests, met the 61,440-token filter
+out of 393 source traces. Two concurrent replay lanes ran for 900 profiling seconds
+per arm, baseline first, with snapshot warmup and first-turn prefix cache busting.
+This local-corpus replay is a custom comparison, not an official AgentX submission.
+
+The same patched PR #38514 engine used context 65,536 and 8,193 blocks of 16 tokens
+(131,072 usable KV slots), with YaRN factor 2, original context 32,768 and rope theta
+1,000,000. Other parser/model settings match the workflow benchmark. The cache was
+cleared before each arm.
+
+**Both arms failed qualification.** AgentX reported one profiling request with no
+actual response content in each arm, plus substantial output-length mismatches.
+CPU build/test activity overlapped replay; the hinted arm also logged event-loop
+stalls. Time-bounded replay completed different request mixes. The following values
+are diagnostics of successful profiling requests, not a clean performance comparison:
+
+| Metric | Without hints | Lifecycle hints |
+| --- | ---: | ---: |
+| Successful profiling requests | 81 | 78 |
+| Failed profiling requests | 1 | 1 |
+| Output-length mismatches | 27 | 25 |
+| Cached / input tokens | 2,726,352 / 3,076,808 | 2,567,104 / 2,922,048 |
+| Token cache hit rate | 88.61% | 87.85% |
+| TTFT p50 | 469.2 ms | 477.7 ms |
+| TTFT p95 | 5,171.3 ms | 3,836.4 ms |
+
+Failed requests are excluded from cache/TTFT aggregates and remain visible in the
+failure counts; missing cache usage on successful requests still fails accounting.
+These results do **not demonstrate an AgentX improvement**. The full-workflow gain
+reported earlier must not be presented as an AgentX result.
+
+With `store:false`, the gateway observed no cross-request tool-wait samples in this
+replay: treatment used priority 50 and a 20-second TTL, derived from the initial
+wait estimate. Reconstructed tool items exercise protocol mapping, while the stored
+workflow benchmark exercises changing priorities from actual tool waits.
+
+To reproduce this diagnostic run, start the engine with the context/cache settings
+above and the gateway's lifecycle configuration, then run:
+
+```bash
+.venv-agentx/bin/python scripts/benchmark-inference-backends.py \
+  --agentx .venv-agentx/bin/agentx --http-url http://127.0.0.1:9011 \
+  --http-description 'PR38514 1d73d5fae + Responses ingress; Qwen3-8B; 64K context; 131072 KV slots; YaRN 2' \
+  --model Qwen/Qwen3-8B --tokenizer /path/to/pinned/Qwen3-8B \
+  --traces-jsonl /path/to/traces.jsonl --dataset-entries 393 \
+  --max-context-length 61440 --concurrency 2 --duration 900 \
+  --warmup-per-lane 1 --seed 42 --repetitions 1 --first baseline \
+  --cache-hints --legacy-tool-overlay --allow-cache-flush \
+  --reset-url http://127.0.0.1:30008/reset_prefix_cache \
+  --output /tmp/agentx-vllm-results
+```
+
+The run's raw records, reset acknowledgements, payload audits and policy log remain
+under `/tmp/agentic-agentx-vllm-pr38514` on the benchmark host. The runner preserves
+its failed status even when successful-request cache diagnostics are available.

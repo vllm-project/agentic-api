@@ -17,7 +17,7 @@ metrics, while adding:
 - Chat-format synthetic tool-pair conversion to Responses items, with stable IDs,
   preserved text/order, and rejection of unmatched calls/results.
 - Identical per-user cache salt and per-session identity rules in both arms.
-  Baseline priority is explicitly 0; treatment uses the gateway's model defaults.
+  Baseline priority is explicitly 0; treatment omits priority so the configured gateway lifecycle policy decides.
 - Server usage extraction from length-limited `response.incomplete` events.
 - Per-process payload audits proving the plugin ran and tool results were sent.
 
@@ -28,5 +28,5 @@ boundaries or execute original tools. Text, trace timing, and corpus files stay
 unchanged; protocol item boundaries and template token counts change. Both arms
 use the same overlay. An enriched corpus can use its supplied annotations instead.
 
-See [serving hints](../../docs/guides/serving-hints.md) for benchmark commands and
+See [benchmark findings](../../docs/guides/serving-hints-benchmark.md) for benchmark commands and
 interpretation. The real multi-agent cassette workflow is a separate execution test.
