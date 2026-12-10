@@ -80,6 +80,152 @@ managed history versus client replay at the same time. Use `agentic-api` versus 
 narrowly on transport within the gateway, or `agentic-api-http` versus `vllm` to compare the gateway and direct path
 while holding HTTP/SSE constant.
 
+### CPU cost of concurrent agent loops
+
+Use [`scripts/benchmark-agent-loop-cpu.py`](../../../../../scripts/benchmark-agent-loop-cpu.py) to measure frontend
+CPU while this benchmark's existing `transport` workload executes real client-executed function tools. The default
+matrix is 1, 4, and 10 concurrent sessions, 10 logical turns per session, two tool calls and three model responses per
+turn, and two repetitions. Sessions start together and issue sequential requests without artificial think time.
+Each turn resets state; continuation within the turn uses stored Responses and `previous_response_id`. This measures
+short, repeated agent loops, not long conversation growth or gateway-executed MCP tools.
+
+Build the client once, before measuring; take its executable path from Cargo's compiler-artifact JSON:
+
+```bash
+cargo bench --locked -p agentic-server --bench response_provider --no-run --message-format=json > /tmp/response-client-build.jsonl
+```
+
+Supply every local frontend worker PID explicitly. For the native path, the gateway includes the Rust vLLM frontend.
+For the HTTP path, include both the Rust gateway and the Python vLLM API process(es). Do not classify EngineCore as a
+frontend. The runner reads each PID's Linux CPU counters and RSS every 100 ms; CPU includes all threads in that process
+but excludes children. An optional `--engine` PID is reported separately. Process exits and PID reuse invalidate a run.
+
+```bash
+python3 scripts/benchmark-agent-loop-cpu.py \
+  --client /absolute/path/to/response_provider-executable \
+  --gateway-url http://127.0.0.1:9066/v1 --model Qwen/Qwen3.8-27B-FP8 \
+  --arm native --frontend gateway=12345 --engine core=12346 \
+  --sessions 1 4 10 --turns 10 --tool-rounds 2 --repetitions 2 \
+  --output target/benchmarks/native-cpu
+```
+
+For an HTTP-backed gateway, add `--frontend python-api=PID`. `--transport websocket` uses the existing persistent
+WebSocket client instead of the default HTTP/SSE client; keep the client transport identical in the compared arms.
+The script does not launch or stop services. Use a new output directory for each invocation.
+
+The main table reports CPU milliseconds per correctly completed turn, frontend CPU seconds, mean cores, and peak
+summed RSS. One mean core equals one CPU second per wall-clock second. Summed RSS can double-count shared pages.
+Warmup and idle baseline are retained separately; primary CPU measurements are not baseline-subtracted. The sample
+window includes client startup and result export, so use sufficiently long batches and inspect the idle baseline.
+Raw `cpu-samples.jsonl`, per-process `cpu.json`, and the existing client's `run.json` and event logs remain available.
+Any unsuccessful turn or unexpected model/tool round count fails the row even if the client exits successfully.
+Compare actual input/output token counts as well as correctness before attributing a CPU difference to the frontend.
+
+For a controlled native/HTTP comparison, use the same vLLM Python environment, model snapshot, generation defaults,
+chat template, cache policy, model length, batch limits, and hardware. Run sequentially on the same GPU and alternate
+arm order across repetitions. A limit of four engine sequences would confound a ten-session frontend comparison;
+choose a matching limit of at least ten for both arms. Confirm the effective settings in engine startup logs.
+
+For a platform comparison, put Agentic API and the other gateway in front of the **same HTTP inference backend**.
+Keep state persistence, logging, authentication, tool location, and client transport comparable. Count the CPU of
+required sidecars or databases separately. Native versus HTTP and gateway versus gateway answer different questions.
+The AgentX replay below can compare request-processing CPU under trace-shaped traffic, but does not exercise actual
+tool execution or stored continuation. Do not present its result as a full agent-loop efficiency measurement.
+
+### Native EngineCore versus an HTTP inference backend with AgentX
+
+For this comparison, use [`scripts/benchmark-inference-backends.py`](../../../../../scripts/benchmark-inference-backends.py).
+It runs the same SemiAnalysis AgentX workload sequentially against two gateways:
+
+```text
+AgentX --HTTP/SSE--> agentic-server-native --EngineCore IPC--> vLLM engine
+AgentX --HTTP/SSE--> agentic-server        --HTTP/SSE--------> vLLM server
+```
+
+The existing benchmark's `vllm` provider means a direct HTTP request to a vLLM server, with no gateway. It does
+**not** mean the native EngineCore adapter. Both URLs supplied to this script must be **gateway** URLs.
+Start the gateways separately using the [native configuration guide](../../../../../docs/guides/configuration.md#direct-inference-in-source-builds).
+Build both binaries from the same commit with `cargo build --locked --release -p agentic-server -p agentic-server-native --bins`.
+The script does not stop servers or allocate GPUs.
+
+Install [AgentX 1.0.14](https://github.com/SemiAnalysisAI/agentx-harness/tree/agentx-v1.0.14) in its own environment;
+it shares the `aiperf` Python namespace with upstream AIPerf. Download the immutable dataset snapshot once:
+
+```bash
+uv venv --python 3.12 /tmp/agentx-venv
+uv pip install --python /tmp/agentx-venv/bin/python agentx-harness==1.0.14
+hf download semianalysisai/cc-traces-weka-062126-256k traces.jsonl --type dataset \
+  --revision 8fecd2fc56694469f758f0afbbb6335ad3043740 --local-dir /tmp/agentx-traces
+
+python3 scripts/benchmark-inference-backends.py \
+  --agentx /tmp/agentx-venv/bin/agentx \
+  --native-url http://127.0.0.1:9066 --http-url http://127.0.0.1:9067 \
+  --model Qwen/Qwen3.8-27B-FP8 --tokenizer /path/to/pinned/model/snapshot \
+  --traces-jsonl /tmp/agentx-traces/traces.jsonl --max-context-length 61440 \
+  --concurrency 1 4 10 --duration 900 --repetitions 2 \
+  --native-description 'GPU 6; record engine revision and launch settings here' \
+  --http-description 'GPU 7; record engine revision and launch settings here' \
+  --output /tmp/agentx-comparison
+```
+
+For a short integration check, add `--smoke --duration 60 --warmup-per-lane 1 --dataset-entries 4 --concurrency 1`.
+Smoke runs override the scenario's 900-second minimum and serve only as integration validation.
+`--dry-run` prepares the trace files and command manifest without contacting servers. Supplying just one URL
+runs only that arm, which is useful while preparing the second gateway. An existing output directory is rejected.
+
+For CPU measurement, add explicit local process IDs, using the same process accounting as the tool-loop runner:
+
+```text
+--native-frontend gateway=12345 --native-engine core=12346
+--http-frontend gateway=23456 --http-frontend python-api=23457 --http-engine core=23458
+```
+
+The runner retains whole-process samples in `cpu-samples.jsonl` and selects the profiling interval using AgentX's
+per-request Unix timestamps. `cpu-profile.json` excludes startup/warmup except the explicitly reported boundary
+overhang (normally at most one 100 ms sample at either edge). Missing samples, overlapping warmup, and boundary
+gaps above 500 ms fail CPU attribution. The selected interval includes idle gaps between requests and the final
+drain. EngineCore is reported separately from frontend CPU. When PIDs are supplied, `comparison.md` leads with
+CPU seconds, CPU milliseconds per successful profiling request, mean cores, and peak summed RSS.
+
+An AgentX profiling request is one inference replay, not a completed tool loop. In particular, CPU per AgentX
+request and CPU per correct `transport` turn have different denominators. Do not assign tool-loop measurements
+to the AgentX dataset. Since time-bounded replay can complete different request mixes, compare trace identities,
+request/token counts, and output-length mismatches before interpreting per-request CPU differences.
+
+The runner splits JSONL into numbered trace files without changing their contents, hashes the complete input,
+and delegates trace reconstruction, token budgets, prefix sharing, delays, and subagent dependencies to AgentX.
+AgentX cannot certify local file inputs, so the runner explicitly uses `--unsafe-override`: all runs are custom
+deployment comparisons, **not official AgentX submissions**, even when the hash matches the published corpus.
+Scenario validity and its reasons remain in each arm's summary metadata.
+AgentX filters **whole trajectories** by their recorded peak context; this can leave a much smaller dataset than
+393 roots on a 64K model. Leave headroom for tokenizer and chat-template differences and inspect overflow counts.
+The [dataset](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126-256k) contains real traffic shape
+with synthetic prompt content. It does not preserve original tool schemas, arguments, or results, and the replay
+does not execute tools. Use the existing `transport` and BFCL workloads above for function-call behavior.
+
+Each arm uses `/v1/responses` SSE, `store:false`, deterministic sampling, and `ignore_eos:true` to follow trace output
+budgets. AgentX supplies full replay inputs; durable `previous_response_id` continuation is not measured here.
+Both arms use client tokenization: AgentX 1.0.14's server-count mode adds `stream_options.include_usage`, an upstream
+extension the native adapter currently rejects. Token throughput and lengths are therefore client estimates;
+SSE chunk timing also limits ITL precision. Use an identical pinned tokenizer in both arms. The runner removes
+inherited `AIPERF_*` overrides and disables synthetic tool-shaped messages to keep the workload configuration explicit.
+
+Artifacts include `manifest.json` (commands, settings, trace hash, model listings, and supplied engine descriptions),
+per-arm AgentX logs, aggregate metrics, per-request records, and `comparison.json` / `comparison.md` with request counts,
+errors, output-length mismatches, TTFT, ITL, and throughput. The runner returns nonzero for failed, empty, cancelled, or overflowing runs,
+even when the harness exits zero. Full latency distributions remain in the per-arm summaries.
+Time-bounded runs can complete different request mixes: check lengths, errors, context overflow, and per-request
+records alongside latency. Output-length mismatches can reflect retokenization or generation differences and limit
+throughput comparisons. Warmup is per lane; repetitions alternate arm order. Caches are not reset by this script.
+
+Match model weights, tokenizer/template and thinking settings, engine revision, dtype, context limit, scheduler,
+prefix-cache policy, GPU model, and gateway build for a transport-focused result. Different engine revisions,
+GPU contention, or unrelated traffic make this a deployment comparison; descriptions record those limitations
+but cannot verify them automatically. In particular, the native Python engine must match the vLLM revision pinned
+in `Cargo.toml`. Do not swap its Python executable to an arbitrary running vLLM installation.
+
+Offline runner checks: `python3 -m unittest discover -s scripts/tests -p 'test_benchmark*.py'`.
+
 ### Transport workload
 
 One transport turn is a deterministic sequential tool loop rather than one model request. With
