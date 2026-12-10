@@ -248,12 +248,19 @@ settings. Callers are told apart by their OIDC identity, otherwise by peer addre
 gateway does not verify. Behind a proxy every request shares the proxy's address, so enable OIDC for per-caller limits.
 See [Rate limits](../api/index.md#rate-limits) for how callers are identified.
 
+`AGENTIC_SSE_KEEP_ALIVE_SECONDS` sets how often an idle Responses or Messages HTTP event stream receives a
+`: keep-alive` comment. It defaults to 15 seconds; `0` disables comments, and an unset or invalid value keeps the
+default. The comments keep reverse proxies from closing an idle connection during a slow upstream or a long gateway
+tool call, and they never follow the terminal frame. The Responses WebSocket is unaffected. See
+[Stream keep-alive](../api/index.md#stream-keep-alive).
+
 `api_key_env` names the process environment variable containing the web-search credential; it does not contain the
 credential itself. When it is unset, the selected provider's conventional variable is read (`YOU_API_KEY`,
 `BRAVE_API_KEY`, or `TAVILY_API_KEY`). Newly generated files leave `api_key_env` unset so changing providers also changes the default
 credential variable. `AGENTIC_WEB_SEARCH_PROVIDER`, `AGENTIC_WEB_SEARCH_BASE_URL`, `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES`,
 `AGENTIC_MCP_ALLOWED_HOSTS`, `AGENTIC_MAX_REQUEST_BODY_SIZE_BYTES`, `AGENTIC_RATE_LIMIT_REQUESTS_PER_MINUTE`,
-`AGENTIC_RATE_LIMIT_BURST`, and `AGENTIC_MAX_CONCURRENT_GATEWAY_CALLS` can override their typed file settings; `YOU_API_BASE_URL` is still honored as the endpoint override when the provider is
+`AGENTIC_RATE_LIMIT_BURST`, and `AGENTIC_MAX_CONCURRENT_GATEWAY_CALLS` can override their typed file settings;
+`YOU_API_BASE_URL` is still honored as the endpoint override when the provider is
 `you`. The concurrency values are sliding-window upper bounds; handlers may further serialize calls to the same tool
 name. The MCP allowlist is used only for request-declared remote MCP URLs; configured `[mcp_servers]` entries are trusted
 operator configuration.

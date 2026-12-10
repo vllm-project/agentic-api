@@ -1,5 +1,6 @@
 mod common;
 pub mod http;
+mod sse_keep_alive;
 pub mod websocket;
 
 pub use common::{convert_response, executor_error_response};
@@ -9,3 +10,4 @@ pub use http::{
     models, ready, responses, retrieve_conversation, retrieve_item, retrieve_model, retrieve_response, transcriptions,
     translations, update_conversation,
 };
+pub(crate) use sse_keep_alive::keep_alive;

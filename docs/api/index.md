@@ -712,6 +712,14 @@ The mode/TTL forwarding matrix above covers request preservation with an operato
 capability assertion. The breakpoint matrix above covers content preservation and compaction.
 See [Model capability policies](#model-capability-policies) for the limits the gateway enforces for each configured model.
 
+#### Stream keep-alive
+
+While a Responses or Messages HTTP event stream is idle, the gateway writes a `: keep-alive` SSE comment every 15
+seconds, so a proxy or load balancer does not close a connection during a slow upstream or a long gateway tool call.
+Comments never follow the terminal frame (`[DONE]` or `message_stop`), and they do not change event order, sequence
+numbers, or item indexes; SSE clients ignore a line that begins with `:`. Set `AGENTIC_SSE_KEEP_ALIVE_SECONDS` to
+change the interval, or to `0` to disable comments. The Responses WebSocket is not an SSE stream and receives none.
+
 ### `GET /v1/responses/{response_id}`
 
 Returns the stored snapshot of a response created with `store: true`, including

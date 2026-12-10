@@ -68,6 +68,7 @@ name = "agentic-server"
 version = "0.11.0"
 dependencies = [
  "agentic-server-core",
+ "async-stream",
  "axum",
  "base64 0.22.1",
  "bytes",
