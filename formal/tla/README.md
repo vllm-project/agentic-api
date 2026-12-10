@@ -19,7 +19,7 @@ no runtime dependencies and change no wire behavior.
 | `WsControlBudget.tla` | control-task byte reservation accounting | reserved bytes equal outstanding reservations (the `SAFETY = FALSE` config reproduces the leak fixed in #640) |
 | `IngestionLifecycle.tla` | synchronous ingestion: response lifecycle + slot identity binding | strict response order; terminal drains all slots; id/index/kind binding immutable; no slot reopening and no clearing of uncertainty (transition properties); lenient done-only is flagged uncertain |
 | `WsConnectionLifecycle.tla` | WebSocket connection drain/teardown | drain exits only when task sets empty; no work after drain; every rejected registration owner is joined |
-| `RelayDeferred.tla` | `StreamRelay` / `DeferredFrames` delivery | byte account equals buffered frames; distinct output indices; deferred frames delivered in index order (recorded delivered sequence); no double delivery; bounded buffer; terminal emitted only after drain |
+| `RelayDeferred.tla` | `StreamRelay` / `DeferredFrames` delivery | byte account equals buffered frames; repeated/interleaved output indices allowed; deferred frames delivered in index order (recorded delivered sequence); frames sharing one index keep provider arrival order (`StableWithinIndex`); no double delivery; bounded buffer; terminal emitted only after drain |
 | `GatewayToolCalls.tla` | gateway tool call planning/admission/execution | refused calls never execute; bounded concurrency; permit count equals invoking calls; results emitted exactly once |
 
 ## Running TLC
@@ -41,13 +41,15 @@ java -cp /path/to/tla2tools.jar tlc2.TLC -workers 2 -config WsSteering.unprepare
 
 Each passing model reports `Model checking completed. No error has been found.`
 
-Three configs are negative checks and intentionally fail:
+Four configs are negative checks and intentionally fail:
 
 - `WsControlBudget.cfg` (`SAFETY = FALSE`) reports the `Consistent` violation that corresponds to issue #638.
 - `IngestionLifecycle.regression.cfg` (`SANITY = FALSE`) enables `ReopenDone` and `ClearUncertain`, so the
   `NoReopen` and `UncertainMonotonic` transition properties must report a violation.
 - `RelayDeferred.regression.cfg` (`ORDER = FALSE`) pops deferred frames out of index order, so `ReleaseOrdered`
   must report a violation.
+- `RelayDeferred.same_index.cfg` (`ORDER = TRUE`, `STABLE = FALSE`) swaps two frames that share one output index,
+  so `StableWithinIndex` must report a violation.
 
 `WsSteering.unprepared.cfg` (`UnpreparedOnly = TRUE`) is a positive config: it disables successor reservation and
 checks under `FairSpec` that the unprepared failure is actually reached and acknowledged (`ReachesUnpreparedFailure`).
