@@ -362,6 +362,7 @@ async fn explicit_compaction_times_its_stages_and_usage_without_an_execution() {
         payload,
         &measured(&fixture.exec_ctx, &metrics),
         None,
+        "default_tenant",
     ))
     .await
     .unwrap();

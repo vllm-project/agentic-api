@@ -45,6 +45,8 @@ pub struct RequestContext {
     pub new_input_items: Vec<InOutItem>,
     /// Our generated response ID (uuid7 with "resp_" prefix).
     pub response_id: String,
+    /// The tenant that owns every stored response and item this turn reads or writes.
+    pub tenant_id: String,
     /// Resolved conversation ID. `None` when `store=false` or non-conversational.
     pub conversation_id: Option<String>,
     /// The turn this request continues (a stored response, a conversation's latest turn, or a session parent), as
@@ -61,6 +63,7 @@ impl RequestContext {
         original_request: RequestPayload,
         enriched_request: RequestPayload,
         response_id: String,
+        tenant_id: String,
     ) -> Self {
         Self {
             multi_agent_tree: None,
@@ -68,6 +71,7 @@ impl RequestContext {
             enriched_request,
             new_input_items: Vec::new(),
             response_id,
+            tenant_id,
             conversation_id: None,
             checkpoint: None,
             continuation: None,

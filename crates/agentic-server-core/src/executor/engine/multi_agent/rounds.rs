@@ -120,7 +120,12 @@ impl MultiAgentRun {
         } else {
             context.tool_search.clone()
         };
-        let ctx = RequestContext::fresh(request.clone(), request, self.payload.id.clone());
+        let ctx = RequestContext::fresh(
+            request.clone(),
+            request,
+            self.payload.id.clone(),
+            self.tenant_id.clone(),
+        );
         // Round tasks present through the response owner's relay, never the client queue.
         let streaming = pipeline.is_streaming();
         let relay = if streaming {

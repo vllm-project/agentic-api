@@ -341,7 +341,7 @@ async fn assert_turn_appended_after_competing_turn(pool: &Arc<DbPool>, conversat
         "the later turn's items follow the competing turn"
     );
     let response = ResponseStore::new(Arc::clone(pool))
-        .get(response_id)
+        .get("default_tenant", response_id)
         .await
         .expect("the later turn is stored");
     assert_eq!(response.conversation_id.as_deref(), Some(conversation_id));
@@ -349,7 +349,7 @@ async fn assert_turn_appended_after_competing_turn(pool: &Arc<DbPool>, conversat
 
 async fn assert_response_not_persisted(pool: &Arc<DbPool>, response_id: &str) {
     let error = ResponseStore::new(Arc::clone(pool))
-        .get(response_id)
+        .get("default_tenant", response_id)
         .await
         .expect_err("rejected response must not be persisted");
     assert!(error.is_not_found(), "expected missing response, got {error}");

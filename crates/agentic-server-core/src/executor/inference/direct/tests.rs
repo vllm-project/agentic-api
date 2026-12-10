@@ -286,7 +286,7 @@ async fn compaction_uses_the_injected_backend_and_existing_summary_processing() 
         "model":"test", "input":[{"role":"user","content":"remember this"}],
     }))
     .unwrap();
-    let response = crate::executor::compact_response(request, &context, None)
+    let response = crate::executor::compact_response(request, &context, None, "default_tenant")
         .await
         .unwrap();
     let output = serde_json::to_value(response.output).unwrap();

@@ -589,6 +589,7 @@ async fn explicit_compaction_keeps_the_pending_async_call() {
         serde_json::from_value(json!({"model": "test-model", "previous_response_id": first.id})).unwrap(),
         &fixture.exec_ctx,
         None,
+        "default_tenant",
     )
     .await
     .expect("compaction succeeds");
@@ -737,6 +738,7 @@ async fn a_late_output_delivered_with_compaction_is_kept() {
                         .unwrap(),
                         &fixture.exec_ctx,
                         None,
+                        "default_tenant",
                     )
                     .await
                     .unwrap_or_else(|error| panic!("{case}: compaction fails: {error}"))
@@ -834,6 +836,7 @@ async fn explicit_compaction_keeps_a_pending_custom_call_public() {
         serde_json::from_value(json!({"model": "test-model", "previous_response_id": first.id})).unwrap(),
         &fixture.exec_ctx,
         None,
+        "default_tenant",
     )
     .await
     .expect("compaction succeeds");
@@ -881,6 +884,7 @@ async fn compaction_without_the_tool_declared_keeps_a_pending_custom_call_public
         serde_json::from_value(json!({"model": "test-model", "previous_response_id": second.id, "tools": []})).unwrap(),
         &fixture.exec_ctx,
         None,
+        "default_tenant",
     )
     .await
     .expect("compaction succeeds");
@@ -913,6 +917,7 @@ async fn stateless_compaction_keeps_a_pending_custom_call_public() {
         .unwrap(),
         &fixture.exec_ctx,
         None,
+        "default_tenant",
     )
     .await
     .expect("compaction succeeds");

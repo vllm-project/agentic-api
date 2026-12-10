@@ -15,6 +15,9 @@ pub struct Response {
     /// Unique response identifier.
     pub id: String,
 
+    /// The tenant that owns this response; `None` only for rows written before tenant scoping.
+    pub tenant_id: Option<String>,
+
     /// Optional conversation this response belongs to.
     pub conversation_id: Option<String>,
 
@@ -34,46 +37,54 @@ pub struct Response {
     pub created_at: i64,
 }
 
+/// The columns of a new `responses` row.
+#[derive(Debug, Clone, Copy)]
+pub struct NewResponse<'a> {
+    pub id: &'a str,
+    pub tenant_id: &'a str,
+    pub conversation_id: Option<&'a str>,
+    pub previous_response_id: Option<&'a str>,
+    pub history_item_ids: Option<&'a str>,
+    pub snapshot: Option<&'a str>,
+    pub metadata: Option<&'a str>,
+}
+
 /// Create a response in a transaction and return it.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database insertion fails.
-pub async fn create_in_tx(
-    tx: &mut DbTransaction<'_>,
-    id: &str,
-    conversation_id: Option<&str>,
-    previous_response_id: Option<&str>,
-    history_item_ids: Option<&str>,
-    snapshot: Option<&str>,
-    metadata: Option<&str>,
-) -> DbResult<Response> {
+pub async fn create_in_tx(tx: &mut DbTransaction<'_>, row: NewResponse<'_>) -> DbResult<Response> {
     let now = utcnow_str();
     sqlx::query_as::<_, Response>(
         "INSERT INTO responses \
-         (id, conversation_id, previous_response_id, history_item_ids, snapshot, metadata, created_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *",
+         (id, tenant_id, conversation_id, previous_response_id, history_item_ids, snapshot, metadata, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *",
     )
-    .bind(id)
-    .bind(conversation_id)
-    .bind(previous_response_id)
-    .bind(history_item_ids)
-    .bind(snapshot)
-    .bind(metadata)
+    .bind(row.id)
+    .bind(row.tenant_id)
+    .bind(row.conversation_id)
+    .bind(row.previous_response_id)
+    .bind(row.history_item_ids)
+    .bind(row.snapshot)
+    .bind(row.metadata)
     .bind(now)
     .fetch_one(&mut **tx)
     .await
 }
 
-/// Get a response by ID through a pool or the caller's transaction.
+/// Get a response by ID and owning tenant through a pool or the caller's transaction.
+///
+/// A response of another tenant is indistinguishable from an unknown ID.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
-pub async fn get<'e, E>(executor: E, id: &str) -> DbResult<Option<Response>>
+pub async fn get<'e, E>(executor: E, tenant_id: &str, id: &str) -> DbResult<Option<Response>>
 where
     E: sqlx::Executor<'e, Database = sqlx::Any>,
 {
-    sqlx::query_as::<_, Response>("SELECT * FROM responses WHERE id = $1")
+    sqlx::query_as::<_, Response>("SELECT * FROM responses WHERE id = $1 AND tenant_id = $2")
         .bind(id)
+        .bind(tenant_id)
         .fetch_optional(executor)
         .await
 }
@@ -84,8 +95,8 @@ where
 ///
 /// # Errors
 /// Returns an error if history is malformed or the transaction fails.
-pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: &str) -> DbResult<bool> {
-    let Some(root) = get(&mut **tx, id).await? else {
+pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, tenant_id: &str, id: &str) -> DbResult<bool> {
+    let Some(root) = get(&mut **tx, tenant_id, id).await? else {
         return Ok(false);
     };
     let inherited: HashSet<String> = root
@@ -95,11 +106,13 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: &str) -> DbResult<bool
         .collect();
     let mut parents = vec![root.id];
     while let Some(parent) = parents.pop() {
-        let children =
-            sqlx::query_as::<_, Response>("SELECT * FROM responses WHERE previous_response_id = $1 ORDER BY id")
-                .bind(parent)
-                .fetch_all(&mut **tx)
-                .await?;
+        let children = sqlx::query_as::<_, Response>(
+            "SELECT * FROM responses WHERE previous_response_id = $1 AND tenant_id = $2 ORDER BY id",
+        )
+        .bind(parent)
+        .bind(tenant_id)
+        .fetch_all(&mut **tx)
+        .await?;
         // Children continue by `previous_response_id`, so none is a conversation turn.
         for child in children {
             let mut ids = child
@@ -107,16 +120,18 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: &str) -> DbResult<bool
                 .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
             ids.retain(|id| !inherited.contains(id));
             let json = encode_history(&ids).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
-            sqlx::query("UPDATE responses SET history_item_ids = $1 WHERE id = $2")
+            sqlx::query("UPDATE responses SET history_item_ids = $1 WHERE id = $2 AND tenant_id = $3")
                 .bind(json)
                 .bind(&child.id)
+                .bind(tenant_id)
                 .execute(&mut **tx)
                 .await?;
             parents.push(child.id);
         }
     }
-    sqlx::query("DELETE FROM responses WHERE id = $1")
+    sqlx::query("DELETE FROM responses WHERE id = $1 AND tenant_id = $2")
         .bind(id)
+        .bind(tenant_id)
         .execute(&mut **tx)
         .await?;
     Ok(true)
@@ -130,6 +145,7 @@ mod tests {
     fn test_response_history_ids_empty() {
         let response = Response {
             id: "test".to_string(),
+            tenant_id: None,
             conversation_id: None,
             previous_response_id: None,
             history_item_ids: None,
@@ -146,6 +162,7 @@ mod tests {
     fn test_response_history_ids_valid() {
         let response = Response {
             id: "test".to_string(),
+            tenant_id: None,
             conversation_id: None,
             previous_response_id: None,
             history_item_ids: Some(r#"["item_1", "item_2"]"#.to_string()),

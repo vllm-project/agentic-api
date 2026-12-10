@@ -11,6 +11,7 @@ use agentic_core::storage::{
     ConversationStore, DbPool, ResponseMetadata, ResponseStore, StorageError, create_pool_with_schema,
 };
 use agentic_core::types::io::InOutItem;
+use agentic_core::types::tenant::DEFAULT_TENANT_ID;
 use serde_json::json;
 use support::persist_turn;
 
@@ -45,11 +46,12 @@ async fn item_count(pool: &DbPool) -> i64 {
 
 async fn turn(store: &ResponseStore, id: &str, previous: Option<&str>) {
     let parent = match previous {
-        Some(previous) => Some(store.get(previous).await.expect("parent").into()),
+        Some(previous) => Some(store.get(DEFAULT_TENANT_ID, previous).await.expect("parent").into()),
         None => None,
     };
     store
         .persist(
+            DEFAULT_TENANT_ID,
             id,
             parent.as_ref(),
             vec![message(id), answer(&format!("msg_{id}"))],
@@ -67,11 +69,29 @@ async fn deleting_a_response_removes_the_resource_and_keeps_history_rows() {
     turn(&store, "resp_only", None).await;
     assert_eq!(item_count(&pool).await, 2);
 
-    store.delete("resp_only").await.unwrap();
+    store.delete(DEFAULT_TENANT_ID, "resp_only").await.unwrap();
     assert_eq!(item_count(&pool).await, 2);
-    assert!(store.get("resp_only").await.unwrap_err().is_not_found());
-    assert!(store.rehydrate("resp_only").await.unwrap_err().is_not_found());
-    assert!(store.delete("resp_only").await.unwrap_err().is_not_found());
+    assert!(
+        store
+            .get(DEFAULT_TENANT_ID, "resp_only")
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    assert!(
+        store
+            .rehydrate(DEFAULT_TENANT_ID, "resp_only")
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    assert!(
+        store
+            .delete(DEFAULT_TENANT_ID, "resp_only")
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
 }
 
 #[tokio::test]
@@ -80,17 +100,29 @@ async fn response_deletion_uses_the_callers_transaction() {
     let store = ResponseStore::new(Arc::clone(&pool));
     turn(&store, "resp_parent", None).await;
     turn(&store, "resp_child", Some("resp_parent")).await;
-    let original = store.get("resp_child").await.unwrap();
+    let original = store.get(DEFAULT_TENANT_ID, "resp_child").await.unwrap();
 
     let mut tx = pool.begin().await.unwrap();
-    assert!(response_model::delete_in_tx(&mut tx, "resp_parent").await.unwrap());
-    assert!(response_model::get(&mut *tx, "resp_parent").await.unwrap().is_none());
-    let child = response_model::get(&mut *tx, "resp_child").await.unwrap().unwrap();
+    assert!(
+        response_model::delete_in_tx(&mut tx, DEFAULT_TENANT_ID, "resp_parent")
+            .await
+            .unwrap()
+    );
+    assert!(
+        response_model::get(&mut *tx, DEFAULT_TENANT_ID, "resp_parent")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let child = response_model::get(&mut *tx, DEFAULT_TENANT_ID, "resp_child")
+        .await
+        .unwrap()
+        .unwrap();
     assert!(child.previous_response_id.is_none());
     tx.rollback().await.unwrap();
 
-    assert!(store.get("resp_parent").await.is_ok());
-    let restored = store.get("resp_child").await.unwrap();
+    assert!(store.get(DEFAULT_TENANT_ID, "resp_parent").await.is_ok());
+    let restored = store.get(DEFAULT_TENANT_ID, "resp_child").await.unwrap();
     assert_eq!(restored.previous_response_id, original.previous_response_id);
     assert_eq!(restored.history_item_ids, original.history_item_ids);
     assert_eq!(item_count(&pool).await, 4);
@@ -107,19 +139,19 @@ async fn deleting_a_parent_removes_its_context_and_preserves_child_history_order
     assert_eq!(item_count(&pool).await, 6);
 
     // OpenAI removes the deleted parent's context from descendant listings and continuations.
-    store.delete("resp_parent").await.unwrap();
+    store.delete(DEFAULT_TENANT_ID, "resp_parent").await.unwrap();
     assert_eq!(item_count(&pool).await, 6);
     // Deletion only removes response records, preserving all shared item rows.
-    store.delete("resp_a").await.unwrap();
+    store.delete(DEFAULT_TENANT_ID, "resp_a").await.unwrap();
     assert_eq!(item_count(&pool).await, 6);
     // The child keeps only its own entries, in order: the deleted parent's inherited rows are removed.
-    let (response, listed) = store.rehydrate("resp_b").await.unwrap();
+    let (response, listed) = store.rehydrate(DEFAULT_TENANT_ID, "resp_b").await.unwrap();
     assert_eq!(response.history_item_ids.len(), 2);
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[1].id(), Some("msg_resp_b"));
-    let (_, history) = store.rehydrate("resp_b").await.unwrap();
+    let (_, history) = store.rehydrate(DEFAULT_TENANT_ID, "resp_b").await.unwrap();
     assert_eq!(history, vec![message("resp_b"), answer("msg_resp_b")]);
-    store.delete("resp_b").await.unwrap();
+    store.delete(DEFAULT_TENANT_ID, "resp_b").await.unwrap();
     assert_eq!(item_count(&pool).await, 6);
 }
 
@@ -153,7 +185,7 @@ async fn deleting_a_conversation_latest_response_clears_its_pointer_and_keeps_it
     };
     assert_eq!(latest(Arc::clone(&pool)).await.as_deref(), Some("resp_second"));
 
-    responses.delete("resp_second").await.unwrap();
+    responses.delete(DEFAULT_TENANT_ID, "resp_second").await.unwrap();
     assert_eq!(
         latest(Arc::clone(&pool)).await.as_deref(),
         None,
@@ -165,7 +197,7 @@ async fn deleting_a_conversation_latest_response_clears_its_pointer_and_keeps_it
         "conversation items stay with the conversation"
     );
 
-    responses.delete("resp_first").await.unwrap();
+    responses.delete(DEFAULT_TENANT_ID, "resp_first").await.unwrap();
     assert_eq!(latest(Arc::clone(&pool)).await, None);
     assert_eq!(item_count(&pool).await, 4);
 }
@@ -174,17 +206,44 @@ async fn deleting_a_conversation_latest_response_clears_its_pointer_and_keeps_it
 async fn item_lookup_distinguishes_missing_empty_and_invalid_history() {
     let pool = pool().await;
     let store = ResponseStore::new(Arc::clone(&pool));
-    assert!(store.rehydrate("resp_missing").await.unwrap_err().is_not_found());
+    assert!(
+        store
+            .rehydrate(DEFAULT_TENANT_ID, "resp_missing")
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
     store
-        .persist("resp_empty", None, vec![], None, &ResponseMetadata::default())
+        .persist(
+            DEFAULT_TENANT_ID,
+            "resp_empty",
+            None,
+            vec![],
+            None,
+            &ResponseMetadata::default(),
+        )
         .await
         .unwrap();
-    assert!(store.rehydrate("resp_empty").await.unwrap().1.is_empty());
+    assert!(
+        store
+            .rehydrate(DEFAULT_TENANT_ID, "resp_empty")
+            .await
+            .unwrap()
+            .1
+            .is_empty()
+    );
     sqlx::query("UPDATE responses SET history_item_ids = NULL WHERE id = 'resp_empty'")
         .execute(pool.as_ref())
         .await
         .unwrap();
-    assert!(store.rehydrate("resp_empty").await.unwrap().1.is_empty());
+    assert!(
+        store
+            .rehydrate(DEFAULT_TENANT_ID, "resp_empty")
+            .await
+            .unwrap()
+            .1
+            .is_empty()
+    );
     for invalid in ["not-json", "null", "{}"] {
         sqlx::query("UPDATE responses SET history_item_ids = $1 WHERE id = 'resp_empty'")
             .bind(invalid)
@@ -192,7 +251,7 @@ async fn item_lookup_distinguishes_missing_empty_and_invalid_history() {
             .await
             .unwrap();
         assert!(matches!(
-            store.rehydrate("resp_empty").await,
+            store.rehydrate(DEFAULT_TENANT_ID, "resp_empty").await,
             Err(StorageError::InvalidResponseHistory { .. })
         ));
     }
@@ -201,7 +260,7 @@ async fn item_lookup_distinguishes_missing_empty_and_invalid_history() {
         .await
         .unwrap();
     assert!(matches!(
-        store.rehydrate("resp_empty").await,
+        store.rehydrate(DEFAULT_TENANT_ID, "resp_empty").await,
         Err(StorageError::InvalidHistoryItem { .. })
     ));
 }

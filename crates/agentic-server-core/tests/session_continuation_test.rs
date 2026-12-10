@@ -805,9 +805,9 @@ async fn session_compacted_transient_parent_promotes_only_the_canonical_window()
     payload.context_management =
         Some(serde_json::from_value(json!([{"type":"compaction", "compact_threshold":1}])).unwrap());
     let second = execute_local(&model, &session, payload).await;
-    assert!(store.get(&first.id).await.unwrap_err().is_not_found());
+    assert!(store.get("default_tenant", &first.id).await.unwrap_err().is_not_found());
     let durable = serde_json::to_value(InOutItem::into_input_items(
-        store.rehydrate(&second.id).await.unwrap().1,
+        store.rehydrate("default_tenant", &second.id).await.unwrap().1,
     ))
     .unwrap();
     // The stored turn keeps the history it continued: the promoted parent, its own items and outputs, ending
@@ -935,13 +935,13 @@ async fn session_tool_round_compaction_does_not_restore_superseded_output() {
         assert_eq!(history.as_array().unwrap().len(), 3);
         assert_eq!(history[0]["type"], "compaction");
         if store_durable {
-            let durable = InOutItem::into_input_items(store.rehydrate(&result.id).await.unwrap().1);
+            let durable = InOutItem::into_input_items(store.rehydrate("default_tenant", &result.id).await.unwrap().1);
             let durable = serde_json::to_value(durable).unwrap();
             assert_eq!(durable.as_array().unwrap().len(), 3);
             assert!(!durable.to_string().contains(&obsolete));
         } else {
             assert!(matches!(
-                store.get(&result.id).await,
+                store.get("default_tenant", &result.id).await,
                 Err(StorageError::ResponseNotFound { .. })
             ));
         }
@@ -1085,10 +1085,17 @@ async fn grouped_aggregate_sql_failure_rolls_back_items_and_releases_capacity() 
         // the candidate's items before hitting this duplicate response ID.
         // This tests a SQL failure after writes, not a disabled store/pool wait.
         store
-            .persist(&failed_id, None, vec![], None, &ResponseMetadata::default())
+            .persist(
+                "default_tenant",
+                &failed_id,
+                None,
+                vec![],
+                None,
+                &ResponseMetadata::default(),
+            )
             .await
             .unwrap();
-        let existing = store.get(&failed_id).await.unwrap();
+        let existing = store.get("default_tenant", &failed_id).await.unwrap();
         let output = response(&ctx, json!([]));
         let result = commit(ctx, output, &exec).await;
         // The public handler translates this unique violation to Conflict.
@@ -1111,7 +1118,7 @@ async fn grouped_aggregate_sql_failure_rolls_back_items_and_releases_capacity() 
             (1, 0),
             "candidate items must roll back; only the seeded response remains"
         );
-        let after = store.get(&failed_id).await.unwrap();
+        let after = store.get("default_tenant", &failed_id).await.unwrap();
         assert_eq!(after.history_item_ids, existing.history_item_ids);
         assert_eq!(after.created_at, existing.created_at);
         assert!(matches!(
@@ -1279,7 +1286,7 @@ async fn grouped_aggregate_durable_fallback_is_rejected_before_inference_and_can
         "over-budget durable parent must not reach inference"
     );
     assert!(
-        store.get(&parent.id).await.is_ok(),
+        store.get("default_tenant", &parent.id).await.is_ok(),
         "retention failure must not delete durable history"
     );
     let recovered = execute_local(&model, &restored, request(None, json!("fresh root"))).await;
@@ -1393,7 +1400,7 @@ async fn session_tool_round_preserves_reasoning_message_call_output_order() {
         assert!(history[2].to_string().contains("intermediate answer"));
         assert!(history[4].to_string().contains("final answer"));
         if store_durable {
-            let durable = InOutItem::into_input_items(store.rehydrate(&result.id).await.unwrap().1);
+            let durable = InOutItem::into_input_items(store.rehydrate("default_tenant", &result.id).await.unwrap().1);
             let durable = serde_json::to_value(durable).unwrap();
             assert_eq!(durable, Value::Array(history.as_array().unwrap()[..5].to_vec()));
         }
@@ -1535,7 +1542,7 @@ async fn session_compacted_durable_parent_restores_within_the_canonical_budget()
             Some(serde_json::from_value(json!([{"type":"compaction", "compact_threshold":1}])).unwrap());
         let compacted = execute_local(&model, &original_session, payload).await;
         assert_eq!(
-            store.rehydrate(&compacted.id).await.unwrap().1.len(),
+            store.rehydrate("default_tenant", &compacted.id).await.unwrap().1.len(),
             6,
             "durable history still references its pre-compaction parent rows"
         );
@@ -1567,7 +1574,7 @@ async fn session_compacted_durable_parent_restores_within_the_canonical_budget()
         assert_eq!(history[0]["type"], "compaction");
         assert!(!history.to_string().contains("obsolete durable assistant detail"));
         assert!(
-            store.get(&first.id).await.is_ok(),
+            store.get("default_tenant", &first.id).await.is_ok(),
             "cache canonicalization must not delete durable history"
         );
         model.close().await;

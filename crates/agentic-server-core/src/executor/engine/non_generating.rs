@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::executor::error::ExecutorResult;
 use crate::executor::persist::persist_turn;
-use crate::executor::rehydrate::rehydrate;
+use crate::executor::rehydrate::rehydrate_for_tenant;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::session::ResponseSession;
 use crate::types::io::ResponseUsage;
@@ -66,8 +66,9 @@ impl NonGeneratingTurn {
         payload: RequestPayload,
         exec: &ExecutionContext,
         session: Option<&ResponseSession>,
+        tenant_id: &str,
     ) -> ExecutorResult<Self> {
-        let mut ctx = rehydrate(payload, exec, session).await?;
+        let mut ctx = rehydrate_for_tenant(payload, exec, session, tenant_id).await?;
         super::multi_agent::prepare_without_inference(&mut ctx, exec)?;
         Ok(Self {
             ctx,

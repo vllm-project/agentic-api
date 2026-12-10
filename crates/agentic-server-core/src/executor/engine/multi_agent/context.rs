@@ -280,7 +280,12 @@ pub(super) async fn prepare_agent(
     )?;
     // Preparation loads the definitions its public search pairs carry; the upstream projection lowers the pairs.
     stored.history = request.input.input_items().map(Cow::into_owned).collect();
-    let ctx = RequestContext::fresh(request.clone(), request, parent.response_id.clone());
+    let ctx = RequestContext::fresh(
+        request.clone(),
+        request,
+        parent.response_id.clone(),
+        parent.tenant_id.clone(),
+    );
     // Preparation discovers tools and makes no inference call, so it sends no upstream headers.
     let mut pipeline = AgentPipeline::new(ctx, tool_search, StreamRelay::detached(), None);
     let turn = AgentTurn::new(

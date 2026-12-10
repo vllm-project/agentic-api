@@ -46,6 +46,7 @@ pub(super) struct Registration {
     pub(super) reply: oneshot::Sender<(ResponseRunOwner, Arc<SteeringTarget>)>,
     pub(super) session: Arc<ResponseSession>,
     pub(super) steering_supported: bool,
+    pub(super) tenant: String,
 }
 struct Route {
     cancellation: CancellationToken,
@@ -193,6 +194,7 @@ impl Controls {
             reply,
             session,
             steering_supported,
+            tenant,
         } = registration;
         let RunningResponse {
             response_id,
@@ -214,6 +216,7 @@ impl Controls {
         let outcomes = self.spawn_steering_worker(sink.clone());
         let steering = Arc::new(SteeringTarget {
             session,
+            tenant,
             lane: lane.clone(),
             sink: sink.clone(),
             outcomes,
@@ -351,6 +354,7 @@ impl Controls {
 /// Connection-local admission and exact-input ownership for one published response.
 pub(super) struct SteeringTarget {
     session: Arc<ResponseSession>,
+    tenant: String,
     pub(super) lane: Option<StreamId>,
     sink: ResponseEventSink,
     outcomes: mpsc::Sender<SteeringOutcome>,
@@ -523,6 +527,7 @@ mod steering_tests {
                 std::num::NonZeroUsize::new(16).unwrap(),
                 std::num::NonZeroUsize::new(4096).unwrap(),
             )),
+            tenant: agentic_core::types::tenant::DEFAULT_TENANT_ID.to_owned(),
             lane: None,
             sink,
             outcomes,

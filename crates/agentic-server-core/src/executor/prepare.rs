@@ -82,6 +82,7 @@ mod tests {
             enriched_request: request,
             new_input_items: Vec::new(),
             response_id: "resp_child".to_owned(),
+            tenant_id: "default_tenant".to_owned(),
             conversation_id: None,
             checkpoint: Some(checkpoint),
             continuation: None,

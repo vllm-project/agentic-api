@@ -7,6 +7,7 @@ use super::super::types::response::encode_history;
 use super::super::types::{BackgroundStatus, FinishedTurn, QueuedTurn, ResponseCheckpoint, StorageError, StoreResult};
 use super::ResponseStore;
 use crate::types::request_response::ResponsePayload;
+use crate::types::tenant::DEFAULT_TENANT_ID;
 
 impl ResponseStore {
     /// Store a background turn as `queued` for `claim`'s owner, as [`Self::persist`] stores a finished turn: the
@@ -16,6 +17,7 @@ impl ResponseStore {
     /// As [`Self::persist`].
     pub(crate) async fn enqueue_background(
         &self,
+        tenant_id: &str,
         parent: Option<&ResponseCheckpoint>,
         turn: QueuedTurn<'_>,
     ) -> StoreResult<Vec<String>> {
@@ -26,8 +28,15 @@ impl ResponseStore {
             metadata,
             claim,
         } = turn;
-        self.insert(response_id, parent, items, Some(snapshot), metadata, Some(claim))
-            .await
+        let write = super::ResponseWrite {
+            response_id,
+            parent,
+            new_items: items,
+            snapshot: Some(snapshot),
+            metadata,
+            claim: Some(claim),
+        };
+        self.insert(tenant_id, write).await
     }
 
     /// Finish the `in_progress` background row `owner` holds with `turn`: append its items to the history the row
@@ -40,6 +49,7 @@ impl ResponseStore {
     /// otherwise a database or encoding error.
     pub(crate) async fn finish_background(
         &self,
+        tenant_id: &str,
         response_id: &str,
         owner: &str,
         turn: FinishedTurn<'_>,
@@ -64,7 +74,9 @@ impl ResponseStore {
         if !background::hold_in_tx(&mut tx, response_id, owner).await? {
             return Err(lost());
         }
-        let row = response::get(&mut *tx, response_id).await?.ok_or_else(lost)?;
+        let row = response::get(&mut *tx, tenant_id, response_id)
+            .await?
+            .ok_or_else(lost)?;
         let mut item_ids = row
             .history_item_ids_vec()
             .map_err(|_| StorageError::InvalidResponseHistory {
@@ -132,11 +144,15 @@ impl ResponseStore {
         Ok(background::active_lease(self.pool()?, id).await?)
     }
 
-    /// Up to `limit` active background rows whose lease expired before `now`.
+    /// Up to `limit` active background rows whose lease expired before `now`, as `(id, tenant_id)`.
     ///
     /// # Errors
     /// Returns an error if the query fails.
-    pub(crate) async fn expired_background(&self, now: i64, limit: i64) -> StoreResult<Vec<String>> {
-        Ok(background::expired(self.pool()?, now, limit).await?)
+    pub(crate) async fn expired_background(&self, now: i64, limit: i64) -> StoreResult<Vec<(String, String)>> {
+        let rows = background::expired(self.pool()?, now, limit).await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, tenant_id)| (id, tenant_id.unwrap_or_else(|| DEFAULT_TENANT_ID.to_owned())))
+            .collect())
     }
 }

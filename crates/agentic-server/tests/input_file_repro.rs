@@ -211,12 +211,15 @@ impl Fixture {
             json!({"conversation_id":data.conversation_id})
         } else {
             response_store
-                .persist(response_id, None, vec![placeholder], None, &metadata)
+                .persist("default_tenant", response_id, None, vec![placeholder], None, &metadata)
                 .await
                 .expect("persist response fixture");
             json!({"previous_response_id":response_id})
         };
-        let stored = response_store.get(response_id).await.expect("stored response");
+        let stored = response_store
+            .get("default_tenant", response_id)
+            .await
+            .expect("stored response");
         assert_eq!(stored.history_item_ids.len(), 1);
         // Install exact wire JSON independently of typed parsing. This preserves
         // the file even on the old baseline, which would deserialize it as Unknown.
@@ -657,6 +660,7 @@ async fn composed_upstream_request_cannot_bypass_file_validation() {
         enriched_request: request,
         new_input_items: Vec::new(),
         response_id: "resp_composed".to_owned(),
+        tenant_id: agentic_core::types::tenant::DEFAULT_TENANT_ID.to_owned(),
         conversation_id: None,
         checkpoint: None,
         continuation: None,

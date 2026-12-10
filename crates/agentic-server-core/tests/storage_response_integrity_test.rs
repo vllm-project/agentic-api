@@ -24,7 +24,9 @@ async fn invalid_history_references_block_read_and_child_persistence() -> Result
     let pool = setup_pool().await;
     let store = ResponseStore::new(Arc::clone(&pool));
     let metadata = ResponseMetadata::default();
-    store.persist("resp_parent", None, Vec::new(), None, &metadata).await?;
+    store
+        .persist("default_tenant", "resp_parent", None, Vec::new(), None, &metadata)
+        .await?;
 
     for invalid in ["not JSON", "null", "{}", "[1]", "[null]", "[\"truncated\""] {
         sqlx::query("UPDATE responses SET history_item_ids = $1 WHERE id = $2")
@@ -34,8 +36,8 @@ async fn invalid_history_references_block_read_and_child_persistence() -> Result
             .await?;
 
         for error in [
-            store.get("resp_parent").await.unwrap_err(),
-            store.rehydrate("resp_parent").await.unwrap_err(),
+            store.get("default_tenant", "resp_parent").await.unwrap_err(),
+            store.rehydrate("default_tenant", "resp_parent").await.unwrap_err(),
         ] {
             assert!(matches!(
                 error,
@@ -43,7 +45,13 @@ async fn invalid_history_references_block_read_and_child_persistence() -> Result
             ));
             assert_redacted(&error);
         }
-        assert!(store.get("resp_child").await.unwrap_err().is_not_found());
+        assert!(
+            store
+                .get("default_tenant", "resp_child")
+                .await
+                .unwrap_err()
+                .is_not_found()
+        );
     }
     Ok(())
 }
@@ -73,8 +81,8 @@ async fn invalid_metadata_blocks_both_stores_without_echoing_secrets() -> Result
             .execute(pool.as_ref())
             .await?;
         for error in [
-            responses.get("resp_parent").await.unwrap_err(),
-            responses.rehydrate("resp_parent").await.unwrap_err(),
+            responses.get("default_tenant", "resp_parent").await.unwrap_err(),
+            responses.rehydrate("default_tenant", "resp_parent").await.unwrap_err(),
             conversations
                 .rehydrate(&conversation.conversation_id)
                 .await
@@ -86,7 +94,13 @@ async fn invalid_metadata_blocks_both_stores_without_echoing_secrets() -> Result
             ));
             assert_redacted(&error);
         }
-        assert!(responses.get("resp_child").await.unwrap_err().is_not_found());
+        assert!(
+            responses
+                .get("default_tenant", "resp_child")
+                .await
+                .unwrap_err()
+                .is_not_found()
+        );
     }
     Ok(())
 }
@@ -150,10 +164,10 @@ async fn sql_null_legacy_fields_remain_readable() -> Result<(), Box<dyn std::err
         .bind("resp_legacy")
         .execute(pool.as_ref())
         .await?;
-    let response = responses.get("resp_legacy").await?;
+    let response = responses.get("default_tenant", "resp_legacy").await?;
     assert!(response.history_item_ids.is_empty());
     assert!(response.metadata.model.is_empty());
-    assert!(responses.rehydrate("resp_legacy").await?.1.is_empty());
+    assert!(responses.rehydrate("default_tenant", "resp_legacy").await?.1.is_empty());
     assert!(
         conversations
             .rehydrate(&conversation.conversation_id)

@@ -139,7 +139,7 @@ async fn child_shell_call_survives_checkpoint_and_client_continuation() {
                 let mut invalid = continuation.clone();
                 invalid.input.push(serde_json::from_value::<InOutItem>(item).unwrap());
                 assert!(matches!(
-                    NonGeneratingTurn::prepare(invalid, &exec, None).await,
+                    NonGeneratingTurn::prepare(invalid, &exec, None, crate::types::tenant::DEFAULT_TENANT_ID).await,
                     Err(ExecutorError::InvalidRequest(message))
                         if message.contains("multi-agent continuation accepts")
                 ));
@@ -160,7 +160,7 @@ async fn child_shell_call_survives_checkpoint_and_client_continuation() {
                 );
                 if !store {
                     assert!(matches!(
-                        exec.resp_handler.get_snapshot(&completed.id).await,
+                        exec.resp_handler.get_snapshot("default_tenant", &completed.id).await,
                         Err(ExecutorError::Storage(StorageError::ResponseNotFound { .. }))
                     ));
                 }

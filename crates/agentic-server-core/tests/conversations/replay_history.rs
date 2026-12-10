@@ -137,7 +137,7 @@ impl Histories {
             );
         }
         for (id, expected) in &self.responses {
-            let actual = responses.rehydrate(&ids.forward[id]).await.unwrap();
+            let actual = responses.rehydrate("default_tenant", &ids.forward[id]).await.unwrap();
             assert_eq!(
                 history_shape(&stored_values(actual.1)),
                 history_shape(&remap_ids(&Value::Array(expected.clone()), ids)),
@@ -146,7 +146,7 @@ impl Histories {
             let payload = fixture
                 .exec_ctx
                 .resp_handler
-                .get_snapshot(&ids.forward[id])
+                .get_snapshot("default_tenant", &ids.forward[id])
                 .await
                 .unwrap();
             assert_eq!(
