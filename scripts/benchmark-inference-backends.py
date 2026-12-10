@@ -438,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
                     result["cache"] = cache_usage(directory, result.get("successful_requests", 0))
                     classify_empty_truncations(result)
                     mismatches = result["metrics"].get("osl_mismatch_count", {}).get("avg", 0) or 0
-                    result["trace_output_lengths_matched"] = mismatches == 0
+                    result["client_output_lengths_matched"] = mismatches == 0
                     if mismatches:
                         result.setdefault("limitations", []).append(
                             f"{mismatches} client-tokenized output-length mismatches. Tool framing and hidden tokens can "
