@@ -19,6 +19,34 @@ SPEC.loader.exec_module(benchmark)
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_incomplete_replay_reports_partial_workload_without_hiding_other_errors(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            records = []
+            audits = []
+            for phase in ("warmup", "profiling"):
+                records.append({"metadata": {"benchmark_phase": phase, "conversation_id": "trace",
+                    "x_correlation_id": phase, "turn_index": 2},
+                    "error": {"type": "IncompleteReplayResponse", "message": "length limit"}})
+                audits.append({"phase": phase, "conversation_id": "trace", "correlation_id": phase,
+                               "turn_index": 2, "dropped_continuation_turns": 5})
+            (directory / "profile_export.jsonl").write_text("\n".join(map(json.dumps, records)))
+            (directory / "incomplete-audit.jsonl").write_text("\n".join(map(json.dumps, audits)))
+            result = {"returncode": 0, "was_cancelled": False, "successful_requests": 10,
+                      "failed_requests": 1, "context_overflows": 0, "status": "failed", "problems": ["1 error"]}
+            benchmark.classify_incomplete_replay(result, directory)
+            self.assertEqual(result["status"], "partial_workload")
+            self.assertEqual(result["failed_requests"], 1)
+            self.assertEqual(result["problems"], ["1 error"])
+            self.assertEqual(result["skipped"]["dropped_continuation_turns"], 10)
+            self.assertEqual(result["skipped"]["incomplete_warmup_responses"], 1)
+            result.update(status="failed", failed_requests=2)
+            benchmark.classify_incomplete_replay(result, directory)
+            self.assertEqual(result["status"], "failed")
+            (directory / "incomplete-audit.jsonl").write_text(json.dumps(audits[0]))
+            with self.assertRaisesRegex(ValueError, "differ from scheduler"):
+                benchmark.classify_incomplete_replay(result, directory)
+
     def test_remote_configuration_keeps_secrets_out_of_artifacts(self):
         with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"BENCHMARK_TOKEN": "test-secret"}):
             root = Path(temp)

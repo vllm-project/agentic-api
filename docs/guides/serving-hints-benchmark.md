@@ -258,6 +258,14 @@ engine and cache capacity, with lifecycle policy and upstream retention support 
 
 Start with `--dry-run` to inspect the manifest without contacting the server or
 clearing its cache, then use `--smoke --duration 120` in a new output directory to
-validate the integration. Request errors, missing cache usage, and incomplete live
-continuations fail the run. Smoke results are for validation; use longer repeated
+validate the integration. Incomplete live responses terminate their conversation's
+remaining turns while independent sessions continue, including during warmup.
+The report labels these runs `partial_workload`, separates incomplete warmup and
+profiling counts, and reports omitted continuation turns. The runner finishes the
+remaining runs, then exits nonzero: a partial workload is diagnostic evidence,
+not a passing performance comparison. Raw error records and
+`incomplete-audit.jsonl` remain in the artifact directory. Cache hit rate and TTFT
+include only completed profiling requests; different omissions can bias comparisons.
+Other request errors and missing cache usage still fail validation.
+Smoke results are for validation; use longer repeated
 runs and inspect completed trace mixes before drawing performance conclusions.

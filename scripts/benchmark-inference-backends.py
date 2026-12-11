@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 
 from benchmark_cpu import interrupted, measure, process, summarize_samples
-from benchmark_cache_hints import cache_usage, reset_cache
+from benchmark_cache_hints import cache_usage, incomplete_replay, reset_cache
 
 AGENTX_VERSION = "1.0.14"
 DATASET_SHA256 = "e39cd2ff3eba21d4a3664be51da743ac3d2149a1933898cafc7bfeac8147eeef"
@@ -253,6 +253,7 @@ def command(args: argparse.Namespace, url: str, directory: Path, concurrency: in
     if lifecycle:
         # Live outputs cannot bootstrap an arbitrary mid-trajectory snapshot.
         result += ["--trajectory-start-min-ratio", "0", "--trajectory-start-max-ratio", "0"]
+        result += ["--failed-request-threshold", "1"]
     if args.cache_hints:
         # AgentX's scenario otherwise advances globally idle timers after 10s.
         # A cap equal to the subprocess wall limit cannot shorten waits during
@@ -338,6 +339,22 @@ def classify_empty_truncations(result: dict) -> None:
         result["status"] = "partial_ttft"
 
 
+def classify_incomplete_replay(result: dict, directory: Path) -> None:
+    skips = result["skipped"] = incomplete_replay(directory)
+    if not skips["incomplete_responses"]:
+        return
+    result.setdefault("limitations", []).append(
+        f"{skips['incomplete_responses']} incomplete responses terminated their conversations; "
+        f"{skips['dropped_continuation_turns']} subsequent turns were omitted. "
+        "Cache hit rate and TTFT include completed profiling requests only. "
+        "This is a partial workload; unequal omissions can bias the comparison."
+    )
+    if (result["returncode"] == 0 and not result.get("was_cancelled") and result.get("successful_requests", 0) > 0
+            and result.get("failed_requests") == skips["incomplete_profiling_responses"]
+            and result.get("context_overflows") == 0):
+        result["status"] = "partial_workload"
+
+
 def profiling_cpu(directory: Path, frontend_names: list[str]) -> dict:
     """Bracket the profiling requests with CPU samples, excluding harness setup.
 
@@ -421,6 +438,17 @@ def report(output: Path, runs: list[dict]) -> None:
                 lines.append(f"| {run['name']} | {cache['requests']} | {cache['cached_tokens']} | "
                              f"{cache['input_tokens']} | {cache['token_hit_rate']:.2%} | "
                              f"{cache.get('ttft_requests', 'n/a')} | {cache.get('empty_length_limited_responses', 0)} |")
+    if any(run.get("skipped", {}).get("incomplete_responses") for run in runs):
+        lines += ["", "## Incomplete replay chains", "",
+                  "Incomplete requests remain errors. Omitted continuations are never sent to the gateway.",
+                  "Cache hit rate and TTFT exclude incomplete responses; different omissions can bias comparisons.", "",
+                  "| Run | Incomplete warmup | Incomplete profiling | Terminated conversations | Omitted later turns |",
+                  "| --- | ---: | ---: | ---: | ---: |"]
+        for run in runs:
+            if skip := run.get("skipped"):
+                lines.append(f"| {run['name']} | {skip['incomplete_warmup_responses']} | "
+                             f"{skip['incomplete_profiling_responses']} | {skip['terminated_conversations']} | "
+                             f"{skip['dropped_continuation_turns']} |")
     if any("cpu" in run for run in runs):
         lines += ["", "## Frontend CPU during AgentX profiling", "",
                   "CPU excludes EngineCore and the replay client. The profiling window includes idle gaps and drain.",
@@ -466,6 +494,7 @@ def main(argv: list[str] | None = None) -> int:
                 "settings": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
                 "arms": arms, "client_transports": args.transport,
                 "store": lifecycle, "tool_lifecycle": lifecycle,
+                "incomplete_policy": "skip continuation chain; report partial workload" if lifecycle else "AgentX default",
                 "output_policy": (f"strict empty-argument calls and final completion marker; EOS enabled; minimum {args.min_output_tokens} tokens"
                                   if lifecycle else "recorded decode budgets with ignore_eos"),
                 "token_counts": "server usage" if lifecycle else "client tokenizer",
@@ -533,6 +562,8 @@ def main(argv: list[str] | None = None) -> int:
                     code = run_process(plan["command"], directory / "agentx.log", run_env, args.wall_timeout)
                 result = collect_result(directory, code)
                 if args.cache_hints:
+                    if lifecycle:
+                        classify_incomplete_replay(result, directory)
                     result["cache"] = cache_usage(directory, result.get("successful_requests", 0), tool_lifecycle=lifecycle)
                     if not lifecycle:
                         classify_empty_truncations(result)
@@ -549,9 +580,14 @@ def main(argv: list[str] | None = None) -> int:
                 if frontend:
                     result["cpu"] = profiling_cpu(directory, [name for name, _ in frontend])
                     expected = result.get("cache", {}).get("requests", result["successful_requests"])
-                    if result["status"] in ("ok", "partial_ttft") and result["cpu"]["profiling_records"] != expected:
+                    if result["status"] == "partial_workload":
+                        expected += result["skipped"]["incomplete_profiling_responses"]
+                        result.setdefault("limitations", []).append(
+                            "CPU includes incomplete attempts; CPU per completed request includes their cost.")
+                    if (result["status"] in ("ok", "partial_ttft", "partial_workload")
+                            and result["cpu"]["profiling_records"] != expected):
                         result["status"] = "failed"
-                        result["problems"].append("profiling record count differs from the successful request count")
+                        result["problems"].append("profiling record count differs from the accounted request count")
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 # CPU attribution must not discard already-collected AgentX diagnostics.
                 result["status"] = "failed"
@@ -564,6 +600,8 @@ def main(argv: list[str] | None = None) -> int:
         report(args.output, runs)
         return 130
     print(f"Report: {args.output / 'comparison.md'}")
+    # Continuing the replay is useful diagnostics, but omissions must not turn
+    # an incomplete workload into a passing performance comparison.
     return int(any(run["status"] not in ("ok", "partial_ttft") for run in runs))
 
 

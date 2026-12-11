@@ -152,6 +152,11 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(.1)
                     continue
                 await socket.send_json({"type": "response.output_text.delta", "delta": "OK"})
+                if body.get("input") == "incomplete":
+                    await socket.send_json({"type": "response.incomplete", "response": {
+                        "id": "resp-partial", "status": "incomplete", "output": [],
+                        "incomplete_details": {"reason": "max_output_tokens"}}})
+                    continue
                 await socket.send_json({"type": "response.completed", "response": {
                     "id": f"resp-{len(self.bodies)}", "status": "completed", "output": []}})
             return socket
@@ -159,6 +164,10 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         async def handle_http(request):
             self.headers.append(dict(request.headers))
             self.bodies.append(await request.json())
+            if self.bodies[-1].get("input") == "incomplete":
+                return web.Response(content_type="text/event-stream", text='data: {"type":"response.incomplete",'
+                    '"response":{"id":"resp-partial","status":"incomplete","output":[],"incomplete_details":'
+                    '{"reason":"max_output_tokens"}}}\n\n')
             return web.Response(content_type="text/event-stream", text='data: {"type":"response.completed",'
                                 '"response":{"id":"resp-http","status":"completed","output":[]}}\n\n')
 
@@ -192,6 +201,17 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(record.error)
             self.assertEqual(self.headers[-1]["Authorization"], "Bearer test-secret")
             self.assertNotIn("test-secret", record.model_dump_json())
+
+    async def test_incomplete_http_and_websocket_remain_errors(self):
+        session = UserSession(x_correlation_id="partial", num_turns=7, conversation=Conversation(session_id="partial"))
+        await self.transport._init_aiohttp_client()
+        for transport in ("http", "websocket"):
+            with patch.dict(os.environ, {**ENV, "AGENTIC_CACHE_HINTS_TRANSPORT": transport}):
+                record = await self.transport.send_request(info(self.model, session, 0),
+                                                            {"input": "incomplete", "stream": True})
+            self.assertEqual(record.error.type, "IncompleteReplayResponse")
+            self.assertEqual(record.responses[-1].get_json()["type"], "response.incomplete")
+            self.assertFalse(self.transport._sockets)
 
     async def test_persistent_connection_first_token_and_final_cleanup(self):
         session = UserSession(x_correlation_id="a", num_turns=7, conversation=Conversation(session_id="a"))
