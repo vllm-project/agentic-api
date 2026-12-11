@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use crate::executor::messages_round::ThreadRetention;
 use crate::executor::{ExecutorError, ExecutorResult, MessagesRequestContext, ParsedMessagesRequest};
-pub(in crate::executor) use crate::storage::messages::MAX_CHECKPOINT_BYTES;
 use crate::storage::messages::{MessageThreadLease, MessageThreadStore, MessageThreadStoreError};
 use crate::storage::{DbPool, StorageError};
 use crate::tool::messages::UpstreamServerTools;
