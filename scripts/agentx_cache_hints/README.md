@@ -59,6 +59,9 @@ No model-specific template setting is forced. For an HTTP-backed gateway,
 `--chat-template-kwargs '{"enable_thinking":false}'` is an explicit option when
 supported by the model. Configure native gateway templates in `model.config`.
 Reasoning models may need a larger `--min-output-tokens` and `--request-timeout`.
+Set `--temperature`, `--top-p`, and `--presence-penalty` explicitly when the model
+needs non-greedy sampling; the runner applies the same values to both arms.
+Configure compaction-summary generation defaults in the engine as well.
 The engine must support forced function calls, strict arguments, and the final
 JSON schema; an incomplete response fails instead of continuing an invalid session.
 

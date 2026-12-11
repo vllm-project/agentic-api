@@ -29,11 +29,13 @@ class BenchmarkTests(unittest.TestCase):
                     "--max-context-length", "131072", "--output", str(root / "out"),
                     "--reset-command", "reset-engine", "--allow-cache-flush", "--legacy-tool-overlay",
                     "--api-key-env", "BENCHMARK_TOKEN", "--min-output-tokens", "2048",
+                    "--temperature", "0.7", "--top-p", "0.8", "--presence-penalty", "1.5",
                     "--chat-template-kwargs", '{"enable_thinking":true}', "--dry-run"]
             args = benchmark.arguments(argv)
             command = benchmark.command(args, args.http_url, args.output, 2)
             extra = json.loads(command[command.index("--extra-inputs") + 1])
             self.assertEqual(extra["chat_template_kwargs"], {"enable_thinking": True})
+            self.assertEqual((extra["temperature"], extra["top_p"], extra["presence_penalty"]), (0.7, 0.8, 1.5))
             self.assertEqual(args.min_output_tokens, 2048)
             self.assertEqual(benchmark.main(argv), 0)
             manifest = (root / "out" / "manifest.json").read_text()

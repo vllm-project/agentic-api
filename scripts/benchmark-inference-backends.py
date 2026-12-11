@@ -94,6 +94,9 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
         parser.add_argument(f"--{arm}-engine", action="append", type=process, default=[],
                             help="NAME=PID; reported separately from frontend CPU")
     parser.add_argument("--model", required=True, help="same served model ID on both gateways")
+    parser.add_argument("--temperature", type=float, default=0, help="sampling temperature shared by both arms (default: 0)")
+    parser.add_argument("--top-p", type=float, default=1, help="nucleus sampling probability shared by both arms (default: 1)")
+    parser.add_argument("--presence-penalty", type=float, default=0, help="presence penalty shared by both arms (default: 0)")
     parser.add_argument("--tokenizer", help="tokenizer repository or local snapshot; defaults to --model")
     parser.add_argument("--tokenizer-revision", default="main", help="prefer an immutable revision or local snapshot")
     parser.add_argument("--traces-jsonl", type=Path, required=True, help="downloaded AgentX Weka traces.jsonl")
@@ -113,6 +116,8 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--smoke", action="store_true", help="allow duration <900s for integration validation")
     parser.add_argument("--dry-run", action="store_true", help="prepare traces and commands without contacting gateways")
     args = parser.parse_args(argv)
+    if not (0 <= args.temperature <= 2 and 0 < args.top_p <= 1 and -2 <= args.presence_penalty <= 2):
+        parser.error("sampling requires temperature in [0,2], top-p in (0,1], and presence-penalty in [-2,2]")
     if args.cache_hints:
         if (bool(args.http_url) == bool(args.native_url) or bool(args.reset_url) == bool(args.reset_command)
                 or not args.allow_cache_flush):
@@ -210,7 +215,8 @@ def prepare_traces(source: Path, destination: Path, selected: list[str] | None =
 
 def command(args: argparse.Namespace, url: str, directory: Path, concurrency: int) -> list[str]:
     lifecycle = args.cache_hints and not args.stateless_replay
-    extra = {"store": lifecycle, "temperature": 0, "top_p": 1, "ignore_eos": not lifecycle}
+    extra = {"store": lifecycle, "temperature": args.temperature, "top_p": args.top_p,
+             "presence_penalty": args.presence_penalty, "ignore_eos": not lifecycle}
     if args.chat_template_kwargs is not None:
         extra["chat_template_kwargs"] = args.chat_template_kwargs
     if args.compact_threshold:
