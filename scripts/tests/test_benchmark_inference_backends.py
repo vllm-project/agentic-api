@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -18,6 +19,58 @@ SPEC.loader.exec_module(benchmark)
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_remote_configuration_keeps_secrets_out_of_artifacts(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"BENCHMARK_TOKEN": "test-secret"}):
+            root = Path(temp)
+            source = root / "source.jsonl"
+            source.write_text('{"id":"trace","requests":[]}\n')
+            argv = ["--cache-hints", "--http-url", "https://gateway.example/v1", "--model", "deepseek",
+                    "--tokenizer", "/models/tokenizer", "--traces-jsonl", str(source),
+                    "--max-context-length", "131072", "--output", str(root / "out"),
+                    "--reset-command", "reset-engine", "--allow-cache-flush", "--legacy-tool-overlay",
+                    "--api-key-env", "BENCHMARK_TOKEN", "--min-output-tokens", "2048",
+                    "--chat-template-kwargs", '{"enable_thinking":true}', "--dry-run"]
+            args = benchmark.arguments(argv)
+            command = benchmark.command(args, args.http_url, args.output, 2)
+            extra = json.loads(command[command.index("--extra-inputs") + 1])
+            self.assertEqual(extra["chat_template_kwargs"], {"enable_thinking": True})
+            self.assertEqual(args.min_output_tokens, 2048)
+            self.assertEqual(benchmark.main(argv), 0)
+            manifest = (root / "out" / "manifest.json").read_text()
+            self.assertNotIn("test-secret", manifest)
+            self.assertIn("BENCHMARK_TOKEN", manifest)
+            self.assertIn("https://gateway.example", manifest)
+            with mock.patch.object(benchmark.urllib.request, "urlopen") as urlopen:
+                response = urlopen.return_value.__enter__.return_value
+                response.status = 200
+                response.read.return_value = '{"data":[{"id":"deepseek"}]}'
+                benchmark.probe(args.http_url, args.model, os.environ[args.api_key_env])
+                for call in urlopen.call_args_list:
+                    self.assertEqual(call.args[0].get_header("Authorization"), "Bearer test-secret")
+
+    def test_cache_hints_default_to_stored_continuations_and_support_both_transports(self):
+        base = ["--cache-hints", "--native-url", "http://localhost:9066", "--model", "model",
+                "--traces-jsonl", "/tmp/traces.jsonl", "--max-context-length", "8192",
+                "--output", "/tmp/comparison", "--reset-command", "reset-engine", "--allow-cache-flush",
+                "--transport", "http", "websocket"]
+        for stateless in (False, True):
+            args = benchmark.arguments(base + (["--stateless-replay"] if stateless else []))
+            command = benchmark.command(args, args.native_url, args.output, 2)
+            extra = json.loads(command[command.index("--extra-inputs") + 1])
+            self.assertEqual(extra["store"], not stateless)
+            self.assertEqual(extra["ignore_eos"], stateless)
+            self.assertEqual("--trajectory-start-min-ratio" in command, not stateless)
+            self.assertEqual(args.transport, ["http", "websocket"])
+            self.assertEqual(command[command.index("--system-idle-gap-cap-seconds") + 1], str(args.wall_timeout))
+            self.assertEqual(command[command.index("--trace-idle-gap-cap-seconds") + 1], str(args.wall_timeout))
+        args = benchmark.arguments(base + ["--compact-threshold", "24000"])
+        argv = benchmark.command(args, args.native_url, Path("/tmp/arm"), 2)
+        extra = json.loads(argv[argv.index("--extra-inputs") + 1])
+        self.assertEqual(extra["context_management"], [{"type": "compaction", "compact_threshold": 24000}])
+        args = benchmark.arguments(base + ["--idle-gap-cap", "10"])
+        argv = benchmark.command(args, args.native_url, Path("/tmp/arm"), 2)
+        self.assertEqual(argv[argv.index("--system-idle-gap-cap-seconds") + 1], "10")
+
     def test_cpu_uses_only_profiling_window_and_excludes_engine(self):
         records = [{"metadata": {"benchmark_phase": phase, "request_start_ns": start * 10**9,
                                   "request_end_ns": end * 10**9}}

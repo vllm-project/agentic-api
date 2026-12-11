@@ -26,8 +26,9 @@ for the tested revision, setup and results.
 identity without generating retention actions. Use this mode with released engines
 that lack the KV-hints retention executor. Neither mode is inferred from a URL.
 Messages and raw proxy routes keep their existing forwarding behavior.
-The direct EngineCore adapter supports scheduling metadata but rejects generated
-retention envelopes; use the HTTP Responses backend for `vllm_kv_hints`.
+The direct EngineCore adapter forwards scheduling metadata and generated retention
+envelopes through the shared frontend’s typed text request. Retention in either mode
+requires an engine with a compatible KV-hints executor.
 
 ## Lifecycle policy
 
@@ -51,8 +52,10 @@ freeing the request's blocks, so it covers the subsequent tool wait.
 
 The gateway sends the same score with a negative sign in vLLM's separate request
 scheduling field, where lower values run earlier. Explicit caller `priority`,
-including zero, overrides automatic hints. Explicit `kv_hints` envelopes are
-forwarded unchanged and take precedence over the generated retention envelope.
+including zero, overrides automatic hints. With HTTP-backed inference, explicit
+`kv_hints` envelopes are forwarded unchanged and take precedence over the generated
+retention envelope. Native inference accepts the gateway-generated typed envelope;
+opaque caller extension fields remain unsupported.
 `serving_hint_policy = "baseline"` emits scheduling priority zero without retention
 hints. Consequently, the A/B benchmark changes both scheduling and retention metadata;
 it does not isolate their individual contributions to TTFT.

@@ -1,4 +1,21 @@
 schema_version: "1.0"
+transport:
+  http:
+    class: agentic_cache_hints.transport:ResponsesTransport
+    priority: 100
+    description: HTTP or persistent Responses WebSocket transport for the cache-hints comparison.
+    metadata:
+      transport_type: http
+      url_schemes: [http, https]
+custom_dataset_loader:
+  weka_trace:
+    class: agentic_cache_hints.lifecycle:LifecycleWekaLoader
+    priority: 100
+    description: WEKA loader with live Responses continuations for the cache-hints benchmark.
+    metadata:
+      is_trace: true
+      default_block_size: 64
+      default_prompt_corpus: coding
 endpoint:
   responses:
     class: agentic_cache_hints:ServingHintsResponsesEndpoint

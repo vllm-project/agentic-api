@@ -6,6 +6,8 @@ from pathlib import Path
 from aiperf.endpoints.openai_responses import ResponsesEndpoint
 from aiperf.common.models import ParsedResponse
 
+from . import lifecycle
+
 
 def responses_tool_items(messages):
     """Translate WEKA's synthetic Chat tool pairs, preserving text and item order.
@@ -74,19 +76,29 @@ class ServingHintsResponsesEndpoint(ResponsesEndpoint):
         if arm not in {"baseline", "hints"}:
             raise ValueError("AGENTIC_CACHE_HINTS_ARM must be baseline or hints")
         overlay = os.environ.get("AGENTIC_CACHE_HINTS_LEGACY_TOOL_OVERLAY") == "true"
-        messages = legacy_tool_overlay(payload["input"]) if overlay else payload["input"]
-        payload["input"] = responses_tool_items(messages)
+        if lifecycle.enabled():
+            payload = lifecycle.continuation_payload(payload, request_info)
+        else:
+            messages = legacy_tool_overlay(payload["input"]) if overlay else payload["input"]
+            payload["input"] = responses_tool_items(messages)
         payload["cache_salt"] = "agentx-cache-retention-user"
         payload["session_id"] = f"{request_info.root_correlation_id or 'root'}/{request_info.conversation_id}"
-        payload["tools"] = [{"type": "function", "name": "recorded_tool", "strict": False,
+        payload["tools"] = [{"type": "function", "name": "recorded_tool", "strict": lifecycle.enabled(),
                              "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}]
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
         if arm == "baseline":
             payload["priority"] = 0
         else:
             payload.pop("priority", None)  # Exercise the gateway's per-round policy.
         if directory := os.environ.get("AGENTIC_CACHE_HINTS_AUDIT_DIR"):
-            audit = {"arm": arm, "legacy_synthetic_tool_overlay": overlay,
+            audit = {"arm": arm, "legacy_synthetic_tool_overlay": overlay and not lifecycle.enabled(),
+                     "tool_lifecycle": lifecycle.enabled(),
+                     "store": payload.get("store", False), "input_items": len(payload["input"]),
+                     "previous_response_id": payload.get("previous_response_id"),
+                     "source_trace_id": getattr(request_info, "source_trace_id", None),
+                     "conversation_id": request_info.conversation_id,
+                     "turn_index": getattr(request_info, "turn_index", None),
+                     "request_id": getattr(request_info, "x_request_id", None),
+                     "phase": str(getattr(request_info, "credit_phase", "")),
                      "session_id": payload["session_id"], "priority": payload.get("priority"),
                      "function_calls": sum(item.get("type") == "function_call" for item in payload["input"]),
                      "function_outputs": sum(item.get("type") == "function_call_output" for item in payload["input"]),
@@ -94,6 +106,21 @@ class ServingHintsResponsesEndpoint(ResponsesEndpoint):
             with (Path(directory) / f"payload-audit-{os.getpid()}.jsonl").open("a") as stream:
                 stream.write(json.dumps(audit) + "\n")
         return payload
+
+    def _maybe_enable_usage_stream_options(self, payload, model_endpoint):
+        # Responses terminal events already carry usage. The Chat-only
+        # stream_options extension is rejected by the direct adapter.
+        if os.environ.get("AGENTIC_CACHE_HINTS_ARM") is None:
+            super()._maybe_enable_usage_stream_options(payload, model_endpoint)
+
+    def build_assistant_turn(self, record):
+        if lifecycle.enabled():
+            for response in record.responses:
+                event = response.get_json()
+                if isinstance(event, dict) and (event.get("type") in {"error", "response.failed", "response.incomplete"}
+                                                or event.get("status") in {"failed", "incomplete"}):
+                    raise ValueError("Live tool replay requires a completed response before continuation")
+        return super().build_assistant_turn(record)
 
     def _parse_streaming_event(self, json_obj, perf_ns):
         # Length-limited replay normally ends with response.incomplete. AgentX

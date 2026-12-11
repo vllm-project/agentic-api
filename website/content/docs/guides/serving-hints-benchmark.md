@@ -111,16 +111,65 @@ on the benchmark host. Raw artifacts are not checked into the repository.
 
 ## AgentX replay
 
-The separate `scripts/benchmark-inference-backends.py --cache-hints` mode reuses
-AgentX 1.0.14's loader, scheduling and metrics through HTTP `/v1/responses`, with
-`store:false` and full reconstructed history. The optional endpoint plugin is in
-`scripts/agentx_cache_hints`; its README covers installation and tool-item mapping.
+The `scripts/benchmark-inference-backends.py --cache-hints` mode uses AgentX
+1.0.14's loader and dependency scheduler with **stored Responses continuations**
+by default. Install the plugin in `scripts/agentx_cache_hints`.
 
-The pinned WEKA corpus preserves traffic shape through synthetic content. Its
-legacy format lacks tool annotations; `--legacy-tool-overlay` explicitly maps
-synthetic call/result pairs without claiming original tool semantics. This replay
-does not execute the original tools. Full history preserves tool items but cannot
-supply observed cross-request tool durations to a stateless gateway.
+The first request supplies the reconstructed initial context with `store:true`.
+Each subsequent request uses the live `previous_response_id` and submits a
+`function_call_output` for the actual pending call. AgentX retains each agent
+stream's response ID and output independently, including subagents. The gateway
+rehydrates its history and pending tool wait before computing the next hints.
+
+The model produces a completed `recorded_tool` function call before AgentX's
+existing end-to-start delay begins. No original tool executes. Other sessions
+continue while that session waits; the next scheduled input supplies its simulated
+output. The gateway measures the elapsed wait, without receiving the future delay
+in advance. Dependencies and recorded delays remain owned by AgentX; this mode
+adds no second sleep. Subagents remain externally orchestrated AgentX streams,
+not gateway-spawned agents.
+
+This is a **trace-derived lifecycle workload**. The legacy corpus omits original
+tool annotations, so `--legacy-tool-overlay` explicitly authorizes treating its
+continuations as simulated tool outputs. The mode starts at the beginning of each
+trajectory, retains live assistant outputs, allows EOS, and raises decode limits
+to at least `--min-output-tokens` (default 64), including warmup, so a complete call can be produced.
+Calls use a strict empty-argument schema; final turns emit a constrained
+`{"done":true}` marker instead of an unbounded answer to the synthetic text.
+Prompt lengths and prefix structure can therefore differ from strict trace replay;
+server usage is authoritative. Failed or truncated continuations fail the run.
+
+Cache-hints profiling preserves idle gaps by default. AgentX's usual
+10-second system-idle and 300-second per-trace idle shortcuts could shorten the
+tool waits being measured, so the runner sets both caps to the subprocess wall
+limit, beyond any usable idle interval. Use `--idle-gap-cap SECONDS` to explicitly
+shorten globally idle gaps
+for integration checks. The selected timing policy is recorded in the manifest.
+
+Use `--stateless-replay` for the previous `store:false` full-history mode. That
+mode preserves reconstructed histories and trace decode budgets but does not
+restore observed tool waits across requests.
+
+`--compact-threshold 24000` enables the gateway's existing automatic compaction
+on every stored replay request. Keep the threshold and model settings identical
+between arms. `--max-context-length` filters the source trace's recorded peak;
+it does not configure the engine. For compaction experiments, increase that source
+filter to admit growing histories and select whole traces whose initial contexts,
+context resets, and individual input additions fit the engine with headroom.
+Compaction's summary call must itself fit the model window. Server usage includes
+summary inference, and client latency includes any compaction before the answer.
+
+`--transport http websocket` runs both HTTP/SSE and persistent Responses
+WebSockets against the same gateway, with baseline/hints arms for each. WebSockets
+reuse a connection per agent stream and submit `response.create` messages. Both
+transports use the same Responses parsing and first-token callback. The exported
+event records normalize WebSocket JSON frames into AgentX's event container;
+the manifest identifies the actual transport.
+
+For a direct vLLM gateway, use `--native-url` instead of `--http-url` and a
+`--reset-command` that restarts the dedicated native gateway and waits for readiness.
+Do not configure an HTTP inference proxy for this comparison. The direct adapter
+forwards generated KV-retention envelopes through the typed EngineCore request.
 
 ### Running a comparison
 
@@ -143,6 +192,7 @@ its prefix cache before each arm.
   --agentx .venv-agentx/bin/agentx --http-url http://127.0.0.1:9011 \
   --http-description 'PR38514 1d73d5fae + Responses ingress; Qwen3-8B; 64K context; 131072 KV slots; YaRN 2' \
   --model Qwen/Qwen3-8B --tokenizer /path/to/pinned/Qwen3-8B \
+  --chat-template-kwargs '{"enable_thinking":false}' \
   --traces-jsonl /path/to/traces.jsonl --dataset-entries 393 \
   --max-context-length 61440 --concurrency 2 --duration 900 \
   --warmup-per-lane 1 --seed 42 --repetitions 1 --first baseline \
@@ -154,3 +204,54 @@ its prefix cache before each arm.
 The report includes server-reported cache usage, TTFT, request/error counts and
 output-length diagnostics. Inspect completed request mixes and timing coverage
 before comparing arms. Artifacts are written to the selected output directory.
+
+### Remote models
+
+The model, tokenizer, gateway origin, concurrency, run duration, compaction
+threshold, output budget, and timeouts are configurable. For a DeepSeek deployment,
+use its served model ID and matching tokenizer. The URL is the **agentic-api gateway**,
+which connects to your inference engine. Use `--http-url` for an HTTP-backed gateway
+or `--native-url` for a gateway that owns a native vLLM engine.
+
+For example, after setting `BENCHMARK_TOKEN` in your environment:
+
+```bash
+.venv-agentx/bin/python scripts/benchmark-inference-backends.py \
+  --agentx .venv-agentx/bin/agentx \
+  --http-url https://gateway.example \
+  --http-description 'Record engine revision, model revision, template, context window, and KV capacity' \
+  --model YOUR_SERVED_MODEL --tokenizer /path/to/matching/tokenizer \
+  --api-key-env BENCHMARK_TOKEN \
+  --traces-jsonl /path/to/traces.jsonl --max-context-length 262144 \
+  --compact-threshold 24000 --min-output-tokens 2048 \
+  --concurrency 2 4 --duration 900 --repetitions 2 \
+  --transport http websocket --request-timeout 600 --wall-timeout 7200 \
+  --cache-hints --legacy-tool-overlay --allow-cache-flush \
+  --reset-command /path/to/reset-dedicated-engine \
+  --reset-timeout 1800 --output /tmp/agentx-deepseek-results
+```
+
+These context and output budgets are examples; choose them for the deployed model.
+The output setting is a minimum, not a cap on larger recorded budgets. Select suitable
+whole traces with repeated `--trace-id` options when their initial prompts or input
+bursts would exceed the engine window. Compaction cannot make an oversized initial
+summary request fit. A reasoning model may require more output tokens to complete
+the forced call or final marker. No template-specific thinking setting is assumed;
+HTTP-backed gateways accept explicit `--chat-template-kwargs`, while native gateways
+configure the template in `model.config`. The engine needs compatible tool parsing,
+strict function calling, and JSON-schema generation. DeepSeek is not yet qualified
+by this benchmark's local validation.
+
+Omit `--api-key-env` for an unauthenticated gateway. The named variable supplies
+Bearer authentication to readiness/model probes and both replay transports; its
+value is not written to the manifest or command line. The reset command runs locally
+without a shell, must finish resetting the remote engine and waiting for readiness
+before exiting, and owns any reset-service authentication. Use an executable wrapper
+for commands requiring their own options. Both arms must use the same dedicated
+engine and cache capacity, with lifecycle policy and upstream retention support enabled.
+
+Start with `--dry-run` to inspect the manifest without contacting the server or
+clearing its cache, then use `--smoke --duration 120` in a new output directory to
+validate the integration. Request errors, missing cache usage, and incomplete live
+continuations fail the run. Smoke results are for validation; use longer repeated
+runs and inspect completed trace mixes before drawing performance conclusions.

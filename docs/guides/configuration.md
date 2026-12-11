@@ -48,7 +48,7 @@ engine_args = ["--tensor-parallel-size", "1", "--dtype", "bfloat16"]
 ```
 
 The Python executable must have the vLLM engine matching the Rust dependency pinned in `Cargo.toml`, currently
-`f2f9edcac30d128bc090a3c032e4ba125716a641`. The release wheel's `[local]` extra is for the existing managed HTTP
+`1d73d5fae37d0b126365d1712760407f6f23d809` from vLLM PR #38514. The release wheel's `[local]` extra is for the existing managed HTTP
 launcher and does not supply this native engine version. Use `HF_TOKEN` for private model downloads.
 
 Model, tokenizer, template, parser, revision, and generation defaults are prepared once at startup. `engine_args`

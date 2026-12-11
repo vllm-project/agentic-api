@@ -8,13 +8,13 @@ import subprocess
 import urllib.request
 
 
-def reset_cache(url: str | None, model: str, command: list[str] | None = None) -> str:
+def reset_cache(url: str | None, model: str, command: list[str] | None = None, *, timeout: int = 120) -> str:
     if command:
-        result = subprocess.run(command, text=True, capture_output=True, timeout=120, check=True)
+        result = subprocess.run(command, text=True, capture_output=True, timeout=timeout, check=True)
         return result.stdout + result.stderr
     request = urllib.request.Request(url, data=json.dumps({"model": model}).encode(),
                                      headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         if response.status not in (200, 204):
             raise ValueError(f"cache reset failed: HTTP {response.status}")
         # Qualified runtimes acknowledge completion synchronously. Do not
@@ -70,13 +70,21 @@ def empty_truncations(directory: Path, failed_ids: set[str]) -> dict:
     return verified
 
 
-def cache_usage(directory: Path, expected_requests: int) -> dict:
+def cache_usage(directory: Path, expected_requests: int, *, tool_lifecycle: bool = False) -> dict:
     audits = [json.loads(line) for path in directory.glob("payload-audit-*.jsonl")
               for line in path.read_text().splitlines()]
     if not audits:
         raise ValueError("AgentX cache-hints endpoint plugin did not run; install scripts/agentx_cache_hints")
     if not any(item["function_outputs"] > 0 for item in audits):
         raise ValueError("replay emitted no tool-result items; it did not exercise tool-dependent priorities")
+    if tool_lifecycle and any(
+        not item.get("tool_lifecycle") or not item.get("store")
+        or (item.get("previous_response_id") and (
+            item["function_outputs"] != 1 or item["function_calls"] or item["input_items"] != 1))
+        or (item["function_outputs"] and not item.get("previous_response_id"))
+        for item in audits
+    ):
+        raise ValueError("live replay must send stored continuations containing exactly the pending tool result")
     records = []
     failed = 0
     failed_ids = set()
@@ -100,7 +108,7 @@ def cache_usage(directory: Path, expected_requests: int) -> dict:
                             "ttft": metrics.get("time_to_first_token")})
     if not records or len(records) != expected_requests:
         raise ValueError("server cache usage count differs from successful profiling requests")
-    truncated = empty_truncations(directory, failed_ids)
+    truncated = {} if tool_lifecycle else empty_truncations(directory, failed_ids)
     records.extend(truncated.values())
     prompt = sum(record["input_tokens"] for record in records)
     cached = sum(record["cached_tokens"] for record in records)
@@ -113,6 +121,7 @@ def cache_usage(directory: Path, expected_requests: int) -> dict:
             "failed_profiling_requests_excluded": failed - len(truncated),
             "ttft_requests": sum(record["ttft"] is not None for record in records),
             "requests_with_cached_tokens": sum(record["cached_tokens"] > 0 for record in records),
+            "stored_continuations_including_warmup": sum(bool(item.get("previous_response_id")) for item in audits),
             "payloads_with_tool_results_including_warmup": sum(item["function_outputs"] > 0 for item in audits),
             "payloads_ending_in_tool_result_including_warmup": sum(
                 item["last_input_type"] == "function_call_output" for item in audits)}

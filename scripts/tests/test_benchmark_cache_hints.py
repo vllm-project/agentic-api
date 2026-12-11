@@ -126,6 +126,27 @@ class CacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, self.assertRaisesRegex(ValueError, "plugin did not run"):
             cache_usage(Path(temp), 1)
 
+    def test_live_cache_accounting_requires_stored_tool_continuations(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            audit = {"tool_lifecycle": True, "store": True, "previous_response_id": "resp-live",
+                     "input_items": 1, "function_calls": 0, "function_outputs": 1,
+                     "last_input_type": "function_call_output"}
+            path = root / "payload-audit-1.jsonl"
+            row = {"metadata": {"benchmark_phase": "profiling"}, "metrics": {
+                "usage_prompt_tokens": {"value": 100}, "usage_prompt_cache_read_tokens": {"value": 80}}}
+            (root / "profile_export.jsonl").write_text(json.dumps(row))
+            for changes in ({}, {"store": False}, {"previous_response_id": None},
+                            {"input_items": 3, "function_calls": 1}):
+                path.write_text(json.dumps(audit | changes))
+                if changes:
+                    with self.assertRaisesRegex(ValueError, "stored continuations"):
+                        cache_usage(root, 1, tool_lifecycle=True)
+                else:
+                    result = cache_usage(root, 1, tool_lifecycle=True)
+                    self.assertEqual(result["stored_continuations_including_warmup"], 1)
+                    self.assertEqual(result["token_hit_rate"], 0.8)
+
     def test_selection_preserves_whole_trace_and_corpus_digest(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

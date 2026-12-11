@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -49,6 +50,17 @@ def gateway_url(value: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
 
 
+def json_object(value: str) -> dict:
+    try:
+        parsed = json.loads(value)
+        if not isinstance(parsed, dict):
+            raise ValueError("expected an object")
+        json.dumps(parsed, allow_nan=False)
+        return parsed
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"expected a JSON object: {error}") from error
+
+
 def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agentx", default="agentx", help="AgentX 1.0.14 executable in an isolated environment")
@@ -56,9 +68,23 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--http-url", type=gateway_url, help="agentic-server gateway origin (not the vLLM server)")
     parser.add_argument("--native-description", default="Unverified native engine configuration")
     parser.add_argument("--http-description", default="Unverified HTTP engine configuration")
-    parser.add_argument("--cache-hints", action="store_true", help="compare baseline/hints on --http-url using the AgentX endpoint plugin")
+    parser.add_argument("--cache-hints", action="store_true", help="compare baseline/hints on one gateway using the AgentX endpoint plugin")
+    parser.add_argument("--stateless-replay", action="store_true", help="opt out of live tool continuations in --cache-hints; replay reconstructed full histories with store:false")
+    parser.add_argument("--compact-threshold", type=positive_int,
+                        help="enable gateway automatic compaction at this estimated-token threshold for stored replay")
+    parser.add_argument("--min-output-tokens", type=positive_int, default=64,
+                        help="minimum live replay output budget, including warmup; raise for reasoning models (default: 64)")
+    parser.add_argument("--chat-template-kwargs", type=json_object,
+                        help="explicit model template JSON object for HTTP-backed gateways; no model-specific defaults")
+    parser.add_argument("--api-key-env", help="environment variable containing the gateway Bearer token; requires --cache-hints")
+    parser.add_argument("--transport", choices=("http", "websocket"), nargs="+", default=["http"],
+                        help="client transport(s) to compare; WebSocket requires --cache-hints")
+    parser.add_argument("--idle-gap-cap", type=positive_int,
+                        help="optionally shorten globally idle replay gaps to this many seconds; cache-hints preserves waits by default")
     parser.add_argument("--reset-url", help="dedicated engine cache reset URL (POST before each cache-hints arm)")
     parser.add_argument("--reset-command", nargs="+", help="alternative synchronous reset argv, executed without a shell")
+    parser.add_argument("--reset-timeout", type=positive_int, default=120,
+                        help="seconds allowed for cache reset or restart, including model loading")
     parser.add_argument("--allow-cache-flush", action="store_true", help="confirm the engine is dedicated and may have its cache cleared")
     parser.add_argument("--trace-id", action="append", default=[], help="select whole trace IDs without changing their contents")
     parser.add_argument("--legacy-tool-overlay", action="store_true", help="explicitly synthesize tool pairs for legacy unlabelled trace turns; not original tool semantics")
@@ -88,19 +114,36 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true", help="prepare traces and commands without contacting gateways")
     args = parser.parse_args(argv)
     if args.cache_hints:
-        if (not args.http_url or args.native_url or bool(args.reset_url) == bool(args.reset_command)
+        if (bool(args.http_url) == bool(args.native_url) or bool(args.reset_url) == bool(args.reset_command)
                 or not args.allow_cache_flush):
-            parser.error("--cache-hints requires --http-url, exactly one reset URL/command, --allow-cache-flush, and no --native-url")
+            parser.error("--cache-hints requires exactly one gateway URL, one reset URL/command, and --allow-cache-flush")
         if args.first not in (None, "baseline", "hints"):
             parser.error("--cache-hints --first must be baseline or hints")
         args.first = args.first or "baseline"
     else:
         if (args.first not in (None, "native", "http") or args.reset_url or args.reset_command
-                or args.allow_cache_flush or args.legacy_tool_overlay):
+                or args.allow_cache_flush or args.legacy_tool_overlay or args.stateless_replay):
             parser.error("baseline/hints and cache reset options require --cache-hints")
         args.first = args.first or "native"
+        if args.transport != ["http"]:
+            parser.error("WebSocket comparison requires --cache-hints")
     if not args.native_url and not args.http_url:
         parser.error("supply --native-url and/or --http-url")
+    if args.compact_threshold and (not args.cache_hints or args.stateless_replay):
+        parser.error("--compact-threshold requires stored --cache-hints replay")
+    if args.min_output_tokens != 64 and (not args.cache_hints or args.stateless_replay):
+        parser.error("--min-output-tokens requires stored --cache-hints replay")
+    if args.idle_gap_cap is not None and not args.cache_hints:
+        parser.error("--idle-gap-cap requires --cache-hints")
+    if args.chat_template_kwargs is not None and args.native_url:
+        parser.error("configure the native model's chat template in model.config, not --chat-template-kwargs")
+    if args.api_key_env:
+        if not args.cache_hints or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", args.api_key_env):
+            parser.error("--api-key-env requires --cache-hints and an environment variable name")
+        if not args.dry_run and not os.environ.get(args.api_key_env):
+            parser.error(f"authentication environment variable {args.api_key_env} is unset or empty")
+    if len(args.transport) != len(set(args.transport)) or len(args.concurrency) != len(set(args.concurrency)):
+        parser.error("transport and concurrency lists must not contain duplicates")
     if args.native_url and args.native_url == args.http_url:
         parser.error("the two arms must use distinct gateway origins")
     if args.duration < 900 and not args.smoke:
@@ -166,6 +209,12 @@ def prepare_traces(source: Path, destination: Path, selected: list[str] | None =
 
 
 def command(args: argparse.Namespace, url: str, directory: Path, concurrency: int) -> list[str]:
+    lifecycle = args.cache_hints and not args.stateless_replay
+    extra = {"store": lifecycle, "temperature": 0, "top_p": 1, "ignore_eos": not lifecycle}
+    if args.chat_template_kwargs is not None:
+        extra["chat_template_kwargs"] = args.chat_template_kwargs
+    if args.compact_threshold:
+        extra["context_management"] = [{"type": "compaction", "compact_threshold": args.compact_threshold}]
     result = [
         # AgentX cannot certify local corpus identity, even when its bytes match
         # the pinned HF download. Keep its scheduler but label these local runs
@@ -174,8 +223,8 @@ def command(args: argparse.Namespace, url: str, directory: Path, concurrency: in
         "--model", args.model, "--tokenizer", args.tokenizer,
         "--tokenizer-revision", args.tokenizer_revision,
         "--url", url, "--endpoint-type", "responses", "--endpoint", "/v1/responses",
-        "--streaming", "--use-server-token-count=false", "--extra-inputs",
-        '{"store":false,"temperature":0,"top_p":1,"ignore_eos":true}',
+        "--streaming", f"--use-server-token-count={str(lifecycle).lower()}", "--extra-inputs",
+        json.dumps(extra),
         "--custom-dataset-type", "weka-trace", "--input-file", str(args.output / "traces"),
         "--max-context-length", str(args.max_context_length),
         "--num-dataset-entries", str(args.dataset_entries),
@@ -189,14 +238,24 @@ def command(args: argparse.Namespace, url: str, directory: Path, concurrency: in
         "--no-gpu-telemetry", "--ui", "none", "--export-level", "raw" if args.cache_hints else "records",
         "--artifact-dir", str(directory),
     ]
+    if lifecycle:
+        # Live outputs cannot bootstrap an arbitrary mid-trajectory snapshot.
+        result += ["--trajectory-start-min-ratio", "0", "--trajectory-start-max-ratio", "0"]
+    if args.cache_hints:
+        # AgentX's scenario otherwise advances globally idle timers after 10s.
+        # A cap equal to the subprocess wall limit cannot shorten waits during
+        # the run; an explicit smaller cap is useful for integration checks.
+        result += ["--system-idle-gap-cap-seconds", str(args.idle_gap_cap or args.wall_timeout)]
+        result += ["--trace-idle-gap-cap-seconds", str(args.wall_timeout)]
     return result
 
 
-def probe(url: str, model: str) -> dict:
-    with urllib.request.urlopen(url + "/ready", timeout=10) as response:
+def probe(url: str, model: str, api_key: str | None = None) -> dict:
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    with urllib.request.urlopen(urllib.request.Request(url + "/ready", headers=headers), timeout=10) as response:
         if response.status != 200:
             raise ValueError(f"{url}: gateway is not ready")
-    with urllib.request.urlopen(url + "/v1/models", timeout=10) as response:
+    with urllib.request.urlopen(urllib.request.Request(url + "/v1/models", headers=headers), timeout=10) as response:
         models = json.load(response)
     if model not in [item.get("id") for item in models.get("data", [])]:
         raise ValueError(f"{url}: served model {model!r} is missing")
@@ -306,9 +365,15 @@ def profiling_cpu(directory: Path, frontend_names: list[str]) -> dict:
 
 def report(output: Path, runs: list[dict]) -> None:
     write_json(output / "comparison.json", runs)
+    replay = (
+        "Stored Responses continuations use live tool calls and simulated tool waits. Token counts come from server usage."
+        if any(run.get("tool_lifecycle") for run in runs) else
+        "Stateless Responses replay sends full histories with store:false. Length estimates use the client tokenizer."
+    )
     lines = [
         "# Gateway inference backend comparison", "",
-        "Both arms use POST /v1/responses with SSE and store:false. Tokens are client-tokenized estimates.",
+        replay,
+        "Client transport is recorded for each run; HTTP uses SSE and WebSocket uses response.create messages.",
         "AgentX replays traffic shape with synthetic content; it does not execute the original tools.",
         "Compare engine/model/template/cache settings in manifest.json before interpreting differences.",
         "Time-bounded replay can complete different request mixes. Inspect counts, lengths, errors, and per-request records.",
@@ -377,29 +442,38 @@ def main(argv: list[str] | None = None) -> int:
     arms = {name: {"url": getattr(args, name + "_url"), "description": getattr(args, name + "_description")}
             for name in ("native", "http") if getattr(args, name + "_url")}
     if args.cache_hints:
-        arms = {name: dict(arms["http"]) for name in ("baseline", "hints")}
+        source = "native" if args.native_url else "http"
+        arms = {name: dict(arms[source]) for name in ("baseline", "hints")}
     # Hidden AIPERF overrides would invalidate matched runs. Use explicit CLI and
     # scenario defaults, with the same tool-shape setting in both subprocesses.
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("AIPERF_", "AGENTIC_CACHE_HINTS_"))}
-    env["AIPERF_DATASET_WEKA_TOOL_SHAPED_MESSAGES"] = str(args.cache_hints).lower()
+    lifecycle = args.cache_hints and not args.stateless_replay
+    env["AIPERF_DATASET_WEKA_TOOL_SHAPED_MESSAGES"] = str(args.cache_hints and not lifecycle).lower()
     manifest = {"harness": f"agentx-harness=={AGENTX_VERSION}", "dataset": dataset,
                 "settings": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
-                "arms": arms, "client_transport": "HTTP/SSE", "token_counts": "client tokenizer",
-                "store": False, "official_submission": False, "started_at_unix": time.time(), "plans": []}
+                "arms": arms, "client_transports": args.transport,
+                "store": lifecycle, "tool_lifecycle": lifecycle,
+                "output_policy": (f"strict empty-argument calls and final completion marker; EOS enabled; minimum {args.min_output_tokens} tokens"
+                                  if lifecycle else "recorded decode budgets with ignore_eos"),
+                "token_counts": "server usage" if lifecycle else "client tokenizer",
+                "official_submission": False, "started_at_unix": time.time(), "plans": []}
     runs = []
     for repetition in range(args.repetitions):
         pair = ("baseline", "hints") if args.cache_hints else ("native", "http")
         order = [args.first, next(arm for arm in pair if arm != args.first)]
         if repetition % 2:
             order.reverse()
-        for concurrency in args.concurrency:
-            for arm in order:
-                if arm not in arms:
-                    continue
-                name = f"r{repetition + 1}-c{concurrency}-{arm}"
-                manifest["plans"].append({"name": name, "arm": arm, "concurrency": concurrency,
-                                           "command": command(args, arms[arm]["url"], args.output / name, concurrency)})
+        for transport in args.transport:
+            for concurrency in args.concurrency:
+                for arm in order:
+                    if arm not in arms:
+                        continue
+                    suffix = f"-{transport}" if args.transport != ["http"] else ""
+                    name = f"r{repetition + 1}-c{concurrency}-{arm}{suffix}"
+                    manifest["plans"].append({"name": name, "arm": arm, "transport": transport,
+                                               "concurrency": concurrency,
+                                               "command": command(args, arms[arm]["url"], args.output / name, concurrency)})
     write_json(args.output / "manifest.json", manifest)
     if args.dry_run:
         print(f"Prepared {len(manifest['plans'])} runs: {args.output / 'manifest.json'}")
@@ -407,8 +481,9 @@ def main(argv: list[str] | None = None) -> int:
     version = subprocess.check_output([args.agentx, "--version"], text=True, env=env, timeout=60).strip()
     if version != AGENTX_VERSION:
         raise ValueError(f"expected AgentX {AGENTX_VERSION}, got {version!r}")
-    for arm in arms.values():
-        arm["models"] = probe(arm["url"], args.model)
+    if not args.cache_hints:
+        for arm in arms.values():
+            arm["models"] = probe(arm["url"], args.model)
     write_json(args.output / "manifest.json", manifest)
     try:
         for plan in manifest["plans"]:
@@ -416,16 +491,27 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Running {plan['name']}; log: {directory / 'agentx.log'}", flush=True)
             result = {"status": "failed", "metrics": {}, "problems": []}
             try:
-                process_arm = "http" if args.cache_hints else plan["arm"]
+                process_arm = ("native" if args.native_url else "http") if args.cache_hints else plan["arm"]
                 frontend = getattr(args, process_arm + "_frontend")
                 engine = getattr(args, process_arm + "_engine")
                 run_env = dict(env)
                 if args.cache_hints:
-                    reset_result = reset_cache(args.reset_url, args.model, args.reset_command)
+                    reset_result = reset_cache(args.reset_url, args.model, args.reset_command, timeout=args.reset_timeout)
                     (args.output / f"{plan['name']}-reset.txt").write_text(reset_result)
+                    # A native reset command may start a fresh gateway. Verify
+                    # that instance after the reset, before any replay traffic.
+                    arm = arms[plan["arm"]]
+                    api_key = os.environ[args.api_key_env] if args.api_key_env else None
+                    arm["models"] = probe(arm["url"], args.model, api_key)
+                    write_json(args.output / "manifest.json", manifest)
                     run_env["AGENTIC_CACHE_HINTS_ARM"] = plan["arm"]
                     run_env["AGENTIC_CACHE_HINTS_AUDIT_DIR"] = str(directory)
                     run_env["AGENTIC_CACHE_HINTS_LEGACY_TOOL_OVERLAY"] = str(args.legacy_tool_overlay).lower()
+                    run_env["AGENTIC_CACHE_HINTS_TOOL_LIFECYCLE"] = str(lifecycle).lower()
+                    run_env["AGENTIC_CACHE_HINTS_MIN_OUTPUT_TOKENS"] = str(args.min_output_tokens)
+                    run_env["AGENTIC_CACHE_HINTS_TRANSPORT"] = plan["transport"]
+                    if api_key:
+                        run_env["AGENTIC_CACHE_HINTS_API_KEY"] = api_key
                 if frontend:
                     code, _ = measure(plan["command"], directory, dict(frontend + engine),
                                       [name for name, _ in frontend], args.wall_timeout, 0.1,
@@ -435,12 +521,16 @@ def main(argv: list[str] | None = None) -> int:
                     code = run_process(plan["command"], directory / "agentx.log", run_env, args.wall_timeout)
                 result = collect_result(directory, code)
                 if args.cache_hints:
-                    result["cache"] = cache_usage(directory, result.get("successful_requests", 0))
-                    classify_empty_truncations(result)
+                    result["cache"] = cache_usage(directory, result.get("successful_requests", 0), tool_lifecycle=lifecycle)
+                    if not lifecycle:
+                        classify_empty_truncations(result)
                     mismatches = result["metrics"].get("osl_mismatch_count", {}).get("avg", 0) or 0
-                    result["client_output_lengths_matched"] = mismatches == 0
+                    result["trace_output_budgets_matched"] = mismatches == 0
                     if mismatches:
                         result.setdefault("limitations", []).append(
+                            f"{mismatches} output-length mismatches: live calls and final markers intentionally replace "
+                            "recorded outputs, so this workload does not measure original decode throughput."
+                            if lifecycle else
                             f"{mismatches} client-tokenized output-length mismatches. Tool framing and hidden tokens can "
                             "differ from visible output; these warnings alone do not establish how many tokens the engine decoded."
                         )
@@ -454,7 +544,8 @@ def main(argv: list[str] | None = None) -> int:
                 # CPU attribution must not discard already-collected AgentX diagnostics.
                 result["status"] = "failed"
                 result["problems"].append(str(error))
-            runs.append({"name": plan["name"], "arm": plan["arm"], "concurrency": plan["concurrency"], **result})
+            runs.append({"name": plan["name"], "arm": plan["arm"], "transport": plan["transport"],
+                         "tool_lifecycle": lifecycle, "concurrency": plan["concurrency"], **result})
             report(args.output, runs)
     except KeyboardInterrupt:
         runs.append({"name": plan["name"], "status": "interrupted", "problems": ["interrupted by user"]})

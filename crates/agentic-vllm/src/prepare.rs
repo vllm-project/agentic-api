@@ -97,9 +97,6 @@ fn sampling_float(value: Option<f64>, field: &str) -> Result<Option<f32>> {
 }
 
 fn validate_options(request: &UpstreamRequest<'_>) -> Result<()> {
-    if request.kv_hints.is_some() {
-        return Err(unsupported("kv_hints").into());
-    }
     if request.prompt_cache_retention.is_some() {
         return Err(ExecutorError::from(UnsupportedParameterError::PromptCacheRetention).into());
     }

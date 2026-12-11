@@ -975,7 +975,9 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
 - **`inference/direct/`** — the injected runtime boundary, attempt identity,
   cancellation, idle/admission timeouts, and event-size enforcement. `agentic-vllm`
   loads tokenizer/template/parser resources once; its shared frontend renders and
-  tokenizes each prepared request before direct EngineCore submission.
+  tokenizes each prepared request before direct EngineCore submission. Gateway-generated
+  KV retention hints are attached to the prepared text request using the upstream
+  typed envelope; the shared frontend still owns rendering, detokenization, and output parsing.
 - **`pipeline.rs`, `pipeline/`** — `AgentPipeline`, the request-owned entry point for
   JSON, SSE, and normalized events. `RoundIngestion` owns the synchronous per-round semantic
   core; its `StreamRelay` (`relay.rs`, `relay/`) owns awaited, ordered client delivery

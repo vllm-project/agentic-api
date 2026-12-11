@@ -1,8 +1,10 @@
 //! Replay model samples through the native frontend, Responses routes and SQLite with a local test tokenizer.
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agentic_core::config::{Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig};
 use agentic_core::executor::ExecutionContext;
@@ -19,8 +21,8 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
-use vllm_chat::{ChatLlm, LoadModelBackendsOptions, load_model_backends};
-use vllm_llm::{BoxGenerateOutputStream, FinishReason, GenerateOutput, GenerateRequest, Llm, LlmInfo};
+use vllm_chat::{ChatLlm, LoadModelBackendsOptions, ModelRegistry, load_model_backends, register_builtin_models};
+use vllm_llm::{BoxGenerateOutputStream, FinishReason, GenerateOutput, GenerateRequest, Llm, LlmInfo, NotReady};
 use vllm_text::TextLlm;
 
 use super::{array, text, value_str};
@@ -47,7 +49,29 @@ pub struct Observations {
     pub cancelled: AtomicUsize,
     pub usage: Mutex<(usize, usize)>,
     pub prompts: Mutex<Vec<Value>>,
+    pub retention_hints: Mutex<Vec<Value>>,
     pub changed: Notify,
+}
+
+impl Observations {
+    pub fn assert_retention_after_tool_wait(&self, response_id: &Value) {
+        let hints = self.retention_hints.lock().unwrap();
+        assert_eq!(hints.len(), 2);
+        for envelope in hints.iter() {
+            assert_eq!(envelope["protocol_version"], "0.1");
+            assert_eq!(envelope["message_id"], *response_id);
+            let action = &envelope["actions"][0];
+            assert_eq!(action["action_type"], "vllm.set_priority");
+            assert_eq!(action["payload"]["apply_at"], "completion");
+            assert_eq!(
+                action["payload"]["blocks"],
+                json!({"type":"token_range", "start":0, "end":null})
+            );
+        }
+        assert_eq!(hints[0]["actions"][0]["payload"]["priority"], 50);
+        assert_eq!(hints[0]["actions"][0]["payload"]["ttl_value"], 20_000);
+        assert!(hints[1]["actions"][0]["payload"]["priority"].as_u64().unwrap() > 50);
+    }
 }
 
 struct ActiveGeneration {
@@ -132,6 +156,10 @@ struct RecordedModel {
 
 #[async_trait::async_trait]
 impl Llm for RecordedModel {
+    async fn check_health_generate(&self, _: Duration) -> Result<(), NotReady> {
+        Ok(())
+    }
+
     fn info(&self) -> &LlmInfo {
         &self.info
     }
@@ -150,6 +178,11 @@ impl Llm for RecordedModel {
         count: NonZeroU32,
     ) -> vllm_llm::Result<Vec<BoxGenerateOutputStream>> {
         assert_eq!(count.get(), 1);
+        self.observations
+            .retention_hints
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(&req.kv_hints).unwrap());
         let step = self
             .queue
             .lock()
@@ -248,12 +281,7 @@ impl Llm for RecordedModel {
     }
 }
 
-pub async fn start(
-    steps: VecDeque<Generation>,
-    model: &str,
-    configure: impl FnOnce(&mut Config),
-) -> (String, Queue, Arc<Observations>, tokio::task::JoinHandle<()>) {
-    let home = tempfile::tempdir().unwrap();
+fn write_tokenizer_fixture(home: &Path) {
     // One token per ASCII byte makes the real renderer's complete prompt inspectable without model downloads.
     let vocab: serde_json::Map<_, _> = (0..=127u8).map(|b| (char::from(b).to_string(), json!(b))).collect();
     for (file, value) in [
@@ -271,11 +299,30 @@ pub async fn start(
                                   "model":{"type":"BPE","vocab":vocab,"merges":[]}}),
         ),
     ] {
-        std::fs::write(home.path().join(file), value.to_string()).unwrap();
+        std::fs::write(home.join(file), value.to_string()).unwrap();
     }
-    let loaded = load_model_backends(home.path().to_str().unwrap(), LoadModelBackendsOptions::default())
-        .await
-        .unwrap();
+}
+
+pub async fn start(
+    steps: VecDeque<Generation>,
+    model: &str,
+    configure: impl FnOnce(&mut Config),
+) -> (String, Queue, Arc<Observations>, tokio::task::JoinHandle<()>) {
+    let home = tempfile::tempdir().unwrap();
+    write_tokenizer_fixture(home.path());
+    let mut registry = ModelRegistry::new();
+    registry.register(register_builtin_models);
+    let loaded = load_model_backends(
+        home.path().to_str().unwrap(),
+        LoadModelBackendsOptions {
+            tool_call_parser: "qwen3_json".parse().unwrap(),
+            reasoning_parser: "none".parse().unwrap(),
+            ..LoadModelBackendsOptions::default()
+        },
+        &registry,
+    )
+    .await
+    .unwrap();
     let queue = Arc::new(Mutex::new(steps));
     let observations = Arc::new(Observations::default());
     let llm = RecordedModel {
@@ -287,15 +334,15 @@ pub async fn start(
             model_dtype: None,
             supports_lora: false,
             allow_missing_mm_embeddings: false,
+            is_kv_consumer: false,
             vllm_version: String::new(),
+            fingerprint: None,
         },
     };
     let chat = ChatLlm::new(
         TextLlm::new(llm, loaded.text_backend).with_served_model_name(model),
         loaded.chat_backend,
-    )
-    .with_tool_call_parser("qwen3_json".parse().unwrap())
-    .with_reasoning_parser("none".parse().unwrap());
+    );
     let backend = Arc::new(VllmBackend::from_chat(chat));
     let mut config = Config {
         llm_api_base: String::new(),

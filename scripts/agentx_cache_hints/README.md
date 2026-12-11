@@ -1,7 +1,7 @@
-# AgentX Responses tool mapping
+# AgentX Responses tool lifecycle replay
 
-This optional endpoint plugin extends the pinned `agentx-harness==1.0.14` used by
-`scripts/benchmark-inference-backends.py`. Install it in a dedicated environment:
+This optional plugin extends `agentx-harness==1.0.14` for
+`scripts/benchmark-inference-backends.py --cache-hints`. Install it in a dedicated environment:
 
 ```bash
 uv venv .venv-agentx
@@ -9,35 +9,69 @@ uv pip install --python .venv-agentx/bin/python -e scripts/agentx_cache_hints
 .venv-agentx/bin/python -m unittest discover -s scripts/agentx_cache_hints
 ```
 
-The plugin overrides AgentX's `responses` endpoint through its public plugin
-registry. It is inactive unless the comparison runner selects a cache-hints arm.
-It retains AgentX's loader, scheduler, reconstruction, tokenization, and streaming
-metrics, while adding:
+Stored continuations are the default. The plugin uses AgentX's existing live-response
+session manager to carry `previous_response_id`. Each nonfinal request produces a
+real `recorded_tool` call. After AgentX's scheduled delay, the next trace input
+resolves that call with a `function_call_output`. The gateway observes dispatch,
+tool wait, and resume, and restores the session's lifecycle measurements. No real
+tool executes and no additional delay or state database is added.
 
-- Chat-format synthetic tool-pair conversion to Responses items, with stable IDs,
-  preserved text/order, and rejection of unmatched calls/results.
-- Identical per-user cache salt and per-session identity rules in both arms.
-  Baseline priority is explicitly 0; treatment omits priority so the configured gateway lifecycle policy decides.
-- Server usage extraction from length-limited `response.incomplete` events.
-- Per-process payload audits proving the plugin ran and tool results were sent.
+Cache-hints profiling preserves idle waits by default. The runner overrides
+AgentX's 10-second system-idle shortcut and 300-second per-trace idle shortcut
+with the subprocess wall limit, so neither can fire during the run.
+`--idle-gap-cap SECONDS` explicitly enables
+shorter idle gaps for quick integration checks; it changes observed tool waits.
 
-The legacy June 21 WEKA corpus has no tool-result annotations. The explicitly
-selected `--legacy-tool-overlay` option assigns a synthetic tool pair to a user
-segment following an assistant segment. It does not infer the original tool
-boundaries or execute original tools. Text, trace timing, and corpus files stay
-unchanged; protocol item boundaries and template token counts change. Both arms
-use the same overlay. An enriched corpus can use its supplied annotations instead.
+The loader preserves trace scheduling and child dependencies. Replay starts at the
+beginning of each trajectory; later turns use live assistant outputs instead of
+synthetic placeholders. EOS is enabled and the output budget has a configurable
+minimum (`--min-output-tokens`, default 64)
+to allow a complete tool call. Calls require empty arguments, and final turns use
+a constrained `{"done":true}` marker to finish without truncation. This is a
+trace-derived custom workload, not an
+unchanged AgentX submission. AgentX orchestrates child streams externally; they do
+not exercise the gateway's own subagent coordinator.
 
-See [benchmark findings](../../docs/guides/serving-hints-benchmark.md) for benchmark commands and
-interpretation. The real multi-agent cassette workflow is a separate execution test.
+Both arms use the same cache salt and session identity. Baseline sends priority 0;
+treatment lets the gateway compute priority from observed lifecycle state. Payload
+audits record stored continuations and tool results. Cache measurements come from
+server usage, and failed or incomplete live responses fail the comparison.
 
-Cache comparisons export raw request/response records. A short decode budget can
-end inside an automatic tool-call header before the server emits any content.
-AgentX reports an empty-response error in this case. The comparison runner counts
-its cache usage only when the raw HTTP 200 response proves an empty
-`response.incomplete` with reason `max_output_tokens`, valid cache usage, and an
-output-token count equal to the requested budget. Such a response has no TTFT
-sample. A comparison whose only AgentX errors satisfy these checks is labelled
-`partial_ttft`; original AgentX errors remain in the report. Missing raw evidence,
-other errors, cancellation and context overflow remain failures. Trace token
-budgets, sampling and histories are unchanged.
+Use `--transport http websocket` to compare HTTP/SSE and persistent WebSocket
+connections against the same gateway. The WebSocket adapter feeds the existing
+Responses event parser and timing pipeline, reuses one connection per conversation,
+and closes it on completion, error, or cancellation. Both transports support the
+native vLLM gateway and the HTTP-backed gateway.
+
+Use `--compact-threshold` to enable gateway automatic compaction. Source trace
+peak filtering remains separate from the live engine window; initial contexts and
+individual additions must still fit. See the benchmark guide for selection rules.
+
+Remote gateways use the same runner. Set the served `--model`, a matching
+`--tokenizer` snapshot, and the gateway URL. `--api-key-env BENCHMARK_TOKEN` reads
+the gateway Bearer token from that environment variable for probes, HTTP requests,
+and WebSocket upgrades; the value is excluded from commands and manifests, and
+request headers are redacted in exports. Cache reset authentication belongs in
+your `--reset-command`; the gateway token is not sent to a separate reset service.
+Increase `--reset-timeout` if a restart must reload a large model.
+
+No model-specific template setting is forced. For an HTTP-backed gateway,
+`--chat-template-kwargs '{"enable_thinking":false}'` is an explicit option when
+supported by the model. Configure native gateway templates in `model.config`.
+Reasoning models may need a larger `--min-output-tokens` and `--request-timeout`.
+The engine must support forced function calls, strict arguments, and the final
+JSON schema; an incomplete response fails instead of continuing an invalid session.
+
+The legacy June 21 WEKA corpus has no original tool-result annotations.
+`--legacy-tool-overlay` explicitly permits treating its gaps as simulated tool
+waits; it does not recover original tool semantics. Corpus files stay unchanged.
+
+Use `--stateless-replay` for the previous full-history comparison. That mode maps
+synthetic tool pairs to Responses items with `store:false`, preserving the trace's
+decode budgets and using client token counts. Length-limited empty responses count
+toward cache usage only when raw terminal events prove valid usage and exhaustion
+of the requested budget; they have no TTFT sample. These runs are labelled
+`partial_ttft`, with the original harness errors retained.
+
+See [benchmark guide](../../docs/guides/serving-hints-benchmark.md) for commands and
+interpretation. Live multi-agent cassette scenarios remain a separate execution test.
