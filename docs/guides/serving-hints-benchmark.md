@@ -146,6 +146,19 @@ limit, beyond any usable idle interval. Use `--idle-gap-cap SECONDS` to explicit
 shorten globally idle gaps
 for integration checks. The selected timing policy is recorded in the manifest.
 
+To study controlled tool delays on trace-derived contexts, add
+`--simulated-tool-waits 2 5 10 20`. The plugin deterministically assigns synthetic
+tool categories and minimum waits to continuations, using the same assignments
+in both arms. Longer trace gaps and dependency waits are preserved. Categories
+label simulated `recorded_tool` calls; no original tool executes. Future wait
+durations are kept in benchmark artifacts and are not supplied to the gateway.
+Actual call IDs and timestamps are recorded in `tool-timing-*.jsonl` for validating
+the observed waits. AgentX's accelerated warmup and first profiling handoff must
+be examined separately; ordinary profiling continuations use the scheduled minima.
+This option cannot be combined with stateless replay or idle-gap shortening.
+The report validates matching live call IDs and observed minimum waits; missing
+timing evidence or shortened profiling waits fail the comparison.
+
 Use `--stateless-replay` for the previous `store:false` full-history mode. That
 mode preserves reconstructed histories and trace decode budgets but does not
 restore observed tool waits across requests.

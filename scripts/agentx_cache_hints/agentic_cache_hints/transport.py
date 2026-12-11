@@ -11,6 +11,8 @@ from aiperf.common.models import ErrorDetails, RequestRecord, SSEMessage
 from aiperf.common.redact import redact_headers
 from aiperf.transports.aiohttp_transport import AioHttpTransport
 
+from .lifecycle import audit_tool_timing
+
 
 class ResponsesTransport(AioHttpTransport):
     """HTTP by default; opt-in persistent WebSocket per replayed conversation."""
@@ -37,6 +39,11 @@ class ResponsesTransport(AioHttpTransport):
             self._ws_client = None
 
     async def send_request(self, request_info, payload, *, first_token_callback=None):
+        record = await self._send_request(request_info, payload, first_token_callback=first_token_callback)
+        audit_tool_timing(request_info, payload, record)
+        return record
+
+    async def _send_request(self, request_info, payload, *, first_token_callback=None):
         if os.environ.get("AGENTIC_CACHE_HINTS_TRANSPORT") != "websocket":
             return await super().send_request(request_info, payload, first_token_callback=first_token_callback)
         key = request_info.x_correlation_id

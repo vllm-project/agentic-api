@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from benchmark_cache_hints import cache_usage, empty_truncations, read_stream
+from benchmark_cache_hints import cache_usage, empty_truncations, read_stream, tool_wait_usage
 
 SPEC = importlib.util.spec_from_file_location("backend_runner", Path(__file__).resolve().parents[1] / "benchmark-inference-backends.py")
 benchmark = importlib.util.module_from_spec(SPEC)
@@ -27,6 +27,33 @@ def stream_events(cached=50):
 
 
 class CacheTests(unittest.TestCase):
+    def test_simulated_wait_audit_checks_real_ids_and_reports_warmup_separately(self):
+        rows = [{"response_id": f"resp-{i}", "conversation_id": "trace", "status": "completed",
+                 "phase": "warmup" if i == 0 else "profiling", "previous_response_id": f"resp-{i-1}" if i else None,
+                 "pending_call_ids": [f"call-{i}"], "returned_call_ids": [f"call-{i-1}"] if i else [],
+                 "next_tool": {"provenance": "synthetic", "minimum_wait_ms": 5000, "tool_category": "shell"},
+                 "request_start_ns": start, "response_end_ns": end}
+                for i, (start, end) in enumerate([(0, 10**9), (1100_000_000, 2*10**9), (7005_000_000, 8*10**9)])]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "tool-timing-1.jsonl"
+            for change, expected_error in [({}, None), ({"returned_call_ids": ["wrong"]}, "completed live call"),
+                                            ({"request_start_ns": 6*10**9}, "shorter than"),
+                                            ({"previous_response_id": "missing"}, "completed live call")]:
+                path.write_text("\n".join(map(json.dumps, [*rows[:-1], rows[-1] | change])))
+                if expected_error:
+                    with self.assertRaisesRegex(ValueError, expected_error):
+                        tool_wait_usage(root)
+                else:
+                    result = tool_wait_usage(root)
+                    self.assertEqual(result["verified_waits"], 1)
+                    self.assertEqual(result["warmup_handoffs"], 1)
+                    self.assertEqual(result["median_observed_ms"], 5005)
+                    self.assertEqual(result["tool_categories"], {"shell": 1})
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "no simulated tool waits"):
+                tool_wait_usage(root)
+
     def test_empty_truncation_requires_raw_terminal_usage_and_has_no_ttft(self):
         response = {"status": "incomplete", "output": [], "incomplete_details": {"reason": "max_output_tokens"},
                     "usage": {"input_tokens": 100, "output_tokens": 9, "input_tokens_details": {"cached_tokens": 80}}}

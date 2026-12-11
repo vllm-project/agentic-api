@@ -14,13 +14,34 @@ session manager to carry `previous_response_id`. Each nonfinal request produces 
 real `recorded_tool` call. After AgentX's scheduled delay, the next trace input
 resolves that call with a `function_call_output`. The gateway observes dispatch,
 tool wait, and resume, and restores the session's lifecycle measurements. No real
-tool executes and no additional delay or state database is added.
+tool executes. By default, waits use the recorded gaps without additional delay.
 
 Cache-hints profiling preserves idle waits by default. The runner overrides
 AgentX's 10-second system-idle shortcut and 300-second per-trace idle shortcut
 with the subprocess wall limit, so neither can fire during the run.
 `--idle-gap-cap SECONDS` explicitly enables
 shorter idle gaps for quick integration checks; it changes observed tool waits.
+
+`--simulated-tool-waits 2 5 10 20` adds synthetic tool annotations and a minimum
+wait for each stored continuation. A stable hash of the seed, conversation and
+turn assigns a duration and a category (`shell`, `web_search`, `code_interpreter`
+or `file_search`), identically in both arms. All categories use the simulated
+`recorded_tool` function with a bounded `{"ready":true}` argument; they do not
+execute the corresponding built-in tools. Longer recorded gaps and child
+dependencies remain in effect. AgentX schedules the wait without occupying an
+inference slot. Its accelerated warmup and initial profiling handoff retain their
+existing timing; inspect those separately from subsequent profiling continuations.
+
+The gateway receives an actual function call output with its live call ID after
+the wait. Future durations and category annotations are not sent to the gateway.
+The manifest records the timing policy; `tool-timing-*.jsonl` records actual call
+IDs, response IDs, request start and response completion timestamps for checking
+observed waits. The mmap dataset cache is disabled in this mode because its key
+does not include plugin annotations. The mode requires stored replay and cannot
+be combined with `--idle-gap-cap`.
+The report validates matching call IDs and minimum waits between profiling
+responses, and reports accelerated warmup handoffs separately. Missing timing
+evidence or a shortened profiling wait fails the comparison.
 
 The loader preserves trace scheduling and child dependencies. Replay starts at the
 beginning of each trajectory; later turns use live assistant outputs instead of

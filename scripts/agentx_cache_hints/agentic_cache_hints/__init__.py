@@ -85,6 +85,11 @@ class ServingHintsResponsesEndpoint(ResponsesEndpoint):
         payload["session_id"] = f"{request_info.root_correlation_id or 'root'}/{request_info.conversation_id}"
         payload["tools"] = [{"type": "function", "name": "recorded_tool", "strict": lifecycle.enabled(),
                              "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}]
+        if os.environ.get("AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS"):
+            # A bounded nonempty argument gives live models an explicit completion
+            # target. Categories/durations remain benchmark annotations, not hints.
+            payload["tools"][0]["parameters"].update(
+                properties={"ready": {"type": "boolean", "enum": [True]}}, required=["ready"])
         if arm == "baseline":
             payload["priority"] = 0
         else:
@@ -103,6 +108,9 @@ class ServingHintsResponsesEndpoint(ResponsesEndpoint):
                      "function_calls": sum(item.get("type") == "function_call" for item in payload["input"]),
                      "function_outputs": sum(item.get("type") == "function_call_output" for item in payload["input"]),
                      "last_input_type": payload["input"][-1].get("type", "message")}
+            if payload.get("previous_response_id"):
+                audit["simulated_tool"] = lifecycle.simulated_tool(request_info.conversation_id, request_info.turn_index)
+                audit["scheduled_delay_ms"] = request_info.turns[-1].delay
             with (Path(directory) / f"payload-audit-{os.getpid()}.jsonl").open("a") as stream:
                 stream.write(json.dumps(audit) + "\n")
         return payload

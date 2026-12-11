@@ -2,6 +2,8 @@
 import asyncio
 import json
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -12,7 +14,7 @@ from aiperf.dataset.loader.weka_trace import WekaTraceLoader
 from aiperf.workers.session_manager import UserSession
 
 from agentic_cache_hints import ServingHintsResponsesEndpoint
-from agentic_cache_hints.lifecycle import LifecycleWekaLoader
+from agentic_cache_hints.lifecycle import LifecycleWekaLoader, audit_tool_timing, simulated_tool
 from agentic_cache_hints.transport import ResponsesTransport
 
 ENV = {"AGENTIC_CACHE_HINTS_ARM": "hints", "AGENTIC_CACHE_HINTS_TOOL_LIFECYCLE": "true"}
@@ -41,6 +43,44 @@ def completed(response_id, call_id):
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_simulated_annotations_match_arms_and_preserve_long_gaps_and_resets(self):
+        annotations = []
+        for arm in ("baseline", "hints"):
+            with patch.dict(os.environ, {**ENV, "AGENTIC_CACHE_HINTS_ARM": arm,
+                                        "AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS": "[2, 5, 10, 20]"}):
+                annotations.append([simulated_tool("trace", i) for i in range(1, 31)])
+        self.assertEqual(*annotations)
+        self.assertEqual({item["tool_category"] for item in annotations[0]},
+                         {"shell", "web_search", "code_interpreter", "file_search"})
+        original = Conversation(session_id="trace", turns=[
+            Turn(delay=0), Turn(delay=100), Turn(delay=60000), Turn(reset_context=True, delay=50)])
+        with (patch.dict(os.environ, {**ENV, "AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS": "[10]"}),
+              patch.object(WekaTraceLoader, "convert_to_conversations", return_value=[original])):
+            conversation, = object.__new__(LifecycleWekaLoader).convert_to_conversations({})
+            self.assertEqual([turn.delay for turn in conversation.turns], [0, 10000, 60000, 50])
+
+    def test_simulation_audit_uses_live_ids_and_never_sends_waits_upstream(self):
+        model = model_endpoint()
+        session = UserSession(x_correlation_id="a", num_turns=2, conversation=Conversation(session_id="a"))
+        session.turn_list = [Turn(raw_messages=[{"role": "user", "content": "input"}])]
+        request = info(model, session, 0)
+        terminal = {"type": "response.completed", "response": completed("resp-live", "call-live")}
+        record = RequestRecord(start_perf_ns=100, end_perf_ns=200,
+                               responses=[TextResponse(perf_ns=200, text=json.dumps(terminal))])
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            **ENV, "AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS": "[5]", "AGENTIC_CACHE_HINTS_AUDIT_DIR": directory,
+        }):
+            payload = ServingHintsResponsesEndpoint(model).format_payload(request)
+            self.assertNotIn("minimum_wait_ms", json.dumps(payload))
+            self.assertNotIn("tool_category", json.dumps(payload))
+            self.assertEqual(payload["tools"][0]["parameters"]["required"], ["ready"])
+            audit_tool_timing(request, payload, record)
+            row = json.loads(next(Path(directory).glob("tool-timing-*.jsonl")).read_text())
+            self.assertEqual(row["response_id"], "resp-live")
+            self.assertEqual(row["pending_call_ids"], ["call-live"])
+            self.assertEqual(row["next_tool"]["minimum_wait_ms"], 5000)
+            self.assertEqual((row["request_start_ns"], row["response_end_ns"]), (100, 200))
+
     def test_model_settings_are_explicit_and_reasoning_budget_is_configurable(self):
         model = model_endpoint()
         session = UserSession(x_correlation_id="a", num_turns=1, conversation=Conversation(session_id="a"))

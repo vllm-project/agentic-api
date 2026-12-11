@@ -4,7 +4,11 @@ AgentX owns session state, response IDs, branch dependencies and end-to-start
 delays. No tool is executed here: its next scheduled input resolves the live
 function call returned by the preceding inference request.
 """
+import hashlib
+import json
+import math
 import os
+from pathlib import Path
 
 from aiperf.common.enums import ConversationContextMode
 from aiperf.dataset.loader.weka_trace import WekaTraceLoader
@@ -12,6 +16,46 @@ from aiperf.dataset.loader.weka_trace import WekaTraceLoader
 
 def enabled():
     return os.environ.get("AGENTIC_CACHE_HINTS_TOOL_LIFECYCLE") == "true"
+
+
+def simulated_tool(conversation_id, result_turn_index):
+    """Reproducible synthetic annotation, independent of arm and live response IDs."""
+    configured = os.environ.get("AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS")
+    if not enabled() or configured is None:
+        return None
+    waits = json.loads(configured)
+    if not waits or any(not isinstance(wait, (int, float)) or not math.isfinite(wait) or wait <= 0 for wait in waits):
+        raise ValueError("Simulated tool waits must be finite positive seconds")
+    seed = os.environ.get("AGENTIC_CACHE_HINTS_SEED", "42")
+    digest = hashlib.sha256(f"{seed}/{conversation_id}/{result_turn_index}".encode()).digest()
+    return {"provenance": "synthetic", "tool_category": ("shell", "web_search", "code_interpreter", "file_search")[digest[0] % 4],
+            "minimum_wait_ms": waits[int.from_bytes(digest[1:5], "big") % len(waits)] * 1000}
+
+
+def audit_tool_timing(request_info, payload, record):
+    """Capture actual call IDs and client timestamps; never send future waits upstream."""
+    directory = os.environ.get("AGENTIC_CACHE_HINTS_AUDIT_DIR")
+    if not directory or not os.environ.get("AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS"):
+        return
+    body = json.loads(payload) if isinstance(payload, bytes) else payload
+    row = {"request_id": request_info.x_request_id, "conversation_id": request_info.conversation_id,
+           "source_trace_id": request_info.source_trace_id, "turn_index": request_info.turn_index,
+           "phase": str(request_info.credit_phase), "previous_response_id": body.get("previous_response_id"),
+           "request_start_ns": record.start_perf_ns, "response_end_ns": record.end_perf_ns,
+           "returned_call_ids": [item["call_id"] for item in body.get("input", [])
+                                 if isinstance(item, dict) and item.get("type") == "function_call_output"],
+           "next_tool": None if request_info.is_final_turn else simulated_tool(
+               request_info.conversation_id, request_info.turn_index + 1),
+           "status": "transport_error" if record.error else "missing_terminal"}
+    for response in record.responses:
+        event = response.get_json()
+        if isinstance(event, dict) and event.get("type") in {"response.completed", "response.incomplete", "response.failed"}:
+            terminal = event.get("response", {})
+            row.update(response_id=terminal.get("id"), status=terminal.get("status"),
+                       pending_call_ids=[item["call_id"] for item in terminal.get("output", [])
+                                         if item.get("type") == "function_call"])
+    with (Path(directory) / f"tool-timing-{os.getpid()}.jsonl").open("a") as stream:
+        stream.write(json.dumps(row) + "\n")
 
 
 class LifecycleWekaLoader(WekaTraceLoader):
@@ -29,6 +73,11 @@ class LifecycleWekaLoader(WekaTraceLoader):
             for conversation in conversations:
                 conversation.context_mode = ConversationContextMode.DELTAS_WITHOUT_RESPONSES
                 for index, turn in enumerate(conversation.turns):
+                    if index and not turn.reset_context:
+                        if annotation := simulated_tool(conversation.session_id, index):
+                            # Use AgentX's nonblocking continuation/join timers. A
+                            # longer recorded gap or child dependency still wins.
+                            turn.delay = max(turn.delay or 0, annotation["minimum_wait_ms"])
                     # Initial/fresh contexts may contain inherited historical
                     # messages. Later turns retain only their new input; the
                     # preceding assistant output comes from live inference.

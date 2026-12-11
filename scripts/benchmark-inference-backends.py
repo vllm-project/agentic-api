@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -22,7 +23,7 @@ import urllib.parse
 import urllib.request
 
 from benchmark_cpu import interrupted, measure, process, summarize_samples
-from benchmark_cache_hints import cache_usage, reset_cache
+from benchmark_cache_hints import cache_usage, reset_cache, tool_wait_usage
 
 AGENTX_VERSION = "1.0.14"
 DATASET_SHA256 = "e39cd2ff3eba21d4a3664be51da743ac3d2149a1933898cafc7bfeac8147eeef"
@@ -38,6 +39,13 @@ def positive_int(value: str) -> int:
     number = int(value)
     if number <= 0:
         raise argparse.ArgumentTypeError("must be positive")
+    return number
+
+
+def positive_seconds(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("must be finite positive seconds")
     return number
 
 
@@ -81,6 +89,8 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
                         help="client transport(s) to compare; WebSocket requires --cache-hints")
     parser.add_argument("--idle-gap-cap", type=positive_int,
                         help="optionally shorten globally idle replay gaps to this many seconds; cache-hints preserves waits by default")
+    parser.add_argument("--simulated-tool-waits", type=positive_seconds, nargs="+",
+                        help="synthetic minimum tool waits in seconds, assigned deterministically per continuation; longer trace gaps are preserved")
     parser.add_argument("--reset-url", help="dedicated engine cache reset URL (POST before each cache-hints arm)")
     parser.add_argument("--reset-command", nargs="+", help="alternative synchronous reset argv, executed without a shell")
     parser.add_argument("--reset-timeout", type=positive_int, default=120,
@@ -144,6 +154,13 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--min-output-tokens requires stored --cache-hints replay")
     if args.idle_gap_cap is not None and not args.cache_hints:
         parser.error("--idle-gap-cap requires --cache-hints")
+    if args.simulated_tool_waits is not None:
+        if not args.cache_hints or args.stateless_replay:
+            parser.error("--simulated-tool-waits requires stored --cache-hints replay")
+        if args.idle_gap_cap is not None:
+            parser.error("--simulated-tool-waits cannot be combined with --idle-gap-cap, which can skip tool waits")
+        if max(args.simulated_tool_waits) >= args.wall_timeout:
+            parser.error("simulated tool waits must be shorter than --wall-timeout")
     if args.chat_template_kwargs is not None and args.native_url:
         parser.error("configure the native model's chat template in model.config, not --chat-template-kwargs")
     if args.api_key_env:
@@ -421,6 +438,17 @@ def report(output: Path, runs: list[dict]) -> None:
                 lines.append(f"| {run['name']} | {cache['requests']} | {cache['cached_tokens']} | "
                              f"{cache['input_tokens']} | {cache['token_hit_rate']:.2%} | "
                              f"{cache.get('ttft_requests', 'n/a')} | {cache.get('empty_length_limited_responses', 0)} |")
+    if any("tool_waits" in run for run in runs):
+        lines += ["", "## Verified simulated tool waits", "",
+                  "Waits are measured from the completed live call to its matching output request.",
+                  "Warmup handoffs are counted separately and excluded from minimum-wait validation.", "",
+                  "| Run | Verified waits | Warmup handoffs | Min wait ms | Median wait ms | Max wait ms |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: |"]
+        for run in runs:
+            if waits := run.get("tool_waits"):
+                lines.append(f"| {run['name']} | {waits['verified_waits']} | {waits['warmup_handoffs']} | "
+                             f"{waits['minimum_observed_ms']:.1f} | {waits['median_observed_ms']:.1f} | "
+                             f"{waits['maximum_observed_ms']:.1f} |")
     if any("cpu" in run for run in runs):
         lines += ["", "## Frontend CPU during AgentX profiling", "",
                   "CPU excludes EngineCore and the replay client. The profiling window includes idle gaps and drain.",
@@ -462,11 +490,20 @@ def main(argv: list[str] | None = None) -> int:
            if not key.startswith(("AIPERF_", "AGENTIC_CACHE_HINTS_"))}
     lifecycle = args.cache_hints and not args.stateless_replay
     env["AIPERF_DATASET_WEKA_TOOL_SHAPED_MESSAGES"] = str(args.cache_hints and not lifecycle).lower()
+    if args.simulated_tool_waits is not None:
+        env["AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS"] = json.dumps(args.simulated_tool_waits)
+        env["AGENTIC_CACHE_HINTS_SEED"] = str(args.seed)
+        # AgentX's mmap cache key does not include plugin timing annotations.
+        env["AIPERF_DATASET_MMAP_CACHE_ENABLED"] = "false"
     manifest = {"harness": f"agentx-harness=={AGENTX_VERSION}", "dataset": dataset,
                 "settings": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
                 "arms": arms, "client_transports": args.transport,
                 "store": lifecycle, "tool_lifecycle": lifecycle,
-                "output_policy": (f"strict empty-argument calls and final completion marker; EOS enabled; minimum {args.min_output_tokens} tokens"
+                "tool_wait_policy": {"mode": "synthetic_minimum" if args.simulated_tool_waits else "recorded_gaps",
+                                     "minimum_seconds": args.simulated_tool_waits,
+                                     "seed": args.seed, "warmup": "AgentX accelerated warmup and handoff"},
+                "output_policy": (("strict ready=true calls" if args.simulated_tool_waits else "strict empty-argument calls")
+                                  + f" and final completion marker; EOS enabled; minimum {args.min_output_tokens} tokens"
                                   if lifecycle else "recorded decode budgets with ignore_eos"),
                 "token_counts": "server usage" if lifecycle else "client tokenizer",
                 "official_submission": False, "started_at_unix": time.time(), "plans": []}
@@ -532,6 +569,8 @@ def main(argv: list[str] | None = None) -> int:
                     directory.mkdir()
                     code = run_process(plan["command"], directory / "agentx.log", run_env, args.wall_timeout)
                 result = collect_result(directory, code)
+                if args.simulated_tool_waits is not None:
+                    result["tool_waits"] = tool_wait_usage(directory)
                 if args.cache_hints:
                     result["cache"] = cache_usage(directory, result.get("successful_requests", 0), tool_lifecycle=lifecycle)
                     if not lifecycle:

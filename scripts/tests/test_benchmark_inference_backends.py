@@ -19,6 +19,19 @@ SPEC.loader.exec_module(benchmark)
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_simulated_wait_configuration_rejects_shortcuts_and_stateless_replay(self):
+        base = ["--cache-hints", "--native-url", "http://localhost:9066", "--model", "model",
+                "--traces-jsonl", "/tmp/traces.jsonl", "--max-context-length", "8192",
+                "--output", "/tmp/comparison", "--reset-command", "reset-engine", "--allow-cache-flush"]
+        args = benchmark.arguments(base + ["--simulated-tool-waits", "2", "5", "10"])
+        self.assertEqual(args.simulated_tool_waits, [2, 5, 10])
+        for extra in (["--stateless-replay"], ["--idle-gap-cap", "1"]):
+            with self.assertRaises(SystemExit):
+                benchmark.arguments(base + ["--simulated-tool-waits", "5", *extra])
+        for invalid in ("nan", "inf", "-1", "0"):
+            with self.assertRaises(SystemExit):
+                benchmark.arguments(base + ["--simulated-tool-waits", invalid])
+
     def test_remote_configuration_keeps_secrets_out_of_artifacts(self):
         with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"BENCHMARK_TOKEN": "test-secret"}):
             root = Path(temp)

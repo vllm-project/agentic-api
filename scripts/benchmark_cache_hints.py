@@ -4,6 +4,7 @@ import os
 import random
 import time
 from pathlib import Path
+from statistics import median
 import subprocess
 import urllib.request
 
@@ -125,6 +126,46 @@ def cache_usage(directory: Path, expected_requests: int, *, tool_lifecycle: bool
             "payloads_with_tool_results_including_warmup": sum(item["function_outputs"] > 0 for item in audits),
             "payloads_ending_in_tool_result_including_warmup": sum(
                 item["last_input_type"] == "function_call_output" for item in audits)}
+
+
+def tool_wait_usage(directory: Path) -> dict:
+    """Validate simulated waits against completed calls, independently of cache gains."""
+    rows = [json.loads(line) for path in directory.glob("tool-timing-*.jsonl")
+            for line in path.read_text().splitlines()]
+    by_response = {row["response_id"]: row for row in rows if row.get("response_id")}
+    waits = []
+    categories = {}
+    handoffs = 0
+    for row in rows:
+        if row["phase"] != "profiling" or not row.get("previous_response_id"):
+            continue
+        previous = by_response.get(row["previous_response_id"])
+        if (previous is None or previous["status"] != "completed"
+                or not previous.get("pending_call_ids")
+                or previous["pending_call_ids"] != row["returned_call_ids"]
+                or previous["conversation_id"] != row["conversation_id"]):
+            raise ValueError("simulated tool output does not match a completed live call")
+        annotation = previous.get("next_tool")
+        if not annotation or annotation.get("provenance") != "synthetic":
+            raise ValueError("missing simulated tool annotation")
+        elapsed_ms = (row["request_start_ns"] - previous["response_end_ns"]) / 1e6
+        if elapsed_ms < 0:
+            raise ValueError("simulated tool output arrived before its call completed")
+        # AgentX accelerates warmup and places its handoff on the shared trace
+        # clock. Report those transitions separately, never as validated minima.
+        if previous["phase"] != "profiling":
+            handoffs += 1
+            continue
+        if elapsed_ms + 20 < annotation["minimum_wait_ms"]:
+            raise ValueError("simulated tool wait was shorter than its scheduled minimum")
+        waits.append(elapsed_ms)
+        category = annotation["tool_category"]
+        categories[category] = categories.get(category, 0) + 1
+    if not waits:
+        raise ValueError("no simulated tool waits between profiling responses were verified")
+    return {"verified_waits": len(waits), "warmup_handoffs": handoffs,
+            "minimum_observed_ms": min(waits), "median_observed_ms": median(waits),
+            "maximum_observed_ms": max(waits), "tool_categories": categories}
 
 
 TOKEN_EVENTS = {
