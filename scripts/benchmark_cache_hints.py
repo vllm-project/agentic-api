@@ -127,26 +127,6 @@ def cache_usage(directory: Path, expected_requests: int, *, tool_lifecycle: bool
                 item["last_input_type"] == "function_call_output" for item in audits)}
 
 
-def incomplete_replay(directory: Path) -> dict:
-    """Cross-check scheduler skips against the original failed request records."""
-    path = directory / "incomplete-audit.jsonl"
-    audits = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-    records = [json.loads(line) for line in (directory / "profile_export.jsonl").read_text().splitlines()]
-    incomplete = [row for row in records if (row.get("error") or {}).get("type") == "IncompleteReplayResponse"]
-    def key(item):
-        return (item.get("phase", item.get("benchmark_phase")), item["conversation_id"],
-                item.get("correlation_id", item.get("x_correlation_id")), item["turn_index"])
-    keys = {key(item) for item in audits}
-    if (len(keys) != len(audits) or len(audits) != len(incomplete)
-            or keys != {key(row["metadata"]) for row in incomplete}):
-        raise ValueError("incomplete response records differ from scheduler skip audit")
-    return {"incomplete_responses": len(audits),
-            "incomplete_warmup_responses": sum(item["phase"] == "warmup" for item in audits),
-            "incomplete_profiling_responses": sum(item["phase"] == "profiling" for item in audits),
-            "terminated_conversations": len({item["correlation_id"] for item in audits}),
-            "dropped_continuation_turns": sum(item["dropped_continuation_turns"] for item in audits)}
-
-
 TOKEN_EVENTS = {
     "response.output_text.delta",
     "response.reasoning_text.delta",

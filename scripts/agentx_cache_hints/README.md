@@ -35,20 +35,7 @@ not exercise the gateway's own subagent coordinator.
 Both arms use the same cache salt and session identity. Baseline sends priority 0;
 treatment lets the gateway compute priority from observed lifecycle state. Payload
 audits record stored continuations and tool results. Cache measurements come from
-server usage. Incomplete responses terminate their conversation's remaining turns;
-independent sessions continue, including after an incomplete warmup response.
-The worker discards partial calls, while the scheduler releases the conversation
-and its dependency barriers without issuing its remaining requests. Already-running
-child streams drain normally; a failed turn cannot start new children.
-Raw errors remain in AgentX exports. `incomplete-audit.jsonl` records each terminated
-conversation and the number of omitted later turns in the artifact directory.
-Reports label these runs `partial_workload` and show warmup/profiling incomplete
-counts separately and exit nonzero after the remaining runs finish. These are
-diagnostic results, not a passing performance comparison.
-Cache hit rate and TTFT use completed profiling requests only;
-different omissions between arms can bias a comparison. Other errors still fail
-validation. The plugin's worker and timing service extensions target the pinned
-AgentX version and are inactive outside live cache-hints replay.
+server usage, and failed or incomplete live responses fail the comparison.
 
 Use `--transport http websocket` to compare HTTP/SSE and persistent WebSocket
 connections against the same gateway. The WebSocket adapter feeds the existing
@@ -78,7 +65,7 @@ is an optional HTTP-backed gateway extension. For native gateways, configure
 `presence_penalty` in the model's `generation_config.json` instead.
 Configure compaction-summary generation defaults in the engine as well.
 The engine must support forced function calls, strict arguments, and the final
-JSON schema; incomplete responses are excluded instead of continuing an invalid session.
+JSON schema; an incomplete response fails instead of continuing an invalid session.
 
 The legacy June 21 WEKA corpus has no original tool-result annotations.
 `--legacy-tool-overlay` explicitly permits treating its gaps as simulated tool

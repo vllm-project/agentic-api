@@ -11,8 +11,6 @@ from aiperf.common.models import ErrorDetails, RequestRecord, SSEMessage
 from aiperf.common.redact import redact_headers
 from aiperf.transports.aiohttp_transport import AioHttpTransport
 
-from .incomplete import mark_incomplete
-
 
 class ResponsesTransport(AioHttpTransport):
     """HTTP by default; opt-in persistent WebSocket per replayed conversation."""
@@ -40,8 +38,7 @@ class ResponsesTransport(AioHttpTransport):
 
     async def send_request(self, request_info, payload, *, first_token_callback=None):
         if os.environ.get("AGENTIC_CACHE_HINTS_TRANSPORT") != "websocket":
-            record = await super().send_request(request_info, payload, first_token_callback=first_token_callback)
-            return mark_incomplete(record)
+            return await super().send_request(request_info, payload, first_token_callback=first_token_callback)
         key = request_info.x_correlation_id
         if key in self._active:
             raise ValueError("Concurrent requests on one Responses WebSocket conversation")
@@ -104,4 +101,4 @@ class ResponsesTransport(AioHttpTransport):
             if failed or request_info.is_final_turn:
                 if connection := self._sockets.pop(key, None):
                     await connection.close()
-        return mark_incomplete(record)
+        return record

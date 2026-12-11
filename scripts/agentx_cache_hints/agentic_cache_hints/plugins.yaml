@@ -1,20 +1,4 @@
 schema_version: "1.0"
-service:
-  worker:
-    class: agentic_cache_hints.incomplete:ReplayWorker
-    priority: 100
-    metadata:
-      required: true
-      auto_start: false
-      disable_gc: true
-      replicable: true
-  timing_manager:
-    class: agentic_cache_hints.incomplete:ReplayTimingManager
-    priority: 100
-    metadata:
-      required: true
-      auto_start: true
-      disable_gc: true
 transport:
   http:
     class: agentic_cache_hints.transport:ResponsesTransport
