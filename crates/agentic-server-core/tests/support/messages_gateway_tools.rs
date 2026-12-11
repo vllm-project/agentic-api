@@ -8,8 +8,9 @@
 use std::sync::Arc;
 
 use agentic_core::executor::{ExecutionContext, MessagesRequestContext};
+use agentic_core::tool::messages::GatewayToolMap;
 use agentic_core::tool::{ToolRegistry, WebSearchHandler, registry_tools};
-use agentic_core::types::messages::{GatewayToolMap, ToolParam};
+use agentic_core::types::messages::ToolParam;
 use serde_json::{Value, json};
 
 use crate::support::{MockResponse, messages_json_response, messages_sse, messages_sse_response, messages_start_event};
@@ -46,7 +47,7 @@ impl Offer {
 }
 
 pub fn request(stream: bool, offer: Offer) -> MessagesRequestContext {
-    MessagesRequestContext::from_value(json!({
+    agentic_core::test_support::messages_context(json!({
         "model": "test-model", "max_tokens": 64, "stream": stream,
         "messages": [{"role": "user", "content": "search twice"}],
         "tools": offer.tools()
@@ -115,15 +116,15 @@ pub async fn with_web_search(
             "private-search-key".into(),
             search_url,
         )));
-    exec_ctx.messages_gateway_tools = match offer {
+    exec_ctx.messages.gateway_tools = match offer {
         Offer::Native => GatewayToolMap::default(),
         Offer::Alias => GatewayToolMap::from_pairs([("WebSearch", "web_search")]),
     };
     let tools: Vec<ToolParam> = serde_json::from_value(offer.tools()).unwrap();
     let mut params = registry_tools(
         Some(&tools),
-        &exec_ctx.messages_gateway_tools,
-        &exec_ctx.messages_upstream_server_tools,
+        &exec_ctx.messages.gateway_tools,
+        &exec_ctx.messages.upstream_server_tools,
         &[],
     )
     .expect("valid declarations");

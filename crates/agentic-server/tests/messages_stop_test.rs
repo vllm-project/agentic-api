@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use agentic_core::executor::{ExecutionContext, MessagesRequestContext, MessagesUpstream, run_messages_stream};
+use agentic_core::executor::{ExecutionContext, MessagesUpstream, run_messages_stream};
 use agentic_core::tool::ToolRegistry;
 use axum::body::{Body, Bytes};
 use axum::response::Response;
@@ -308,7 +308,7 @@ async fn messages_stop_cancellation_before_terminal_releases_body() {
     let (url, dropped, upstream) = open_upstream(encode(&input)).await;
     let mut state = common::test_state(&common::test_config(&url)).await;
     Arc::make_mut(&mut state.exec_ctx).streaming_timeout = Duration::ZERO;
-    let context = MessagesRequestContext::from_value(request()).unwrap();
+    let context = agentic_core::test_support::messages_context(request()).unwrap();
     let upstream_request = MessagesUpstream::new(&url, None, reqwest::header::HeaderMap::new());
     let mut response = run_messages_stream(
         context,
@@ -523,7 +523,7 @@ async fn messages_stop_completes_core_stream_with_timeout_disabled() {
     let (url, dropped, upstream_server) = open_upstream(encode(&expected)).await;
     let mut state = common::test_state(&common::test_config(&url)).await;
     Arc::make_mut(&mut state.exec_ctx).streaming_timeout = Duration::ZERO;
-    let context = MessagesRequestContext::from_value(request()).unwrap();
+    let context = agentic_core::test_support::messages_context(request()).unwrap();
     let upstream = MessagesUpstream::new(&url, None, reqwest::header::HeaderMap::new());
     let response = run_messages_stream(context, Arc::new(ToolRegistry::default()), state.exec_ctx, upstream)
         .await

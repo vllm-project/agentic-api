@@ -971,7 +971,7 @@ async fn thread_continuation_replays_pending_mcp_from_its_checkpoint() {
     let (database_url, _database) = messages_database::database().await;
     let pool = create_pool_with_schema(Some(&database_url)).await.unwrap();
     let mut state = common::test_state(&common::test_config(&url)).await;
-    Arc::make_mut(&mut state.exec_ctx).messages_threads = MessagesThreadStore::new(pool);
+    Arc::make_mut(&mut state.exec_ctx).messages.threads = MessagesThreadStore::new(pool);
     let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
     for stream in [false, true] {
         let mut create = request(&mcp.url, stream, "mixed");

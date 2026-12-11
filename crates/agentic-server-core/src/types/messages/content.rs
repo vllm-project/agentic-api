@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
-use super::parameters::{CacheControl, RequestField};
+use super::parameters::{CacheControl, RequestField, present_value};
 use super::request::{GatewayToolResult, ToolResultBlock, ToolResultContent};
 use crate::types::tools::McpDiscoveredToolParam;
 
@@ -14,19 +14,29 @@ use crate::types::tools::McpDiscoveredToolParam;
 pub enum ContentBlock {
     Known(KnownContentBlock),
     Provider(ProviderContentBlock),
+    /// Opaque model output can be sent back to that model during the current tool loop.
+    Upstream(Value),
 }
 
 impl<'de> Deserialize<'de> for ContentBlock {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;
         // A malformed known block is an error, never a permissive fallback.
-        let known = KnownContentBlock::deserialize(&value).map_err(serde::de::Error::custom)?;
-        match known {
-            KnownContentBlock::Unknown => ProviderContentBlock::deserialize(value)
-                .map(Self::Provider)
-                .map_err(serde::de::Error::custom),
-            known => Ok(Self::Known(known)),
+        match KnownContentBlock::deserialize(&value) {
+            Ok(KnownContentBlock::Unknown) => {}
+            Ok(known) => return Ok(Self::Known(known)),
+            // Upstream-owned server blocks may use newer payloads. Validate our
+            // own blocks during replay, once their gateway-issued ID is known.
+            Err(_)
+                if matches!(
+                    value["type"].as_str(),
+                    Some("server_tool_use" | "web_search_tool_result" | "web_fetch_tool_result")
+                ) => {}
+            Err(error) => return Err(serde::de::Error::custom(error)),
         }
+        ProviderContentBlock::deserialize(value)
+            .map(Self::Provider)
+            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -34,8 +44,8 @@ impl<'de> Deserialize<'de> for ContentBlock {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum KnownContentBlock {
     Text {
-        #[serde(default)]
-        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_value")]
+        text: Option<String>,
         #[serde(default, skip_serializing_if = "RequestField::is_missing")]
         citations: RequestField<Vec<Citation>>,
         #[serde(default, skip_serializing_if = "RequestField::is_missing")]
@@ -44,8 +54,8 @@ pub enum KnownContentBlock {
         extra: HashMap<String, Value>,
     },
     Thinking {
-        #[serde(default)]
-        thinking: String,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_value")]
+        thinking: Option<String>,
         #[serde(default, skip_serializing_if = "RequestField::is_missing")]
         signature: RequestField<String>,
         #[serde(default, skip_serializing_if = "RequestField::is_missing")]
@@ -81,6 +91,18 @@ pub enum KnownContentBlock {
         #[serde(flatten)]
         extra: HashMap<String, Value>,
     },
+    ServerToolUse {
+        id: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "RequestField::is_missing")]
+        input: RequestField<Value>,
+        #[serde(default, skip_serializing_if = "RequestField::is_missing")]
+        cache_control: RequestField<CacheControl>,
+        #[serde(flatten)]
+        extra: HashMap<String, Value>,
+    },
+    WebSearchToolResult(ServerResultFields),
+    WebFetchToolResult(ServerResultFields),
     McpToolUse {
         id: String,
         name: String,
@@ -94,8 +116,8 @@ pub enum KnownContentBlock {
     McpToolResult {
         tool_use_id: String,
         content: ToolResultContent,
-        #[serde(default)]
-        is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_value")]
+        is_error: Option<bool>,
         #[serde(default, skip_serializing_if = "RequestField::is_missing")]
         cache_control: RequestField<CacheControl>,
         #[serde(flatten)]
@@ -103,6 +125,30 @@ pub enum KnownContentBlock {
     },
     #[serde(other)]
     Unknown,
+}
+
+/// Native result content is retained losslessly for upstream-owned tool versions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ServerResultFields {
+    pub tool_use_id: String,
+    #[serde(default, skip_serializing_if = "RequestField::is_missing")]
+    pub content: RequestField<Value>,
+    #[serde(default, skip_serializing_if = "RequestField::is_missing")]
+    pub cache_control: RequestField<CacheControl>,
+    #[serde(flatten)]
+    pub extra: HashMap<String, Value>,
+}
+
+impl From<GatewayToolResult> for ContentBlock {
+    fn from(result: GatewayToolResult) -> Self {
+        Self::Known(KnownContentBlock::ToolResult {
+            tool_use_id: result.tool_use_id,
+            content: RequestField::Value(ToolResultContent::Text(result.content)),
+            is_error: RequestField::Value(result.is_error),
+            cache_control: RequestField::Missing,
+            extra: HashMap::new(),
+        })
+    }
 }
 
 impl KnownContentBlock {
@@ -120,7 +166,7 @@ impl KnownContentBlock {
     pub(crate) fn mcp_tool_result(result: &GatewayToolResult) -> Self {
         Self::McpToolResult {
             tool_use_id: result.tool_use_id.clone(),
-            is_error: result.is_error,
+            is_error: Some(result.is_error),
             content: ToolResultContent::Blocks(vec![ToolResultBlock {
                 kind: RequestField::Value("text".to_owned()),
                 text: RequestField::Value(result.content.clone()),
@@ -184,6 +230,9 @@ impl ContentBlock {
                 | KnownContentBlock::Thinking { cache_control, .. }
                 | KnownContentBlock::RedactedThinking { cache_control, .. }
                 | KnownContentBlock::ToolUse { cache_control, .. }
+                | KnownContentBlock::ServerToolUse { cache_control, .. }
+                | KnownContentBlock::WebSearchToolResult(ServerResultFields { cache_control, .. })
+                | KnownContentBlock::WebFetchToolResult(ServerResultFields { cache_control, .. })
                 | KnownContentBlock::McpToolUse { cache_control, .. },
             ) => (cache_control, None),
             Self::Known(KnownContentBlock::ToolResult {
@@ -192,7 +241,7 @@ impl ContentBlock {
             Self::Known(KnownContentBlock::McpToolResult {
                 cache_control, content, ..
             }) => (cache_control, Some(content)),
-            Self::Known(KnownContentBlock::Unknown) => return 0,
+            Self::Known(KnownContentBlock::Unknown) | Self::Upstream(_) => return 0,
             Self::Provider(block) => (&block.cache_control, None),
         };
         usize::from(cache_control.as_ref().is_some())

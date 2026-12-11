@@ -40,7 +40,28 @@ use crate::utils::common::serialize_to_string;
 
 /// Per-call budget; expiry yields a model-facing error. `Duration::ZERO` disables it.
 /// Total request latency can span multiple rounds and calls.
-const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Keep the returned permits through result conversion so materialized outputs stay bounded.
+pub(super) async fn execute_gateway_call<'a>(
+    policy: &GatewaySchedulerPolicy,
+    binding: &'a GatewayBinding,
+    execution_slots: &'a Semaphore,
+    call: &FunctionToolCall,
+    timeout: Duration,
+) -> (
+    policy::GatewayExecutionPermits<'a>,
+    Result<Result<ToolOutput, ToolError>, tokio::time::error::Elapsed>,
+) {
+    let permits = policy.acquire_execution_permits(binding, execution_slots).await;
+    let execution = binding.execute(&call.call_id, &call.name, &call.arguments);
+    let result = if timeout.is_zero() {
+        Ok(execution.await)
+    } else {
+        tokio::time::timeout(timeout, execution).await
+    };
+    (permits, result)
+}
 
 #[derive(Clone)]
 pub(super) struct GatewayCallResult {
@@ -370,24 +391,14 @@ impl GatewayScheduler {
             return planned_call_result(item_index, &result, events.follow_up_output, response_budget)
                 .map(|result| (result, GatewayCallStatus::Completed));
         }
-        let _permits = self.policy.acquire_execution_permits(&binding, execution_slots).await;
-
-        let dispatched = if self.timeout.is_zero() {
-            binding.execute(&call.call_id, &call.name, &call.arguments).await
-        } else {
-            match tokio::time::timeout(
-                self.timeout,
-                binding.execute(&call.call_id, &call.name, &call.arguments),
-            )
-            .await
-            {
-                Ok(output) => output,
-                Err(_elapsed) => Err(ToolError::Execution(format!(
-                    "gateway tool '{}' timed out after {:?}",
-                    call.name, self.timeout
-                ))),
-            }
-        };
+        let (_permits, result) =
+            execute_gateway_call(&self.policy, &binding, execution_slots, &call, self.timeout).await;
+        let dispatched = result.unwrap_or_else(|_| {
+            Err(ToolError::Execution(format!(
+                "gateway tool '{}' timed out after {:?}",
+                call.name, self.timeout
+            )))
+        });
         let (output, status) = match dispatched {
             Ok(output) => (output, GatewayCallStatus::Completed),
             Err(ToolError::FileSearch(error)) => (

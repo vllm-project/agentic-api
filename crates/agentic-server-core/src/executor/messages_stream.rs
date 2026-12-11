@@ -9,16 +9,13 @@
 //! accumulated usage. Each `message_stop` ends a round without waiting for HTTP EOF.
 
 mod blocks;
-mod exit;
 mod ingestion;
 mod server_tools;
 mod wire;
 use blocks::BufferedBlock;
-use exit::{fail_round, record_round_usage};
-use ingestion::Frame;
-use wire::{error_sse, executor_error_sse, sse};
+use wire::{Delivery, Frame, error_sse, executor_error_sse, sse};
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use async_stream::stream;
@@ -26,24 +23,24 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use tracing::Instrument as _;
 
+use crate::executor::engine::MAX_GATEWAY_TOOL_ROUNDS;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::{BoxStream, UpstreamHeaders, response_lines, send_request};
 use crate::executor::messages_context::MessagesRequestContext;
-use crate::executor::messages_round::{MessagesRoundDecision, decide_round};
+use crate::executor::messages_round::{MessagesRoundDecision, decide_round, round_budget_message};
 use crate::executor::messages_server_tools::{ClientToolResult, NativeServerTools, ServerToolView};
-use crate::executor::messages_threads::ThreadRetention;
-use crate::executor::messages_tools::{execute_gateway_calls, request_gateway_map};
+use crate::executor::messages_tools::execute_gateway_calls;
 use crate::executor::messages_usage::MessagesUsageTotals;
 use crate::executor::request::ExecutionContext;
 use crate::executor::telemetry::metrics::{Stage, StageTimer};
 use crate::executor::telemetry::{Api, ExecutionSpan, FailureCategory, InstrumentedStream, Route};
 use crate::proxy::processed_response_headers;
 use crate::tool::ToolRegistry;
+use crate::tool::messages::GatewayToolMap;
 use crate::types::messages::tool_call::MessagesToolCall;
-use crate::types::messages::tool_seam;
 
 // Shared with the non-streaming loop so the two Messages loops can't drift.
-use crate::executor::messages_loop::{MAX_GATEWAY_TOOL_ROUNDS, MessagesResponse, MessagesUpstream};
+use crate::executor::messages_loop::{MessagesResponse, MessagesUpstream};
 
 /// Run the Messages gateway rounds as one client-facing SSE message.
 ///
@@ -61,7 +58,7 @@ pub async fn run_messages_stream(
     let mut acc = MessagesStreamAccumulator::for_request(&ctx, Arc::clone(&registry), &exec_ctx);
     // Validate replay before resuming any prior MCP call, before opening the stream.
     let prepared = async {
-        ctx.replay_server_tool_blocks(exec_ctx.messages_result_key()?, &registry)?;
+        ctx.replay_server_tool_blocks(exec_ctx.messages.result_key()?, &registry)?;
         acc.resume_pending_mcp(&mut ctx, &exec_ctx).await
     }
     .await;
@@ -155,13 +152,13 @@ fn messages_stream_body(
 ) -> BoxStream {
     Box::pin(stream! {
         // The key was resolved before the stream opened; this cannot fail.
-        let Ok(key) = exec_ctx.messages_result_key() else { return };
+        let Ok(key) = exec_ctx.messages.result_key() else { return };
         let view = ServerToolView { native: ctx.native_server_tools(), key };
         let mut prepared_response = Some(first_round);
         let clock = execution.clock().clone();
         let mut rounds = exec_ctx.metrics.rounds(Api::Messages);
 
-        for round in 0..MAX_GATEWAY_TOOL_ROUNDS {
+        for round in 0..MAX_GATEWAY_TOOL_ROUNDS.get() {
             rounds.begin_round();
             let opened = match prepared_response.take() {
                 Some(opened) => Ok(opened),
@@ -190,21 +187,22 @@ fn messages_stream_body(
                         stage.finish(Some(FailureCategory::from(&e)));
                         execution.failed(&e);
                         execution.delivered();
-                        record_round_usage(&exec_ctx, &acc);
+                        acc.usage.record_metrics(&exec_ctx.metrics);
                         yield error_sse(&e.to_string());
                         return;
                     }
                 };
                 clock.upstream_data();
-                let frames = acc.push(&line);
-                let text = acc.pushed_text;
-                for (out, text) in frames.into_iter().map(|out| (out, text)).chain(acc.release_pending_results()) {
+                let frame = acc.next_frame(&line);
+                for (out, text) in frame.into_iter().chain(acc.release_pending_results()) {
                     clock.client_event(text);
                     yield out;
                 }
                 if acc.has_error() {
                     stage.finish(Some(acc.failure_category()));
-                    fail_round(&mut execution, acc.failure_category(), &exec_ctx, &acc);
+                    execution.failed_with(acc.failure_category());
+                    execution.delivered();
+                    acc.usage.record_metrics(&exec_ctx.metrics);
                     return;
                 }
                 if acc.has_completed_round() {
@@ -216,7 +214,7 @@ fn messages_stream_body(
             // Clean EOF without `message_stop` fails the stage like the execution.
             let decision = acc.round_decision(&ctx);
             stage.finish((!acc.has_completed_round() || decision.is_err()).then_some(FailureCategory::Stream));
-            record_round_usage(&exec_ctx, &acc);
+            acc.usage.record_metrics(&exec_ctx.metrics);
 
             // Round finished. Continue only for a pure gateway-tool round; a
             // client-executed function tool makes the round terminal.
@@ -243,24 +241,16 @@ fn messages_stream_body(
             if !continues {
                 return;
             }
-            match execute_round(&mut acc, &mut ctx, &registry, &exec_ctx, view).await {
-                Ok(results) => for (out, text) in results {
-                    clock.client_event(text);
-                    yield out;
-                },
-                Err(e) => {
-                    execution.failed(&e);
-                    execution.delivered();
-                    yield executor_error_sse(&e);
-                    return;
-                }
+            for (out, text) in execute_round(&mut acc, &mut ctx, &registry, &exec_ctx, view).await {
+                clock.client_event(text);
+                yield out;
             }
         }
 
         // Round budget exhausted.
         execution.failed_with(FailureCategory::RoundBudget);
         execution.delivered();
-        yield error_sse(&format!("gateway tool loop exceeded {MAX_GATEWAY_TOOL_ROUNDS} rounds"));
+        yield error_sse(&round_budget_message());
     })
 }
 
@@ -281,11 +271,7 @@ async fn complete_round(
                 "upstream Messages stream ended before message_stop".to_owned(),
             ));
         }
-        let stop_reason = decision
-            .visible_stop_reason(acc.stop_reason())
-            .filter(|_| !acc.fallback);
-        let has_tool_call = acc.blocks.values().any(|block| block.block["type"] == "tool_use");
-        let retention = ThreadRetention::for_response(stop_reason, has_tool_call);
+        let retention = decision.retention(acc.stop_reason(), !acc.tool_ids.is_empty(), acc.fallback);
         let content = acc.terminal_content(decision)?;
         ctx.complete_thread(&content, retention).await?;
     }
@@ -300,7 +286,7 @@ async fn execute_round(
     registry: &ToolRegistry,
     exec_ctx: &ExecutionContext,
     view: ServerToolView<'_>,
-) -> ExecutorResult<Vec<Frame>> {
+) -> Vec<Frame> {
     // Reconstruct the FULL assistant turn (thinking/text/signature + gateway
     // tool_use, in order) for the next round's history — not just the gateway
     // tool_use (F3, streaming half). The gateway calls are derived from the
@@ -317,8 +303,8 @@ async fn execute_round(
     )
     .await;
     let (results, tool_results) = acc.record_executed(executed);
-    ctx.append_round(&assistant_content, tool_results)?;
-    Ok(results)
+    ctx.append_round(&assistant_content, tool_results);
+    results
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -331,47 +317,32 @@ enum RoundState {
 }
 
 /// State machine that turns per-round Anthropic SSE into one client-visible
-/// message. Fed line-by-line via [`Self::push`].
-// Each flag is independent per-round or per-push state, not a mode.
-#[allow(clippy::struct_excessive_bools)]
+/// message. Fed line-by-line via [`Self::next_frame`].
 #[derive(Default)]
 struct MessagesStreamAccumulator {
-    message_started: bool,
+    delivery: Delivery,
     thread_message_id: Option<String>,
     thread_bytes: usize,
     fallback: bool,
     /// Whether the current upstream round has supplied its `message_start`.
     round_started: bool,
-    /// Next client-visible block index (contiguous across rounds).
-    next_index: u32,
-    /// Map upstream (per-round) block index → client index, for the blocks we
-    /// forward this round. Cleared each round.
-    index_map: HashMap<u64, u32>,
-    /// Upstream indices belonging to a suppressed gateway `tool_use` this round.
-    suppressed_indices: HashSet<u64>,
     /// Tool-use IDs admitted in this upstream round, including client-executed tools.
     tool_ids: HashSet<String>,
     /// Ordered upstream blocks, shared by model history and typed dispatch.
     /// Cleared each round.
     blocks: BTreeMap<u64, BufferedBlock>,
-    /// Whether the shared round policy must hand a client tool back for execution.
-    has_client_tool_use: bool,
     /// Buffered terminal `message_delta` from the final round (emitted by `finish`).
     final_message_delta: Option<Value>,
     /// Whether this round is active, complete, or terminated with an upstream error.
     round_state: RoundState,
     /// Every consumed round's terminal `usage`, reported once in the final `message_delta`.
     usage: MessagesUsageTotals,
-    /// The last pushed line was forwarded as an output-text delta.
-    pushed_text: bool,
     /// Operator aliases and native argument adaptation, checked against `registry`.
-    gateway_map: tool_seam::GatewayToolMap,
+    gateway_map: GatewayToolMap,
     /// The same executable bindings used by the runner, without an identity copy.
     registry: Arc<ToolRegistry>,
     /// The native server tools the client declared, whose calls it is shown.
     native: NativeServerTools,
-    /// Events held since this round's first native call, in arrival order.
-    held: Vec<Value>,
     /// Results of prior mixed-round MCP calls, shown after `message_start`.
     pending_mcp_results: Vec<ClientToolResult>,
 }
@@ -379,7 +350,7 @@ struct MessagesStreamAccumulator {
 impl MessagesStreamAccumulator {
     fn for_request(ctx: &MessagesRequestContext, registry: Arc<ToolRegistry>, exec_ctx: &ExecutionContext) -> Self {
         Self {
-            gateway_map: request_gateway_map(&exec_ctx.messages_gateway_tools, &registry),
+            gateway_map: exec_ctx.messages.gateway_tools.for_registry(&registry),
             registry,
             native: ctx.native_server_tools(),
             thread_message_id: ctx.thread_message_id().map(str::to_owned),
@@ -387,13 +358,16 @@ impl MessagesStreamAccumulator {
         }
     }
 
+    fn next_frame(&mut self, line: &str) -> Option<Frame> {
+        let event = self.ingest_line(line)?;
+        self.delivery
+            .present(event, self.thread_message_id.as_deref(), self.native)
+    }
+
     fn begin_round(&mut self) {
-        self.index_map.clear();
-        self.suppressed_indices.clear();
+        self.delivery.begin_round();
         self.tool_ids.clear();
         self.blocks.clear();
-        self.has_client_tool_use = false;
-        self.held.clear();
         self.round_state = RoundState::Active;
         self.round_started = false;
         // F6: clear the previous round's terminal so a clean-EOF round can't
@@ -410,7 +384,7 @@ impl MessagesStreamAccumulator {
         Ok(Value::Array(
             self.blocks
                 .values_mut()
-                .filter(|block| !block.is_gateway_tool)
+                .filter(|block| !block.kind.is_gateway())
                 .map(BufferedBlock::completed_block)
                 .collect(),
         ))
@@ -444,11 +418,9 @@ impl MessagesStreamAccumulator {
         decide_round(
             ctx,
             self.stop_reason(),
-            self.has_client_tool_use,
             self.blocks
                 .values()
-                .filter(|block| block.is_gateway_tool)
-                .filter_map(|block| block.block["name"].as_str()),
+                .map(|block| (block.kind, block.block["name"].as_str())),
             self.mcp_inputs(),
         )
     }
@@ -483,11 +455,7 @@ impl MessagesStreamAccumulator {
         }
         let mut out = Vec::new();
         if let Some(mut delta) = self.final_message_delta.take() {
-            let stop_reason = delta["delta"]["stop_reason"].as_str();
-            let visible_stop = decision.visible_stop_reason(stop_reason);
-            if visible_stop != stop_reason {
-                delta["delta"]["stop_reason"] = json!(visible_stop);
-            }
+            decision.apply_stop_reason(delta.get_mut("delta").and_then(|fields| fields.get_mut("stop_reason")));
             self.usage.finish(&mut delta);
             out.push(sse("message_delta", &delta));
         }
@@ -498,6 +466,7 @@ impl MessagesStreamAccumulator {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::fmt::Write as _;
 
     use super::*;
@@ -505,6 +474,12 @@ mod tests {
     use crate::executor::messages_server_tools::sealing::process_result_key;
     use crate::executor::telemetry::metrics::ExecutorMetrics;
     use crate::tool::ToolType;
+
+    impl MessagesStreamAccumulator {
+        pub(super) fn push(&mut self, line: &str) -> Vec<String> {
+            self.next_frame(line).map(|(wire, _)| wire).into_iter().collect()
+        }
+    }
 
     fn line(v: &Value) -> String {
         format!("data: {v}")
@@ -522,7 +497,7 @@ mod tests {
     }
 
     fn context() -> MessagesRequestContext {
-        MessagesRequestContext::from_value(json!({"model":"test", "max_tokens":64, "messages":[]})).unwrap()
+        crate::test_support::messages_context(json!({"model":"test", "max_tokens":64, "messages":[]})).unwrap()
     }
 
     fn message_start(input_tokens: u64) -> Value {
@@ -689,7 +664,7 @@ mod tests {
             ("web_search", "stop_sequence", true, false, false),
             ("web_search", "end_turn", true, true, false),
         ] {
-            let ctx = MessagesRequestContext::from_value(json!({
+            let ctx = crate::test_support::messages_context(json!({
                 "model":"test", "max_tokens":64, "messages":[], "tool_choice":{"type":"tool", "name":name}
             }))
             .unwrap();
@@ -996,7 +971,7 @@ mod tests {
             calls,
             &mut request,
             &no_op_registry().await,
-            &tool_seam::GatewayToolMap::default(),
+            &GatewayToolMap::default(),
             view,
             &GatewaySchedulerPolicy::default(),
             &ExecutorMetrics::from_global(),

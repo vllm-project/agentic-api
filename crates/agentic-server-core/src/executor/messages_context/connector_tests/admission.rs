@@ -31,21 +31,119 @@ fn connector_mode_admission_preserves_provider_ownership() {
         if let Some(tools) = tools {
             fields.insert("tools".to_owned(), tools);
         }
-        let generation =
-            ParsedMessagesRequest::parse_for_gateway(&serde_json::to_vec(&request).unwrap(), &gateway_map, &upstream)
-                .unwrap();
+        let generation = decode_body(&request)
+            .parse_for_gateway(&gateway_map, &upstream)
+            .unwrap();
         assert_eq!(generation.map(|parsed| parsed.connector_mode), expected, "{request}");
         request.as_object_mut().unwrap().remove("max_tokens");
-        let count =
-            ParsedMessagesRequest::parse_count_tokens(&serde_json::to_vec(&request).unwrap(), &upstream).unwrap();
+        let count = decode_body(&request).parse_count_tokens(&upstream).unwrap();
         assert_eq!(count.map(|parsed| parsed.connector_mode), expected, "{request}");
     }
 
     let malformed = json!({"model":"test", "max_tokens":128, "messages":[],
         "mcp_servers":[{"type":"future-provider-connector"}], "tools":[{"type":"mcp_toolset"}]});
     let body = serde_json::to_vec(&malformed).unwrap();
-    assert!(ParsedMessagesRequest::parse_for_gateway(&body, &gateway_map, &upstream).is_err());
-    assert!(ParsedMessagesRequest::parse_count_tokens(&body, &upstream).is_err());
+    assert!(
+        DecodedMessagesBody::new(&body)
+            .parse_for_gateway(&gateway_map, &upstream)
+            .is_err()
+    );
+    assert!(DecodedMessagesBody::new(&body).parse_count_tokens(&upstream).is_err());
+}
+
+#[tokio::test]
+async fn opaque_upstream_rounds_can_continue_but_cannot_seed_a_thread() {
+    use crate::types::messages::thread::MESSAGE_THREADS_BETA;
+    let pool = crate::storage::create_pool_with_schema(Some("sqlite::memory:"))
+        .await
+        .unwrap();
+    let store = MessagesThreadStore::new(Arc::clone(&pool));
+    let create =
+        br#"{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"hi"}],"thread":{"type":"create"}}"#;
+    let opaque = json!({"type":"text","text":"proof","citations":[{}]});
+    for retention in [
+        ThreadRetention::Discard,
+        ThreadRetention::Ready,
+        ThreadRetention::Paused,
+    ] {
+        let mut ctx = store
+            .prepare(
+                ParsedMessagesRequest::parse(create).unwrap(),
+                store.owner(&[b"alice"]),
+                vec![MESSAGE_THREADS_BETA.to_owned()],
+            )
+            .await
+            .unwrap()
+            .into_context(&UpstreamServerTools::default())
+            .unwrap();
+        ctx.append_round(std::slice::from_ref(&opaque), vec![]);
+        assert_eq!(upstream_json(&ctx)["messages"][1]["content"][0], opaque);
+        let result = ctx.complete_thread(&json!([]), retention).await;
+        if retention == ThreadRetention::Discard {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(ExecutorError::UpstreamProtocol(_))));
+        }
+    }
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM message_threads")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn proxy_replay_preserves_provider_history_and_only_expands_our_native_tool() {
+    let exec = execution_context().await;
+    let id = "srvtoolu_gw_search";
+    let supported = json!({"role":"user","content":[{"type":"provider_block","extension":[1,null]}]});
+    let unmodeled = json!({"role":"provider_role","content":{"data":[1,null]},"extension":false});
+    for (prior, other_block) in [
+        (&supported, json!({"type":"text","text":"search"})),
+        (&unmodeled, json!({"type":"text","text":"search"})),
+        (&supported, json!({"type":"thinking","thinking":{"provider":[3,4]}})),
+    ] {
+        let raw = json!({"model":"m","max_tokens":1,"vendor_option":{"x":null},"messages":[
+            prior, {"role":"assistant","content":[
+                other_block, {"type":"server_tool_use","id":id,"name":"web_search","input":{"query":"rust"}},
+                {"type":"web_search_tool_result","tool_use_id":id,"content":[]}
+            ]}
+        ]});
+        let mut body = decode_body(&raw);
+        assert!(
+            body.parse_for_gateway(&GatewayToolMap::default(), &UpstreamServerTools::default())
+                .unwrap()
+                .is_none()
+        );
+        let bytes = body.replay_for_proxy(&exec).unwrap().expect("replayed body");
+        let forwarded: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(forwarded["vendor_option"], raw["vendor_option"]);
+        assert_eq!(&forwarded["messages"][0], prior);
+        assert_eq!(forwarded["messages"][1]["content"][0], other_block);
+        assert_eq!(forwarded["messages"][1]["content"][1]["type"], "tool_use");
+        assert_eq!(forwarded["messages"][2]["content"][0]["tool_use_id"], "search");
+    }
+    for content in [None, Some(Value::Null)] {
+        let mut result = json!({"type":"web_search_tool_result", "tool_use_id": id});
+        if let Some(content) = content {
+            result["content"] = content;
+        }
+        let detail =
+            serde_json::from_value::<crate::types::messages::ServerToolResultBlock>(result.clone()).unwrap_err();
+        let raw = json!({"model":"m","max_tokens":1, "messages":[{"role":"assistant", "content":[result]}]});
+        let mut body = decode_body(&raw);
+        assert!(
+            body.parse_for_gateway(&GatewayToolMap::default(), &UpstreamServerTools::default())
+                .unwrap()
+                .is_none()
+        );
+        let error = body.replay_for_proxy(&exec).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("invalid gateway web_search_tool_result block: {detail}"))
+        );
+    }
 }
 
 #[tokio::test]
@@ -57,11 +155,10 @@ async fn count_tokens_preserves_provider_owned_mcp_when_rewriting_a_native_tool(
             {"type":"mcp_tool_result", "tool_use_id":"prior", "content":"prior"}
         ]}
     ]});
-    let normalized =
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
-            .await
-            .unwrap()
-            .unwrap();
+    let normalized = crate::executor::prepare_messages_count_tokens(decode_body(&raw), &execution_context().await)
+        .await
+        .unwrap()
+        .unwrap();
     let normalized: Value = serde_json::from_slice(&normalized).unwrap();
     assert_eq!(normalized["mcp_servers"], raw["mcp_servers"]);
     assert_eq!(normalized["messages"], raw["messages"]);
@@ -83,24 +180,22 @@ async fn upstream_native_tools_stay_opaque_when_mcp_history_needs_replay() {
             {"type":"mcp_tool_result", "tool_use_id":"old", "is_error":false, "content":"hello"}
         ]}, {"role":"user", "content":"continue"}]});
     let expected_tools = raw["tools"].clone();
-    let parsed = ParsedMessagesRequest::parse_for_gateway(&serde_json::to_vec(&raw).unwrap(), &map, &upstream)
-        .unwrap()
-        .unwrap();
+    let parsed = decode_body(&raw).parse_for_gateway(&map, &upstream).unwrap().unwrap();
     let mut ctx = MessagesRequestContext::new(parsed, &upstream).unwrap();
     let mut exec = execution_context().await;
-    exec.messages_upstream_server_tools = upstream.clone();
+    exec.messages.upstream_server_tools = upstream.clone();
     let registry = ctx.prepare_registry(&exec).await.unwrap();
     assert!(registry.is_empty());
     assert!(ctx.native.tool("web_search").is_none());
     assert!(ctx.native.tool("web_fetch").is_none());
-    assert_eq!(ctx.raw["tools"], expected_tools);
+    assert_eq!(ctx.input.options["tools"], expected_tools);
     ctx.replay_server_tool_blocks(&MessagesResultKey::from_secret(&[7; 32]).unwrap(), &registry)
         .unwrap();
-    assert_eq!(ctx.raw["messages"][0]["content"][0]["type"], "tool_use");
-    assert_eq!(ctx.raw["messages"][1]["content"][0]["type"], "tool_result");
+    assert_eq!(upstream_json(&ctx)["messages"][0]["content"][0]["type"], "tool_use");
+    assert_eq!(upstream_json(&ctx)["messages"][1]["content"][0]["type"], "tool_result");
 
     raw.as_object_mut().unwrap().remove("max_tokens");
-    let normalized = crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &exec)
+    let normalized = crate::executor::prepare_messages_count_tokens(decode_body(&raw), &exec)
         .await
         .unwrap()
         .unwrap();
@@ -115,43 +210,35 @@ async fn upstream_native_tools_stay_opaque_when_mcp_history_needs_replay() {
 async fn routing_and_count_tokens_keep_connector_validation_local() {
     let map = GatewayToolMap::default();
     let count_body = json!({"model":"test", "messages":[], "mcp_servers":[], "tools":[], "extension":true});
-    let normalized = crate::executor::prepare_messages_count_tokens(
-        &serde_json::to_vec(&count_body).unwrap(),
-        &execution_context().await,
-    )
-    .await
-    .unwrap();
+    let normalized =
+        crate::executor::prepare_messages_count_tokens(decode_body(&count_body), &execution_context().await)
+            .await
+            .unwrap();
     assert!(
         normalized.is_none(),
         "legacy connector configuration stays byte-preserving"
     );
     let mut raw = request(false);
     assert!(
-        ParsedMessagesRequest::parse_for_gateway(
-            &serde_json::to_vec(&raw).unwrap(),
-            &map,
-            &UpstreamServerTools::default(),
-        )
-        .unwrap()
-        .is_some()
+        decode_body(&raw)
+            .parse_for_gateway(&map, &UpstreamServerTools::default())
+            .unwrap()
+            .is_some()
     );
     raw["tool_choice"] = json!({"type":"tool"});
     assert!(
-        ParsedMessagesRequest::parse_for_gateway(
-            &serde_json::to_vec(&raw).unwrap(),
-            &map,
-            &UpstreamServerTools::default(),
-        )
-        .is_err()
+        decode_body(&raw)
+            .parse_for_gateway(&map, &UpstreamServerTools::default())
+            .is_err()
     );
     raw = request(false);
     raw["mcp_servers"] = json!([{"type":"url", "url":"https://mcp.example", "name":"unused"}]);
     assert!(
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
+        crate::executor::prepare_messages_count_tokens(decode_body(&raw), &execution_context().await)
             .await
             .is_err()
     );
-    let mut ctx = MessagesRequestContext::from_value(request(false)).unwrap();
+    let mut ctx = messages_context(request(false)).unwrap();
     let error = ctx.prepare_registry(&execution_context().await).await.unwrap_err();
     assert!(!error.to_string().contains("connector-secret"));
     assert!(error.to_string().contains("no valid request-declared configuration"));
@@ -165,11 +252,10 @@ async fn token_counting_replays_pending_history_without_execution_admission() {
             {"type":"tool_use", "id":"client", "name":"client_echo", "input":{}}
         ]}
     ]});
-    let body =
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
-            .await
-            .unwrap()
-            .unwrap();
+    let body = crate::executor::prepare_messages_count_tokens(decode_body(&raw), &execution_context().await)
+        .await
+        .unwrap()
+        .unwrap();
     let normalized: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(normalized["tools"], Value::Null);
     assert_eq!(normalized["opaque"], raw["opaque"]);
@@ -209,15 +295,11 @@ async fn preparation_waits_for_shared_materialization_capacity() {
         let body = serde_json::to_vec(&raw).unwrap();
         let mut prepared = Box::pin(async {
             if count_tokens {
-                crate::executor::prepare_messages_count_tokens(&body, &exec)
+                crate::executor::prepare_messages_count_tokens(DecodedMessagesBody::new(&body), &exec)
                     .await
                     .map(|_| ())
             } else {
-                MessagesRequestContext::from_value(raw)
-                    .unwrap()
-                    .prepare_registry(&exec)
-                    .await
-                    .map(|_| ())
+                messages_context(raw).unwrap().prepare_registry(&exec).await.map(|_| ())
             }
         });
         assert!(futures::poll!(prepared.as_mut()).is_pending());
@@ -232,14 +314,13 @@ async fn preparation_waits_for_shared_materialization_capacity() {
 async fn discovery_failure_stops_messages_and_count_tokens_before_inference() {
     let mut raw = request(false);
     raw["mcp_servers"][0]["url"] = json!("https://127.0.0.1:1/mcp");
-    let mut ctx = MessagesRequestContext::from_value(raw.clone()).unwrap();
+    let mut ctx = messages_context(raw.clone()).unwrap();
     let error = ctx.prepare_registry(&execution_context().await).await.unwrap_err();
     assert!(error.to_string().contains("MCP connector discovery failed"));
     assert!(!error.to_string().contains("connector-secret"));
-    let error =
-        crate::executor::prepare_messages_count_tokens(&serde_json::to_vec(&raw).unwrap(), &execution_context().await)
-            .await
-            .unwrap_err();
+    let error = crate::executor::prepare_messages_count_tokens(decode_body(&raw), &execution_context().await)
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("MCP connector discovery failed"));
     assert!(!error.to_string().contains("connector-secret"));
 }

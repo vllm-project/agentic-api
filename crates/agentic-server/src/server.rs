@@ -103,7 +103,7 @@ async fn serve_gateway(
     };
     let shutdown_token = state.shutdown_token.clone();
     let websocket_tracker = state.websocket_tracker.clone();
-    let messages_threads = state.exec_ctx.messages_threads.clone();
+    let messages_threads = state.exec_ctx.messages.threads.clone();
     let shutdown_on_error = shutdown_token.clone();
     let cleanup_service = state.exec_ctx.file_handler.service().cloned();
     let background_jobs = state.exec_ctx.background_jobs().clone();

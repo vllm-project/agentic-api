@@ -40,12 +40,8 @@ pub use compaction::compact_response;
 pub use engine::{BoxStream, ExecuteRequest, NonGeneratingTurn};
 pub use error::{ExecutorError, ExecutorResult, ResourceLimit};
 pub use messages_connector::prepare_messages_count_tokens;
-pub use messages_context::{MessagesRequestContext, ParsedMessagesRequest};
+pub use messages_context::{DecodedMessagesBody, MessagesRequestContext, ParsedMessagesRequest};
 pub use messages_loop::{MessagesResponse, MessagesUpstream, run_messages_loop};
-pub use messages_request::{
-    declares_gateway_native_web_fetch, normalize_native_server_tools_for_upstream,
-    normalize_native_web_search_for_upstream,
-};
 pub use messages_server_tools::may_carry_gateway_server_tool_blocks;
 pub use messages_server_tools::replay::replay_server_tool_blocks;
 pub use messages_server_tools::sealing::{MESSAGES_RESULT_KEY_ENV, MessagesResultKey, MessagesResultKeyError};

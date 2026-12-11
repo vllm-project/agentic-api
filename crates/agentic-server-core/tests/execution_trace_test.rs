@@ -494,7 +494,7 @@ async fn messages_fixture(responses: Vec<MockResponse>) -> MessagesFixture {
 }
 
 fn messages_request(stream: bool) -> MessagesRequestContext {
-    MessagesRequestContext::from_value(json!({
+    agentic_core::test_support::messages_context(json!({
         "model": "test-model",
         "max_tokens": 64,
         "stream": stream,

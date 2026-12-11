@@ -159,6 +159,18 @@ async fn rejects_oversized_batches_and_invalid_limits() {
         if let Some(code) = code {
             assert_eq!(body["error"]["type"], "invalid_request_error", "{query}: {body}");
             assert_eq!(body["error"]["code"], code, "{query}: {body}");
+        } else {
+            assert_eq!(
+                body,
+                json!({
+                    "type": "error",
+                    "error": {
+                        "type": "invalid_request",
+                        "message": "limit must be between 1 and 100"
+                    }
+                }),
+                "{query}: {body}"
+            );
         }
         assert_eq!(body["error"]["param"].as_str(), param, "{query}: {body}");
     }

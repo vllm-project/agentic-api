@@ -14,7 +14,14 @@ pub mod server_tools;
 pub mod thread;
 pub(crate) mod tool_call;
 pub mod tool_choice;
-pub mod tool_seam;
+/// Historical paths for the Messages native tool version tables.
+pub mod tool_seam {
+    pub use super::tool_result_block;
+    pub use super::tools::{
+        NATIVE_WEB_FETCH_TYPE, NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_TYPE, NATIVE_WEB_SEARCH_VERSIONS,
+        NativeToolVersion,
+    };
+}
 pub mod tools;
 
 pub use content::ContentBlock;
@@ -28,8 +35,10 @@ pub use server_tools::{
     WebSearchToolResultError,
 };
 pub use tool_choice::{MessagesToolChoice, MessagesToolChoiceOptions};
-pub use tool_seam::{
-    GatewayToolMap, UPSTREAM_SERVER_TOOLS_ENV, UpstreamServerTools, adapt_web_search_input, call_to_tool_use_block,
-    has_gateway_tool, parse_tool_input, strip_gateway_tool_use, tool_result_block, tool_use_to_call,
-};
 pub use tools::{MessagesNativeTool, MessagesProviderTool, MessagesToolFields};
+
+/// Build the tool result fed back to the model after a gateway call.
+#[must_use]
+pub fn tool_result_block(tool_use_id: &str, output: String, is_error: bool) -> GatewayToolResult {
+    GatewayToolResult::new(tool_use_id, output, is_error)
+}

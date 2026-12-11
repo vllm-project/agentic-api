@@ -3,7 +3,7 @@
 //! These mirror the Anthropic wire shape. Unmodeled fields are preserved via
 //! `extra` and pass through unchanged. The Messages-native loop normalizes
 //! gateway-owned native server-tool declarations before forwarding, then reads
-//! the tools and assistant turn; see [`super::tool_seam`] and
+//! the tools and assistant turn; see [`crate::tool::messages`] and
 //! [`crate::executor::messages_loop`].
 
 pub use crate::types::ReasoningEffortLevel;
@@ -191,6 +191,29 @@ pub struct SystemBlock {
 pub struct MessageParam {
     pub role: String,
     pub content: MessageContent,
+    #[serde(flatten)]
+    pub extra: HashMap<String, Value>,
+}
+
+impl MessageParam {
+    #[must_use]
+    pub fn new(role: impl Into<String>, content: MessageContent) -> Self {
+        Self {
+            role: role.into(),
+            content,
+            extra: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn tool_round(assistant: Self, results: Vec<GatewayToolResult>) -> [Self; 2] {
+        [
+            assistant,
+            Self::new(
+                "user",
+                MessageContent::Blocks(results.into_iter().map(ContentBlock::from).collect()),
+            ),
+        ]
+    }
 }
 
 /// Anthropic message content is either a bare string or an array of blocks.

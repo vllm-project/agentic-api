@@ -14,10 +14,10 @@
 
 use super::ToolError;
 use super::mcp::messages::validate_connector;
+use crate::tool::messages::{GatewayToolMap, UpstreamServerTools, is_native_web_fetch_type};
 use crate::types::messages::mcp::MessagesMcpToolset;
 use crate::types::messages::parameters::McpServer;
 use crate::types::messages::request::ToolParam;
-use crate::types::messages::tool_seam::{GatewayToolMap, UpstreamServerTools, is_native_web_fetch_type};
 use crate::types::tools::names::{
     CODE_INTERPRETER_FUNCTION_NAME, FILE_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
 };
@@ -183,7 +183,7 @@ pub fn record_discovered_mcp_tools(declarations: Vec<ToolDeclaration>, tools: &m
 /// `ToolRegistry` is built from. Gateway-owned tools (built-in or configured
 /// alias) become the matching gateway kind — the registry keys the
 /// `web_search` executor under its canonical name, and dispatch canonicalises
-/// the call name to match (`tool_seam::tool_use_to_call`). A native
+/// the call name to match (`tool_use_to_call`). A native
 /// `web_fetch_*` declaration becomes [`ToolDeclaration::WebFetch`]. Everything
 /// else is a client-owned function. MCP toolsets resolve in the same declaration
 /// order after their server references have been validated.
@@ -228,20 +228,37 @@ fn map_tool(
                 .ok_or_else(|| ToolError::Config("mcp_toolset must reference a declared MCP server".to_owned()))?;
             Some(ToolDeclaration::try_from((server, tool))?)
         }
-        ToolParam::WebFetch(_) => web_fetch_config(tool).map(ToolDeclaration::WebFetch),
-        // Keep unsupported fetch versions on the validation path; they must not
-        // become client tools and bypass the existing version rejection.
-        ToolParam::Provider(provider) if is_native_web_fetch_type(Some(&provider.tool_type)) => {
-            web_fetch_config(tool).map(ToolDeclaration::WebFetch)
+        ToolParam::Function(_) | ToolParam::WebSearch(_) | ToolParam::WebFetch(_) | ToolParam::Provider(_) => {
+            match messages_web_declaration(tool, map) {
+                Ok(Some(declaration)) => Some(declaration),
+                Ok(None) => map_named_tool(tool),
+                Err(error) => {
+                    // Admission rejects malformed native settings. Never register a weakened filter.
+                    tracing::error!(error, "web declaration unreadable after validation");
+                    None
+                }
+            }
         }
-        ToolParam::Function(_) | ToolParam::WebSearch(_) | ToolParam::Provider(_) => map_named_tool(tool, map),
     })
 }
 
-fn map_named_tool(tool: &ToolParam, map: &GatewayToolMap) -> Option<ToolDeclaration> {
-    if map.canonical_executor(tool.name()?) == Some(WEB_SEARCH_TOOL_NAME) {
-        return Some(ToolDeclaration::WebSearch(web_search_config(tool)));
+pub(crate) fn messages_web_declaration(
+    tool: &ToolParam,
+    map: &GatewayToolMap,
+) -> Result<Option<ToolDeclaration>, String> {
+    if is_native_web_fetch_type(tool.tool_type()) {
+        let params =
+            WebFetchToolParam::from_declaration(|field| tool.fields().and_then(|fields| fields.extra.get(field)))
+                .map_err(|reason| format!("web_fetch {reason}"))?;
+        Ok(Some(ToolDeclaration::WebFetch(params)))
+    } else if tool.name().and_then(|name| map.canonical_executor(name)) == Some(WEB_SEARCH_TOOL_NAME) {
+        Ok(Some(ToolDeclaration::WebSearch(web_search_config(tool))))
+    } else {
+        Ok(None)
     }
+}
+
+fn map_named_tool(tool: &ToolParam) -> Option<ToolDeclaration> {
     let fields = tool.fields()?;
     let name = tool.name()?.try_into().ok()?;
     Some(ToolDeclaration::Function(FunctionToolParam {
@@ -259,7 +276,7 @@ fn map_named_tool(tool: &ToolParam, map: &GatewayToolMap) -> Option<ToolDeclarat
 /// same way for the registry and for the Messages adapter, for every version
 /// the gateway executes: the later versions carry the same settings as the
 /// basic one. A plain function named `web_search` has none.
-pub(crate) fn web_search_config(tool: &ToolParam) -> WebSearchToolParam {
+fn web_search_config(tool: &ToolParam) -> WebSearchToolParam {
     if !matches!(tool, ToolParam::WebSearch(_)) {
         return WebSearchToolParam::default();
     }
@@ -284,17 +301,6 @@ pub(crate) fn web_search_config(tool: &ToolParam) -> WebSearchToolParam {
     }
 }
 
-/// The per-request settings of a native `web_fetch` declaration, read through
-/// the same parser the Messages adapter validated it with. The adapter
-/// rejected an unreadable declaration with HTTP 400 before any registry is
-/// built, so a failure here is a desynchronized parser: the declaration is
-/// dropped rather than registered with weaker filters, and logged.
-fn web_fetch_config(tool: &ToolParam) -> Option<WebFetchToolParam> {
-    WebFetchToolParam::from_declaration(|field| tool.fields().and_then(|fields| fields.extra.get(field)))
-        .inspect_err(|error| tracing::error!(error, "web_fetch declaration unreadable after validation"))
-        .ok()
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -302,7 +308,7 @@ mod tests {
     use super::*;
     use crate::tool::ToolType;
     use crate::types::messages::request::MessagesRequest;
-    use crate::types::messages::tool_seam::{NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS};
+    use crate::types::messages::tools::{NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS};
 
     fn registry_tools(tools: Option<&Vec<ToolParam>>, map: &GatewayToolMap) -> Vec<ToolDeclaration> {
         super::registry_tools(tools, map, &UpstreamServerTools::default(), &[]).unwrap()

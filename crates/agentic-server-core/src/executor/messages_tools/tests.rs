@@ -19,18 +19,15 @@ use tokio::task::JoinHandle;
 
 use crate::executor::gateway::{GatewaySchedulerPolicy, MAX_CONCURRENT_MATERIALIZATIONS};
 use crate::executor::messages_server_tools::NativeServerTools;
-use crate::executor::{
-    ConversationHandler, MessagesRequestContext, MessagesUpstream, ResponseHandler, run_messages_loop,
-    run_messages_stream,
-};
+use crate::executor::{ConversationHandler, MessagesUpstream, ResponseHandler, run_messages_loop, run_messages_stream};
 use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
 use crate::test_support::TestContext;
+use crate::tool::messages::GatewayToolMap;
 use crate::tool::web_search;
 use crate::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput, ToolRegistry, ToolType, registry_tools};
 use crate::types::io::FunctionTool;
 use crate::types::io::OutputItem;
 use crate::types::io::output::{FunctionToolCall, GatewayCallStatus};
-use crate::types::messages::GatewayToolMap;
 use crate::types::messages::tool_call::MessagesToolCall;
 use crate::types::tools::WebSearchToolParam;
 
@@ -48,7 +45,7 @@ fn discovered_mcp_binding_precedes_an_operator_alias_with_the_same_name() {
     ]);
     let map = GatewayToolMap::from_pairs([(name, "web_search")]);
     let input = json!({"query":"unchanged", "allowed_domains":["example.com"]});
-    let mut ctx = MessagesRequestContext::from_value(json!({
+    let mut ctx = crate::test_support::messages_context(json!({
         "model":"m", "max_tokens":1, "messages":[]
     }))
     .unwrap();
@@ -244,7 +241,7 @@ impl Harness {
             .build()
             .await;
         exec.gateway_scheduler_policy = policy;
-        exec.messages_gateway_tools = GatewayToolMap::from_env_str("WebSearch=web_search");
+        exec.messages.gateway_tools = GatewayToolMap::from_env_str("WebSearch=web_search");
         let (started_tx, started) = mpsc::channel(64);
         let active = Arc::new(AtomicUsize::new(0));
         exec.gateway_executors.insert(Arc::new(Probe {
@@ -252,7 +249,7 @@ impl Harness {
             active: Arc::clone(&active),
             parallel,
         }));
-        let context = MessagesRequestContext::from_value(json!({
+        let context = crate::test_support::messages_context(json!({
             "model":"test", "max_tokens":128, "stream":streaming,
             "messages":[{"role":"user", "content":"search"}],
             "tools":[{"name":"web_search", "input_schema":{"type":"object"}}]
@@ -260,8 +257,8 @@ impl Harness {
         .unwrap();
         let mut declarations = registry_tools(
             context.tools(),
-            &exec.messages_gateway_tools,
-            &exec.messages_upstream_server_tools,
+            &exec.messages.gateway_tools,
+            &exec.messages.upstream_server_tools,
             &[],
         )
         .expect("valid declarations");

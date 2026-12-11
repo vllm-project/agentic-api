@@ -20,6 +20,7 @@ use agentic_core::proxy::{
     ProxyAuth, ProxyBody, ProxyRequest, ProxyResponse, ProxyStreamRequest, error_response_for_auth,
     proxy_stream_with_path,
 };
+use agentic_core::types::error_envelope::AnthropicErrorEnvelope;
 
 use crate::app::AppState;
 
@@ -230,17 +231,11 @@ pub(super) fn extract_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Respo
 }
 
 pub(super) fn error_response(status: StatusCode, error_type: &str, message: &str) -> Response {
-    let body = serde_json::json!({
-        "type": "error",
-        "error": {
-            "type": error_type,
-            "message": message
-        }
-    });
+    let body = AnthropicErrorEnvelope::json_bytes(error_type, message, None);
     Response::builder()
         .status(status)
         .header("Content-Type", "application/json")
-        .body(Body::from(body.to_string()))
+        .body(Body::from(body))
         .expect("valid error response")
 }
 

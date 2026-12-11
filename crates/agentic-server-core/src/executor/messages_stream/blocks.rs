@@ -3,6 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::tool::messages::RoundBlockKind;
 use crate::types::messages::tool_call::{MessagesToolCall, MessagesToolInputError, parse_input};
 
 /// One assistant content block buffered across a round, so the full turn
@@ -16,18 +17,19 @@ pub(super) struct BufferedBlock {
     pub(super) block: Value,
     /// Accumulated `input_json_delta` fragments for a `tool_use` block.
     pub(super) input_json: String,
-    /// Gateway-owned `tool_use` (drives the loop; suppressed from the client).
-    pub(super) is_gateway_tool: bool,
+    /// Tool ownership resolved at block start.
+    pub(super) kind: RoundBlockKind,
     /// One parsed argument state shared by client projection and dispatch.
     pub(super) parsed_input: Option<Result<Map<String, Value>, MessagesToolInputError>>,
 }
 
 impl BufferedBlock {
-    pub(super) fn apply_delta(&mut self, delta: &Value) {
-        match delta.get("type").and_then(Value::as_str) {
-            Some("text_delta") => append_str(&mut self.block, "text", delta.get("text")),
-            Some("thinking_delta") => append_str(&mut self.block, "thinking", delta.get("thinking")),
-            Some("signature_delta") => append_str(&mut self.block, "signature", delta.get("signature")),
+    pub(super) fn apply_delta(&mut self, delta: &Value) -> Result<(), &'static str> {
+        let (field, expected_block) = match delta["type"].as_str() {
+            Some("text_delta") => ("text", "text"),
+            Some("thinking_delta") => ("thinking", "thinking"),
+            Some("signature_delta") => ("signature", "thinking"),
+            Some("input_json_delta") => ("partial_json", "tool_use"),
             Some("citations_delta") => {
                 if let Some(citation) = delta.get("citation") {
                     if self.block["citations"].is_null() {
@@ -37,15 +39,24 @@ impl BufferedBlock {
                         citations.push(citation.clone());
                     }
                 }
+                return Ok(());
             }
-            Some("input_json_delta") => {
-                if let Some(partial) = delta.get("partial_json").and_then(Value::as_str) {
-                    self.input_json.push_str(partial);
-                    self.parsed_input = None;
-                }
-            }
-            _ => {}
+            _ => return Ok(()),
+        };
+        let fragment = delta[field]
+            .as_str()
+            .ok_or("invalid content block delta in upstream Messages stream")?;
+        let kind = self.block["type"].as_str();
+        if matches!(kind, Some("text" | "thinking" | "tool_use")) && kind != Some(expected_block) {
+            return Err("incompatible content block delta in upstream Messages stream");
         }
+        if field == "partial_json" {
+            self.input_json.push_str(fragment);
+            self.parsed_input = None;
+        } else {
+            append_str(&mut self.block, field, fragment);
+        }
+        Ok(())
     }
 
     /// The block with its streamed `tool_use` input, as history records it: an
@@ -74,11 +85,10 @@ impl BufferedBlock {
         // Only a gateway-owned tool_use produces an executable call.
         let input = self.parsed_input.unwrap_or_else(|| parse_input(&self.input_json));
         block["input"] = history_input(&input);
-        let call = (block["type"] == "tool_use" && self.is_gateway_tool).then(|| MessagesToolCall {
-            id: block["id"].as_str().unwrap_or_default().to_owned(),
-            name: block["name"].as_str().unwrap_or_default().to_owned(),
-            input,
-        });
+        let call = self
+            .kind
+            .is_gateway()
+            .then(|| MessagesToolCall::from_block(&block, input));
         (block, call)
     }
 }
@@ -92,10 +102,7 @@ fn history_input(input: &Result<Map<String, Value>, MessagesToolInputError>) -> 
 
 /// Append a streamed string fragment onto a string field of `block`, creating it
 /// if absent.
-fn append_str(block: &mut Value, field: &str, fragment: Option<&Value>) {
-    let Some(fragment) = fragment.and_then(Value::as_str) else {
-        return;
-    };
+fn append_str(block: &mut Value, field: &str, fragment: &str) {
     if let Some(Value::String(existing)) = block.get_mut(field) {
         existing.push_str(fragment);
     } else {
@@ -113,11 +120,15 @@ mod tests {
             closed: false,
             block: json!({"type": "server_tool_use", "id": "srvtoolu_01", "name": "web_search", "input": {}}),
             input_json: String::new(),
-            is_gateway_tool: false,
+            kind: RoundBlockKind::Other,
             parsed_input: None,
         };
-        block.apply_delta(&json!({"type": "input_json_delta", "partial_json": "{\"quer"}));
-        block.apply_delta(&json!({"type": "input_json_delta", "partial_json": "y\":\"x\"}"}));
+        block
+            .apply_delta(&json!({"type": "input_json_delta", "partial_json": "{\"quer"}))
+            .unwrap();
+        block
+            .apply_delta(&json!({"type": "input_json_delta", "partial_json": "y\":\"x\"}"}))
+            .unwrap();
         block.closed = true;
         let (history, call) = block.into_parts();
         assert_eq!(
@@ -134,7 +145,7 @@ mod tests {
             closed: true,
             block: json!({"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}}),
             input_json: "{".to_owned(),
-            is_gateway_tool: false,
+            kind: RoundBlockKind::Other,
             parsed_input: None,
         };
         let (history, call) = block.into_parts();
@@ -150,11 +161,8 @@ mod tests {
         let mut object = Map::new();
         object.insert("text".to_owned(), Value::String(text));
         let mut block = Value::Object(object);
-        let second = Value::from(" second");
-        let third = Value::from(" third");
-
-        append_str(&mut block, "text", Some(&second));
-        append_str(&mut block, "text", Some(&third));
+        append_str(&mut block, "text", " second");
+        append_str(&mut block, "text", " third");
 
         let accumulated = block["text"].as_str().expect("text remains a string");
         assert_eq!(accumulated, "first second third");
@@ -170,7 +178,7 @@ mod tests {
             closed: true,
             block: json!({"type":"tool_use", "id":"m1", "name":"mcp_echo"}),
             input_json: "{\"text\":".to_owned(),
-            is_gateway_tool: true,
+            kind: RoundBlockKind::McpTool,
             parsed_input: None,
         };
         assert!(block.input().is_err());
