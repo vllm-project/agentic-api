@@ -1042,6 +1042,35 @@ a restart, reach the model as a note that they are no longer available. A
 `web_fetch_tool_result` also carries the page's `content_type` and `truncated`
 flag, and a refusal its `message`, so the model reads the same text again.
 
+### Messages capability matrix
+
+This matrix is the Messages half of the per-path contract tracked by
+[#314](https://github.com/vllm-project/agentic-api/issues/314). "Forwarded"
+means the typed request reaches the upstream with the field unchanged;
+"transformed" names the only change the gateway makes; "rejected" means the
+request fails before inference. Fields not listed are preserved in `extra` and
+forwarded verbatim.
+
+| Capability | Pass-through | Gateway tool loop | Message threads |
+| --- | --- | --- | --- |
+| `model`, `max_tokens` | Forwarded | Forwarded | Required; the model must be non-empty and `max_tokens` positive |
+| `messages` text, image, `thinking`/`signature`, client `tool_use`/`tool_result` | Forwarded | Preserved and replayed across rounds; hidden gateway calls are not shown | Persisted in the checkpoint |
+| `system` | Forwarded | Forwarded unchanged on every round | Create only; continuation must omit `system` and `tools` unless the Claude Code beta is present |
+| Client function tools | Forwarded | Forwarded; a client-owned call ends the round for the client | Persisted |
+| Gateway `web_search`/`web_fetch` declarations | Forwarded when the upstream owns the declared version | Declaration lowered to a function tool; the gateway executes the call and appends the result | Same as the gateway loop |
+| `mcp_toolset` declarations | Gateway discovers and executes enabled tools; the client sees `mcp_tool_use`/`mcp_tool_result` | Same | Same, with the declaration persisted |
+| `tool_choice` | Forwarded | Forwarded; a fulfilled forced choice becomes `auto` in later rounds | Persisted and checked for change |
+| `stream` | The route decides the client mode; the upstream is pinned to the loop's mode | Pinned to streaming | Pinned to the loop's mode |
+| `temperature`, `top_p`, `top_k`, `metadata`, `stop_sequences`, other unmodeled fields | Forwarded, including `extra` | Forwarded, including `extra` | Persisted where the fingerprint covers the field; otherwise forwarded |
+| `thinking`, `output_config` | Forwarded | Forwarded | Persisted and checked for change |
+| `cache_control` | Forwarded | Forwarded | At most 4 breakpoints; more is rejected with `400 unsupported` |
+| `container` | Forwarded | Forwarded | Skills are part of the thread fingerprint; `id` may change on continuation |
+| `context_management` | Forwarded | Forwarded | Only `clear_thinking` with `keep: all`; other edits are rejected with `400 unsupported` |
+| `compaction` | Forwarded | Forwarded | Rejected with `400 unsupported` |
+| `fallbacks` | Forwarded | Forwarded | Presence is part of the thread fingerprint |
+| `thread` | — | — | Consumed locally and never forwarded |
+| `anthropic-beta` | Forwarded except the thread beta, which is consumed locally | Same | Required; the Claude Code beta relaxes the continuation field rules |
+
 ### Message threads
 
 

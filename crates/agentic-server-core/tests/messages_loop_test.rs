@@ -1218,6 +1218,51 @@ async fn messages_loop_preserves_multi_block_system_across_rounds() {
 }
 
 #[tokio::test]
+async fn messages_loop_preserves_sampling_and_extension_fields_across_rounds() {
+    let round0 = serde_json::json!({
+        "id": "m", "type": "message", "role": "assistant", "model": "qwen3",
+        "content": [{"type": "tool_use", "id": "t1", "name": "web_search", "input": {"query": "x"}}],
+        "stop_reason": "tool_use", "usage": {"input_tokens": 5, "output_tokens": 3}
+    });
+    let round1 = serde_json::json!({
+        "id": "m2", "type": "message", "role": "assistant", "model": "qwen3",
+        "content": [{"type": "text", "text": "done"}],
+        "stop_reason": "end_turn", "usage": {"input_tokens": 5, "output_tokens": 3}
+    });
+    let (vllm_url, upstream, _v) = spawn_mock_vllm_messages(vec![round0, round1]).await;
+    let (search_url, _rx, _s) = spawn_mock_search().await;
+    let exec_ctx = build_exec_ctx(&vllm_url, &search_url).await;
+
+    let mut request = web_search_request();
+    request["temperature"] = serde_json::json!(0.3);
+    request["top_p"] = serde_json::json!(0.9);
+    request["top_k"] = serde_json::json!(40);
+    request["metadata"] = serde_json::json!({"user_id": "u-1"});
+    request["stop_sequences"] = serde_json::json!(["\n\nHuman:"]);
+    request["container"] = serde_json::json!({"id": "cntr_1"});
+    let tools: Vec<ToolParam> = serde_json::from_value(request["tools"].clone()).unwrap();
+    let registry = build_tool_registry(&tools, &exec_ctx).await;
+
+    let result = run_test_messages_loop(request.clone(), &registry, &exec_ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["stop_reason"], "end_turn");
+    let reqs = upstream.requests.lock().await;
+    assert_eq!(reqs.len(), 2, "tool round + final round");
+    for field in [
+        "temperature",
+        "top_p",
+        "top_k",
+        "metadata",
+        "stop_sequences",
+        "container",
+    ] {
+        assert_eq!(reqs[0][field], request[field], "round 1 drops {field}");
+        assert_eq!(reqs[1][field], request[field], "round 2 drops {field}");
+    }
+}
+
+#[tokio::test]
 async fn messages_loop_preserves_claude_code_cache_control_across_rounds() {
     let round0 = serde_json::json!({
         "id": "m", "type": "message", "role": "assistant", "model": "qwen3",
