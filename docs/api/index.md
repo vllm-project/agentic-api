@@ -587,11 +587,11 @@ input and output join the conversation as above. Its retention starts when it
 reaches a terminal status and lasts `background_store_false_retention_seconds`
 (below); a running response is kept however long it runs. After that, retrieval,
 `input_items`, cancel, and `DELETE` return `404`, and `previous_response_id` returns
-`400` with `code: "previous_response_not_found"`. Within ten seconds the gateway
-deletes it as [`DELETE`](#delete-v1responsesresponse_id) deletes a response: its
-conversation keeps the items, and a response that continued it stays retrievable
-without the deleted response's context. Also as with `DELETE`, the rows that hold
-its input and output items stay in the database. OpenAI's
+`400` with `code: "previous_response_not_found"`. Its conversation keeps the items.
+Unlike after [`DELETE`](#delete-v1responsesresponse_id), a stored response that
+continued it keeps the context it inherited, including one still running when the
+retention ends. The gateway deletes the expired response an hour later. As with
+`DELETE`, the rows that hold its input and output items stay in the database. OpenAI's
 [data controls](https://developers.openai.com/api/docs/guides/your-data) say it
 keeps such a response "for roughly 10 minutes" and then deletes it.
 

@@ -576,6 +576,68 @@ async fn postgres_background_owner_finishes_its_row_and_recovery_uses_the_index(
 
 #[tokio::test]
 #[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
+async fn postgres_deleting_a_response_reaches_past_one_deleted_by_retention_meanwhile() {
+    use agentic_core::storage::models::response::{create_in_tx, delete_in_tx, delete_past_retention_in_tx, get};
+
+    let database_url = std::env::var("TEST_POSTGRES_URL").expect("TEST_POSTGRES_URL must be set");
+    let pool =
+        create_pool_with_schema_and_configs(Some(&database_url), SqliteConfig::default(), PostgresConfig::default())
+            .await
+            .expect("initialize PostgreSQL database");
+    let run = uuid::Uuid::now_v7();
+    let [first, gone, child] = ["first", "gone", "child"].map(|name| format!("resp_{name}_{run}"));
+    let mut tx = pool.begin().await.expect("begin");
+    for (id, previous, history) in [
+        (&first, None, r#"["first"]"#),
+        (&gone, Some(first.as_str()), r#"["first","gone"]"#),
+        (&child, Some(gone.as_str()), r#"["first","gone","child"]"#),
+    ] {
+        create_in_tx(&mut tx, id, None, previous, Some(history), None, None)
+            .await
+            .expect("insert a response");
+    }
+    tx.commit().await.expect("commit");
+    sqlx::query("UPDATE responses SET background_retained_until = 1 WHERE id = $1")
+        .bind(&gone)
+        .execute(pool.as_ref())
+        .await
+        .expect("end its retention");
+
+    // Maintenance has deleted the middle response but not committed, so the client's deletion of the first one
+    // still finds it, and waits for it.
+    let mut maintenance = pool.begin().await.expect("begin");
+    assert!(delete_past_retention_in_tx(&mut maintenance, &gone, 1).await.unwrap());
+    let deletion = tokio::spawn({
+        let (pool, first) = (std::sync::Arc::clone(&pool), first.clone());
+        async move {
+            let mut tx = pool.begin().await.expect("begin");
+            assert!(delete_in_tx(&mut tx, &first).await.expect("delete the first response"));
+            tx.commit().await.expect("commit");
+        }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let waiting = "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
+                       AND wait_event_type = 'Lock' AND query LIKE 'UPDATE responses SET history_item_ids%'";
+        while sqlx::query_scalar::<_, i64>(waiting)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap()
+            == 0
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the client's deletion waits for maintenance");
+    maintenance.commit().await.expect("commit");
+    deletion.await.expect("the client's deletion");
+
+    let child = get(pool.as_ref(), &child).await.unwrap().expect("the child is kept");
+    assert_eq!(child.history_item_ids.as_deref(), Some(r#"["gone","child"]"#));
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
 async fn postgres_store_false_rows_are_kept_from_their_terminal_status_then_deleted() {
     use agentic_core::storage::BackgroundStatus::{Cancelled, Completed, Failed, InProgress, Queued};
     use agentic_core::storage::models::background::{FinishedRow, Writer, finish_in_tx, hold_in_tx, transition};

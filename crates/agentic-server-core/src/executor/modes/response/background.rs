@@ -91,11 +91,11 @@ impl ResponseHandler {
         Ok(self.store.expired_background(now, limit).await?)
     }
 
-    /// Delete up to `limit` `store: false` background responses whose retention ended at or before `now`.
+    /// Delete up to `limit` `store: false` background responses whose retention ended at or before `ended_by`.
     ///
     /// # Errors
     /// Returns a storage error.
-    pub(crate) async fn delete_past_retention(&self, now: i64, limit: i64) -> ExecutorResult<usize> {
-        Ok(self.store.delete_past_retention(now, limit).await?)
+    pub(crate) async fn delete_past_retention(&self, ended_by: i64, limit: i64) -> ExecutorResult<usize> {
+        Ok(self.store.delete_past_retention(ended_by, limit).await?)
     }
 }

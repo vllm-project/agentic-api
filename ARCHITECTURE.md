@@ -247,7 +247,7 @@ available stored parent; `store: false` prevents the new response from being sto
 An explicit `conversation` loads its stored history, but `store: false` does not
 append the new input/output items or store the response. A background response is
 the exception: OpenAI keeps a `store: false` one for polling, so the gateway stores it
-like any background turn, conversation items included, and deletes the response once
+like any background turn, conversation items included, and deletes the response after
 its retention ends (see `executor/background.rs` below).
 
 `UpstreamRequest` carries `store:false` whenever gateway storage is disabled.
@@ -2061,10 +2061,13 @@ A `store: false` row carries `background_retention_ms` from the admitting instan
 `background_store_false_retention_seconds`, and every terminal update above sets
 `background_retained_until` to that long after it writes; a running row has no deadline.
 `storage::models::response::get` treats a row past its deadline as missing, so retrieval,
-`input_items`, continuation, cancel, and `DELETE` agree on it. The server's 10-second
-maintenance tick then deletes such rows (`BackgroundJobs::delete_past_retention`) with the
-row deletion `DELETE` uses: the conversation keeps the items, response-chain
-descendants drop the deleted response's inherited context, and its `items` rows stay.
+`input_items`, continuation, cancel, and `DELETE` agree on it. A turn that continued the
+response before then may still be running, so `ResponseStore::insert` still finds its row,
+and the server's 10-second maintenance tick deletes the row only an hour later
+(`BackgroundJobs::delete_past_retention`). This is not the deletion `DELETE` makes: no
+client asked for it, so descendants keep the context they inherited. The deleted row's
+children take its parent as their `previous_response_id`, so a later `DELETE` of an earlier
+response still reaches them. Its `items` rows stay.
 
 ### `storage/` — persistence
 
@@ -2246,7 +2249,8 @@ What a continuation sees, and therefore what each turn's list holds, follows Ope
   turn may not resend an item the conversation or response chain it continues already holds: it gets the error for an
   ID repeated in its input, before inference. An unstored turn is not checked.
 - **Deletion.** Deleting a response removes its rows from every descendant's `history_item_ids`, and a turn that
-  was running at the time does not restore them.
+  was running at the time does not restore them. A `store: false` background response whose retention ends leaves its
+  descendants' history as it is.
 - **Conversations.** A conversation turn stores the history it started from plus its own items, appended at commit
   after whatever the conversation holds then. A turn that answers a pending call, or runs with multi-agent enabled,
   must still continue the latest turn, and is refused with `conversation_locked` otherwise.

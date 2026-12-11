@@ -21,9 +21,10 @@ All notable changes to Agentic API are documented here.
   response is queued, retrieved, listed, continued, cancelled, and deleted as a stored background response is, reports
   `"store": false`, and a conversation turn's items join its conversation. Once it reaches a terminal status it is
   kept for `[responses] background_store_false_retention_seconds` (default 600, after OpenAI's documented "roughly 10
-  minutes"; `AGENTIC_BACKGROUND_STORE_FALSE_RETENTION_SECONDS`), after which reads return `404` and the server's
-  maintenance deletes it as `DELETE` does, which keeps its `items` rows. Migration `0015_background_retention.sql`
-  adds two nullable columns and a partial index to `responses`.
+  minutes"; `AGENTIC_BACKGROUND_STORE_FALSE_RETENTION_SECONDS`), after which reads return `404`. Stored
+  responses that continued it keep the context they inherited. The server's maintenance deletes the response an hour
+  later, which keeps its `items` rows. Migration `0015_background_retention.sql` adds two nullable columns and a
+  partial index to `responses`.
 
 ### Changed
 

@@ -40,6 +40,10 @@ impl Default for LeaseTiming {
 /// Rows recovery, and deletion after retention, read per query.
 pub(super) const RECOVERY_BATCH: i64 = 100;
 
+/// How long maintenance keeps a `store: false` response past its retention, hidden from reads. A turn that continued
+/// it before then may still be running, and storing that turn needs its parent's row.
+const DELETE_AFTER_RETENTION_MS: i64 = 60 * 60 * 1000;
+
 /// Background jobs of one gateway instance.
 ///
 /// Clones share one set of jobs. Admission takes a permit from a semaphore of
@@ -210,16 +214,20 @@ impl BackgroundJobs {
         }
     }
 
-    /// Delete every `store: false` background response whose retention has ended, as maintenance does. Reads
-    /// already treat those responses as missing.
+    /// Delete every `store: false` background response whose retention ended an hour ago or more, as maintenance
+    /// does. Reads treat a response as missing from the end of its retention.
     ///
     /// # Errors
     /// Returns a storage error when the responses cannot be listed or deleted.
     pub async fn delete_past_retention(&self) -> ExecutorResult<usize> {
-        let now = now_millis();
+        let ended_by = now_millis() - DELETE_AFTER_RETENTION_MS;
         let mut deleted = 0;
         loop {
-            let listed = self.inner.responses.delete_past_retention(now, RECOVERY_BATCH).await?;
+            let listed = self
+                .inner
+                .responses
+                .delete_past_retention(ended_by, RECOVERY_BATCH)
+                .await?;
             deleted += listed;
             if i64::try_from(listed).is_ok_and(|listed| listed < RECOVERY_BATCH) {
                 return Ok(deleted);
