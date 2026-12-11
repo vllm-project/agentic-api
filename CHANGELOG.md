@@ -122,6 +122,9 @@ All notable changes to Agentic API are documented here.
 - Added Sofya as a selectable `web_search` provider with `AGENTIC_WEB_SEARCH_PROVIDER=sofya` and `SOFYA_API_KEY`.
   Domain filters and `freshness` (including date ranges) are forwarded to Sofya's own parameters (#560).
 - Added a four-agent file-search playground demo and improved progress reporting (#518).
+- Added SpecStream as a selectable `web_search` provider with `AGENTIC_WEB_SEARCH_PROVIDER=specstream` and
+  `SPECSTREAM_API_KEY`. Domain filters, `boost_domains`, `country`, `language`, and `safesearch` are forwarded to
+  SpecStream's own parameters; `freshness` is ignored.
 
 ### Changed
 
