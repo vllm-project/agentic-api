@@ -124,6 +124,7 @@ nav:
     - ADR-01: adr/ADR-01_core.md
     - ADR-02: adr/ADR-02_response_store.md
     - ADR-03: adr/ADR-03_gateway_integration.md
+    - ADR-04 (Draft): adr/ADR-04_kv_affine_continuation.md
     - Claude Code Integration: design/claude-code-integration.md
     - Codex Integration: design/codex-integration.md
     - llm-d Backend Mode: design/agentic-llm-d.md
