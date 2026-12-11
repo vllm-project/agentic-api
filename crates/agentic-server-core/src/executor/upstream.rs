@@ -11,7 +11,7 @@ use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::TranslationContext;
-use crate::tool::{ToolRegistry, ToolSearchState};
+use crate::tool::{McpDiscoveryState, ToolRegistry, ToolSearchState};
 use crate::types::io::{InputItem, InputMessage, MultiAgentAction};
 use crate::types::request_response::{ResponsePayload, UpstreamRequest, UpstreamTool};
 use crate::utils::common::serialized_size_up_to;
@@ -77,6 +77,8 @@ pub async fn upstream_request(
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
 ) -> ExecutorResult<String> {
+    // The split (llm-d) flow lowers here without the executor's preparation or MCP discovery.
+    ctx.validate_function_tool_choice(McpDiscoveryState::Discovered)?;
     encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld).await?)
 }
 
@@ -88,9 +90,7 @@ async fn model_request<'a>(
     withheld: Option<&ToolRegistry>,
 ) -> ExecutorResult<UpstreamRequest<'a>> {
     let files = exec_ctx.file_handler.resolve(&ctx.enriched_request.input).await?;
-    let mut request = ctx
-        .enriched_request
-        .to_upstream_request_with_origin(stream, &files, ctx.tool_choice_origin)?;
+    let mut request = ctx.enriched_request.to_upstream_request(stream, &files)?;
     if let Some(registry) = withheld {
         if let Some(tools) = request.tools.as_mut() {
             // Hosted search does not count toward `max_tool_calls`, so it stays available.
@@ -279,6 +279,7 @@ async fn fetch_direct_payload(
 
 #[cfg(test)]
 pub(super) mod tests {
+
     use super::*;
     use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
     use crate::events::SseLine;
@@ -291,7 +292,7 @@ pub(super) mod tests {
     use crate::test_support::TestContext;
     use crate::tool::file_search::FileSearchService;
     use crate::types::file_search::FileSearchConfig;
-    use crate::types::io::{ResponsesInput, ToolChoiceOrigin};
+    use crate::types::io::ResponsesInput;
     use crate::types::request_response::RequestPayload;
     use serde_json::Value;
 
@@ -659,7 +660,6 @@ pub(super) mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
-            tool_choice_origin: ToolChoiceOrigin::Request,
         }
     }
 

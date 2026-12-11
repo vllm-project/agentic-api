@@ -10,6 +10,7 @@ use crate::executor::persist::persist_turn;
 use crate::executor::rehydrate::rehydrate;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::session::ResponseSession;
+use crate::tool::McpDiscoveryState;
 use crate::types::io::ResponseUsage;
 use crate::types::request_response::{PromptCacheOptions, RequestPayload};
 use crate::utils::common::{serialize_to_value, utcnow_str};
@@ -68,9 +69,8 @@ impl NonGeneratingTurn {
         session: Option<&ResponseSession>,
     ) -> ExecutorResult<Self> {
         let mut ctx = rehydrate(payload, exec, session).await?;
-        // A selector stored here is inherited unchecked later, so it is checked now as a generating turn checks it.
-        ctx.enriched_request
-            .validate_function_tool_choice(ctx.tool_choice_origin)?;
+        // This turn discovers no MCP tools: its MCP names are checked when a later turn discovers them.
+        ctx.validate_function_tool_choice(McpDiscoveryState::PreDiscovery)?;
         super::multi_agent::prepare_without_inference(&mut ctx, exec)?;
         Ok(Self {
             ctx,

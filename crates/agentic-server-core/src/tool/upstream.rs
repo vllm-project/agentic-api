@@ -9,13 +9,13 @@ use std::borrow::Cow;
 
 use super::async_execution::lower_async_calls;
 use super::file_search::FileSearchHandler;
-use super::function::McpDiscoveryState;
 use super::{
-    CodexNamespaceHandler, CustomHandler, FunctionHandler, NamespaceMap, ToolDeclaration, ToolError,
-    responses_declarations, validate_allowed_built_in_tools, validate_web_search_tool_choice,
+    CodexNamespaceHandler, CustomHandler, FunctionHandler, McpDiscoveryState, NamespaceMap, SelectedNames,
+    ToolDeclaration, ToolError, responses_declarations, validate_allowed_built_in_tools,
+    validate_web_search_tool_choice,
 };
 use crate::types::io::input::{HistoryNaming, InputValidationError, ResolvedFiles};
-use crate::types::io::{AllowedTool, ResponsesInput, ToolChoice, ToolChoiceOrigin};
+use crate::types::io::{AllowedTool, ResponsesInput, ToolChoice};
 use crate::types::request_response::{RequestPayload, UnsupportedParameterError, UpstreamRequest, UpstreamTool};
 use crate::types::tools::{BuiltInTool, NonEmptyToolName};
 
@@ -38,25 +38,24 @@ impl RequestPayload {
         self.tools.as_deref().map(responses_declarations)
     }
 
-    /// Validates function selectors in `tool_choice` against the request's
-    /// effective declarations and Codex namespaces.
+    /// Validates the `function` selectors in `tool_choice` — a single [`ToolChoice::Function`] or
+    /// [`AllowedTool::Function`] entries — against the functions the model is offered: declared functions, Codex
+    /// namespace members, discovered MCP tools a server exposes, and with `multi_agent` on the collaboration tools.
+    /// `discovery` says whether MCP discovery has filled in the declared servers' tools; `names` which names to check.
     ///
-    /// Called during request preparation so invalid selectors fail before
-    /// streaming commits HTTP 200, before background admission queues a job,
-    /// and before MCP discovery runs. A selector inherited from a stored turn
-    /// (`origin` [`ToolChoiceOrigin::Stored`]) is not checked: the version that
-    /// stored it accepted it.
+    /// Lowering does not run this check: the executor runs it before a request's first event and again after
+    /// discovery. For a selector inherited from a stored turn it checks only discovered MCP tool names, since the
+    /// version that stored the selector accepted its other names.
     ///
     /// # Errors
     ///
-    /// Returns [`ToolError::Config`] when a `function` selector names a tool
-    /// absent from the effective declarations.
-    pub(crate) fn validate_function_tool_choice(&self, origin: ToolChoiceOrigin) -> Result<(), ToolError> {
-        let Some(choice) = self
-            .tool_choice
-            .as_ref()
-            .filter(|_| origin == ToolChoiceOrigin::Request)
-        else {
+    /// Returns [`ToolError::Config`] when a `function` selector names a function the model is not offered.
+    pub(crate) fn validate_function_tool_choice(
+        &self,
+        discovery: McpDiscoveryState,
+        names: SelectedNames,
+    ) -> Result<(), ToolError> {
+        let Some(choice) = self.tool_choice.as_ref() else {
             return Ok(());
         };
         let has_function_selector = match choice {
@@ -83,8 +82,9 @@ impl RequestPayload {
             declarations.as_deref(),
             namespace_map.as_ref(),
             &resolved,
-            McpDiscoveryState::PreDiscovery,
+            discovery,
             self.multi_agent_enabled(),
+            names,
         )
     }
 
@@ -94,7 +94,8 @@ impl RequestPayload {
     /// model-visible names via [`CodexNamespaceHandler::resolve_namespace_members`].
     /// Namespace, gateway, and custom tools are then normalized to function
     /// declarations. `tool_choice` is resolved the same way via
-    /// [`CodexNamespaceHandler::resolve_tool_choice`], validated against the declarations, and
+    /// [`CodexNamespaceHandler::resolve_tool_choice`], validated against the declarations (function
+    /// selectors excepted, see [`Self::validate_function_tool_choice`]), and
     /// then lowered once, so `UpstreamRequest::tool_choice` holds function selectors where the
     /// declarations became functions.
     ///
@@ -112,21 +113,6 @@ impl RequestPayload {
         &self,
         stream: bool,
         files: &ResolvedFiles,
-    ) -> Result<UpstreamRequest<'_>, UpstreamRequestError> {
-        self.to_upstream_request_with_origin(stream, files, ToolChoiceOrigin::Request)
-    }
-
-    /// [`Self::to_upstream_request`] for a `tool_choice` from `origin`: a selector inherited from a stored turn skips
-    /// the function-selector check, as in [`Self::validate_function_tool_choice`]; every other check still applies.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::to_upstream_request`].
-    pub(crate) fn to_upstream_request_with_origin(
-        &self,
-        stream: bool,
-        files: &ResolvedFiles,
-        origin: ToolChoiceOrigin,
     ) -> Result<UpstreamRequest<'_>, UpstreamRequestError> {
         self.validate_modeled_extensions()?;
         self.input.validate()?;
@@ -146,15 +132,6 @@ impl RequestPayload {
         };
         let input = self.upstream_input(namespace_map.as_ref(), &history, files)?;
         let tool_choice = CodexNamespaceHandler.resolve_tool_choice(namespace_map.as_ref(), self.tool_choice.as_ref());
-        if origin == ToolChoiceOrigin::Request {
-            FunctionHandler::validate_tool_choice(
-                declarations.as_deref(),
-                namespace_map.as_ref(),
-                &tool_choice,
-                McpDiscoveryState::Discovered,
-                self.multi_agent_enabled(),
-            )?;
-        }
         CustomHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
         FileSearchHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
         validate_web_search_tool_choice(declarations.as_deref(), &tool_choice)?;

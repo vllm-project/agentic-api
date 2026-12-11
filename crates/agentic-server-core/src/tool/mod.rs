@@ -30,6 +30,7 @@ pub use custom::CustomHandler;
 pub use declaration::{ToolDeclaration, record_discovered_mcp_tools, registry_tools, responses_declarations};
 pub use executors::{GatewayExecutorRegistration, GatewayExecutors};
 pub use function::FunctionHandler;
+pub(crate) use function::{McpDiscoveryState, SelectedNames};
 pub use handler::{GatewayExecutor, GatewayToolEventPlan, ToolError, ToolHandler, ToolOutput, ToolOutputStatus};
 pub use mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpError, McpHandler, McpOperation, McpServerEntry};
 pub use ownership::{GatewayBinding, ToolOwnership};

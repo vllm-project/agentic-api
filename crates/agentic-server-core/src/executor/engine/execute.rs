@@ -23,7 +23,7 @@ use crate::executor::rehydrate::rehydrate_with_continuation;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::session::{ResponseCheckpointPin, ResponseContinuation, ResponseSession, SteeringQueue};
 use crate::executor::telemetry::{Api, ExecutionSpan, Route};
-use crate::tool::ToolSearchState;
+use crate::tool::{McpDiscoveryState, ToolSearchState};
 use crate::types::io::ResponsesInput;
 use crate::types::request_response::{RequestPayload, ResponsePayload};
 use crate::types::tools::ResponsesTool;
@@ -450,11 +450,11 @@ pub(super) async fn prepare(
     let files = exec.file_handler.resolve(&ctx.enriched_request.input).await?;
     ctx.enriched_request.input.normalized_model_input(&[], &files)?;
     let (ctx, tools) = prepare_request_tools(ctx)?;
-    // A multi-agent run checks the selector as it prepares each agent, once the agent's searched tools are loaded
-    // and before its first event.
-    if !ctx.enriched_request.multi_agent_enabled() {
-        ctx.enriched_request
-            .validate_function_tool_choice(ctx.tool_choice_origin)?;
+    // Fails before a stream reports success or a background job is queued; MCP names are checked once a turn
+    // discovers them. A multi-agent run checks each agent once its searched tools are loaded, before its first event;
+    // a compaction turn runs no agent, so it is checked here.
+    if ctx.original_request.input.has_compaction_trigger() || !ctx.enriched_request.multi_agent_enabled() {
+        ctx.validate_function_tool_choice(McpDiscoveryState::PreDiscovery)?;
     }
     // Resolve file-search resources before a streaming response can report success.
     for tool in ctx.enriched_request.tools.iter().flatten() {

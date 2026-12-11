@@ -12,11 +12,24 @@ use super::registry::{ToolEntry, ToolType};
 /// Whether MCP discovery has filled in the tools of the request's declared MCP servers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum McpDiscoveryState {
-    /// Request preparation, before `tools/list`: a server with no discovered tools yet may still offer any
-    /// `mcp__`-prefixed name, so such a selector is checked again after discovery.
+    /// Before `tools/list`: a server with no discovered tools yet may still offer any `mcp__`-prefixed name, so such a
+    /// selector is accepted here and checked again after discovery.
     PreDiscovery,
-    /// Upstream lowering, after discovery: only a tool the server exposes to the model is accepted.
+    /// After discovery, or on a path that discovers nothing: only a tool a server exposes to the model is accepted.
     Discovered,
+}
+
+/// The prefix of the name a discovered MCP tool is offered to the model under.
+const MCP_FUNCTION_PREFIX: &str = "mcp__";
+
+/// Which of a selector's function names a check covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectedNames {
+    /// Every name: a selector the request sends.
+    All,
+    /// Only discovered MCP tool names, which only this request's discovery can confirm: a selector inherited from a
+    /// stored turn, whose other names the version that stored it accepted.
+    Mcp,
 }
 
 impl From<&FunctionToolParam> for FunctionTool {
@@ -64,7 +77,8 @@ impl FunctionHandler {
     /// Validates that any `function` selector in `choice` — either a single
     /// [`ToolChoice::Function`] or an [`AllowedTool::Function`] entry — names a function the model is offered: a
     /// declared function tool, a flattened Codex namespace member, a discovered MCP tool the server exposes, or, when
-    /// `collaboration` is on, a multi-agent collaboration tool the executor adds.
+    /// `collaboration` is on, a multi-agent collaboration tool the executor adds. `names` limits the check to the names
+    /// it covers.
     ///
     /// # Errors
     ///
@@ -76,6 +90,7 @@ impl FunctionHandler {
         choice: &ToolChoice,
         mcp_discovery: McpDiscoveryState,
         collaboration: bool,
+        names: SelectedNames,
     ) -> Result<(), ToolError> {
         let has_tools = declarations.is_some_and(|tools| !tools.is_empty());
         let has_undiscovered_mcp = mcp_discovery == McpDiscoveryState::PreDiscovery
@@ -101,25 +116,27 @@ impl FunctionHandler {
                     | ToolDeclaration::Unsupported => false,
                 })
             }) || namespace_map.is_some_and(|map| map.public_member(name).is_some())
-                || (has_undiscovered_mcp && name.starts_with("mcp__"))
+                || (has_undiscovered_mcp && name.starts_with(MCP_FUNCTION_PREFIX))
                 || (collaboration && MultiAgentAction::from_tool_name(name).is_some())
+        };
+        let unoffered = |name: &str| {
+            (names == SelectedNames::All || name.starts_with(MCP_FUNCTION_PREFIX)) && !is_declared_function(name)
         };
         let missing = |name: &str| {
             let label = if has_tools { name } else { "function" };
             ToolError::Config(format!("Tool choice '{label}' not found in 'tools' parameter."))
         };
         match choice {
+            // A namespace and member that did not resolve to a flattened member.
             ToolChoice::Function {
                 namespace: Some(_),
                 name,
-            } => Err(missing(name.as_str())),
-            ToolChoice::Function { namespace: None, name } if !is_declared_function(name.as_str()) => {
-                Err(missing(name.as_str()))
-            }
+            } if names == SelectedNames::All => Err(missing(name.as_str())),
+            ToolChoice::Function { namespace: None, name } if unoffered(name.as_str()) => Err(missing(name.as_str())),
             ToolChoice::AllowedTools { tools, .. } => {
                 for tool in tools {
                     if let AllowedTool::Function { name } = tool
-                        && !is_declared_function(name.as_str())
+                        && unoffered(name.as_str())
                     {
                         return Err(missing(name.as_str()));
                     }
@@ -134,7 +151,7 @@ impl FunctionHandler {
             | ToolChoice::WebSearch
             | ToolChoice::Custom { .. }
             | ToolChoice::Mcp { .. }
-            | ToolChoice::Function { namespace: None, .. } => Ok(()),
+            | ToolChoice::Function { .. } => Ok(()),
         }
     }
 
@@ -167,19 +184,17 @@ pub(crate) fn insert_function_entry(entries: &mut HashMap<String, ToolEntry>, p:
 mod tests {
     use serde_json::json;
 
-    use crate::tool::upstream::UpstreamRequestError;
-    use crate::types::io::ToolChoiceOrigin;
+    use super::{McpDiscoveryState, SelectedNames};
     use crate::types::io::input::ResolvedFiles;
     use crate::types::request_response::RequestPayload;
     use crate::types::tools::{McpDiscoveredToolParam, ResponsesTool};
 
-    fn upstream_error(request: serde_json::Value) -> String {
+    fn selector_error(request: serde_json::Value) -> String {
         let payload: RequestPayload = serde_json::from_value(request).expect("request parses");
-        let Err(UpstreamRequestError::Tool(error)) = payload.to_upstream_request(false, &ResolvedFiles::default())
-        else {
-            panic!("expected tool validation error");
-        };
-        error.to_string()
+        payload
+            .validate_function_tool_choice(McpDiscoveryState::Discovered, SelectedNames::All)
+            .expect_err("expected a function selector error")
+            .to_string()
     }
 
     #[test]
@@ -204,7 +219,7 @@ mod tests {
                 serde_json::from_value(json!({"model": "test", "input": "hi", "tools": tools, "tool_choice": choice}))
                     .expect("request parses");
             payload
-                .to_upstream_request(false, &ResolvedFiles::default())
+                .validate_function_tool_choice(McpDiscoveryState::Discovered, SelectedNames::All)
                 .expect("declared function choice is accepted");
         }
     }
@@ -254,7 +269,7 @@ mod tests {
                 "Tool choice 'agentic_ns__crm__not_declared' not found in 'tools' parameter.",
             ),
         ] {
-            let error = upstream_error(json!({"model": "test", "input": "hi", "tools": tools, "tool_choice": choice}));
+            let error = selector_error(json!({"model": "test", "input": "hi", "tools": tools, "tool_choice": choice}));
             assert!(
                 error.contains(expected),
                 "{choice}: `{error}` should contain `{expected}`"
@@ -282,7 +297,7 @@ mod tests {
                 "Tool choice 'lookup_customer' not found in 'tools' parameter.",
             ),
         ] {
-            let error = upstream_error(json!({"model": "test", "input": "hi", "tools": tools, "tool_choice": choice}));
+            let error = selector_error(json!({"model": "test", "input": "hi", "tools": tools, "tool_choice": choice}));
             assert!(
                 error.contains(expected),
                 "{choice}: `{error}` should contain `{expected}`"
@@ -301,7 +316,7 @@ mod tests {
                 json!({"model": "test", "input": "hi", "tool_choice": choice}),
                 json!({"model": "test", "input": "hi", "tools": [], "tool_choice": choice}),
             ] {
-                let error = upstream_error(request);
+                let error = selector_error(request);
                 assert!(
                     error.contains(expected),
                     "{choice}: `{error}` should contain `{expected}`"
@@ -321,8 +336,14 @@ mod tests {
         .expect("request parses");
 
         payload
-            .validate_function_tool_choice(ToolChoiceOrigin::Request)
+            .validate_function_tool_choice(McpDiscoveryState::PreDiscovery, SelectedNames::All)
             .expect("pre-discovery defers mcp__ selector");
+        assert!(
+            payload
+                .validate_function_tool_choice(McpDiscoveryState::Discovered, SelectedNames::All)
+                .is_err(),
+            "a path that discovers nothing offers no MCP tool"
+        );
 
         let undeclared_with_mcp: RequestPayload = serde_json::from_value(json!({
             "model": "test",
@@ -333,7 +354,7 @@ mod tests {
         .expect("request parses");
         assert!(
             undeclared_with_mcp
-                .validate_function_tool_choice(ToolChoiceOrigin::Request)
+                .validate_function_tool_choice(McpDiscoveryState::PreDiscovery, SelectedNames::All)
                 .unwrap_err()
                 .to_string()
                 .contains("Tool choice 'not_declared' not found in 'tools' parameter.")
@@ -352,14 +373,16 @@ mod tests {
             });
         }
         payload
-            .to_upstream_request(false, &ResolvedFiles::default())
+            .validate_function_tool_choice(McpDiscoveryState::Discovered, SelectedNames::All)
             .expect("discovered MCP tool is accepted");
 
         if let Some(ResponsesTool::Mcp(server)) = payload.tools.as_deref_mut().and_then(|tools| tools.first_mut()) {
             server.loaded_tool_names = Some(Vec::new());
         }
         assert!(
-            payload.to_upstream_request(false, &ResolvedFiles::default()).is_err(),
+            payload
+                .validate_function_tool_choice(McpDiscoveryState::Discovered, SelectedNames::All)
+                .is_err(),
             "unloaded deferred MCP tool must be rejected post-discovery"
         );
     }
@@ -371,23 +394,24 @@ mod tests {
             json!({"type": "allowed_tools", "mode": "required", "tools": [{"type": "function", "name": "wait_agent"}]}),
         ] {
             let request = json!({"model": "test", "input": "hi", "tools": [], "tool_choice": choice});
-            let error = upstream_error(request.clone());
+            let error = selector_error(request.clone());
             assert!(error.contains("not found in 'tools' parameter."), "{choice}: {error}");
 
             let mut multi_agent = request;
             multi_agent["multi_agent"] = json!({"enabled": true});
             let payload: RequestPayload = serde_json::from_value(multi_agent).expect("request parses");
-            payload
-                .validate_function_tool_choice(ToolChoiceOrigin::Request)
-                .expect("collaboration tool is offered during preparation");
-            payload
-                .to_upstream_request(false, &ResolvedFiles::default())
-                .expect("collaboration tool is offered upstream");
+            for discovery in [McpDiscoveryState::PreDiscovery, McpDiscoveryState::Discovered] {
+                payload
+                    .validate_function_tool_choice(discovery, SelectedNames::All)
+                    .expect("collaboration tool is offered");
+            }
         }
     }
 
+    /// Lowering checks no function selector: the executor checks one the request sends and lets one inherited from a
+    /// stored turn through, so such a selector reaches upstream as the version that stored it forwarded it.
     #[test]
-    fn inherited_selector_skips_only_the_function_check() {
+    fn lowering_forwards_a_function_selector_unchecked() {
         let payload: RequestPayload = serde_json::from_value(json!({
             "model": "test",
             "input": "hi",
@@ -395,17 +419,9 @@ mod tests {
             "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]}
         }))
         .expect("request parses");
-        assert!(
-            payload
-                .validate_function_tool_choice(ToolChoiceOrigin::Request)
-                .is_err()
-        );
-        payload
-            .validate_function_tool_choice(ToolChoiceOrigin::Stored)
-            .expect("a stored selector continues");
         let upstream = payload
-            .to_upstream_request_with_origin(false, &ResolvedFiles::default(), ToolChoiceOrigin::Stored)
-            .expect("a stored selector is forwarded as before");
+            .to_upstream_request(false, &ResolvedFiles::default())
+            .expect("lowering leaves function selectors to the executor");
         assert_eq!(
             serde_json::to_value(upstream.tool_choice).expect("tool_choice serializes")["tools"][0]["name"],
             "not_declared"
@@ -419,10 +435,61 @@ mod tests {
         }))
         .expect("request parses");
         assert!(
-            custom
-                .to_upstream_request_with_origin(false, &ResolvedFiles::default(), ToolChoiceOrigin::Stored)
+            custom.to_upstream_request(false, &ResolvedFiles::default()).is_err(),
+            "lowering still checks the other selectors"
+        );
+    }
+
+    /// An inherited selector has only its discovered MCP tool names checked, and only once discovery has run.
+    #[test]
+    fn inherited_selector_checks_only_mcp_names_after_discovery() {
+        let mut payload: RequestPayload = serde_json::from_value(json!({
+            "model": "test",
+            "input": "hi",
+            "tools": [{"type": "mcp", "server_label": "stub", "server_url": "https://example.com/mcp"}],
+            "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [
+                {"type": "function", "name": "not_declared"},
+                {"type": "function", "name": "mcp__stub__missing"}
+            ]}
+        }))
+        .expect("request parses");
+        payload
+            .validate_function_tool_choice(McpDiscoveryState::PreDiscovery, SelectedNames::Mcp)
+            .expect("before discovery an MCP name may still be offered");
+        if let Some(ResponsesTool::Mcp(server)) = payload.tools.as_deref_mut().and_then(|tools| tools.first_mut()) {
+            server.discovered_tools.push(McpDiscoveredToolParam {
+                server_label: "stub".to_owned(),
+                tool_name: "echo".to_owned(),
+                internal_name: "mcp__stub__echo".to_owned(),
+                tool: serde_json::from_value(json!({"name": "echo", "inputSchema": {"type": "object"}}))
+                    .expect("discovered MCP tool"),
+            });
+        }
+        let error = payload
+            .validate_function_tool_choice(McpDiscoveryState::Discovered, SelectedNames::Mcp)
+            .expect_err("an MCP tool the server does not expose is rejected");
+        assert!(
+            error
+                .to_string()
+                .contains("Tool choice 'mcp__stub__missing' not found in 'tools' parameter."),
+            "{error}"
+        );
+
+        payload.tool_choice = Some(
+            serde_json::from_value(json!({"type": "allowed_tools", "mode": "auto", "tools": [
+                {"type": "function", "name": "not_declared"},
+                {"type": "function", "name": "mcp__stub__echo"}
+            ]}))
+            .expect("selector parses"),
+        );
+        payload
+            .validate_function_tool_choice(McpDiscoveryState::Discovered, SelectedNames::Mcp)
+            .expect("other names of an inherited selector are left as stored");
+        assert!(
+            payload
+                .validate_function_tool_choice(McpDiscoveryState::Discovered, SelectedNames::All)
                 .is_err(),
-            "other selector checks still apply to a stored selector"
+            "a selector the request sends has every name checked"
         );
     }
 }

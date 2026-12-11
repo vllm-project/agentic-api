@@ -5,7 +5,6 @@ mod prompt_cache_breakpoints;
 #[path = "responses_websocket/prompt_cache_options.rs"]
 mod prompt_cache_options;
 
-use agentic_core::types::io::ToolChoiceOrigin;
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::fmt::Write as _;
@@ -42,7 +41,7 @@ use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, WebSocketTrac
 
 use agentic_core::utils::common::{deserialize_from_value, serialize_to_value};
 use common::persist_turn;
-use common::{spawn_gateway, test_config};
+use common::{spawn_forecast_mcp, spawn_gateway, test_config};
 
 mod steering {
     use super::*;
@@ -2112,31 +2111,36 @@ async fn websocket_generate_false_checks_completed_event_before_persistence_or_d
     assert_oversized_local_completion_rejected(true).await;
 }
 
-/// A local `generate: false` turn checks a `function` selector as a generating turn does, so it never stores one a
-/// later continuation would inherit unchecked.
+/// A local `generate: false` turn checks a `function` selector against the declared tools as a generating turn does,
+/// so it never stores an undeclared name a later continuation would inherit unchecked.
 #[tokio::test]
 async fn local_completion_rejects_an_undeclared_function_selector() {
     let fixture = storage_backed_state_with_responses_config("http://127.0.0.1:9", ResponsesConfig::default()).await;
     let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
     let mut ws = connect_responses_ws(&gateway_url).await;
-    send_json(
-        &mut ws,
-        json!({
-            "type": "response.create", "model": "test-model", "input": [], "store": true,
-            "generate": false, "stream_id": "local-selector",
-            "tools": [{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}],
-            "tool_choice": {"type": "function", "name": "not_declared"}
-        }),
-    )
-    .await;
-    let event = recv_json(&mut ws).await;
-    assert_eq!(event["type"], "error", "{event}");
-    assert!(
-        event["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("Tool choice 'not_declared' not found in 'tools' parameter.")),
-        "{event}"
-    );
+    for (tools, name) in [(
+        json!([{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}]),
+        "not_declared",
+    )] {
+        send_json(
+            &mut ws,
+            json!({
+                "type": "response.create", "model": "test-model", "input": [], "store": true,
+                "generate": false, "stream_id": "local-selector", "tools": tools,
+                "tool_choice": {"type": "function", "name": name}
+            }),
+        )
+        .await;
+        let event = recv_json(&mut ws).await;
+        assert_eq!(event["type"], "error", "{event}");
+        let expected = format!("Tool choice '{name}' not found in 'tools' parameter.");
+        assert!(
+            event["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(&expected)),
+            "{event}"
+        );
+    }
     let responses = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM responses")
         .fetch_one(fixture.pool.as_ref())
         .await
@@ -2203,6 +2207,64 @@ async fn assert_oversized_local_completion_rejected(only_completion_oversized: b
         .unwrap();
     assert_eq!(items, 0, "rejected response must not leave orphaned items");
     gateway.abort();
+}
+
+/// A `generate: false` turn discovers no MCP tools, so it accepts and stores an MCP name in its selector; the next
+/// generating turn discovers the server's tools and checks that name, although it inherits the selector.
+#[tokio::test]
+async fn test_generate_false_mcp_selector_is_checked_by_the_next_generating_turn() {
+    let mcp_url = spawn_forecast_mcp().await;
+    let mock = MockResponsesServer::start(vec![sse_response("resp_upstream_1", "msg_upstream_1", "READY")]).await;
+    let fixture = storage_backed_state(&mock.url).await;
+    let (gateway_url, _gateway) = spawn_gateway(fixture.state.clone()).await;
+    let mut ws = connect_responses_ws(&gateway_url).await;
+    for (name, offered) in [("mcp__stub__forecast", true), ("mcp__stub__missing", false)] {
+        send_json(
+            &mut ws,
+            json!({
+                "type": "response.create", "model": "test-model", "input": [], "store": true, "stream": true,
+                "generate": false,
+                "tools": [{"type": "mcp", "server_label": "stub", "server_url": mcp_url, "require_approval": "never"}],
+                "tool_choice": {"type": "function", "name": name}
+            }),
+        )
+        .await;
+        let prewarm = recv_until_completed(&mut ws).await;
+        let prewarm = &prewarm.last().expect("completed event")["response"];
+        assert_eq!(prewarm["status"], "completed", "{name}: {prewarm}");
+
+        let sent = mock.request_bodies().await.len();
+        send_json(
+            &mut ws,
+            json!({
+                "type": "response.create", "model": "test-model", "store": true, "stream": true,
+                "previous_response_id": prewarm["id"],
+                "input": [{"type": "message", "role": "user", "content": "go"}]
+            }),
+        )
+        .await;
+        if offered {
+            let turn = recv_until_completed(&mut ws).await;
+            assert_eq!(
+                turn.last().expect("completed event")["type"],
+                "response.completed",
+                "{name}"
+            );
+            let requests = mock.request_bodies().await;
+            assert_eq!(requests.len(), sent + 1, "{name}");
+            assert_eq!(requests[sent]["tool_choice"]["name"], name);
+        } else {
+            let event = recv_json(&mut ws).await;
+            assert_eq!(event["type"], "error", "{name}: {event}");
+            assert!(
+                event["error"]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("Tool choice 'mcp__stub__missing' not found")),
+                "{event}"
+            );
+            assert_eq!(mock.request_bodies().await.len(), sent, "no inference runs");
+        }
+    }
 }
 
 #[tokio::test]
@@ -2329,7 +2391,6 @@ async fn test_websocket_generate_false_prewarm_redacts_mcp_runtime_credentials()
         conversation_id: None,
         checkpoint: None,
         continuation: None,
-        tool_choice_origin: ToolChoiceOrigin::Request,
     };
     let stored = fixture
         .state

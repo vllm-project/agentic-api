@@ -44,7 +44,9 @@ use agentic_core::types::io::{InputItem, ResponsesInput};
 use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, WebSocketTracker};
 
 use common::persist_turn;
-use common::{spawn_gateway, spawn_mock_llm, test_config, test_state, test_state_with_max_request_body_size};
+use common::{
+    spawn_forecast_mcp, spawn_gateway, spawn_mock_llm, test_config, test_state, test_state_with_max_request_body_size,
+};
 
 /// Deliberately tiny ceiling used to exercise the limit without large allocations.
 const SMALL_REQUEST_SIZE_LIMIT: NonZeroUsize = NonZeroUsize::new(500).expect("nonzero");
@@ -1898,21 +1900,17 @@ async fn test_inherited_stored_function_selector_still_continues() {
             .await
             .expect("rewrite the stored selector");
 
-        for (stream, multi_agent) in [(false, false), (true, false)] {
+        for stream in [false, true] {
             let sent = requests.lock().await.len();
-            let mut body = serde_json::json!({
-                "model": "test", "input": "again", "store": true, "stream": stream, "previous_response_id": first_id
-            });
-            if multi_agent {
-                body["multi_agent"] = serde_json::json!({"enabled": true});
-            }
             let continuation = client
                 .post(format!("{gateway_url}/v1/responses"))
-                .json(&body)
+                .json(&serde_json::json!({
+                    "model": "test", "input": "again", "store": true, "stream": stream, "previous_response_id": first_id
+                }))
                 .send()
                 .await
                 .expect("continuation response");
-            let context = format!("stream={stream}, multi_agent={multi_agent}, stored={stored}");
+            let context = format!("stream={stream}, stored={stored}");
             let status = continuation.status();
             let body = continuation.text().await.expect("continuation body");
             assert_eq!(status, StatusCode::OK, "{context}: {body}");
@@ -1940,31 +1938,44 @@ async fn test_inherited_stored_function_selector_still_continues() {
     llm.abort();
 }
 
-/// A multi-agent tree whose stored selector predates the function-selector check still continues: every agent round
-/// lowers the selector as inherited, not as one the client sent.
+/// A multi-agent tree whose stored selector predates the function-selector check still continues: each stored agent,
+/// the root and its child, is prepared with the root request's answer to whether its selector was inherited.
 #[tokio::test]
 async fn test_inherited_stored_function_selector_continues_a_multi_agent_tree() {
-    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture_sequence(
-        (0..4)
-            .map(|turn| {
-                serde_json::json!({
-                    "id": format!("mock_{turn}"),
-                    "object": "response",
-                    "status": "completed",
-                    "model": "test",
-                    "created_at": 0,
-                    "output": [{
-                        "type": "message",
-                        "id": format!("msg_{turn}"),
-                        "role": "assistant",
-                        "status": "completed",
-                        "content": [{"type": "output_text", "text": "done", "annotations": []}]
-                    }]
-                })
-            })
-            .collect(),
-    )
-    .await;
+    // The root spawns a child, then every agent answers with its own message.
+    let message = |turn: usize| {
+        serde_json::json!({
+            "id": format!("mock_{turn}"),
+            "object": "response",
+            "status": "completed",
+            "model": "test",
+            "created_at": 0,
+            "output": [{
+                "type": "message",
+                "id": format!("msg_{turn}"),
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "done", "annotations": []}]
+            }]
+        })
+    };
+    let spawn = serde_json::json!({
+        "id": "mock_spawn",
+        "object": "response",
+        "status": "completed",
+        "model": "test",
+        "created_at": 0,
+        "output": [{
+            "type": "function_call",
+            "id": "fc_spawn",
+            "call_id": "call_spawn",
+            "name": "spawn_agent",
+            "arguments": "{\"task_name\":\"weather\",\"message\":\"Check the weather.\"}",
+            "status": "completed"
+        }]
+    });
+    let (llm_url, requests, llm) =
+        spawn_mock_vllm_json_capture_sequence(std::iter::once(spawn).chain((0..8).map(message)).collect()).await;
     let fixture = storage_backed_state(&llm_url).await;
     let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
     let client = reqwest::Client::new();
@@ -1991,9 +2002,13 @@ async fn test_inherited_stored_function_selector_continues_a_multi_agent_tree() 
         .await
         .expect("stored metadata");
     let mut metadata: serde_json::Value = serde_json::from_str(&metadata).expect("metadata JSON");
-    assert!(
-        metadata["multi_agent_tree"].is_object(),
-        "the first turn stored an agent tree"
+    let agents = metadata["multi_agent_tree"]["agents"]
+        .as_array()
+        .expect("the first turn stored an agent tree");
+    assert_eq!(
+        agents.len(),
+        2,
+        "the stored tree holds the root and its child: {agents:?}"
     );
     metadata["effective_tool_choice"] = stored.clone();
     sqlx::query("UPDATE responses SET metadata = $1 WHERE id = $2")
@@ -2016,11 +2031,130 @@ async fn test_inherited_stored_function_selector_continues_a_multi_agent_tree() 
     let body = continuation.text().await.expect("continuation body");
     assert_eq!(status, StatusCode::OK, "{body}");
     let requests = requests.lock().await;
-    assert_eq!(requests.len(), sent + 1, "{body}");
-    assert_eq!(
-        requests[sent]["tool_choice"], stored,
-        "the stored selector is forwarded as stored"
-    );
+    assert!(requests.len() > sent, "{body}");
+    for request in &requests[sent..] {
+        assert_eq!(
+            request["tool_choice"], stored,
+            "every agent forwards the stored selector as stored"
+        );
+    }
+    gateway.abort();
+    llm.abort();
+}
+
+/// A compaction turn runs no agent, yet stores its selector, so the selector is checked against the declared tools
+/// before the turn runs, with or without `multi_agent`.
+#[tokio::test]
+async fn test_compaction_turn_rejects_an_undeclared_function_selector() {
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let input =
+        serde_json::json!([{"type": "message", "role": "user", "content": "hi"}, {"type": "compaction_trigger"}]);
+    let tools = serde_json::json!([{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}]);
+    let name = "not_declared";
+    for multi_agent in [false, true] {
+        let mut body = serde_json::json!({
+            "model": "test", "input": input, "store": true, "tools": tools,
+            "tool_choice": {"type": "function", "name": name}
+        });
+        if multi_agent {
+            body["multi_agent"] = serde_json::json!({"enabled": true});
+        }
+        let response = client
+            .post(format!("{gateway_url}/v1/responses"))
+            .json(&body)
+            .send()
+            .await
+            .expect("compaction request");
+        let status = response.status();
+        let body: serde_json::Value = response.json().await.expect("error body");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+        let expected = format!("Tool choice '{name}' not found in 'tools' parameter.");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(&expected)),
+            "{body}"
+        );
+    }
+    assert!(requests.lock().await.is_empty(), "no compaction summary is requested");
+    let stored = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM responses")
+        .fetch_one(fixture.pool.as_ref())
+        .await
+        .expect("count responses");
+    assert_eq!(stored, 0, "a rejected compaction turn stores nothing");
+    gateway.abort();
+    llm.abort();
+}
+
+/// Only discovery confirms an MCP name in a function selector, and it runs before the first event: a name the server
+/// does not expose gets a 400 on JSON and streamed requests, single-agent and multi-agent, and one it exposes is forced
+/// upstream.
+#[tokio::test]
+async fn test_mcp_function_selector_is_checked_after_discovery() {
+    let mcp_url = spawn_forecast_mcp().await;
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture_body(serde_json::json!({
+        "id": "mock_id",
+        "object": "response",
+        "status": "completed",
+        "model": "test",
+        "created_at": 0,
+        "output": [{
+            "type": "message",
+            "id": "msg_done",
+            "role": "assistant",
+            "status": "completed",
+            "content": [{"type": "output_text", "text": "done", "annotations": []}]
+        }]
+    }))
+    .await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let tools = serde_json::json!([{
+        "type": "mcp", "server_label": "stub", "server_url": mcp_url, "require_approval": "never"
+    }]);
+    for (stream, multi_agent) in [(false, false), (true, false), (false, true), (true, true)] {
+        for (name, offered) in [("mcp__stub__missing", false), ("mcp__stub__forecast", true)] {
+            if offered && stream && multi_agent {
+                // This JSON-only mock never ends a streamed multi-agent run, whatever the selector.
+                continue;
+            }
+            let context = format!("stream={stream}, multi_agent={multi_agent}, name={name}");
+            let mut body = serde_json::json!({
+                "model": "test", "input": "hi", "store": true, "stream": stream, "tools": tools,
+                "tool_choice": {"type": "function", "name": name}
+            });
+            if multi_agent {
+                body["multi_agent"] = serde_json::json!({"enabled": true});
+            }
+            let sent = requests.lock().await.len();
+            let response = client
+                .post(format!("{gateway_url}/v1/responses"))
+                .json(&body)
+                .send()
+                .await
+                .expect("response request");
+            let status = response.status();
+            let body = response.text().await.expect("response body");
+            let requests = requests.lock().await;
+            if offered {
+                assert_eq!(status, StatusCode::OK, "{context}: {body}");
+                assert!(!body.contains("not found in 'tools' parameter"), "{context}: {body}");
+                assert_eq!(requests.len(), sent + 1, "{context}");
+                assert_eq!(requests[sent]["tool_choice"]["name"], name, "{context}");
+            } else {
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{context}: {body}");
+                assert!(
+                    body.contains(&format!("Tool choice '{name}' not found in 'tools' parameter.")),
+                    "{context}: {body}"
+                );
+                assert_eq!(requests.len(), sent, "{context}: no inference runs");
+            }
+        }
+    }
     gateway.abort();
     llm.abort();
 }

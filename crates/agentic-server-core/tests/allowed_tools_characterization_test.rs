@@ -4,12 +4,25 @@
 //! field the same. The reference accepts a shape (200), rejects it while reading the entry (an error whose `param` is
 //! inside `tool_choice.tools[0]`), or rejects it later because the named tool is not declared (`param` `tool_choice`).
 
+use std::sync::Arc;
+
+use agentic_core::executor::ExecuteRequest;
 use agentic_core::types::io::ToolChoice;
-use agentic_core::types::io::input::ResolvedFiles;
 use agentic_core::types::request_response::RequestPayload;
 use serde_json::Value;
 
 mod support;
+
+/// Runs `request` through the executor, which must reject it before any inference, and returns its error.
+async fn gateway_error(request: Value) -> String {
+    let request: RequestPayload = serde_json::from_value(request).expect("recorded request parses");
+    let fixture = support::TestFixture::new_with_responses(Vec::new()).await;
+    let Err(error) = ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx)).run().await else {
+        panic!("the gateway rejects what the reference rejects");
+    };
+    assert!(fixture.request_bodies().await.is_empty(), "no inference runs");
+    error.to_string()
+}
 
 const OPENAI: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -64,8 +77,8 @@ fn the_parser_accepts_and_rejects_each_recorded_entry_shape_as_the_reference_doe
     }
 }
 
-#[test]
-fn undeclared_function_allowed_tool_is_rejected_with_the_reference_message() {
+#[tokio::test]
+async fn undeclared_function_allowed_tool_is_rejected_with_the_reference_message() {
     let cassette = support::load_cassette(OPENAI);
     let turn = cassette
         .turns
@@ -81,18 +94,14 @@ fn undeclared_function_allowed_tool_is_rejected_with_the_reference_message() {
         .as_str()
         .expect("recorded error message");
 
-    let request: RequestPayload = serde_json::from_value(serde_json::json!({
+    let error = gateway_error(serde_json::json!({
         "model": turn.request.body.model,
         "store": false,
         "input": turn.request.body.input,
         "tools": turn.request.body.tools,
         "tool_choice": turn.request.body.tool_choice,
     }))
-    .expect("recorded request parses");
-    let error = request
-        .to_upstream_request(false, &ResolvedFiles::default())
-        .expect_err("undeclared function entry must be rejected")
-        .to_string();
+    .await;
     assert!(
         error.contains(expected),
         "`{error}` should carry the reference's `{expected}`"
@@ -102,8 +111,8 @@ fn undeclared_function_allowed_tool_is_rejected_with_the_reference_message() {
 /// The recorded `function` selectors the reference resolves against `tools` (`record_allowed_tools_cassettes.sh`,
 /// `function-selectors`): the gateway rejects each undeclared one with the reference's message, naming `'function'`
 /// when no tools are declared. The reference has no `tool_choice.namespace`; the gateway reads it for Codex namespaces.
-#[test]
-fn function_selectors_are_rejected_with_the_reference_message() {
+#[tokio::test]
+async fn function_selectors_are_rejected_with_the_reference_message() {
     let cassette = support::load_cassette(FUNCTION_SELECTORS_OPENAI);
     assert_eq!(cassette.turns.len(), 7, "one turn per recorded selector");
     for turn in &cassette.turns {
@@ -125,18 +134,14 @@ fn function_selectors_are_rejected_with_the_reference_message() {
         }
         assert_eq!(error["param"], "tool_choice", "{choice}: {error}");
         let expected = error["message"].as_str().expect("recorded error message");
-        let request: RequestPayload = serde_json::from_value(serde_json::json!({
+        let error = gateway_error(serde_json::json!({
             "model": turn.request.body.model,
             "store": false,
             "input": turn.request.body.input,
             "tools": turn.request.body.tools,
             "tool_choice": choice,
         }))
-        .expect("recorded request parses");
-        let error = request
-            .to_upstream_request(false, &ResolvedFiles::default())
-            .expect_err("the gateway rejects what the reference rejects")
-            .to_string();
+        .await;
         assert!(
             error.contains(expected),
             "{choice}: `{error}` should carry the reference's `{expected}`"

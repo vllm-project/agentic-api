@@ -14,7 +14,7 @@ use crate::executor::{
     request::{ExecutionContext, RequestContext},
     response_budget::ExecutorResponseBudget,
 };
-use crate::tool::{ToolError, ToolSearchHandler};
+use crate::tool::{McpDiscoveryState, ToolError, ToolSearchHandler};
 use crate::types::{
     agent::{AgentCompletion, AgentIdentity, AgentMail, AgentMailContent, AgentTurnKey},
     agent_tree::{StoredAgent, StoredTreeSnapshot},
@@ -278,12 +278,9 @@ pub(super) async fn prepare_agent(
         &stored.loaded_tools,
         parent.original_request.tools.is_some(),
     )?;
-    request.validate_function_tool_choice(parent.tool_choice_origin)?;
     // Preparation loads the definitions its public search pairs carry; the upstream projection lowers the pairs.
     stored.history = request.input.input_items().map(Cow::into_owned).collect();
-    let mut ctx = RequestContext::fresh(request.clone(), request, parent.response_id.clone());
-    // An agent runs the parent's selector, so a selector the parent inherited stays inherited.
-    ctx.tool_choice_origin = parent.tool_choice_origin;
+    let ctx = RequestContext::fresh(request.clone(), request, parent.response_id.clone());
     // Preparation discovers tools and makes no inference call, so it sends no upstream headers.
     let mut pipeline = AgentPipeline::new(ctx, tool_search, StreamRelay::detached(), None);
     let turn = AgentTurn::new(
@@ -306,6 +303,9 @@ pub(super) async fn prepare_agent(
         .extend(discovery.iter().filter_map(OutputItem::to_input_item));
     let tool_search = pipeline.tool_search_state().cloned();
     let (ctx, _) = pipeline.into_parts();
+    // Every agent runs the parent's selector, so the parent's request says which of its names to check.
+    ctx.enriched_request
+        .validate_function_tool_choice(McpDiscoveryState::Discovered, parent.checked_tool_choice_names())?;
     Ok(AgentContext {
         discovery,
         discovery_dirty: false,
