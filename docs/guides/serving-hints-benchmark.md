@@ -232,8 +232,10 @@ For example, after setting `BENCHMARK_TOKEN` in your environment:
 ```
 
 These context and output budgets are examples; choose them for the deployed model.
-Sampling is configurable with `--temperature`, `--top-p`, and `--presence-penalty`
-(defaults: 0, 1, 0). Use the model's appropriate settings and keep them identical
+Sampling is configurable with `--temperature` and `--top-p` (defaults: 0, 1).
+HTTP-backed gateways also accept the optional `--presence-penalty` extension;
+native gateways configure that penalty in the model's `generation_config.json`.
+Use the model's appropriate settings and keep them identical
 between arms. Configure suitable generation defaults in the engine for compaction
 summaries, whose sampling and output limits are separate from replay requests.
 The output setting is a minimum, not a cap on larger recorded budgets. Select suitable

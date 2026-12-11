@@ -61,6 +61,7 @@ class BenchmarkTests(unittest.TestCase):
             extra = json.loads(command[command.index("--extra-inputs") + 1])
             self.assertEqual(extra["store"], not stateless)
             self.assertEqual(extra["ignore_eos"], stateless)
+            self.assertNotIn("presence_penalty", extra)
             self.assertEqual("--trajectory-start-min-ratio" in command, not stateless)
             self.assertEqual(args.transport, ["http", "websocket"])
             self.assertEqual(command[command.index("--system-idle-gap-cap-seconds") + 1], str(args.wall_timeout))
