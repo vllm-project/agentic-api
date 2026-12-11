@@ -5,6 +5,7 @@
 //! pipeline. The pipeline owns ingestion, not tool-loop or agent-tree decisions.
 //! These steps neither spawn agents nor finalize/persist a public response.
 
+mod compaction;
 mod hosted_search;
 mod round_policy;
 
@@ -14,7 +15,6 @@ use std::{collections::HashMap, num::NonZeroUsize};
 
 use tracing::Instrument as _;
 
-use crate::executor::compaction::maybe_compact_context;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::gateway::{
     BuiltInToolCallBudget, GatewayCallResult, GatewayScheduler, emit_gateway_start_events,
@@ -28,8 +28,9 @@ use crate::executor::telemetry::metrics::Stage;
 use crate::executor::telemetry::stages::inference_round;
 use crate::executor::upstream::{fetch_blocking_payload, fetch_stream_payload};
 use crate::tool::{ToolRegistry, record_discovered_mcp_tools, responses_declarations};
-use crate::types::io::{OutputItem, ResponseUsage, ResponsesInput};
+use crate::types::io::{OutputItem, ResponsesInput};
 use crate::types::request_response::ResponsePayload;
+use crate::types::serving_policy::{ServingLifecycleEvent, ServingLifecycleState};
 
 /// Outcome of inspecting one inference round's output, deciding whether the
 /// gateway tool loop should run another round, stop, or surface a partial result.
@@ -117,6 +118,7 @@ pub(super) struct AgentTurn<'a> {
 /// while an owned copy of this state is used by cancellable round work.
 #[derive(Clone)]
 pub(super) struct AgentExecutionState {
+    pub(super) serving_lifecycle: Option<ServingLifecycleState>,
     registry: ToolRegistry,
     max_rounds: NonZeroUsize,
     next_round: usize,
@@ -177,6 +179,7 @@ impl<'a> AgentTurn<'a> {
 
     pub(super) fn execution_state(&self) -> AgentExecutionState {
         AgentExecutionState {
+            serving_lifecycle: self.pipeline.request.serving_lifecycle.clone(),
             registry: self.registry.clone(),
             max_rounds: self.max_rounds,
             next_round: self.next_round,
@@ -191,6 +194,7 @@ impl<'a> AgentTurn<'a> {
         max_rounds: NonZeroUsize,
         history: Option<&ResponsesInput>,
     ) -> ExecutorResult<Self> {
+        agent.request.prepare_serving_lifecycle(exec_ctx);
         let registry = build_tool_registry(agent, exec_ctx, response_budget, history).await?;
         hosted_search::reject_failed_mcp_listing(&registry)?;
         let tool_call_budget = BuiltInToolCallBudget::new(agent.request.original_request.max_tool_calls_limit()?);
@@ -238,6 +242,9 @@ impl<'a> AgentTurn<'a> {
         let round_span = inference_round(round);
         let timer = self.exec_ctx.metrics.stage(Stage::Inference);
         let stream_upstream = self.pipeline.is_streaming();
+        self.pipeline
+            .request
+            .observe_serving_lifecycle(ServingLifecycleEvent::InferenceStarted);
         let fetched = if stream_upstream {
             fetch_stream_payload(
                 self.pipeline,
@@ -265,6 +272,9 @@ impl<'a> AgentTurn<'a> {
         accumulate_usage(&mut round_usage, payload.usage.take());
         payload.usage = round_usage;
         if matches!(payload.status.as_str(), "error" | "failed") {
+            self.pipeline
+                .request
+                .observe_serving_lifecycle(ServingLifecycleEvent::TaskFailed);
             payload.output.splice(0..0, compaction);
             // A failed round skips tool execution, but its deferred public events
             // (including upstream diagnostics) still precede the terminal event.
@@ -289,6 +299,19 @@ impl<'a> AgentTurn<'a> {
         }
 
         let decision = self.round_decision(&mut payload, client_calls, &gateway_results, round);
+        if !multi_agent {
+            let event = match &decision {
+                RoundDecision::RequiresClientAction => Some(ServingLifecycleEvent::ClientToolsDispatched),
+                RoundDecision::Done => Some(ServingLifecycleEvent::TaskFinished),
+                RoundDecision::Incomplete(_) | RoundDecision::UpstreamTerminal => {
+                    Some(ServingLifecycleEvent::TaskInterrupted)
+                }
+                RoundDecision::Continue => None,
+            };
+            if let Some(event) = event {
+                self.pipeline.request.observe_serving_lifecycle(event);
+            }
+        }
         if matches!(decision, RoundDecision::Continue) || multi_agent {
             self.append_round_input(&current_output, &payload.output, multi_agent);
         }
@@ -297,37 +320,6 @@ impl<'a> AgentTurn<'a> {
         // Loads persist with the response whatever this round decided.
         self.load_hosted_tools(&hosted_loads).await?;
         Ok(RoundResult { payload, decision })
-    }
-
-    /// Compacts the turn's model input together with its final output once they pass the compaction threshold, as
-    /// `OpenAI` does after answering, so the next turn starts from that summary. The compaction item is presented at
-    /// `output_offset` as the turn's last output.
-    pub(super) async fn compact_after_turn(
-        &mut self,
-        final_output: &[OutputItem],
-        output_offset: usize,
-    ) -> ExecutorResult<Option<(OutputItem, ResponseUsage)>> {
-        // A compaction this round made is already the start of the model input.
-        let answer = final_output
-            .iter()
-            .filter(|item| !matches!(item, OutputItem::Compaction(_)))
-            .filter_map(OutputItem::to_input_item);
-        self.pipeline.request.enriched_request.input.extend(answer);
-        self.compact(output_offset).await
-    }
-
-    /// Compacts the model input once it passes the compaction threshold, and presents the compaction item at
-    /// `output_offset` of the public output.
-    async fn compact(&mut self, output_offset: usize) -> ExecutorResult<Option<(OutputItem, ResponseUsage)>> {
-        let Some((item, usage)) = maybe_compact_context(self.pipeline, self.exec_ctx).await? else {
-            return Ok(None);
-        };
-        let item = OutputItem::Compaction(item);
-        self.pipeline
-            .relay_mut()
-            .present_compaction(&item, output_offset)
-            .await?;
-        Ok(Some((item, usage)))
     }
 
     fn round_decision(
@@ -411,7 +403,37 @@ impl<'a> AgentTurn<'a> {
         }
     }
 
+    /// Measure the gateway tool batch at the execution/delivery boundary.
     async fn execute_round_output(
+        &mut self,
+        output_items: &[OutputItem],
+        output_offset: usize,
+        response_budget: &ExecutorResponseBudget,
+    ) -> ExecutorResult<Vec<GatewayCallResult>> {
+        let gateway_calls = output_items.iter().any(
+            |item| matches!(item, OutputItem::FunctionCall(call) if self.registry.is_gateway_owned_name(&call.name)),
+        );
+        if gateway_calls {
+            self.pipeline
+                .request
+                .observe_serving_lifecycle(ServingLifecycleEvent::GatewayToolsStarted);
+        }
+        let result = self
+            .deliver_round_output(output_items, output_offset, response_budget)
+            .await;
+        if result.is_err() {
+            self.pipeline
+                .request
+                .observe_serving_lifecycle(ServingLifecycleEvent::TaskFailed);
+        } else if gateway_calls {
+            self.pipeline
+                .request
+                .observe_serving_lifecycle(ServingLifecycleEvent::ToolResultsReceived);
+        }
+        result
+    }
+
+    async fn deliver_round_output(
         &mut self,
         output_items: &[OutputItem],
         output_offset: usize,

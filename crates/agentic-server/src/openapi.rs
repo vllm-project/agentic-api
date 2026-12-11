@@ -728,12 +728,18 @@ mod tests {
             "metadata": null,
             "parallel_tool_calls": null,
             "cache_salt": null,
+            "priority": null,
+            "session_id": null,
             "context_management": null,
             "ignore_eos": null,
         });
         validate("RequestPayload", &with_nulls);
         let _: agentic_core::types::request_response::RequestPayload =
             serde_json::from_value(with_nulls).expect("serde must accept explicit nulls");
+
+        let hints = serde_json::json!({"model":"m", "input":"hi", "priority":80, "session_id":"session-a"});
+        validate("RequestPayload", &hints);
+        let _: agentic_core::types::request_response::RequestPayload = serde_json::from_value(hints).unwrap();
 
         // -- ApiErrorResponse: code may be a string or null --
         validate(

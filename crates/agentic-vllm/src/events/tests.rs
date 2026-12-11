@@ -25,6 +25,7 @@ fn usage() -> ChatTokenUsage {
 
 fn done(finish_reason: FinishReason) -> ChatEvent {
     ChatEvent::Done {
+        first_content_token_ts: None,
         message: AssistantMessage::default(),
         usage: usage(),
         finish_reason,
@@ -40,6 +41,7 @@ fn done(finish_reason: FinishReason) -> ChatEvent {
 fn sample_events(finish_reason: FinishReason) -> Vec<ChatEvent> {
     vec![
         ChatEvent::Start {
+            prompt_cache_usage: PromptCacheUsage::default(),
             prompt_token_ids: Arc::from([1, 2]),
             prompt_logprobs: None,
         },

@@ -7,10 +7,18 @@ use std::time::Duration;
 use std::{fs, io};
 
 use serde::Deserialize;
-use vllm_chat::{Error as ChatError, LoadModelBackendsOptions, ParserSelection, validate_parser_overrides};
+use vllm_chat::{
+    Error as ChatError, LoadModelBackendsOptions, ModelRegistry, ParserSelection, register_builtin_models,
+};
 use vllm_engine_core_client::{EngineCoreClientConfig, TransportMode};
 use vllm_managed_engine::{ManagedEngineConfig, allocate_handshake_port};
 use vllm_text::{GenerationConfigMode, backend::hf::ModelSource};
+
+pub(crate) fn model_registry() -> ModelRegistry {
+    let mut registry = ModelRegistry::new();
+    registry.register(register_builtin_models);
+    registry
+}
 
 /// A model recipe in `$AGENTIC_API_HOME/model.config`, encoded as TOML.
 /// Shared frontend settings are declared once; `engine_args` contains only engine settings.
@@ -86,7 +94,7 @@ impl ModelConfig {
                 return Err(ConfigError::Invalid(format!("model.config {name} must not be empty")));
             }
         }
-        validate_parser_overrides(&self.tool_call_parser, &self.reasoning_parser)?;
+        model_registry().validate_parser_overrides(&self.tool_call_parser, &self.reasoning_parser)?;
         // These options change frontend preparation or the owned single-engine transport.
         // Let vLLM validate all remaining engine flags, including device and quantization settings.
         for argument in &self.engine_args {
@@ -149,6 +157,7 @@ impl ModelConfig {
         let port = allocate_handshake_port("127.0.0.1")
             .map_err(|error| ConfigError::Handshake(error.into_boxed_dyn_error()))?;
         let mut args = self.engine_args.clone();
+        let registry = model_registry();
         for (flag, value) in [
             ("--revision", self.revision.as_deref()),
             ("--tokenizer", self.tokenizer.as_deref()),
@@ -157,7 +166,7 @@ impl ModelConfig {
             ("--served-model-name", self.served_model_name.as_deref()),
             (
                 "--reasoning-parser",
-                self.reasoning_parser.resolve_reasoning_name(&self.model),
+                registry.resolve_reasoning_parser(&self.reasoning_parser, &self.model),
             ),
         ] {
             if let Some(value) = value {
@@ -215,6 +224,8 @@ impl ModelConfig {
                     })
                 }),
             chat_template: self.chat_template.clone(),
+            tool_call_parser: self.tool_call_parser.clone(),
+            reasoning_parser: self.reasoning_parser.clone(),
             generation_config: self.generation_config,
             language_model_only: true,
             ..LoadModelBackendsOptions::default()

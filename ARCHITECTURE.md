@@ -218,6 +218,26 @@ Unmodeled top-level provider parameters, such as `chat_template_kwargs` and `top
 are retained in `RequestPayload::extra` and borrowed by `UpstreamRequest` for forwarding
 on each inference round. Known fields keep their typed validation and conversion;
 gateway state controls and WebSocket event metadata are not provider extensions.
+Serving metadata (`priority` and `session_id`) is typed in
+`types/request_response/serving_hints.rs`. `executor/upstream.rs` applies the model's
+opt-in priorities for tool requests, tool results, and other inference to the model
+projection only. The `vllm_kv_hints` format additionally emits a typed retention
+envelope with a 1–100 priority and bounded TTL. The tool-layer constructor preserves
+caller metadata. Cache salt remains caller-owned; no cache identity is inferred
+from the gateway tenant ID.
+The optional `serving_hint_policy` selects baseline or lifecycle-derived priorities.
+It assigns upstream metadata per agent; it does not create a gateway-wide inference
+queue. `GatewaySchedulerPolicy` independently controls gateway tool concurrency.
+`types/serving_policy.rs` owns bounded wait observations and the experimental score;
+`executor/serving.rs` restores single-agent timing from continuation metadata, and
+the multi-agent coordinator records each agent's actual wait/resume/termination transitions.
+`RequestContext` carries the active turn's timing state; the shared policy remains
+request-independent. `ResponseMetadata` and `StoredAgent` persist only this small typed continuation state
+in their existing JSON; no database schema change or second copy of history is needed.
+Compaction in
+`engine/agent_turn/compaction.rs` records context replacement while preserving unresolved tool waits. These
+observations drive the next inference request; they do not send TTL, release, or
+prefetch operations to engines lacking those control APIs.
 Extensions that conflict with rehydration or response assembly (vLLM's
 `previous_input_messages` and `enable_response_messages`) are rejected from
 `extra` by `validate_modeled_extensions()` instead of being forwarded.
@@ -955,7 +975,9 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
 - **`inference/direct/`** — the injected runtime boundary, attempt identity,
   cancellation, idle/admission timeouts, and event-size enforcement. `agentic-vllm`
   loads tokenizer/template/parser resources once; its shared frontend renders and
-  tokenizes each prepared request before direct EngineCore submission.
+  tokenizes each prepared request before direct EngineCore submission. Gateway-generated
+  KV retention hints are attached to the prepared text request using the upstream
+  typed envelope; the shared frontend still owns rendering, detokenization, and output parsing.
 - **`pipeline.rs`, `pipeline/`** — `AgentPipeline`, the request-owned entry point for
   JSON, SSE, and normalized events. `RoundIngestion` owns the synchronous per-round semantic
   core; its `StreamRelay` (`relay.rs`, `relay/`) owns awaited, ordered client delivery
@@ -2284,7 +2306,7 @@ must use fresh storage. Those histories are not migrated to the canonical item f
 new piece of data goes by who reads it:
 
 - `responses.metadata` holds what continuing a response needs: the model, effective tools, tool choice and
-  instructions, tool-search loaded tools, and the multi-agent tree. Every continuation decodes it, and session
+  instructions, tool-search loaded tools, bounded opt-in serving wait observations, and the multi-agent tree. Every continuation decodes it, and session
   checkpoints retain it, so keep it small.
 - `items.metadata` holds storage facts about an item (its input/output kind), never item content. `data` is the
   item's plain serde JSON, with no hidden keys.

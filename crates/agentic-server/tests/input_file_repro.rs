@@ -652,6 +652,7 @@ async fn composed_upstream_request_cannot_bypass_file_validation() {
         assert!(error.to_string().contains("input_file"));
     }
     let ctx = RequestContext {
+        serving_lifecycle: None,
         multi_agent_tree: None,
         original_request: request.clone(),
         enriched_request: request,

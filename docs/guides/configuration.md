@@ -48,7 +48,7 @@ engine_args = ["--tensor-parallel-size", "1", "--dtype", "bfloat16"]
 ```
 
 The Python executable must have the vLLM engine matching the Rust dependency pinned in `Cargo.toml`, currently
-`f2f9edcac30d128bc090a3c032e4ba125716a641`. The release wheel's `[local]` extra is for the existing managed HTTP
+`1d73d5fae37d0b126365d1712760407f6f23d809` from vLLM PR #38514. The release wheel's `[local]` extra is for the existing managed HTTP
 launcher and does not supply this native engine version. Use `HF_TOKEN` for private model downloads.
 
 Model, tokenizer, template, parser, revision, and generation defaults are prepared once at startup. `engine_args`
@@ -219,6 +219,13 @@ The same `[models."<served-model-id>"]` table accepts optional Responses capabil
 | `service_tiers` | Allow explicitly requested tiers from this deployment's list: `auto`, `default`, `flex`, `scale`, `priority`, `fast`, or `ultrafast`. Empty lists, repeated tiers, and unknown tier names are rejected at startup. |
 | `prompt_cache_options_supported` | Override `[responses] prompt_cache_options_supported` for this model; the deployment default is `false`. |
 | `prompt_cache_retention_supported = false` | Reject non-null legacy `prompt_cache_retention`. |
+| `serving_hints_backend = "vllm"` or `"vllm_kv_hints"` | Select vLLM scheduling metadata, or additionally generate priority/TTL retention envelopes for a compatible KV-hints Responses endpoint. Retention uses positive scores 1–100; scheduling uses their negatives. Explicit and configured scheduling values stay native. |
+| `serving_hint_policy = "baseline"` or `"lifecycle"` | Opt-in automatic priority using observed tool waits and live parent dependencies. Baseline uses zero; caller priority wins. Compatible `vllm_kv_hints` endpoints also receive the bounded retention TTL. See [serving hints](serving-hints.md#lifecycle-policy). |
+| `tool_request_priority = 80` | Opt-in priority default for Responses inference offering tools. Explicit request priority, including zero, wins. Qualify upstream scheduling and eviction flags before enabling. |
+| `tool_result_priority = 90` | Priority for tool-enabled inference resuming after a function result; falls back to tool-request/default priority. |
+| `default_request_priority = 20` | Fallback priority, including inference with no enabled tools. All defaults yield to explicit caller priority. |
+
+See [serving hints](serving-hints.md) for session and cache-salt semantics, upstream limitations, recordings, and the cache-pressure benchmark.
 
 Only explicit settings restrict their corresponding request fields; model names do not enable built-in profiles.
 The typed request parser still applies to every model. Set service-tier limits only for known deployment restrictions;

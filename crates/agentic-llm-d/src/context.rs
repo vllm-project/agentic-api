@@ -61,6 +61,7 @@ impl From<SplitContext> for RequestContext {
         enriched_request.tools = wire.effective_tools;
         enriched_request.tool_choice = wire.effective_tool_choice;
         Self {
+            serving_lifecycle: None,
             original_request: wire.original_request,
             enriched_request,
             new_input_items,

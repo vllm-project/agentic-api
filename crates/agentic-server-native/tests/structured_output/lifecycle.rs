@@ -8,6 +8,8 @@ use agentic_core::config::WebSearchProviderConfig;
 use agentic_core::tool::{ToolHandler, WebSearchHandler};
 use agentic_core::types::ServiceTier;
 use agentic_core::types::model_capabilities::{InputModalities, ModelCapabilities, ModelOverride};
+use agentic_core::types::request_response::ServingHintsBackend;
+use agentic_core::types::serving_policy::ServingHintPolicy;
 use agentic_core::types::tools::WebSearchToolParam;
 use axum::{Json, Router, routing::get};
 use futures::StreamExt;
@@ -213,6 +215,14 @@ async fn native_gateway_tool_round_reuses_preparation_delivery_and_usage_account
         answer.tool = Some(tool);
         let (url, queue, observed, server) = gateway::start(VecDeque::from([call, answer]), "test", |config| {
             config.tools.web_search = WebSearchProviderConfig::new(Some("test-key".into()), Some(search_url));
+            config.model_capabilities = ModelCapabilities::new(BTreeMap::from([(
+                "test".into(),
+                ModelOverride {
+                    serving_hint_policy: Some(ServingHintPolicy::Lifecycle),
+                    serving_hints_backend: Some(ServingHintsBackend::VllmKvHints),
+                    ..ModelOverride::default()
+                },
+            )]));
         })
         .await;
         let client = client();
@@ -235,6 +245,7 @@ async fn native_gateway_tool_round_reuses_preparation_delivery_and_usage_account
         assert_eq!(response["status"], "completed", "{response}");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(observed.admitted.load(Ordering::SeqCst), 2);
+        observed.assert_retention_after_tool_wait(&response["id"]);
         assert!(queue.lock().unwrap().is_empty());
         {
             let prompts = observed.prompts.lock().unwrap();

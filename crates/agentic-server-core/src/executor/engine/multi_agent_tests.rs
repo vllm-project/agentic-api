@@ -13,6 +13,8 @@ mod metrics;
 mod root_completion;
 #[path = "multi_agent_tests/service_tier.rs"]
 mod service_tier;
+#[path = "multi_agent_tests/serving_hints.rs"]
+mod serving_hints;
 #[path = "multi_agent_tests/shell_continuation.rs"]
 mod shell_continuation;
 #[path = "multi_agent_tests/stateless_replay.rs"]

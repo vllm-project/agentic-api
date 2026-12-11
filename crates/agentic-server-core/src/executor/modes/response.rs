@@ -265,6 +265,7 @@ mod tests {
             ..Default::default()
         };
         RequestContext {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             enriched_request: req.clone(),
             original_request: req,

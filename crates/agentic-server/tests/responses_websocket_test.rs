@@ -2287,6 +2287,7 @@ async fn test_websocket_generate_false_prewarm_redacts_mcp_runtime_credentials()
     }))
     .expect("lookup request");
     let lookup_ctx = RequestContext {
+        serving_lifecycle: None,
         multi_agent_tree: None,
         original_request: request.clone(),
         enriched_request: request,
