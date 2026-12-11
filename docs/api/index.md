@@ -182,6 +182,14 @@ Direct inference instead validates against its
 [supported native profile](../guides/configuration.md#direct-inference-in-source-builds);
 unrecognized upstream extension fields are rejected before engine submission.
 
+Both vLLM backends accept `stop`, `stop_token_ids`, and `include_stop_str_in_output`. For example,
+with `"stop": ["END"]`, the assistant's streamed and stored text ends before the first `END`.
+With the OpenAI Python SDK, pass these vLLM fields in `extra_body`, such as `extra_body={"stop": ["END"]}`.
+When a stop fires before the first output item, the gateway returns one completed assistant message with
+`content: []`. A stream adds and finishes that message without emitting text deltas. A stored continuation
+retains the same message ID and empty content in its input items. With `store: false`, append the
+returned message unchanged to the next request's `input`, followed by the next user message.
+
 Full upstream body compatibility remains a separate capability: typed execution
 rejects unsupported file/audio input and text formats, prepares plaintext reasoning
 for vLLM, and rejects encrypted-only reasoning that vLLM cannot replay. Reasoning

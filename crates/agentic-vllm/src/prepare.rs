@@ -1,9 +1,13 @@
 //! Convert the existing model-visible request into shared-vLLM chat input.
 
 mod messages;
+mod stopping;
 #[cfg(test)]
 mod tests;
 
+use std::error::Error;
+
+use self::stopping::StopConditions;
 use crate::Result;
 use agentic_core::executor::error::ExecutorError;
 use agentic_core::types::ServiceTier;
@@ -21,7 +25,6 @@ use vllm_chat::{
 use vllm_engine_core_client::protocol::structured_outputs::{
     EngineCoreStructuredOutputsParams, StructuredOutputBackend, StructuredOutputConstraint, StructuredOutputsParams,
 };
-use vllm_text::TextDecodeOptions;
 
 pub(crate) fn chat_request(
     request: UpstreamRequest<'_>,
@@ -33,6 +36,7 @@ pub(crate) fn chat_request(
         return Err(ExecutorError::InvalidRequest(format!("direct runtime serves model '{model}'")).into());
     }
     validate_options(&request)?;
+    let stops = StopConditions::from_extensions(request.extra)?;
     let structured_outputs = structured_outputs(request.text, format_backend)?;
     let messages = messages::convert(request.input.into_owned(), request.instructions)?;
     let tools = request
@@ -61,6 +65,7 @@ pub(crate) fn chat_request(
             top_p: sampling_float(request.top_p, "top_p")?,
             max_tokens: request.max_output_tokens,
             ignore_eos: request.ignore_eos.unwrap_or(false),
+            stop_token_ids: stops.token_ids,
             structured_outputs,
             ..SamplingParams::default()
         },
@@ -72,7 +77,7 @@ pub(crate) fn chat_request(
             ..ChatOptions::default()
         },
         tool_context,
-        decode_options: TextDecodeOptions::default(),
+        decode_options: stops.decode,
         intermediate: true,
         prompt_truncation: None,
         priority: 0,
@@ -112,10 +117,6 @@ fn validate_options(request: &UpstreamRequest<'_>) -> Result<()> {
     {
         return Err(unsupported("service_tier").into());
     }
-    if !request.extra.is_empty() {
-        return Err(unsupported("upstream extension fields").into());
-    }
-
     if request.include.is_some_and(|include| !include.is_empty()) {
         return Err(unsupported("include").into());
     }
@@ -152,23 +153,23 @@ fn structured_outputs(
     };
     // Validate the user's constraint before a tool or reasoning parser can wrap it in another grammar.
     let params = EngineCoreStructuredOutputsParams::new(params, backend)
-        .map_err(invalid_text_format)?
+        .map_err(|error| invalid_parameter("text.format", error))?
         .params;
     if let StructuredOutputConstraint::Json(schema) = &params.constraint {
         // Resolve references within the submitted schema without fetching external resources.
         jsonschema::options()
             .with_retriever(referencing::DefaultRetriever)
             .build(schema)
-            .map_err(invalid_text_format)?;
+            .map_err(|error| invalid_parameter("text.format", error))?;
     }
     Ok(Some(params))
 }
 
-fn invalid_text_format(error: impl std::error::Error + Send + Sync + 'static) -> ExecutorError {
+fn invalid_parameter(param: &'static str, source: impl Into<Box<dyn Error + Send + Sync>>) -> ExecutorError {
     ExecutorError::DirectInference {
         status: StatusCode::BAD_REQUEST,
-        param: Some("text.format"),
-        source: Box::new(error),
+        param: Some(param),
+        source: source.into(),
     }
 }
 

@@ -210,6 +210,17 @@ pub enum UpstreamTool {
 }
 
 impl<T: ?Sized, C> RequestPayload<T, C> {
+    /// Whether generation has an explicit stop string or token ID.
+    pub(crate) fn has_stop_conditions(&self) -> bool {
+        matches!(self.extra.get("stop"), Some(Value::String(stop)) if !stop.is_empty())
+            || ["stop", "stop_token_ids"].iter().any(|key| {
+                self.extra
+                    .get(*key)
+                    .and_then(Value::as_array)
+                    .is_some_and(|stops| !stops.is_empty())
+            })
+    }
+
     /// The validated `max_tool_calls` limit; `None` means no limit.
     ///
     /// # Errors

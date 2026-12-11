@@ -3,6 +3,7 @@
 use crate::events::{ClassifiedSseLine, EventFrame, EventPayload, SSEItemType};
 use crate::executor::accumulator::{ResponseAccumulator, Validation};
 use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::executor::item_lifecycle::materialized_item_frames;
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::{Translation, TranslationContext, TranslationDispatcher};
 use crate::types::request_response::ResponsePayload;
@@ -18,6 +19,7 @@ pub(in crate::executor) struct RoundIngestion {
     accumulator: ResponseAccumulator,
     body_kind: BodyKind,
     translator: TranslationDispatcher,
+    has_stop_conditions: bool,
 }
 
 impl RoundIngestion {
@@ -29,6 +31,7 @@ impl RoundIngestion {
         Self {
             body_kind: BodyKind::Empty,
             accumulator: ResponseAccumulator::with_validation_and_budget(validation, budget),
+            has_stop_conditions: translation_context.has_stop_conditions,
             translator: TranslationDispatcher::new(translation_context),
         }
     }
@@ -56,8 +59,26 @@ impl RoundIngestion {
     }
 
     /// Ingests an already normalized event without parsing an SSE data line.
-    pub(in crate::executor) fn push_frame(&mut self, frame: EventFrame) -> ExecutorResult<Translation> {
+    pub(in crate::executor) fn push_frame(&mut self, mut frame: EventFrame) -> ExecutorResult<Translation> {
         self.body_kind = BodyKind::Stream;
+        if self.has_stop_conditions
+            && let Some(item) = self.accumulator.normalize_empty_stop(&mut frame)?
+        {
+            // Materialized lifecycle frames are wire envelopes. Use the same typed normalization
+            // as direct inference before processing the item and its terminal in order.
+            let lifecycle = materialized_item_frames(&item, 0)
+                .map(|event| EventFrame::try_from(event?.wire).map_err(ExecutorError::from));
+            let mut frames = Vec::new();
+            for next in lifecycle.chain(std::iter::once(Ok(frame))) {
+                if let Some(batch) = Self::translate_frame(&mut self.accumulator, next?, &mut self.translator)? {
+                    frames.extend(batch.frames);
+                }
+            }
+            return Ok(Translation {
+                frames,
+                defer_from_output_index: self.translator.defer_from_output_index(),
+            });
+        }
         Ok(
             Self::translate_frame(&mut self.accumulator, frame, &mut self.translator)?
                 .unwrap_or_else(|| self.empty_translation()),

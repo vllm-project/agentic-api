@@ -5,14 +5,48 @@ use std::collections::HashSet;
 use super::identity::{invalid_stream, output_item_call_id};
 use super::slot::OutputIndex;
 use super::{ResponseAccumulator, StreamLifecycle, Validation};
-use crate::events::{EventFrame, SSEEventType, SSEItemType, output_item_identity};
+use crate::events::{EventFrame, EventPayload, SSEEventType, SSEItemType, output_item_identity};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_budget::{RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedSize};
-use crate::types::event::ResponseStatus;
-use crate::types::io::ResponseUsage;
+use crate::types::event::{MessageStatus, ResponseStatus};
+use crate::types::io::{OutputItem, OutputMessage, ResponseUsage};
 use crate::types::request_response::{IncompleteDetails, ResponsePayload};
+use crate::utils::common::serialize_to_value;
+use crate::utils::uuid7_str;
 
 impl ResponseAccumulator {
+    /// Supply the terminal snapshot for a sampled stop that opened no item. Ingestion feeds the
+    /// corresponding item events through the slots before validating this snapshot.
+    pub(in crate::executor) fn normalize_empty_stop(
+        &self,
+        terminal: &mut EventFrame,
+    ) -> ExecutorResult<Option<OutputItem>> {
+        if terminal.event_type != SSEEventType::ResponseCompleted
+            || self.stream_lifecycle == StreamLifecycle::Terminal
+            || self.slots.len() != 0
+            || !matches!(&terminal.payload, EventPayload::Response { usage: Some(usage), .. } if usage.output_tokens > 0)
+        {
+            return Ok(None);
+        }
+        let Some(response) = terminal
+            .wire
+            .rest
+            .get_mut("response")
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            return Ok(None);
+        };
+        if response
+            .get("output")
+            .is_some_and(|output| output.as_array().is_none_or(|items| !items.is_empty()))
+        {
+            return Ok(None);
+        }
+        let item = OutputItem::Message(OutputMessage::new(uuid7_str("msg_"), MessageStatus::Completed));
+        response.insert("output".to_owned(), serialize_to_value(&[&item])?);
+        Ok(Some(item))
+    }
+
     /// Finalizes all streaming items in upstream `output_index` order.
     pub(crate) fn finalize_all(&mut self) -> ExecutorResult<()> {
         self.output
