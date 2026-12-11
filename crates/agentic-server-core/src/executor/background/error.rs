@@ -6,18 +6,13 @@ use crate::executor::telemetry::FailureCategory;
 use crate::storage::BackgroundStatus;
 use crate::types::request_response::ResponsePayload;
 
-/// The issue that tracks the background features `OpenAI` records and this version rejects: `store: false` and
-/// streaming a background response.
+/// The issue that tracks the background feature `OpenAI` records and this version rejects: streaming a background
+/// response.
 pub const BACKGROUND_FOLLOW_UP: &str = "https://github.com/vllm-project/agentic-api/issues/608";
 
 /// A background request or operation the gateway rejects, or the reason a job failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BackgroundError {
-    #[error(
-        "background mode requires store: true; store: false background responses are not supported yet ({})",
-        BACKGROUND_FOLLOW_UP
-    )]
-    RequiresStore,
     #[error(
         "background mode does not support stream: true yet ({}); poll GET /v1/responses/{{response_id}} instead",
         BACKGROUND_FOLLOW_UP
@@ -68,8 +63,7 @@ impl BackgroundError {
             Self::CapacityExceeded | Self::ShuttingDown | Self::TimedOut(_) => FailureCategory::ResourceLimit,
             // A shutdown records `cancelled`; an interruption reaches `failed` only through a panic.
             Self::Interrupted | Self::Panicked => FailureCategory::Panic,
-            Self::RequiresStore
-            | Self::Streaming
+            Self::Streaming
             | Self::MultiAgent
             | Self::SessionContinuation
             | Self::StreamingRetrieval
@@ -82,8 +76,7 @@ impl BackgroundError {
     #[must_use]
     pub fn http_status(&self) -> StatusCode {
         match self {
-            Self::RequiresStore
-            | Self::Streaming
+            Self::Streaming
             | Self::MultiAgent
             | Self::SessionContinuation
             | Self::StreamingRetrieval
@@ -106,11 +99,9 @@ impl BackgroundError {
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
-            Self::RequiresStore
-            | Self::Streaming
-            | Self::MultiAgent
-            | Self::SessionContinuation
-            | Self::StreamingRetrieval => "unsupported_value",
+            Self::Streaming | Self::MultiAgent | Self::SessionContinuation | Self::StreamingRetrieval => {
+                "unsupported_value"
+            }
             // `OpenAI`'s code in the `background-stream` recording.
             Self::NotStreamable => "invalid_request_error",
             Self::CapacityExceeded => "background_capacity_exceeded",
@@ -124,7 +115,6 @@ impl BackgroundError {
     #[must_use]
     pub fn param(&self) -> Option<&'static str> {
         match self {
-            Self::RequiresStore => Some("store"),
             Self::Streaming | Self::StreamingRetrieval | Self::NotStreamable => Some("stream"),
             Self::MultiAgent => Some("multi_agent"),
             Self::SessionContinuation => Some("previous_response_id"),

@@ -11,6 +11,20 @@ All notable changes to Agentic API are documented here.
 - Responses stored by earlier versions with `allowed_tools` entries still continue. A response stored by this version
   may hold an entry such as `{"type":"shell"}`, which an earlier version cannot read, so roll back only with fresh
   response storage or after those responses expire.
+- Supervisor-managed databases need migration `0015_background_retention.sql` before this version starts. During a
+  rolling upgrade, see the [Kubernetes notes](docs/deploying/kubernetes.md) before clients send background requests
+  with `store: false` (#608).
+
+### Added
+
+- Background mode accepts `store: false` (#608), as OpenAI does in the `background-store-false` recording: the
+  response is queued, retrieved, listed, continued, cancelled, and deleted as a stored background response is, reports
+  `"store": false`, and a conversation turn's items join its conversation. Once it reaches a terminal status it is
+  kept for `[responses] background_store_false_retention_seconds` (default 600, after OpenAI's documented "roughly 10
+  minutes"; `AGENTIC_BACKGROUND_STORE_FALSE_RETENTION_SECONDS`), after which reads return `404`. Stored
+  responses that continued it keep the context they inherited. The server's maintenance deletes the response an hour
+  later, which keeps its `items` rows. Migration `0015_background_retention.sql` adds two nullable columns and a
+  partial index to `responses`.
 
 ### Changed
 

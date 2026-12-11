@@ -1,0 +1,1202 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: conversation/create
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: conv_6b10d53471b48193b241b9a8b90d1b140ed73775aa630ade
+      object: conversation
+      created_at: 1796265268
+      metadata: {}
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4.1
+      background: true
+      store: false
+      input:
+      - role: user
+        content: Reply with only OPAL.
+      conversation: conv_6b10d53471b48193b241b9a8b90d1b140ed73775aa630ade
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: conversation/background
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0ed73775aa630ade006b10d534b1dc8193a34d97500422218d
+      object: response
+      created_at: 1796265269
+      status: queued
+      access_programs: null
+      background: true
+      completed_at: null
+      conversation:
+        id: conv_6b10d53471b48193b241b9a8b90d1b140ed73775aa630ade
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+      user: null
+      metadata: {}
+- filename: t3
+  request:
+    method: GET
+    path: /v1/conversations/conv_6b10d53471b48193b241b9a8b90d1b140ed73775aa630ade/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: conversation/items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_0ed73775aa630ade006b10d535096c81938cf77aaa36c8665c
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Reply with only OPAL.
+        role: user
+      - id: msg_0ed73775aa630ade006b10d53dba4c8193972cc1e88bea7d55
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OPAL
+        role: assistant
+      first_id: msg_0ed73775aa630ade006b10d535096c81938cf77aaa36c8665c
+      has_more: false
+      last_id: msg_0ed73775aa630ade006b10d53dba4c8193972cc1e88bea7d55
+- filename: t4
+  request:
+    method: GET
+    path: /v1/responses/resp_0ed73775aa630ade006b10d534b1dc8193a34d97500422218d
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: conversation/get
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0ed73775aa630ade006b10d534b1dc8193a34d97500422218d
+      object: response
+      created_at: 1796265269
+      status: completed
+      access_programs: null
+      background: true
+      billing:
+        payer: developer
+      completed_at: 1796265279
+      conversation:
+        id: conv_6b10d53471b48193b241b9a8b90d1b140ed73775aa630ade
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output:
+      - id: msg_0ed73775aa630ade006b10d53dba4c8193972cc1e88bea7d55
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OPAL
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 13
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 3
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 16
+      user: null
+      metadata: {}
+- filename: t5
+  request:
+    method: GET
+    path: /v1/responses/resp_0ed73775aa630ade006b10d534b1dc8193a34d97500422218d/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: conversation/input-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_0ed73775aa630ade006b10d535096c81938cf77aaa36c8665c
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Reply with only OPAL.
+        role: user
+      first_id: msg_0ed73775aa630ade006b10d535096c81938cf77aaa36c8665c
+      has_more: false
+      last_id: msg_0ed73775aa630ade006b10d535096c81938cf77aaa36c8665c
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4.1
+      background: true
+      store: false
+      input:
+      - role: user
+        content: Write a story of at least 2000 words about a lighthouse keeper. Do
+          not stop early.
+      max_output_tokens: 4000
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: running/create
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd
+      object: response
+      created_at: 1796265285
+      status: queued
+      access_programs: null
+      background: true
+      completed_at: null
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+      user: null
+      metadata: {}
+- filename: t7
+  request:
+    method: GET
+    path: /v1/responses/resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: running/get
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd
+      object: response
+      created_at: 1796265285
+      status: in_progress
+      access_programs: null
+      background: true
+      completed_at: null
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+      user: null
+      metadata: {}
+- filename: t8
+  request:
+    method: GET
+    path: /v1/responses/resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: running/input-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_0d801281e853b72e006b10d54575d487d2801fdaed09db7729
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Write a story of at least 2000 words about a lighthouse keeper. Do
+            not stop early.
+        role: user
+      first_id: msg_0d801281e853b72e006b10d54575d487d2801fdaed09db7729
+      has_more: false
+      last_id: msg_0d801281e853b72e006b10d54575d487d2801fdaed09db7729
+- filename: t9
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4.1
+      store: true
+      previous_response_id: resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd
+      input:
+      - role: user
+        content: Reply with only TOPAZ.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: running/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0d801281e853b72e006b10d5500ab087d2ad9706aff80b58c3
+      object: response
+      created_at: 1796265296
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796265296
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output:
+      - id: msg_0d801281e853b72e006b10d55086b087d28d8d8bfb8c554371
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: TOPAZ
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 37
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 3
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 40
+      user: null
+      metadata: {}
+- filename: t10
+  request:
+    method: POST
+    path: /v1/responses/resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd/cancel
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: running/cancel
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd
+      object: response
+      created_at: 1796265285
+      status: cancelled
+      access_programs: null
+      background: true
+      completed_at: null
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+      user: null
+      metadata: {}
+- filename: t11
+  request:
+    method: GET
+    path: /v1/responses/resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: running/get-cancelled
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0d801281e853b72e006b10d5456e0087d2900e4f6bc0d516bd
+      object: response
+      created_at: 1796265285
+      status: cancelled
+      access_programs: null
+      background: true
+      completed_at: null
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 4000
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 0
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 0
+      user: null
+      metadata: {}
+- filename: t12
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4.1
+      background: true
+      store: false
+      input:
+      - role: user
+        content: Reply with only SAPPHIRE.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: done/create
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_07c34ceea17f0984006b10d552d8ec87d2b4d050bffdb0420d
+      object: response
+      created_at: 1796265298
+      status: queued
+      access_programs: null
+      background: true
+      completed_at: null
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+      user: null
+      metadata: {}
+- filename: t13
+  request:
+    method: GET
+    path: /v1/responses/resp_07c34ceea17f0984006b10d552d8ec87d2b4d050bffdb0420d
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: done/get
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_07c34ceea17f0984006b10d552d8ec87d2b4d050bffdb0420d
+      object: response
+      created_at: 1796265298
+      status: completed
+      access_programs: null
+      background: true
+      billing:
+        payer: developer
+      completed_at: 1796265301
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output:
+      - id: msg_07c34ceea17f0984006b10d55579cc87d2a322330f65f89891
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: SAPPHIRE
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 15
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 20
+      user: null
+      metadata: {}
+- filename: t14
+  request:
+    method: GET
+    path: /v1/responses/resp_07c34ceea17f0984006b10d552d8ec87d2b4d050bffdb0420d/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: done/input-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_07c34ceea17f0984006b10d552dd2c87d2b28fd64b107cadb4
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Reply with only SAPPHIRE.
+        role: user
+      first_id: msg_07c34ceea17f0984006b10d552dd2c87d2b28fd64b107cadb4
+      has_more: false
+      last_id: msg_07c34ceea17f0984006b10d552dd2c87d2b28fd64b107cadb4
+- filename: t15
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4.1
+      store: true
+      previous_response_id: resp_07c34ceea17f0984006b10d552d8ec87d2b4d050bffdb0420d
+      input:
+      - role: user
+        content: What did you reply? Reply with only that word.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: done/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_07c34ceea17f0984006b10d557f92487d2a50f3f1ff8917fba
+      object: response
+      created_at: 1796265304
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796265304
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output:
+      - id: msg_07c34ceea17f0984006b10d558722087d29c13b1af51f791b0
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: SAPPHIRE
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: resp_07c34ceea17f0984006b10d552d8ec87d2b4d050bffdb0420d
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 38
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 43
+      user: null
+      metadata: {}
+- filename: t16
+  request:
+    method: GET
+    path: /v1/responses/resp_07c34ceea17f0984006b10d557f92487d2a50f3f1ff8917fba/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: done/child-input-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_07c34ceea17f0984006b10d55800ec87d28bf10d4d06dc4738
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: What did you reply? Reply with only that word.
+        role: user
+      - id: msg_07c34ceea17f0984006b10d55579cc87d2a322330f65f89891
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: SAPPHIRE
+        role: assistant
+      - id: msg_07c34ceea17f0984006b10d552dd2c87d2b28fd64b107cadb4
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Reply with only SAPPHIRE.
+        role: user
+      first_id: msg_07c34ceea17f0984006b10d55800ec87d28bf10d4d06dc4738
+      has_more: false
+      last_id: msg_07c34ceea17f0984006b10d552dd2c87d2b28fd64b107cadb4
+- filename: t17
+  request:
+    method: POST
+    path: /v1/responses/resp_07c34ceea17f0984006b10d552d8ec87d2b4d050bffdb0420d/cancel
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: done/cancel
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Cannot cancel a completed response.
+        type: invalid_request_error
+        param: null
+        code: null
+- filename: t18
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4.1
+      background: true
+      store: false
+      input:
+      - role: user
+        content: Reply with only GARNET.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: delete/create
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0190e3fe87739a9c006b10d559e48487d29404277a11a4ac67
+      object: response
+      created_at: 1796265305
+      status: queued
+      access_programs: null
+      background: true
+      completed_at: null
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-4.1-2025-04-14
+      moderation: null
+      output: []
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: auto
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage: null
+      user: null
+      metadata: {}
+- filename: t19
+  request:
+    method: DELETE
+    path: /v1/responses/resp_0190e3fe87739a9c006b10d559e48487d29404277a11a4ac67
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: delete/delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0190e3fe87739a9c006b10d559e48487d29404277a11a4ac67
+      object: response.deleted
+      deleted: true
+- filename: t20
+  request:
+    method: GET
+    path: /v1/responses/resp_0190e3fe87739a9c006b10d559e48487d29404277a11a4ac67
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: delete/get
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Response with id 'resp_0190e3fe87739a9c006b10d559e48487d29404277a11a4ac67'
+          not found.
+        type: invalid_request_error
+        param: null
+        code: null

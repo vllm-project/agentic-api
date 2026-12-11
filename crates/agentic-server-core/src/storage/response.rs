@@ -208,7 +208,13 @@ impl ResponseStore {
         let mut item_ids = parent.map(|parent| parent.history_item_ids.clone()).unwrap_or_default();
         if let Some(parent_id) = previous_response_id {
             // Deleting an ancestor since rehydration removed its rows from the parent's history; do not restore them.
-            let current: HashSet<_> = self.get(parent_id).await?.history_item_ids.into_iter().collect();
+            // A turn whose parent's retention ended while it ran is still stored.
+            let current = response::get_including_past_retention(pool, parent_id)
+                .await?
+                .ok_or_else(|| StorageError::ResponseNotFound {
+                    id: parent_id.to_owned(),
+                })?;
+            let current: HashSet<_> = ResponseData::try_from(current)?.history_item_ids.into_iter().collect();
             item_ids.retain(|id| current.contains(id));
         }
         let new_items = new_items.iter().map(encode).collect::<StoreResult<Vec<_>>>()?;

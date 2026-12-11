@@ -123,6 +123,95 @@ async fn deleting_a_parent_removes_its_context_and_preserves_child_history_order
     assert_eq!(item_count(&pool).await, 6);
 }
 
+/// End a response's retention at `until`, as a finished `store: false` background response's ends.
+async fn retain_until(pool: &DbPool, id: &str, until: i64) {
+    sqlx::query("UPDATE responses SET background_retained_until = $1 WHERE id = $2")
+        .bind(until)
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// The messages [`turn`] stores for each of `ids`.
+fn turns(ids: &[&str]) -> Vec<InOutItem> {
+    ids.iter()
+        .flat_map(|id| [message(id), answer(&format!("msg_{id}"))])
+        .collect()
+}
+
+#[tokio::test]
+async fn deleting_a_response_past_its_retention_keeps_the_context_its_descendants_inherited() {
+    let pool = pool().await;
+    let store = ResponseStore::new(Arc::clone(&pool));
+    let chain = [
+        "resp_first",
+        "resp_gone_1",
+        "resp_gone_2",
+        "resp_child",
+        "resp_grandchild",
+    ];
+    let mut previous = None;
+    for id in chain {
+        turn(&store, id, previous).await;
+        previous = Some(id);
+    }
+    retain_until(&pool, "resp_gone_1", 1).await;
+    retain_until(&pool, "resp_gone_2", 2).await;
+    assert_eq!(store.delete_past_retention(2, 100).await.unwrap(), 2);
+    for (id, history) in [("resp_child", &chain[..4]), ("resp_grandchild", &chain[..])] {
+        assert_eq!(store.rehydrate(id).await.unwrap().1, turns(history), "{id}");
+    }
+
+    // The client's own deletion of an earlier response still reaches past the missing ones.
+    store.delete("resp_first").await.unwrap();
+    for (id, history) in [("resp_child", &chain[1..4]), ("resp_grandchild", &chain[1..])] {
+        assert_eq!(store.rehydrate(id).await.unwrap().1, turns(history), "{id}");
+    }
+    // Descendants of a first response that is deleted this way become first themselves.
+    retain_until(&pool, "resp_child", 1).await;
+    assert_eq!(store.delete_past_retention(2, 100).await.unwrap(), 1);
+    let (_, history) = store.rehydrate("resp_grandchild").await.unwrap();
+    assert_eq!(history, turns(&chain[1..]));
+    assert_eq!(store.get("resp_grandchild").await.unwrap().previous_response_id, None);
+}
+
+#[tokio::test]
+async fn a_turn_extends_a_parent_whose_retention_ended_while_it_ran() {
+    let pool = pool().await;
+    let store = ResponseStore::new(Arc::clone(&pool));
+    turn(&store, "resp_first", None).await;
+    turn(&store, "resp_parent", Some("resp_first")).await;
+    let (parent, _) = store.rehydrate("resp_parent").await.unwrap();
+    retain_until(&pool, "resp_parent", 1).await;
+    assert!(store.get("resp_parent").await.unwrap_err().is_not_found());
+    let persist = async |id: &str| {
+        store
+            .persist(
+                id,
+                Some(&parent),
+                vec![message(id), answer(&format!("msg_{id}"))],
+                None,
+                &ResponseMetadata::default(),
+            )
+            .await
+    };
+
+    persist("resp_child").await.unwrap();
+    let (_, history) = store.rehydrate("resp_child").await.unwrap();
+    assert_eq!(history, turns(&["resp_first", "resp_parent", "resp_child"]));
+
+    // What the client deleted meanwhile is still not restored.
+    store.delete("resp_first").await.unwrap();
+    persist("resp_later").await.unwrap();
+    let (_, history) = store.rehydrate("resp_later").await.unwrap();
+    assert_eq!(history, turns(&["resp_parent", "resp_later"]));
+
+    // Once maintenance deletes the parent, as when the client does, nothing extends it.
+    assert_eq!(store.delete_past_retention(1, 100).await.unwrap(), 1);
+    assert!(persist("resp_too_late").await.unwrap_err().is_not_found());
+}
+
 #[tokio::test]
 async fn deleting_a_conversation_latest_response_clears_its_pointer_and_keeps_items() {
     let pool = pool().await;

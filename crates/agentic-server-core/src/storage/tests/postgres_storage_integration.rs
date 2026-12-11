@@ -416,6 +416,16 @@ async fn postgres_lock_wait_is_bounded_without_blocking_other_conversations() {
 
 /// A `queued` background row of `owner` whose lease expires at `lease_expires_at`.
 async fn enqueue_background_row(pool: &DbPool, owner: &str, lease_expires_at: i64) -> String {
+    enqueue_background_row_retained(pool, owner, lease_expires_at, None).await
+}
+
+/// As [`enqueue_background_row`], kept for `retention_ms` once terminal, as a `store: false` response is.
+async fn enqueue_background_row_retained(
+    pool: &DbPool,
+    owner: &str,
+    lease_expires_at: i64,
+    retention_ms: Option<i64>,
+) -> String {
     use agentic_core::storage::models::background::{Claim, claim_in_tx};
     use agentic_core::storage::models::response;
 
@@ -430,6 +440,7 @@ async fn enqueue_background_row(pool: &DbPool, owner: &str, lease_expires_at: i6
         Claim {
             owner,
             lease_expires_at,
+            retention_ms,
         },
     )
     .await
@@ -559,6 +570,177 @@ async fn postgres_background_owner_finishes_its_row_and_recovery_uses_the_index(
     .expect("explain the recovery scan");
     assert!(
         plan.iter().any(|line| line.contains("idx_responses_background_active")),
+        "{plan:#?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
+async fn postgres_deleting_a_response_reaches_past_one_deleted_by_retention_meanwhile() {
+    use agentic_core::storage::models::response::{create_in_tx, delete_in_tx, delete_past_retention_in_tx, get};
+
+    let database_url = std::env::var("TEST_POSTGRES_URL").expect("TEST_POSTGRES_URL must be set");
+    let pool =
+        create_pool_with_schema_and_configs(Some(&database_url), SqliteConfig::default(), PostgresConfig::default())
+            .await
+            .expect("initialize PostgreSQL database");
+    let run = uuid::Uuid::now_v7();
+    let [first, gone, child] = ["first", "gone", "child"].map(|name| format!("resp_{name}_{run}"));
+    let mut tx = pool.begin().await.expect("begin");
+    for (id, previous, history) in [
+        (&first, None, r#"["first"]"#),
+        (&gone, Some(first.as_str()), r#"["first","gone"]"#),
+        (&child, Some(gone.as_str()), r#"["first","gone","child"]"#),
+    ] {
+        create_in_tx(&mut tx, id, None, previous, Some(history), None, None)
+            .await
+            .expect("insert a response");
+    }
+    tx.commit().await.expect("commit");
+    sqlx::query("UPDATE responses SET background_retained_until = 1 WHERE id = $1")
+        .bind(&gone)
+        .execute(pool.as_ref())
+        .await
+        .expect("end its retention");
+
+    // Maintenance has deleted the middle response but not committed, so the client's deletion of the first one
+    // still finds it, and waits for it.
+    let mut maintenance = pool.begin().await.expect("begin");
+    assert!(delete_past_retention_in_tx(&mut maintenance, &gone, 1).await.unwrap());
+    let deletion = tokio::spawn({
+        let (pool, first) = (std::sync::Arc::clone(&pool), first.clone());
+        async move {
+            let mut tx = pool.begin().await.expect("begin");
+            assert!(delete_in_tx(&mut tx, &first).await.expect("delete the first response"));
+            tx.commit().await.expect("commit");
+        }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let waiting = "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
+                       AND wait_event_type = 'Lock' AND query LIKE 'UPDATE responses SET history_item_ids%'";
+        while sqlx::query_scalar::<_, i64>(waiting)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap()
+            == 0
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the client's deletion waits for maintenance");
+    maintenance.commit().await.expect("commit");
+    deletion.await.expect("the client's deletion");
+
+    let child = get(pool.as_ref(), &child).await.unwrap().expect("the child is kept");
+    assert_eq!(child.history_item_ids.as_deref(), Some(r#"["gone","child"]"#));
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
+async fn postgres_store_false_rows_are_kept_from_their_terminal_status_then_deleted() {
+    use agentic_core::storage::BackgroundStatus::{Cancelled, Completed, Failed, InProgress, Queued};
+    use agentic_core::storage::models::background::{FinishedRow, Writer, finish_in_tx, hold_in_tx, transition};
+    use agentic_core::storage::models::response::{delete_past_retention_in_tx, get, past_retention};
+
+    const RETENTION: i64 = 60_000;
+    let database_url = std::env::var("TEST_POSTGRES_URL").expect("TEST_POSTGRES_URL must be set");
+    let pool =
+        create_pool_with_schema_and_configs(Some(&database_url), SqliteConfig::default(), PostgresConfig::default())
+            .await
+            .expect("initialize PostgreSQL database");
+    let pool = pool.as_ref();
+    let active = [Queued, InProgress];
+    let deadline = async |id: &str| -> Option<i64> {
+        sqlx::query_scalar("SELECT background_retained_until FROM responses WHERE id = $1")
+            .bind(id.to_owned())
+            .fetch_one(pool)
+            .await
+            .expect("read the deadline")
+    };
+    let finished = enqueue_background_row_retained(pool, "bgo_a", i64::MAX, Some(RETENTION)).await;
+    let cancelled = enqueue_background_row_retained(pool, "bgo_a", i64::MAX, Some(RETENTION)).await;
+    let lost = enqueue_background_row_retained(pool, "bgo_a", 1_000, Some(RETENTION)).await;
+    let stored = enqueue_background_row(pool, "bgo_a", i64::MAX).await;
+
+    // Running starts no retention; each terminal writer starts it when it writes.
+    assert!(
+        transition(pool, &finished, &[Queued], Writer::Owner("bgo_a"), InProgress, "{}")
+            .await
+            .unwrap()
+    );
+    assert_eq!(deadline(&finished).await, None);
+    let before = chrono::Utc::now().timestamp_millis();
+    let mut tx = pool.begin().await.expect("begin");
+    assert!(hold_in_tx(&mut tx, &finished, "bgo_a").await.unwrap());
+    let row = FinishedRow {
+        id: &finished,
+        history_item_ids: "[]",
+        snapshot: "{}",
+        metadata: "{}",
+    };
+    finish_in_tx(&mut tx, row, Completed).await.expect("finish");
+    tx.commit().await.expect("commit");
+    assert!(
+        transition(pool, &cancelled, &active, Writer::Client, Cancelled, "{}")
+            .await
+            .unwrap()
+    );
+    let after = chrono::Utc::now().timestamp_millis();
+    for id in [&finished, &cancelled] {
+        let until = deadline(id).await.expect("a deadline");
+        assert!(
+            (before + RETENTION..=after + RETENTION).contains(&until),
+            "{id}: {until}"
+        );
+    }
+    assert!(
+        transition(pool, &lost, &active, Writer::Recovery { now: 5_000 }, Failed, "{}")
+            .await
+            .unwrap()
+    );
+    assert_eq!(deadline(&lost).await, Some(5_000 + RETENTION));
+    assert!(
+        transition(pool, &stored, &active, Writer::Client, Cancelled, "{}")
+            .await
+            .unwrap()
+    );
+    assert_eq!(deadline(&stored).await, None, "a stored row is kept");
+
+    // Reads hide a row past its deadline; deletion takes it at its deadline, not before.
+    assert!(get(pool, &lost).await.unwrap().is_none());
+    assert!(get(pool, &finished).await.unwrap().is_some());
+    let at = 5_000 + RETENTION;
+    assert!(!past_retention(pool, at - 1, 100).await.unwrap().contains(&lost));
+    assert!(past_retention(pool, at, 100).await.unwrap().contains(&lost));
+    let mut tx = pool.begin().await.expect("begin");
+    assert!(!delete_past_retention_in_tx(&mut tx, &finished, at).await.unwrap());
+    assert!(delete_past_retention_in_tx(&mut tx, &lost, at).await.unwrap());
+    tx.commit().await.expect("commit");
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM responses WHERE id = $1 OR id = $2")
+        .bind(&lost)
+        .bind(&stored)
+        .fetch_one(pool)
+        .await
+        .expect("count");
+    assert_eq!(remaining, 1, "only the stored row is left");
+
+    // The deletion scan's predicate matches the partial index.
+    let mut connection = pool.acquire().await.expect("acquire");
+    sqlx::query("SET enable_seqscan = off")
+        .execute(&mut *connection)
+        .await
+        .expect("prefer index scans");
+    let plan: Vec<String> = sqlx::query_scalar(
+        "EXPLAIN SELECT id FROM responses WHERE background_retained_until <= 1 \
+         ORDER BY background_retained_until, id LIMIT 100",
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .expect("explain the deletion scan");
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("idx_responses_background_retained_until")),
         "{plan:#?}"
     );
 }

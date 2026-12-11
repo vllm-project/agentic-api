@@ -579,6 +579,22 @@ finished first; a cancelled or failed response leaves the conversation unchanged
 `input_items` lists the input meanwhile, under the IDs the conversation later
 holds. `created_at` keeps the admission time.
 
+With `store: false`, the response is kept only for a while, as OpenAI keeps one
+(the `background-store-false` recording). Until then it is queued, retrieved,
+listed, continued with `previous_response_id`, cancelled, and deleted as a stored
+background response is, and reports `"store": false`; in a `conversation`, its
+input and output join the conversation as above. Its retention starts when it
+reaches a terminal status and lasts `background_store_false_retention_seconds`
+(below); a running response is kept however long it runs. After that, retrieval,
+`input_items`, cancel, and `DELETE` return `404`, and `previous_response_id` returns
+`400` with `code: "previous_response_not_found"`. Its conversation keeps the items.
+Unlike after [`DELETE`](#delete-v1responsesresponse_id), a stored response that
+continued it keeps the context it inherited, including one still running when the
+retention ends. The gateway deletes the expired response an hour later. As with
+`DELETE`, the rows that hold its input and output items stay in the database. OpenAI's
+[data controls](https://developers.openai.com/api/docs/guides/your-data) say it
+keeps such a response "for roughly 10 minutes" and then deletes it.
+
 The `background-edges` recordings show the same on OpenAI and the gateway when
 other requests meet a background response:
 
@@ -601,20 +617,16 @@ turns that answer one call. This is tracked in
 
 | Request | Result |
 | --- | --- |
-| `store: false` | `400`, `code: "unsupported_value"`, `param: "store"` |
 | `stream: true` | `400`, `code: "unsupported_value"`, `param: "stream"` |
 | `multi_agent.enabled: true`, also when inherited from `previous_response_id` | `400`, `code: "unsupported_value"`, `param: "multi_agent"` |
 | Running and queued jobs already at the limits below | `503`, `type: "server_error"`, `code: "background_capacity_exceeded"` |
 | The gateway is shutting down | `503`, `type: "server_error"`, `code: "server_shutting_down"` |
 
-OpenAI also runs `store: false` background responses: the `background` recording
-shows `200` with `status: "queued"`, and OpenAI's background guide says it stores
-such a response temporarily, without saying for how long. It also streams a
-background response created with `stream: true`, and replays or resumes that
-stream from `starting_after` while the response runs (the `background-stream`
-recording). The gateway does not do either yet; both are tracked in
+OpenAI also streams a background response created with `stream: true`, and
+replays or resumes that stream from `starting_after` while the response runs (the
+`background-stream` recording). The gateway does not yet; this is tracked in
 [the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608),
-which the `store` and `stream` errors above link.
+which the `stream` error above links.
 
 `background_options` (`completion_window`, `continuation_id`) is not supported:
 any value other than `null` returns `400` with `code: "unsupported_parameter"` and
@@ -629,6 +641,7 @@ environment (the environment wins):
 | `background_max_concurrent` | `AGENTIC_BACKGROUND_MAX_CONCURRENT` | `16` | Jobs that run at once; at least `1` |
 | `background_max_queued` | `AGENTIC_BACKGROUND_MAX_QUEUED` | `64` | Admitted jobs that wait as `queued`; `0` admits only running jobs |
 | `background_timeout_seconds` | `AGENTIC_BACKGROUND_TIMEOUT_SECONDS` | `1800` | Run time per job from `in_progress`; at least `1`. A job past it is `failed` |
+| `background_store_false_retention_seconds` | `AGENTIC_BACKGROUND_STORE_FALSE_RETENTION_SECONDS` | `600` | How long a `store: false` background response is kept after its terminal status; at least `1`, at most `3153600000` (100 years). The instance that admits it decides |
 
 The instance that admitted a job owns its row and renews a 30-second lease on it
 every 10 seconds. Cancellation and deletion work from any instance that shares the
@@ -717,7 +730,8 @@ See [Model capability policies](#model-capability-policies) for the limits the g
 Returns the stored snapshot of a response created with `store: true`, including
 status, usage, and that turn's output, without calling the upstream model. A
 [background response](#background-mode) reports its current status, including
-`queued` and `in_progress`.
+`queued` and `in_progress`; a `store: false` one is returned until its retention
+ends.
 Unknown IDs return `404`. Records created before snapshot storage, or through
 history-only APIs, return `409`. Request-scoped MCP credentials are stripped
 before storage. When OIDC is disabled and `OPENAI_API_KEY` is nonempty, callers

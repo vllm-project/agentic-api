@@ -139,4 +139,23 @@ impl ResponseStore {
     pub(crate) async fn expired_background(&self, now: i64, limit: i64) -> StoreResult<Vec<String>> {
         Ok(background::expired(self.pool()?, now, limit).await?)
     }
+
+    /// Delete up to `limit` `store: false` background responses whose retention ended at or before `ended_by`; their
+    /// descendants keep the context they inherited. Returns how many it listed, deleted or already gone; a disabled
+    /// store holds none.
+    ///
+    /// # Errors
+    /// Returns an error if a query or deletion fails.
+    pub(crate) async fn delete_past_retention(&self, ended_by: i64, limit: i64) -> StoreResult<usize> {
+        let Some(pool) = self.pool.as_deref() else {
+            return Ok(0);
+        };
+        let ids = response::past_retention(pool, ended_by, limit).await?;
+        for id in &ids {
+            let mut tx = pool.begin().await?;
+            response::delete_past_retention_in_tx(&mut tx, id, ended_by).await?;
+            tx.commit().await?;
+        }
+        Ok(ids.len())
+    }
 }

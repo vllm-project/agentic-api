@@ -154,6 +154,8 @@ max_stream_event_bytes = 16777216
 background_max_concurrent = 16
 background_max_queued = 64
 background_timeout_seconds = 1800
+# How long a `store: false` background response is kept after it finishes.
+background_store_false_retention_seconds = 600
 
 [models."Qwen/Qwen3-VL-8B-Instruct"]
 # Input modalities to advertise for this served model ID.
@@ -286,11 +288,14 @@ YOU_API_KEY="<your-you.com-api-key>" agentic-server
 ## Background responses
 
 The `[responses]` background settings above bound HTTP `background: true` requests.
-`AGENTIC_BACKGROUND_MAX_CONCURRENT`, `AGENTIC_BACKGROUND_MAX_QUEUED`, and
-`AGENTIC_BACKGROUND_TIMEOUT_SECONDS` override the corresponding file values.
-Concurrency and timeout must be at least one; a zero queue admits only running jobs.
+`AGENTIC_BACKGROUND_MAX_CONCURRENT`, `AGENTIC_BACKGROUND_MAX_QUEUED`,
+`AGENTIC_BACKGROUND_TIMEOUT_SECONDS`, and
+`AGENTIC_BACKGROUND_STORE_FALSE_RETENTION_SECONDS` override the corresponding file
+values. Concurrency, timeout, and retention must be at least one; a zero queue admits
+only running jobs.
 A full instance returns `503 background_capacity_exceeded`. The timeout starts when
-the job enters `in_progress`, and expired jobs become `failed`.
+the job enters `in_progress`, and expired jobs become `failed`. A `store: false`
+response is deleted once its retention, which starts when it finishes, ends.
 
 Jobs require storage and currently support non-streaming, single-agent HTTP requests.
 Replicas sharing a database coordinate through renewable job leases; keep their

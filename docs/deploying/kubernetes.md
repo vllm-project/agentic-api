@@ -300,6 +300,11 @@ the older pods reject `background: true`, answer `POST /v1/responses/{response_i
 continue from a running background response as if it had no history; finish the rollout before clients rely on
 background mode.
 
+Migration `0015_background_retention.sql` likewise only adds two nullable columns and a partial index to `responses`.
+Until every pod runs the new release, the older pods reject `background: true` with `store: false`, and such a
+response that an older pod cancels or marks `failed` never expires and must be deleted with `DELETE`; finish the
+rollout before clients rely on it.
+
 Background jobs run in the pod that admitted them. Stopping a pod stops its jobs: the bounded drain records each
 running or queued background response `failed`, so a rolling update or scale-down fails in-flight background
 responses and clients must retry them. A pod that exits without draining leaves rows that another pod fails once their
@@ -308,8 +313,8 @@ must agree to within a few seconds. See [background mode](../api/index.md#backgr
 
 For a supervisor-managed schema:
 
-1. apply all missing repository migrations in order through `0014_background_responses.sql`, including
-   `0013_file_search_purpose.sql`, in a release job before updating the Deployment;
+1. apply all missing repository migrations in order through `0015_background_retention.sql`, in a release job before
+   updating the Deployment;
 2. verify the target schema and any required compatibility upgrades;
 3. set `AGENTIC_API_SCHEMA_READY=1` in the gateway ConfigMap; and
 4. roll out the gateway only after the release job succeeds.

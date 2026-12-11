@@ -163,9 +163,9 @@ async fn spawn_model(
     (url, server)
 }
 
-/// Poll the gateway until a background response leaves `queued` and `in_progress`, as the recorder polled the provider
+/// Poll the gateway until a background response's status satisfies `reached`, as the recorder polled the provider
 /// before its next call.
-async fn wait_finished(client: &reqwest::Client, url: &str, id: &str) {
+async fn wait_status(client: &reqwest::Client, url: &str, id: &str, reached: impl Fn(&str) -> bool) {
     let polled = tokio::time::timeout(WAIT, async {
         loop {
             let text = client
@@ -178,14 +178,19 @@ async fn wait_finished(client: &reqwest::Client, url: &str, id: &str) {
                 .await
                 .unwrap();
             let response: Value = serde_json::from_str(&text).unwrap();
-            if !matches!(response["status"].as_str(), Some("queued" | "in_progress")) {
+            if reached(response["status"].as_str().unwrap_or_default()) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
     .await;
-    assert!(polled.is_ok(), "{id} did not finish");
+    assert!(polled.is_ok(), "{id} did not reach the recorded status");
+}
+
+/// Poll the gateway until a background response leaves `queued` and `in_progress`.
+async fn wait_finished(client: &reqwest::Client, url: &str, id: &str) {
+    wait_status(client, url, id, |status| !matches!(status, "queued" | "in_progress")).await;
 }
 
 /// A gateway with a mocked model for one recording, torn down by [`Replay::finish`].
@@ -226,6 +231,13 @@ impl Replay {
         wait_finished(&self.client, &self.url, &self.ids[recorded_id]).await;
     }
 
+    async fn wait_running(&self, recorded_id: &str) {
+        wait_status(&self.client, &self.url, &self.ids[recorded_id], |status| {
+            status == "in_progress"
+        })
+        .await;
+    }
+
     async fn finish(mut self) {
         self.gateway.kill().await.unwrap();
         self.gateway.wait().await.unwrap();
@@ -235,11 +247,14 @@ impl Replay {
     }
 }
 
-async fn replay_background(provider: &str, turns: &[Value]) {
-    let mut replay = Replay::start(turns, []).await;
-    let reference = cassette("background", "openai").expect("OpenAI reference is required for error contracts");
+/// Replays `suite` in order, pairing the gateway's turns with `OpenAI`'s. After a background create, waits as the
+/// recorder waited: for the long prompt to run, which it does until a cancel stops it, and for any other turn to finish.
+async fn replay_background(suite: &str, provider: &str) {
+    let turns = cassette(suite, provider).expect("required Responses recording missing");
+    let reference = cassette(suite, "openai").expect("OpenAI reference is required for error contracts");
+    let mut replay = Replay::start(&turns, []).await;
     for (index, turn) in turns.iter().enumerate() {
-        let location = format!("background/{provider} t{}", index + 1);
+        let location = format!("{suite}/{provider} t{} {}", index + 1, case(turn));
         let expected = if provider == "openai" {
             turn
         } else {
@@ -247,36 +262,38 @@ async fn replay_background(provider: &str, turns: &[Value]) {
         };
         replay.turn(turn, expected, &location).await;
         let request = &turn["request"];
-        if request["body"]["background"] == true
-            && turn["response"]["status_code"] == 200
-            && !last_input(&request["body"]["input"]).starts_with(LONG_PROMPT)
-        {
-            replay
-                .wait_finished(turn["response"]["body"]["id"].as_str().unwrap())
-                .await;
+        if request["body"]["background"] == true && turn["response"]["status_code"] == 200 {
+            let recorded = turn["response"]["body"]["id"].as_str().unwrap();
+            if last_input(&request["body"]["input"]).starts_with(LONG_PROMPT) {
+                replay.wait_running(recorded).await;
+            } else {
+                replay.wait_finished(recorded).await;
+            }
         }
     }
     replay.finish().await;
 }
 
-/// The recorded `store: false` background request, the last turn, is not replayed: `OpenAI` queues it, while the
-/// gateway rejects it with `400` until it can keep an unstored response for polling.
-async fn replay_recording(provider: &str, unstored_status: u64) {
-    let turns = cassette("background", provider).expect("required Responses recording missing");
-    let (last, replayed) = turns.split_last().unwrap();
-    assert_eq!(last["request"]["body"]["store"], false);
-    assert_eq!(last["response"]["status_code"], unstored_status);
-    replay_background(provider, replayed).await;
-}
-
 #[tokio::test]
 async fn replay_background_openai() {
-    replay_recording("openai", 200).await;
+    replay_background("background", "openai").await;
 }
 
 #[tokio::test]
 async fn replay_background_gateway() {
-    replay_recording("gateway", 400).await;
+    replay_background("background", "gateway").await;
+}
+
+/// `background-store-false`: a `store: false` background response, retrieved, listed, continued, cancelled, and
+/// deleted while it is kept, and a conversation turn.
+#[tokio::test]
+async fn replay_background_store_false_openai() {
+    replay_background("background-store-false", "openai").await;
+}
+
+#[tokio::test]
+async fn replay_background_store_false_gateway() {
+    replay_background("background-store-false", "gateway").await;
 }
 
 /// Replays `background-edges`. A case's background turn runs until the turn that retrieves it, where the recorder

@@ -37,8 +37,12 @@ impl Default for LeaseTiming {
     }
 }
 
-/// Expired rows recovery reads per query.
+/// Rows recovery, and deletion after retention, read per query.
 pub(super) const RECOVERY_BATCH: i64 = 100;
+
+/// How long maintenance keeps a `store: false` response past its retention, hidden from reads. A turn that continued
+/// it before then may still be running, and storing that turn needs its parent's row.
+const DELETE_AFTER_RETENTION_MS: i64 = 60 * 60 * 1000;
 
 /// Background jobs of one gateway instance.
 ///
@@ -210,6 +214,27 @@ impl BackgroundJobs {
         }
     }
 
+    /// Delete every `store: false` background response whose retention ended an hour ago or more, as maintenance
+    /// does. Reads treat a response as missing from the end of its retention.
+    ///
+    /// # Errors
+    /// Returns a storage error when the responses cannot be listed or deleted.
+    pub async fn delete_past_retention(&self) -> ExecutorResult<usize> {
+        let ended_by = now_millis() - DELETE_AFTER_RETENTION_MS;
+        let mut deleted = 0;
+        loop {
+            let listed = self
+                .inner
+                .responses
+                .delete_past_retention(ended_by, RECOVERY_BATCH)
+                .await?;
+            deleted += listed;
+            if i64::try_from(listed).is_ok_and(|listed| listed < RECOVERY_BATCH) {
+                return Ok(deleted);
+            }
+        }
+    }
+
     /// Stop admitting and cancel every job. Each job records its row `failed`.
     pub fn begin_shutdown(&self) {
         self.inner.admitted.close();
@@ -289,6 +314,11 @@ impl BackgroundJob {
 
     pub(crate) fn timeout(&self) -> Duration {
         self.jobs.inner.config.timeout
+    }
+
+    /// How long a `store: false` response is kept once finished, in stored milliseconds.
+    pub(crate) fn store_false_retention_ms(&self) -> i64 {
+        self.jobs.inner.config.store_false_retention_ms()
     }
 
     /// Whether the instance is shutting down rather than this job being cancelled.

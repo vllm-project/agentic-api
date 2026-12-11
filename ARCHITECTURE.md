@@ -245,7 +245,10 @@ persist the turn. Clients supply the complete item history in `input`, including
 prior output items and tool call outputs. `previous_response_id` still loads an
 available stored parent; `store: false` prevents the new response from being stored.
 An explicit `conversation` loads its stored history, but `store: false` does not
-append the new input/output items or store the response.
+append the new input/output items or store the response. A background response is
+the exception: OpenAI keeps a `store: false` one for polling, so the gateway stores it
+like any background turn, conversation items included, and deletes the response after
+its retention ends (see `executor/background.rs` below).
 
 `UpstreamRequest` carries `store:false` whenever gateway storage is disabled.
 Typed admission still rejects unsupported body shapes. Provider reasoning context
@@ -1025,7 +1028,7 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
 - **`persist.rs`** — `persist`, the one path from a finished turn to storage (`persist_turn`
   and `commit` are thin public wrappers). It applies the request's storage policy
   (`should_persist`: a no-session `store: false` turn is not written; a standalone
-  compaction is always written), builds the turn's metadata and items, owns the session
+  compaction and a background turn are always written), builds the turn's metadata and items, owns the session
   checkpoint and transient-parent promotion, and routes to `ConversationHandler` or
   `ResponseHandler` in `modes/`, which only write.
 - **`compaction.rs`** — `compact_response()` (the explicit `/v1/responses/compact`
@@ -2054,6 +2057,18 @@ active row with an expired lease; live instances, including this one, keep their
 Retrieval reads by response ID with no principal check, like every stored-response route
 ([#107](https://github.com/vllm-project/agentic-api/issues/107)).
 
+A `store: false` row carries `background_retention_ms` from the admitting instance's
+`background_store_false_retention_seconds`, and every terminal update above sets
+`background_retained_until` to that long after it writes; a running row has no deadline.
+`storage::models::response::get` treats a row past its deadline as missing, so retrieval,
+`input_items`, continuation, cancel, and `DELETE` agree on it. A turn that continued the
+response before then may still be running, so `ResponseStore::insert` still finds its row,
+and the server's 10-second maintenance tick deletes the row only an hour later
+(`BackgroundJobs::delete_past_retention`). This is not the deletion `DELETE` makes: no
+client asked for it, so descendants keep the context they inherited. The deleted row's
+children take its parent as their `previous_response_id`, so a later `DELETE` of an earlier
+response still reaches them. Its `items` rows stay.
+
 ### `storage/` — persistence
 
 - **`pool.rs`** — `DbPool = sqlx::Pool<sqlx::Any>`, driver-agnostic across SQLite and
@@ -2234,7 +2249,8 @@ What a continuation sees, and therefore what each turn's list holds, follows Ope
   turn may not resend an item the conversation or response chain it continues already holds: it gets the error for an
   ID repeated in its input, before inference. An unstored turn is not checked.
 - **Deletion.** Deleting a response removes its rows from every descendant's `history_item_ids`, and a turn that
-  was running at the time does not restore them.
+  was running at the time does not restore them. A `store: false` background response whose retention ends leaves its
+  descendants' history as it is.
 - **Conversations.** A conversation turn stores the history it started from plus its own items, appended at commit
   after whatever the conversation holds then. A turn that answers a pending call, or runs with multi-agent enabled,
   must still continue the latest turn, and is refused with `conversation_locked` otherwise.
