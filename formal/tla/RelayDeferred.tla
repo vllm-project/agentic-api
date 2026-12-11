@@ -8,14 +8,18 @@
 \* emits several frames (added, delta, done). Arrival rank (arrival) is a
 \* separate total order, and provider frames are accepted in that order, so
 \* indices may interleave. DeferredFrames keeps its queue sorted by
-\* (index, arrival), so release preserves the arrival order of frames that
-\* share one output index. A frame is popped only after the sink accepts it,
-\* and only one send is in flight at a time because the relay awaits each sink
-\* send; a cancelled/failed send keeps the frame and its byte charge.
-\* begin_round refuses a new round while frames remain deferred. Terminal
-\* frames are withheld from accept and emitted after persistence.
-\* deliveredOrder records what the sink observed, so the ordering claims are
-\* checked rather than assumed.
+\* (index, arrival), so a release pops the queue front: within one release,
+\* deferred frames leave in non-decreasing index order and, for one index, in
+\* arrival order. A release cannot see frames that have not arrived, so the
+\* ordering guarantee is per release window, not across the whole stream: a
+\* lower index that arrives after an earlier release is delivered later.
+\* A frame is popped only after the sink accepts it, and only one send is in
+\* flight at a time because the relay awaits each sink send; a cancelled/failed
+\* send keeps the frame and its byte charge. begin_round refuses a new round
+\* while frames remain deferred. Terminal frames are withheld from accept and
+\* emitted after persistence. deliveredOrder and deliveryRelease record what
+\* the sink observed and in which release, so the ordering claims are checked
+\* rather than assumed.
 EXTENDS Naturals, FiniteSets, Sequences
 
 CONSTANTS
@@ -30,6 +34,9 @@ CONSTANTS
 
 None == "none"
 
+\* Enough release ids to cover every frame plus rejected/re-popped sends.
+MAXR == Cardinality(F) * (MAXB + 1)
+
 VARIABLES
     location,        \* F -> "unseen" | "deferred" | "delivered" | "withheld"
     ord,             \* F -> 1..MAXI: output index (may repeat)
@@ -41,10 +48,13 @@ VARIABLES
     phase,           \* "open" | "terminal_withheld" | "closed"
     seq,             \* delivered sequence counter
     deliveredOrder,  \* sequence of frames in the order the sink accepted them
-    deferredOrigin   \* SUBSET F: frames that were buffered at least once
+    deferredOrigin,  \* SUBSET F: frames that were buffered at least once
+    inRelease,       \* TRUE while a release call is draining the queue
+    release,         \* id of the current release (0 before the first)
+    deliveryRelease  \* sequence of release ids parallel to deliveredOrder
 
 vars == <<location, ord, arrival, window, deferred, inFlight, bytes, phase, seq,
-          deliveredOrder, deferredOrigin>>
+          deliveredOrder, deferredOrigin, inRelease, release, deliveryRelease>>
 
 TypeOK ==
     /\ location \in [F -> {"unseen", "deferred", "delivered", "withheld"}]
@@ -59,6 +69,9 @@ TypeOK ==
     /\ seq \in 0..Cardinality(F)
     /\ deliveredOrder \in Seq(F)
     /\ deferredOrigin \subseteq F
+    /\ inRelease \in BOOLEAN
+    /\ release \in 0..MAXR
+    /\ deliveryRelease \in Seq(0..MAXR)
 
 \* Explore every output-index assignment (repeats allowed) and every provider
 \* arrival permutation, so ordering cannot be established by one degenerate map.
@@ -75,6 +88,9 @@ Init ==
     /\ seq = 0
     /\ deliveredOrder = <<>>
     /\ deferredOrigin = {}
+    /\ inRelease = FALSE
+    /\ release = 0
+    /\ deliveryRelease = <<>>
 
 \* Provider frames arrive in `arrival` order; indices may repeat or interleave.
 IsNext(f) == \A g \in F: location[g] = "unseen" => arrival[f] <= arrival[g]
@@ -87,16 +103,20 @@ Withholds(f) == window /= 0 /\ ord[f] >= window
 
 AcceptDirect(f) ==
     /\ phase = "open"
+    /\ ~inRelease
     /\ location[f] = "unseen"
     /\ IsNext(f)
     /\ ~Withholds(f)
     /\ location' = [location EXCEPT ![f] = "delivered"]
     /\ seq' = seq + 1
     /\ deliveredOrder' = Append(deliveredOrder, f)
-    /\ UNCHANGED <<ord, arrival, window, deferred, inFlight, bytes, phase, deferredOrigin>>
+    /\ deliveryRelease' = Append(deliveryRelease, 0)
+    /\ UNCHANGED <<ord, arrival, window, deferred, inFlight, bytes, phase, deferredOrigin,
+                   inRelease, release>>
 
 AcceptDeferred(f) ==
     /\ phase = "open"
+    /\ ~inRelease
     /\ location[f] = "unseen"
     /\ IsNext(f)
     /\ Withholds(f)
@@ -105,17 +125,19 @@ AcceptDeferred(f) ==
     /\ deferred' = deferred \cup {f}
     /\ deferredOrigin' = deferredOrigin \cup {f}
     /\ bytes' = bytes + 1
-    /\ UNCHANGED <<ord, arrival, window, inFlight, seq, phase, deliveredOrder>>
+    /\ UNCHANGED <<ord, arrival, window, inFlight, seq, phase, deliveredOrder, inRelease,
+                   release, deliveryRelease>>
 
 \* Terminal frames are withheld from accept; the engine emits them later.
 WithholdTerminal(f) ==
     /\ phase = "open"
+    /\ ~inRelease
     /\ location[f] = "unseen"
     /\ IsNext(f)
     /\ location' = [location EXCEPT ![f] = "withheld"]
     /\ phase' = "terminal_withheld"
     /\ UNCHANGED <<ord, arrival, window, deferred, inFlight, bytes, seq, deliveredOrder,
-                   deferredOrigin>>
+                   deferredOrigin, inRelease, release, deliveryRelease>>
 
 \* DeferredFrames keeps the queue sorted by (index, arrival), so its front is
 \* the lowest output index and the earliest arrival within that index.
@@ -126,63 +148,87 @@ ReleaseBefore(f, g) ==
 MinRelease(f) == \A g \in deferred: ReleaseBefore(f, g)
 MinIndex(f) == \A g \in deferred: ord[f] <= ord[g]
 
-\* Do not release a frame before every earlier release-key frame has arrived.
-\* The relay only pops frames the current release admits; a frame whose
-\* predecessor has not been ingested yet stays queued behind it.
-NoEarlierUnseen(f) == \A g \in F: location[g] = "unseen" => ~ReleaseBefore(g, f)
+\* A release starts with no send in flight and only sees the frames already
+\* buffered. It pops the queue front, so the frames it delivers are in
+\* non-decreasing output-index order (and arrival order within one index).
+BeginRelease ==
+    /\ phase \in {"open", "terminal_withheld"}
+    /\ ~inRelease
+    /\ inFlight = {}
+    /\ deferred /= {}
+    /\ release < MAXR
+    /\ inRelease' = TRUE
+    /\ release' = release + 1
+    /\ UNCHANGED <<location, ord, arrival, window, deferred, inFlight, bytes, phase, seq,
+                   deliveredOrder, deferredOrigin, deliveryRelease>>
 
-\* A release admits the queue front, so a frame stays queued until every
-\* earlier release-key frame has arrived. Only one send is in flight at a time
-\* (the relay awaits each sink send). ORDER selects the queue order; STABLE
-\* additionally forbids releasing a later arrival within one index.
+\* Only the current release may pop, and it pops the queue front. The guard
+\* looks at `deferred` (frames already buffered) only; it never looks at the
+\* location of unseen frames, because the relay cannot see frames that have not
+\* arrived. ORDER selects the queue order; STABLE additionally forbids releasing
+\* a later arrival within one index.
 PopForSend(f) ==
     /\ phase \in {"open", "terminal_withheld"}
+    /\ inRelease
     /\ f \in deferred
     /\ inFlight = {}
-    /\ NoEarlierUnseen(f)
     /\ (IF ORDER THEN (IF STABLE THEN MinRelease(f) ELSE MinIndex(f)) ELSE TRUE)
     /\ deferred' = deferred \ {f}
     /\ inFlight' = inFlight \cup {f}
     /\ UNCHANGED <<location, ord, arrival, window, bytes, seq, phase, deliveredOrder,
-                   deferredOrigin>>
+                   deferredOrigin, inRelease, release, deliveryRelease>>
 
 \* Sink accepts the frame: consume sequence, mark delivered, keep byte refund.
 SinkAccept(f) ==
+    /\ inRelease
     /\ f \in inFlight
     /\ location' = [location EXCEPT ![f] = "delivered"]
     /\ inFlight' = inFlight \ {f}
     /\ seq' = seq + 1
     /\ deliveredOrder' = Append(deliveredOrder, f)
+    /\ deliveryRelease' = Append(deliveryRelease, release)
     /\ bytes' = bytes - 1
-    /\ UNCHANGED <<ord, arrival, window, deferred, phase, deferredOrigin>>
+    /\ UNCHANGED <<ord, arrival, window, deferred, phase, deferredOrigin, inRelease, release>>
 
 \* A cancelled/failed send keeps the frame deferred and refunds nothing.
 SinkReject(f) ==
+    /\ inRelease
     /\ f \in inFlight
     /\ location' = [location EXCEPT ![f] = "deferred"]
     /\ inFlight' = inFlight \ {f}
     /\ deferred' = deferred \cup {f}
-    /\ UNCHANGED <<ord, arrival, window, bytes, seq, phase, deliveredOrder, deferredOrigin>>
+    /\ UNCHANGED <<ord, arrival, window, bytes, seq, phase, deliveredOrder, deferredOrigin,
+                   inRelease, release, deliveryRelease>>
+
+EndRelease ==
+    /\ inRelease
+    /\ inFlight = {}
+    /\ inRelease' = FALSE
+    /\ UNCHANGED <<location, ord, arrival, window, deferred, inFlight, bytes, phase, seq,
+                   deliveredOrder, deferredOrigin, release, deliveryRelease>>
 
 \* After persistence, withheld terminal frames are emitted and the relay closes
 \* only when no deferred/in-flight frames remain.
 EmitTerminalAndClose ==
     /\ phase = "terminal_withheld"
+    /\ ~inRelease
     /\ deferred = {}
     /\ inFlight = {}
     /\ \A f \in F: location[f] \in {"delivered", "withheld"}
     /\ phase' = "closed"
     /\ seq' = seq + 1
     /\ UNCHANGED <<location, ord, arrival, window, deferred, inFlight, bytes, deliveredOrder,
-                   deferredOrigin>>
+                   deferredOrigin, inRelease, release, deliveryRelease>>
 
 Next ==
     \/ \E f \in F: AcceptDirect(f)
     \/ \E f \in F: AcceptDeferred(f)
     \/ \E f \in F: WithholdTerminal(f)
+    \/ BeginRelease
     \/ \E f \in F: PopForSend(f)
     \/ \E f \in F: SinkAccept(f)
     \/ \E f \in F: SinkReject(f)
+    \/ EndRelease
     \/ EmitTerminalAndClose
 
 Spec == Init /\ [][Next]_vars
@@ -202,18 +248,23 @@ BoundedDeferred == Cardinality(deferred) <= MAXB
 \* We only assert it never exceeds the frame count.
 SeqBounded == seq <= Cardinality(F) + 1
 
-\* The delivered sequence records exactly the frames marked delivered, once each.
+\* The delivered sequence records exactly the frames marked delivered, once each,
+\* and the parallel release-id sequence has one entry per delivery.
 DeliveryRecordConsistent ==
     /\ Len(deliveredOrder) = Cardinality({f \in F: location[f] = "delivered"})
+    /\ Len(deliveryRelease) = Len(deliveredOrder)
     /\ \A i, j \in 1..Len(deliveredOrder): i /= j => deliveredOrder[i] /= deliveredOrder[j]
 
-\* Deferred-origin frames are delivered in non-decreasing output-index order.
-\* Repeated indices are allowed; direct deliveries may interleave.
-ReleaseOrdered ==
+\* The relay can only pop frames it has already buffered, so the ordering
+\* guarantee is per release window: within one release, deferred-origin
+\* deliveries are in non-decreasing output-index order. Across releases a
+\* frame that arrived later may have a lower index; the queue cannot see it.
+ReleaseWindowOrdered ==
     \A i, j \in 1..Len(deliveredOrder):
         (i < j
          /\ deliveredOrder[i] \in deferredOrigin
-         /\ deliveredOrder[j] \in deferredOrigin)
+         /\ deliveredOrder[j] \in deferredOrigin
+         /\ deliveryRelease[i] = deliveryRelease[j])
         => ord[deliveredOrder[i]] <= ord[deliveredOrder[j]]
 
 \* Frames of one output item keep their provider arrival order: added, delta,
