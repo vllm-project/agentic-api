@@ -2409,6 +2409,77 @@ async fn test_websocket_generate_false_prewarm_redacts_mcp_runtime_credentials()
     assert!(tool.authorization.is_none());
 }
 
+/// A `generate: false` turn checks a `function` selector against the tools a generating turn offers, so a function
+/// its client tool search loaded may be forced, and a function it did not load is still rejected.
+#[tokio::test]
+async fn test_websocket_generate_false_selector_may_force_a_searched_function() {
+    let mock = MockResponsesServer::start(vec![sse_response("resp_forced", "msg_forced", "FORCED_OK")]).await;
+    let fixture = storage_backed_state(&mock.url).await;
+    let (gateway_url, _gateway) = spawn_gateway(fixture.state.clone()).await;
+    let mut ws = connect_responses_ws(&gateway_url).await;
+    let request = |name: &str, generate: bool, multi_agent: bool| {
+        let mut request = json!({
+            "type": "response.create",
+            "model": "test-model",
+            "input": [
+                {
+                    "type": "tool_search_call",
+                    "id": "tsc_1",
+                    "call_id": "call_search",
+                    "execution": "client",
+                    "arguments": {"query": "weather"}
+                },
+                {
+                    "type": "tool_search_output",
+                    "call_id": "call_search",
+                    "execution": "client",
+                    "tools": [deferred_weather_function()]
+                }
+            ],
+            "tools": [tool_search_declaration()],
+            "tool_choice": {"type": "function", "name": name},
+            "generate": generate,
+            "store": true,
+            "stream": true
+        });
+        if multi_agent {
+            request["multi_agent"] = json!({"enabled": true});
+        }
+        request
+    };
+
+    for multi_agent in [false, true] {
+        for (name, loaded) in [("get_weather", true), ("not_loaded", false)] {
+            send_json(&mut ws, request(name, false, multi_agent)).await;
+            let events = recv_until_completed(&mut ws).await;
+            let terminal = events.last().expect("terminal event");
+            if loaded {
+                assert_eq!(
+                    terminal["type"], "response.completed",
+                    "{name}, {multi_agent}: {terminal}"
+                );
+            } else {
+                assert_eq!(terminal["type"], "error", "{name}, {multi_agent}: {terminal}");
+                assert_eq!(terminal["status"], 400, "{terminal}");
+                assert_eq!(terminal["error"], function_selector_not_found(name), "{terminal}");
+            }
+        }
+    }
+    assert!(
+        mock.request_bodies().await.is_empty(),
+        "a generate: false turn calls no model"
+    );
+
+    // A generating turn accepts the same selector.
+    send_json(&mut ws, request("get_weather", true, false)).await;
+    let events = recv_until_completed(&mut ws).await;
+    let terminal = events.last().expect("terminal event");
+    assert_eq!(terminal["type"], "response.completed", "{terminal}");
+    let requests = mock.request_bodies().await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["tool_choice"]["name"], "get_weather");
+}
+
 #[tokio::test]
 async fn test_websocket_generate_false_rejects_mismatched_search_output_without_persistence() {
     let mock = MockResponsesServer::start(vec![]).await;

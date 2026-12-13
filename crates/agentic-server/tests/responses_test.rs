@@ -1868,6 +1868,33 @@ async fn test_undeclared_function_tool_choice_is_rejected_before_upstream() {
     llm.abort();
 }
 
+/// Only a selector naming no offered tool fails a stream with an HTTP status, as the Responses API does; another tool
+/// configuration error raised before the first event still fails the stream it reports in.
+#[tokio::test]
+async fn test_streaming_reports_other_tool_config_errors_in_the_stream() {
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let response = reqwest::Client::new()
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test",
+            "input": "hi",
+            "stream": true,
+            "tools": [{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}],
+            "tool_choice": {"type": "custom", "name": "not_declared"}
+        }))
+        .send()
+        .await
+        .expect("response request");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.text().await.expect("stream body");
+    assert!(body.contains("invalid tool config"), "{body}");
+    assert!(requests.lock().await.is_empty(), "no inference runs");
+    gateway.abort();
+    llm.abort();
+}
+
 /// A selector stored before undeclared function selectors were rejected still continues when the follow-up sends
 /// neither `tools` nor `tool_choice`: it is forwarded as the version that stored it forwarded it.
 #[tokio::test]
