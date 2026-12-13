@@ -644,28 +644,40 @@ async fn hydration_checks_a_sent_function_selector_and_forwards_an_inherited_one
         request
     };
 
+    // The Responses API's error object: a single selector carries `validation_error`, an `allowed_tools` entry no code.
+    let selector_error = |name: &str, code: Value| {
+        json!({"error": {
+            "message": format!("Tool choice '{name}' not found in 'tools' parameter."),
+            "type": "invalid_request_error",
+            "param": "tool_choice",
+            "code": code
+        }})
+    };
+    let envelope = |error: ExecutorError| {
+        serde_json::from_slice::<Value>(&error.into_response_body()).expect("JSON error envelope")
+    };
     for (tools, choice, expected) in [
         (
             Some(&tools),
             json!({"type": "function", "name": "not_declared"}),
-            "Tool choice 'not_declared' not found in 'tools' parameter.",
+            selector_error("not_declared", json!("validation_error")),
         ),
         (
             Some(&tools),
             undeclared.clone(),
-            "Tool choice 'not_declared' not found in 'tools' parameter.",
+            selector_error("not_declared", Value::Null),
         ),
         (
             None,
             json!({"type": "function", "name": "not_declared"}),
-            "Tool choice 'function' not found in 'tools' parameter.",
+            selector_error("function", json!("validation_error")),
         ),
     ] {
         let error = hydrate(with_selector(tools, &choice, None), &ctx)
             .await
             .expect_err("an undeclared selector is refused");
         assert_eq!(status_of(&error), 400, "{choice}");
-        assert!(error.to_string().contains(expected), "{choice}: {error}");
+        assert_eq!(envelope(error), expected, "{choice}");
     }
 
     // A turn stored before the check, holding a selector that names no declared function.
@@ -693,12 +705,7 @@ async fn hydration_checks_a_sent_function_selector_and_forwards_an_inherited_one
         .await
         .expect_err("a selector the continuation sends is checked against the inherited tools");
     assert_eq!(status_of(&error), 400);
-    assert!(
-        error
-            .to_string()
-            .contains("Tool choice 'not_declared' not found in 'tools' parameter."),
-        "{error}"
-    );
+    assert_eq!(envelope(error), selector_error("not_declared", Value::Null));
 }
 
 #[test]

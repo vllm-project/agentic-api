@@ -1758,6 +1758,17 @@ async fn test_mcp_tool_choice_is_rejected_on_direct_and_typed_routes() {
     llm.abort();
 }
 
+/// The Responses API's envelope for a `tool_choice` naming no offered tool: a single selector carries
+/// `validation_error`, an `allowed_tools` entry no code.
+fn tool_choice_not_found(name: &str, code: Option<&str>) -> serde_json::Value {
+    serde_json::json!({"error": {
+        "message": format!("Tool choice '{name}' not found in 'tools' parameter."),
+        "type": "invalid_request_error",
+        "param": "tool_choice",
+        "code": code
+    }})
+}
+
 #[tokio::test]
 async fn test_undeclared_function_tool_choice_is_rejected_before_upstream() {
     let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
@@ -1765,9 +1776,17 @@ async fn test_undeclared_function_tool_choice_is_rejected_before_upstream() {
     let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
     let client = reqwest::Client::new();
     let tools = serde_json::json!([{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}]);
-    for choice in [
-        serde_json::json!({"type": "function", "name": "not_declared"}),
-        serde_json::json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]}),
+    for (choice, expected) in [
+        (
+            serde_json::json!({"type": "function", "name": "not_declared"}),
+            tool_choice_not_found("not_declared", Some("validation_error")),
+        ),
+        (
+            serde_json::json!({
+                "type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]
+            }),
+            tool_choice_not_found("not_declared", None),
+        ),
     ] {
         for (stream, background, multi_agent) in [
             (false, false, false),
@@ -1799,10 +1818,9 @@ async fn test_undeclared_function_tool_choice_is_rejected_before_upstream() {
                 "stream={stream}, background={background}, multi_agent={multi_agent}, choice={choice}"
             );
             let body: serde_json::Value = response.json().await.expect("error body");
-            let message = body["error"]["message"].as_str().unwrap_or_default();
-            assert!(
-                message.contains("Tool choice 'not_declared' not found in 'tools' parameter."),
-                "stream={stream}, background={background}, multi_agent={multi_agent}, choice={choice}: {body}"
+            assert_eq!(
+                body, expected,
+                "stream={stream}, background={background}, multi_agent={multi_agent}, choice={choice}"
             );
         }
     }
@@ -1841,12 +1859,9 @@ async fn test_undeclared_function_tool_choice_is_rejected_before_upstream() {
         .expect("continuation response");
     assert_eq!(continuation.status(), StatusCode::BAD_REQUEST);
     let continuation_body: serde_json::Value = continuation.json().await.expect("continuation error body");
-    assert!(
-        continuation_body["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Tool choice 'not_declared' not found in 'tools' parameter."),
-        "{continuation_body}"
+    assert_eq!(
+        continuation_body,
+        tool_choice_not_found("not_declared", Some("validation_error"))
     );
     assert_eq!(requests.lock().await.len(), 1);
     gateway.abort();
@@ -2071,13 +2086,7 @@ async fn test_compaction_turn_rejects_an_undeclared_function_selector() {
         let status = response.status();
         let body: serde_json::Value = response.json().await.expect("error body");
         assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
-        let expected = format!("Tool choice '{name}' not found in 'tools' parameter.");
-        assert!(
-            body["error"]["message"]
-                .as_str()
-                .is_some_and(|message| message.contains(&expected)),
-            "{body}"
-        );
+        assert_eq!(body, tool_choice_not_found(name, Some("validation_error")));
     }
     assert!(requests.lock().await.is_empty(), "no compaction summary is requested");
     let stored = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM responses")
@@ -2147,10 +2156,8 @@ async fn test_mcp_function_selector_is_checked_after_discovery() {
                 assert_eq!(requests[sent]["tool_choice"]["name"], name, "{context}");
             } else {
                 assert_eq!(status, StatusCode::BAD_REQUEST, "{context}: {body}");
-                assert!(
-                    body.contains(&format!("Tool choice '{name}' not found in 'tools' parameter.")),
-                    "{context}: {body}"
-                );
+                let body: serde_json::Value = serde_json::from_str(&body).expect("JSON error body");
+                assert_eq!(body, tool_choice_not_found(name, Some("validation_error")), "{context}");
                 assert_eq!(requests.len(), sent, "{context}: no inference runs");
             }
         }
@@ -2209,12 +2216,7 @@ async fn test_function_tool_choice_may_force_a_collaboration_tool() {
             assert_eq!(requests[0]["tool_choice"], forced);
         } else {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-            assert!(
-                body["error"]["message"]
-                    .as_str()
-                    .is_some_and(|message| message.contains("Tool choice 'function' not found in 'tools' parameter.")),
-                "{body}"
-            );
+            assert_eq!(body, tool_choice_not_found("function", Some("validation_error")));
             assert_eq!(
                 requests.lock().await.len(),
                 1,

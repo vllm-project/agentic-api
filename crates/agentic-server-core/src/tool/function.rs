@@ -6,7 +6,7 @@ use crate::types::tools::FunctionToolParam;
 use super::async_execution::async_description;
 use super::codex::NamespaceMap;
 use super::declaration::ToolDeclaration;
-use super::handler::{ToolError, ToolHandler};
+use super::handler::{ToolChoiceSelector, ToolError, ToolHandler};
 use super::registry::{ToolEntry, ToolType};
 
 /// Whether MCP discovery has filled in the tools of the request's declared MCP servers.
@@ -82,7 +82,7 @@ impl FunctionHandler {
     ///
     /// # Errors
     ///
-    /// Returns [`ToolError::Config`] when the named function is absent from
+    /// Returns [`ToolError::ToolChoiceNotFound`] when the named function is absent from
     /// `declarations`.
     pub(crate) fn validate_tool_choice(
         declarations: Option<&[ToolDeclaration]>,
@@ -122,23 +122,25 @@ impl FunctionHandler {
         let unoffered = |name: &str| {
             (names == SelectedNames::All || name.starts_with(MCP_FUNCTION_PREFIX)) && !is_declared_function(name)
         };
-        let missing = |name: &str| {
-            let label = if has_tools { name } else { "function" };
-            ToolError::Config(format!("Tool choice '{label}' not found in 'tools' parameter."))
+        let missing = |name: &str, selector| ToolError::ToolChoiceNotFound {
+            name: if has_tools { name } else { "function" }.to_owned(),
+            selector,
         };
         match choice {
             // A namespace and member that did not resolve to a flattened member.
             ToolChoice::Function {
                 namespace: Some(_),
                 name,
-            } if names == SelectedNames::All => Err(missing(name.as_str())),
-            ToolChoice::Function { namespace: None, name } if unoffered(name.as_str()) => Err(missing(name.as_str())),
+            } if names == SelectedNames::All => Err(missing(name.as_str(), ToolChoiceSelector::Function)),
+            ToolChoice::Function { namespace: None, name } if unoffered(name.as_str()) => {
+                Err(missing(name.as_str(), ToolChoiceSelector::Function))
+            }
             ToolChoice::AllowedTools { tools, .. } => {
                 for tool in tools {
                     if let AllowedTool::Function { name } = tool
                         && unoffered(name.as_str())
                     {
-                        return Err(missing(name.as_str()));
+                        return Err(missing(name.as_str(), ToolChoiceSelector::AllowedToolsEntry));
                     }
                 }
                 Ok(())

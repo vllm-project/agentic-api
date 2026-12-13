@@ -1668,11 +1668,15 @@ async fn function_selector_forces_a_discovered_mcp_tool_by_its_model_name() {
     let Err(error) = ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx)).run().await else {
         panic!("an MCP tool the server does not offer is rejected");
     };
-    assert!(
-        error
-            .to_string()
-            .contains("Tool choice 'mcp__stub__missing' not found in 'tools' parameter."),
-        "{error}"
+    let envelope: Value = serde_json::from_slice(&error.into_response_body()).expect("JSON error envelope");
+    assert_eq!(
+        envelope,
+        json!({"error": {
+            "message": "Tool choice 'mcp__stub__missing' not found in 'tools' parameter.",
+            "type": "invalid_request_error",
+            "param": "tool_choice",
+            "code": "validation_error"
+        }})
     );
     assert!(fixture.request_bodies().await.is_empty(), "no inference runs");
 }

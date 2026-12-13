@@ -32,7 +32,9 @@ pub use declaration::{ToolDeclaration, record_discovered_mcp_tools, registry_too
 pub use executors::{GatewayExecutorRegistration, GatewayExecutors};
 pub use function::FunctionHandler;
 pub(crate) use function::{McpDiscoveryState, SelectedNames};
-pub use handler::{GatewayExecutor, GatewayToolEventPlan, ToolError, ToolHandler, ToolOutput, ToolOutputStatus};
+pub use handler::{
+    GatewayExecutor, GatewayToolEventPlan, ToolChoiceSelector, ToolError, ToolHandler, ToolOutput, ToolOutputStatus,
+};
 pub use mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpError, McpHandler, McpOperation, McpServerEntry};
 pub use ownership::{GatewayBinding, ToolOwnership};
 pub use registry::{GatewayDispatchResult, ToolEntry, ToolRegistry, ToolType};
@@ -83,10 +85,10 @@ pub(crate) fn validate_allowed_built_in_tools(
             }
         };
         if !declared {
-            return Err(ToolError::Config(format!(
-                "Tool choice '{}' not found in 'tools' parameter.",
-                tool.wire_type()
-            )));
+            return Err(ToolError::ToolChoiceNotFound {
+                name: tool.wire_type().to_owned(),
+                selector: ToolChoiceSelector::AllowedToolsEntry,
+            });
         }
     }
     Ok(())

@@ -158,6 +158,18 @@ impl PlannedResult {
     }
 }
 
+/// The `tool_choice` selector that named a tool the request does not offer. The Responses API reports a
+/// function selector with the `validation_error` code and the others with no code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolChoiceSelector {
+    /// `{"type": "function", "name": ...}`.
+    Function,
+    /// A hosted tool's selector, such as `{"type": "file_search"}`.
+    HostedTool,
+    /// An entry of an `allowed_tools` selector.
+    AllowedToolsEntry,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
     #[error("execution failed: {0}")]
@@ -181,6 +193,10 @@ pub enum ToolError {
     /// hosted tool. `param` is the request path, for example `tools[0].async`.
     #[error("Unknown parameter: '{param}'.")]
     UnknownParameter { param: String },
+    /// `tool_choice` names a tool the request does not offer. `name` is the function's name, or the selector's or
+    /// entry's type when it names no function or the request declares no tools, as the Responses API reports it.
+    #[error("Tool choice '{name}' not found in 'tools' parameter.")]
+    ToolChoiceNotFound { name: String, selector: ToolChoiceSelector },
 }
 
 /// Trait implemented by every tool type — client-owned and gateway-owned alike.

@@ -23,10 +23,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'tool error: invalid tool config: Tool choice ''function'' not found
-          in ''tools'' parameter.'
+        message: Tool choice 'function' not found in 'tools' parameter.
         type: invalid_request_error
-        code: invalid_request_error
+        param: tool_choice
+        code: validation_error
 - filename: t2
   request:
     method: POST
@@ -54,10 +54,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'tool error: invalid tool config: Tool choice ''function'' not found
-          in ''tools'' parameter.'
+        message: Tool choice 'function' not found in 'tools' parameter.
         type: invalid_request_error
-        code: invalid_request_error
+        param: tool_choice
+        code: null
 - filename: t3
   request:
     method: POST
@@ -108,10 +108,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'tool error: invalid tool config: Tool choice ''lookup_customer''
-          not found in ''tools'' parameter.'
+        message: Tool choice 'lookup_customer' not found in 'tools' parameter.
         type: invalid_request_error
-        code: invalid_request_error
+        param: tool_choice
+        code: validation_error
 - filename: t4
   request:
     method: POST
@@ -162,10 +162,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'tool error: invalid tool config: Tool choice ''not_declared'' not
-          found in ''tools'' parameter.'
+        message: Tool choice 'not_declared' not found in 'tools' parameter.
         type: invalid_request_error
-        code: invalid_request_error
+        param: tool_choice
+        code: validation_error
 - filename: t5
   request:
     method: POST
@@ -215,50 +215,44 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a2550e-1781-7632-9019-db175daf79b0
+      id: resp_01a264c7-0d21-7203-8a83-d5b588cfd1b6
       object: response
-      created_at: 1796723317
+      created_at: 1796987097
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: reasoning
-        id: rs_984bdecf7317d09d
+        id: rs_9d4ef0aa44373892
         content:
         - type: reasoning_text
           text: 'Thinking Process:
 
-            1.  **Analyze the Input**: The user wants me to reply with exactly the
-            text "OK".
+            1.  **Analyze the Input**: The user says "Reply with only OK."
 
-            2.  **Check Constraints**: "Reply with only OK."
+            2.  **Identify Constraints**: The constraint is strict: "only OK". No
+            extra text, no greetings, no explanations.
 
-            3.  **Formulate Output**: Simply output "OK". No extra text, no formatting
-            (unless standard).
+            3.  **Check Tools**: Not applicable, as the prompt is a direct instruction
+            for a specific reply format.
 
-            4.  **Final Verification**: Matches the constraint. Proceed.✅
+            4.  **Formulate Output**: "OK" exactly.
+
+            5.  **Self-Correction/Verification**: Ensure no extra characters or whitespace.
+            Output exactly "OK".✅
 
             '
         summary: []
-      - type: message
-        id: msg_8dcefc8f6b8da825
-        role: assistant
-        status: completed
-        content:
-        - type: output_text
-          text: <
-          annotations: []
-          logprobs: []
       - type: function_call
-        id: fc_8eac85843bb9c653
-        call_id: chatcmpl-tool-b9b06ff60b136907
+        id: fc_bedf043220d65c08
+        call_id: chatcmpl-tool-91c3e00fd1f452bd
         name: lookup_customer
         namespace: crm
-        arguments: '{"id": "1"}'
+        arguments: '{"id": "example_id"}'
         status: completed
       usage:
         input_tokens: 396
-        output_tokens: 117
-        total_tokens: 513
+        output_tokens: 148
+        total_tokens: 544
         input_tokens_details:
           cached_tokens: 0
         output_tokens_details:
@@ -298,7 +292,7 @@ turns:
         type: function
         namespace: crm
         name: lookup_customer
-      completed_at: 1796723317
+      completed_at: 1796987097
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -366,10 +360,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'tool error: invalid tool config: Tool choice ''lookup_customer''
-          not found in ''tools'' parameter.'
+        message: Tool choice 'lookup_customer' not found in 'tools' parameter.
         type: invalid_request_error
-        code: invalid_request_error
+        param: tool_choice
+        code: validation_error
 - filename: t7
   request:
     method: POST
@@ -419,7 +413,7 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'tool error: invalid tool config: Tool choice ''not_declared'' not
-          found in ''tools'' parameter.'
+        message: Tool choice 'not_declared' not found in 'tools' parameter.
         type: invalid_request_error
-        code: invalid_request_error
+        param: tool_choice
+        code: validation_error

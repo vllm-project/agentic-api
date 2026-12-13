@@ -107,7 +107,9 @@ pub(super) async fn run_stream(
                                     e,
                                     ExecutorError::LLMRequest { .. }
                                         | ExecutorError::LLMTransport { .. }
-                                        | ExecutorError::Tool(ToolError::Config(_))
+                                        | ExecutorError::Tool(
+                                            ToolError::Config(_) | ToolError::ToolChoiceNotFound { .. }
+                                        )
                                 )
                             {
                                 execution.not_delivered();

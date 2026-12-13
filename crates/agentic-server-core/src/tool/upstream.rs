@@ -49,7 +49,7 @@ impl RequestPayload {
     ///
     /// # Errors
     ///
-    /// Returns [`ToolError::Config`] when a `function` selector names a function the model is not offered.
+    /// Returns [`ToolError::ToolChoiceNotFound`] when a `function` selector names a function the model is not offered.
     pub(crate) fn validate_function_tool_choice(
         &self,
         discovery: McpDiscoveryState,

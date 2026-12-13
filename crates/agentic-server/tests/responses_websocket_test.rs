@@ -2111,6 +2111,16 @@ async fn websocket_generate_false_checks_completed_event_before_persistence_or_d
     assert_oversized_local_completion_rejected(true).await;
 }
 
+/// The error object for a `function` selector naming no offered tool, as the Responses API reports it.
+fn function_selector_not_found(name: &str) -> Value {
+    json!({
+        "message": format!("Tool choice '{name}' not found in 'tools' parameter."),
+        "type": "invalid_request_error",
+        "param": "tool_choice",
+        "code": "validation_error"
+    })
+}
+
 /// A local `generate: false` turn checks a `function` selector against the declared tools as a generating turn does,
 /// so it never stores an undeclared name a later continuation would inherit unchecked.
 #[tokio::test]
@@ -2133,13 +2143,8 @@ async fn local_completion_rejects_an_undeclared_function_selector() {
         .await;
         let event = recv_json(&mut ws).await;
         assert_eq!(event["type"], "error", "{event}");
-        let expected = format!("Tool choice '{name}' not found in 'tools' parameter.");
-        assert!(
-            event["error"]["message"]
-                .as_str()
-                .is_some_and(|message| message.contains(&expected)),
-            "{event}"
-        );
+        assert_eq!(event["status"], 400, "{event}");
+        assert_eq!(event["error"], function_selector_not_found(name), "{event}");
     }
     let responses = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM responses")
         .fetch_one(fixture.pool.as_ref())
@@ -2256,12 +2261,8 @@ async fn test_generate_false_mcp_selector_is_checked_by_the_next_generating_turn
         } else {
             let event = recv_json(&mut ws).await;
             assert_eq!(event["type"], "error", "{name}: {event}");
-            assert!(
-                event["error"]["message"]
-                    .as_str()
-                    .is_some_and(|message| message.contains("Tool choice 'mcp__stub__missing' not found")),
-                "{event}"
-            );
+            assert_eq!(event["status"], 400, "{event}");
+            assert_eq!(event["error"], function_selector_not_found(name), "{event}");
             assert_eq!(mock.request_bodies().await.len(), sent, "no inference runs");
         }
     }

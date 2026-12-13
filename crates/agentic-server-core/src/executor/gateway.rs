@@ -412,6 +412,7 @@ impl GatewayScheduler {
                 error @ (ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
                 | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. }
                 | ToolError::InvalidUpstreamToolSearch
                 | ToolError::UpstreamWithheldFunctionCall),
             ) => return Err(ExecutorError::from(error)),
