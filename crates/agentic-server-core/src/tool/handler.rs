@@ -199,6 +199,23 @@ pub enum ToolError {
     ToolChoiceNotFound { name: String, selector: ToolChoiceSelector },
 }
 
+impl ToolError {
+    /// The message a failed gateway tool call returns to the model as its output, or this error when it fails the
+    /// request instead.
+    pub(crate) fn into_call_failure_message(self) -> Result<String, Self> {
+        match self {
+            Self::FileSearch(error) => Ok(error.public_message()),
+            Self::Execution(message) | Self::Config(message) => Ok(message),
+            Self::MissingOutput { .. }
+            | Self::UnknownCallOutput { .. }
+            | Self::UnknownParameter { .. }
+            | Self::ToolChoiceNotFound { .. }
+            | Self::InvalidUpstreamToolSearch
+            | Self::UpstreamWithheldFunctionCall => Err(self),
+        }
+    }
+}
+
 /// Trait implemented by every tool type — client-owned and gateway-owned alike.
 ///
 /// Covers typed validation and normalization: the steps that apply to all

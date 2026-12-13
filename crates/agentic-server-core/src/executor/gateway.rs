@@ -401,21 +401,10 @@ impl GatewayScheduler {
         });
         let (output, status) = match dispatched {
             Ok(output) => (output, GatewayCallStatus::Completed),
-            Err(ToolError::FileSearch(error)) => (
-                execution_error_output(&call, &error.public_message())?,
+            Err(error) => (
+                execution_error_output(&call, &error.into_call_failure_message()?)?,
                 GatewayCallStatus::Failed,
             ),
-            Err(ToolError::Execution(message) | ToolError::Config(message)) => {
-                (execution_error_output(&call, &message)?, GatewayCallStatus::Failed)
-            }
-            Err(
-                error @ (ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. }
-                | ToolError::InvalidUpstreamToolSearch
-                | ToolError::UpstreamWithheldFunctionCall),
-            ) => return Err(ExecutorError::from(error)),
         };
         enforce_gateway_tool_output_size(output.output.len())?;
         response_budget.consume(output.output.len())?;
