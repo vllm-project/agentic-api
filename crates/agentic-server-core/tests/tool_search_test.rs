@@ -1024,13 +1024,10 @@ async fn blocking_accepts_distinct_search_calls_in_native_synthetic_or_mixed_out
         let Either::Left(response) = ExecuteRequest::new(request, context).run().await.expect(case) else {
             panic!("blocking response expected");
         };
-        assert_eq!(response.output.len(), 2, "{case}");
-        assert!(
-            response
-                .output
-                .iter()
-                .all(|item| matches!(item, OutputItem::ToolSearchCall(_)))
-        );
+        let [OutputItem::ToolSearchCall(call)] = response.output.as_slice() else {
+            panic!("{case}: parallel_tool_calls: false must retain only the first search call");
+        };
+        assert_eq!(call.call_id.as_deref(), Some("call_first"), "{case}");
     }
 }
 

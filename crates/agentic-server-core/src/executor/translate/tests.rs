@@ -2081,3 +2081,298 @@ fn buffered_translation_preserves_each_source_events_attribution() {
     assert!(done.get("agent").is_none());
     assert!(done["item"].get("agent").is_none());
 }
+
+fn call_lifecycle_events(index: u32, id: &str, call_id: &str, name: &str, arguments: &str) -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({
+            "type": "response.output_item.added",
+            "output_index": index,
+            "item": {
+                "id": id, "type": "function_call", "call_id": call_id,
+                "name": name, "arguments": "", "status": "in_progress"
+            }
+        }),
+        serde_json::json!({
+            "type": "response.function_call_arguments.delta",
+            "output_index": index, "item_id": id, "call_id": call_id, "delta": arguments
+        }),
+        serde_json::json!({
+            "type": "response.function_call_arguments.done",
+            "output_index": index, "item_id": id, "call_id": call_id, "name": name, "arguments": arguments
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done",
+            "output_index": index,
+            "item": {
+                "id": id, "type": "function_call", "call_id": call_id,
+                "name": name, "arguments": arguments, "status": "completed"
+            }
+        }),
+    ]
+}
+
+fn message_lifecycle_events(index: u32, id: &str, text: &str) -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({
+            "type": "response.output_item.added",
+            "output_index": index,
+            "item": {"id": id, "type": "message", "role": "assistant", "status": "in_progress", "content": []}
+        }),
+        serde_json::json!({
+            "type": "response.output_text.delta",
+            "output_index": index, "item_id": id, "content_index": 0, "delta": text
+        }),
+        serde_json::json!({
+            "type": "response.output_text.done",
+            "output_index": index, "item_id": id, "content_index": 0, "text": text
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done",
+            "output_index": index,
+            "item": {
+                "id": id, "type": "message", "role": "assistant", "status": "completed",
+                "content": [{"type": "output_text", "text": text, "annotations": []}]
+            }
+        }),
+    ]
+}
+
+#[test]
+fn single_client_call_suppresses_excess_calls_and_shifts_later_indexes() {
+    for (name, kind, arguments, public_type) in [
+        ("lookup", ToolType::Function, "{}", "function_call"),
+        ("lookup", ToolType::CodexNamespace, "{}", "function_call"),
+        ("raw_echo", ToolType::Custom, r#"{"input":"hello"}"#, "custom_tool_call"),
+        ("shell", ToolType::Shell, r#"{"commands":["pwd"]}"#, "shell_call"),
+        (
+            "tool_search",
+            ToolType::ToolSearch,
+            r#"{"query":"weather"}"#,
+            "tool_search_call",
+        ),
+    ] {
+        let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+        let context = test_context(HashMap::from([(name.to_owned(), kind)])).with_single_client_call(true);
+        let mut translator = TranslationDispatcher::new(context);
+
+        let mut events = call_lifecycle_events(0, "fc_first", "call_first", name, arguments);
+        events.extend(call_lifecycle_events(1, "fc_second", "call_second", name, arguments));
+        events.extend(message_lifecycle_events(2, "msg_after", "done"));
+        events.push(serde_json::json!({
+            "type": "response.completed",
+            "response": {"id": "resp_1", "status": "completed", "output": []}
+        }));
+
+        let frames: Vec<_> = events
+            .iter()
+            .flat_map(|event| translate(&mut accumulator, &mut translator, event).frames)
+            .collect();
+        let outcome = translator.finish().expect("finish single-call round");
+        let mut payload = accumulator.finalize("test", None);
+        outcome.normalize_response_payload(&mut payload).unwrap();
+
+        assert!(
+            !frames
+                .iter()
+                .any(|frame| serde_json::to_string(&frame.wire).unwrap().contains("call_second")),
+            "{name}: dropped second call must emit no stream frames"
+        );
+        let added_items: Vec<(u64, String)> = frames
+            .iter()
+            .filter(|frame| frame.event_type == SSEEventType::OutputItemAdded)
+            .map(|frame| {
+                (
+                    frame.wire.output_index.expect("output_index"),
+                    frame.wire.rest["item"]["type"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            added_items,
+            vec![(0, public_type.to_owned()), (1, "message".to_owned())],
+            "{name}: message output_index must shift contiguously to 1"
+        );
+        assert!(
+            frames
+                .iter()
+                .filter(|frame| frame.wire.rest.get("item_id").and_then(Value::as_str) == Some("msg_after"))
+                .all(|frame| frame.wire.output_index == Some(1)),
+            "{name}: all message delta/done frames must shift to output_index 1"
+        );
+        assert_eq!(payload.output.len(), 2, "{name}: payload keeps first call + message");
+        assert!(matches!(payload.output[1], OutputItem::Message(_)));
+    }
+}
+
+#[test]
+fn single_client_call_suppresses_native_custom_shell_and_tool_search_calls() {
+    let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+    let context = TranslationContext::default().with_single_client_call(true);
+    let mut translator = TranslationDispatcher::new(context);
+
+    let mut events = call_lifecycle_events(0, "fc_first", "call_first", "lookup", "{}");
+    events.extend([
+        serde_json::json!({
+            "type": "response.output_item.added", "output_index": 1,
+            "item": {"id": "ctc_drop", "type": "custom_tool_call", "call_id": "call_custom_drop", "name": "patch", "input": "", "status": "in_progress"}
+        }),
+        serde_json::json!({
+            "type": "response.custom_tool_call_input.delta", "output_index": 1, "item_id": "ctc_drop", "delta": "hi"
+        }),
+        serde_json::json!({
+            "type": "response.custom_tool_call_input.done", "output_index": 1, "item_id": "ctc_drop", "input": "hi"
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done", "output_index": 1,
+            "item": {"id": "ctc_drop", "type": "custom_tool_call", "call_id": "call_custom_drop", "name": "patch", "input": "hi", "status": "completed"}
+        }),
+        serde_json::json!({
+            "type": "response.output_item.added", "output_index": 2,
+            "item": {"id": "sh_drop", "type": "shell_call", "call_id": "call_shell_drop", "action": {"commands": []}, "status": "in_progress"}
+        }),
+        serde_json::json!({
+            "type": "response.shell_call_command.added", "output_index": 2, "item_id": "sh_drop", "command_index": 0, "command": "pwd"
+        }),
+        serde_json::json!({
+            "type": "response.shell_call_command.done", "output_index": 2, "item_id": "sh_drop", "command_index": 0, "command": "pwd"
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done", "output_index": 2,
+            "item": {"id": "sh_drop", "type": "shell_call", "call_id": "call_shell_drop", "action": {"commands": ["pwd"]}, "status": "completed"}
+        }),
+        serde_json::json!({
+            "type": "response.output_item.added", "output_index": 3,
+            "item": {"id": "tsc_drop", "type": "tool_search_call", "call_id": "call_search_drop", "execution": "client", "arguments": {}, "status": "in_progress"}
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done", "output_index": 3,
+            "item": {"id": "tsc_drop", "type": "tool_search_call", "call_id": "call_search_drop", "execution": "client", "arguments": ["weather"], "status": "completed"}
+        }),
+    ]);
+    events.extend(message_lifecycle_events(4, "msg_tail", "only first kept"));
+    events.push(serde_json::json!({
+        "type": "response.completed",
+        "response": {"id": "resp_native", "status": "completed", "output": []}
+    }));
+
+    let frames: Vec<_> = events
+        .iter()
+        .flat_map(|event| translate(&mut accumulator, &mut translator, event).frames)
+        .collect();
+    let outcome = translator.finish().expect("finish native suppression round");
+    let mut payload = accumulator.finalize("test", None);
+    outcome.normalize_response_payload(&mut payload).unwrap();
+
+    for dropped in ["call_custom_drop", "call_shell_drop", "call_search_drop"] {
+        assert!(
+            !frames
+                .iter()
+                .any(|frame| serde_json::to_string(&frame.wire).unwrap().contains(dropped)),
+            "dropped native call {dropped} leaked into stream"
+        );
+    }
+    let added: Vec<(u64, &str)> = frames
+        .iter()
+        .filter(|frame| frame.event_type == SSEEventType::OutputItemAdded)
+        .map(|frame| {
+            (
+                frame.wire.output_index.expect("output_index"),
+                frame.wire.rest["item"]["type"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(added, vec![(0, "function_call"), (1, "message")]);
+    assert_eq!(payload.output.len(), 2);
+}
+
+#[test]
+fn single_client_call_defers_later_frames_behind_unnamed_call_and_resolves_in_order() {
+    for (first_name, expect_second_kept) in [("client_first", false), ("web_search", true)] {
+        let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+        let context = TranslationContext::new(
+            HashMap::from([("web_search".to_owned(), ToolType::WebSearch)]),
+            HashSet::new(),
+            false,
+        )
+        .with_gateway_owned_names(HashSet::from(["web_search".to_owned()]))
+        .with_single_client_call(true);
+        let mut translator = TranslationDispatcher::new(context);
+
+        // Item 0 arrives unnamed; items 1 (client call) and 2 (message) arrive before item 0 resolves.
+        let mut events = vec![serde_json::json!({
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {"id": "fc_0", "type": "function_call", "call_id": "call_0", "arguments": "", "status": "in_progress"}
+        })];
+        events.extend(call_lifecycle_events(1, "fc_1", "call_1", "client_second", "{}"));
+        events.extend(message_lifecycle_events(2, "msg_2", "tail"));
+        events.push(serde_json::json!({
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {"id": "fc_0", "type": "function_call", "call_id": "call_0", "name": first_name, "arguments": "{}", "status": "completed"}
+        }));
+
+        let mut frames = Vec::new();
+        for (step, event) in events.iter().enumerate() {
+            let translated = translate(&mut accumulator, &mut translator, event);
+            if step < events.len() - 1 {
+                assert!(
+                    translated.frames.is_empty(),
+                    "{first_name}: frames after unnamed index 0 must wait until index 0 resolves"
+                );
+            }
+            frames.extend(translated.frames);
+        }
+        let added: Vec<(u64, &str)> = frames
+            .iter()
+            .filter(|frame| frame.event_type == SSEEventType::OutputItemAdded)
+            .map(|frame| {
+                (
+                    frame.wire.output_index.expect("output_index"),
+                    frame.wire.rest["item"]["id"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        if expect_second_kept {
+            assert_eq!(added, vec![(1, "fc_1"), (2, "msg_2")]);
+            assert_eq!(translator.defer_from_output_index(), Some(0));
+        } else {
+            assert_eq!(added, vec![(0, "fc_0"), (1, "msg_2")]);
+            assert_eq!(translator.defer_from_output_index(), None);
+        }
+    }
+}
+
+#[test]
+fn single_client_call_shifts_gateway_defer_window_after_dropped_client_call() {
+    let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+    let context = TranslationContext::new(
+        HashMap::from([("web_search".to_owned(), ToolType::WebSearch)]),
+        HashSet::new(),
+        false,
+    )
+    .with_gateway_owned_names(HashSet::from(["web_search".to_owned()]))
+    .with_single_client_call(true);
+    let mut translator = TranslationDispatcher::new(context);
+
+    for event in call_lifecycle_events(0, "fc_keep", "call_keep", "get_weather", "{}") {
+        translate(&mut accumulator, &mut translator, &event);
+    }
+    for event in call_lifecycle_events(1, "fc_drop", "call_drop", "get_timezone", "{}") {
+        assert!(translate(&mut accumulator, &mut translator, &event).frames.is_empty());
+    }
+    let gateway_added = serde_json::json!({
+        "type": "response.output_item.added",
+        "output_index": 2,
+        "item": {"id": "fc_ws", "type": "function_call", "call_id": "call_ws", "name": "web_search", "arguments": "", "status": "in_progress"}
+    });
+    let gateway_translation = translate(&mut accumulator, &mut translator, &gateway_added);
+    assert!(gateway_translation.frames.is_empty());
+    // Upstream gateway call at index 2 becomes public index 1 after index 1 was dropped.
+    assert_eq!(gateway_translation.defer_from_output_index, Some(1));
+
+    let msg_added = message_lifecycle_events(3, "msg_tail", "after")[0].clone();
+    let msg_translation = translate(&mut accumulator, &mut translator, &msg_added);
+    assert_eq!(msg_translation.defer_from_output_index, Some(1));
+    assert_eq!(msg_translation.frames[0].wire.output_index, Some(2));
+}

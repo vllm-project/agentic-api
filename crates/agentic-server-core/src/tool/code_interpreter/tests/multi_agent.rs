@@ -177,45 +177,62 @@ impl Drop for Backends {
     }
 }
 
-impl Backends {
-    async fn start(turns: &[Value], store: bool) -> Self {
-        let mut scripts = ModelScripts::new();
-        let mut mcp_tools = Vec::<Value>::new();
-        let mut mcp_results = Vec::new();
-        for (index, turn) in turns.iter().enumerate() {
-            let mut rounds = HashMap::<String, Vec<Vec<Value>>>::new();
-            for item in terminal(turn)["output"].as_array().unwrap() {
-                if let Some(output) = model_item(item) {
-                    let rounds = rounds
-                        .entry(item["agent"]["agent_name"].as_str().unwrap().to_owned())
-                        .or_default();
-                    if output["name"] == "tool_search"
-                        && let Some(round) = rounds
-                            .last_mut()
-                            .filter(|round| round.last().is_some_and(|item| item["name"] == "tool_search"))
-                    {
-                        round.push(output);
-                    } else {
-                        rounds.push(vec![output]);
+fn collect_recorded_scripts(turns: &[Value]) -> (ModelScripts, Vec<Value>, Vec<Value>) {
+    let mut scripts = ModelScripts::new();
+    let mut mcp_tools = Vec::<Value>::new();
+    let mut mcp_results = Vec::new();
+    for (index, turn) in turns.iter().enumerate() {
+        let mut rounds = HashMap::<String, Vec<Vec<Value>>>::new();
+        let mut deferred_client_searches = HashMap::<String, Vec<Value>>::new();
+        for item in terminal(turn)["output"].as_array().unwrap() {
+            if let Some(output) = model_item(item) {
+                let owner = item["agent"]["agent_name"].as_str().unwrap().to_owned();
+                let rounds = rounds.entry(owner.clone()).or_default();
+                if output["name"] == "tool_search"
+                    && let Some(round) = rounds
+                        .last_mut()
+                        .filter(|round| round.last().is_some_and(|item| item["name"] == "tool_search"))
+                {
+                    round.push(output.clone());
+                    if item["execution"] == "client" {
+                        // Pre-#673 recordings captured Qwen3.8 emitting two client tool_search
+                        // calls in one round under `parallel_tool_calls: false`. Keep the
+                        // dual-call round first so enforcement drops the extra call, and queue
+                        // the dropped call for the sequential continuation turn.
+                        deferred_client_searches.entry(owner).or_default().push(output);
                     }
-                }
-                if item["type"] == "mcp_list_tools" {
-                    for mut tool in item["tools"].as_array().unwrap().clone() {
-                        tool["inputSchema"] = tool["input_schema"].take();
-                        tool.as_object_mut().unwrap().remove("input_schema");
-                        if !mcp_tools.iter().any(|existing| existing["name"] == tool["name"]) {
-                            mcp_tools.push(tool);
-                        }
-                    }
-                }
-                if item["type"] == "mcp_call" {
-                    mcp_results.push(item.clone());
+                } else {
+                    rounds.push(vec![output]);
                 }
             }
-            for (owner, rounds) in rounds {
-                scripts.entry((index, owner)).or_default().extend(rounds);
+            if item["type"] == "mcp_list_tools" {
+                for mut tool in item["tools"].as_array().unwrap().clone() {
+                    tool["inputSchema"] = tool["input_schema"].take();
+                    tool.as_object_mut().unwrap().remove("input_schema");
+                    if !mcp_tools.iter().any(|existing| existing["name"] == tool["name"]) {
+                        mcp_tools.push(tool);
+                    }
+                }
+            }
+            if item["type"] == "mcp_call" {
+                mcp_results.push(item.clone());
             }
         }
+        for (owner, rounds) in rounds {
+            scripts.entry((index, owner)).or_default().extend(rounds);
+        }
+        for (owner, extra) in deferred_client_searches {
+            for call in extra {
+                scripts.entry((index, owner.clone())).or_default().push_back(vec![call]);
+            }
+        }
+    }
+    (scripts, mcp_tools, mcp_results)
+}
+
+impl Backends {
+    async fn start(turns: &[Value], store: bool) -> Self {
+        let (scripts, mcp_tools, mcp_results) = collect_recorded_scripts(turns);
         let model = Arc::new(Mutex::new(scripts));
         let queues = model.clone();
         let turn = Arc::new(AtomicUsize::new(0));
@@ -396,6 +413,57 @@ fn assert_public_items(output: &[OutputItem], kinds: &mut HashSet<String>, searc
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn step_split_client_searches(
+    backends: &Backends,
+    exec: &Arc<ExecutionContext>,
+    index: usize,
+    store: bool,
+    body: &mut Value,
+    new_input: &[Value],
+    history: &mut Vec<Value>,
+    previous: &mut Option<String>,
+    kinds: &mut HashSet<String>,
+    search_calls: &mut HashSet<String>,
+) {
+    if index > 0
+        && new_input.len() > 1
+        && new_input.iter().all(|item| item["type"] == "tool_search_output")
+        && new_input.iter().skip(1).any(|output| {
+            !history
+                .iter()
+                .any(|item| item["type"] == "tool_search_call" && item["call_id"] == output["call_id"])
+        })
+    {
+        for step in &new_input[..new_input.len() - 1] {
+            backends.turn.store(index - 1, Ordering::SeqCst);
+            history.push(step.clone());
+            let mut step_body = body.clone();
+            step_body["input"] = if store { json!([step]) } else { json!(history) };
+            if store {
+                step_body["previous_response_id"] = json!(previous);
+            }
+            let step_request: RequestPayload = serde_json::from_value(step_body).unwrap();
+            let step_response = execute(step_request, Arc::clone(exec), 0).await;
+            *previous = Some(step_response.id.clone());
+            assert_public_items(&step_response.output, kinds, search_calls);
+            history.extend(
+                step_response
+                    .output
+                    .into_iter()
+                    .map(|item| serde_json::to_value(item).unwrap()),
+            );
+        }
+        backends.turn.store(index, Ordering::SeqCst);
+        let final_step = new_input.last().unwrap();
+        history.push(final_step.clone());
+        body["input"] = if store { json!([final_step]) } else { json!(history) };
+    } else {
+        history.extend(new_input.iter().cloned());
+        body["input"] = if store { json!(new_input) } else { json!(history) };
+    }
+}
+
 async fn replay(scenario: &str, stream: bool, store: bool) {
     let mode = if stream { "streaming" } else { "nonstreaming" };
     let path = format!("{DIRECTORY}/multi-agent-store-false-gateway-{scenario}-Qwen-Qwen3.8-27B-FP8-{mode}.yaml");
@@ -428,10 +496,21 @@ async fn replay(scenario: &str, stream: bool, store: bool) {
             "recorded continuation must retain full history"
         );
         let new_input = &input[recorded_history.len()..];
-        history.extend(new_input.iter().cloned());
         recorded_history = input.clone();
         recorded_history.extend(terminal(turn)["output"].as_array().unwrap().iter().cloned());
-        body["input"] = if store { json!(new_input) } else { json!(history) };
+        step_split_client_searches(
+            &backends,
+            &exec,
+            index,
+            store,
+            &mut body,
+            new_input,
+            &mut history,
+            &mut previous,
+            &mut kinds,
+            &mut search_calls,
+        )
+        .await;
         if store {
             body["previous_response_id"] = json!(previous);
         }
@@ -457,6 +536,18 @@ async fn replay(scenario: &str, stream: bool, store: bool) {
                 .map(|item| serde_json::to_value(item).unwrap()),
         );
     }
+    assert_replay_outcome(scenario, turns, &backends, &pool, store, &kinds, &search_calls).await;
+}
+
+async fn assert_replay_outcome(
+    scenario: &str,
+    turns: &[Value],
+    backends: &Backends,
+    pool: &DbPool,
+    store: bool,
+    kinds: &HashSet<String>,
+    search_calls: &HashSet<String>,
+) {
     let required: &[&str] = match scenario {
         "mixed-tools" => &["web_search_call", "mcp_call", "shell_call"],
         "tool-search" => &[
@@ -483,12 +574,12 @@ async fn replay(scenario: &str, stream: bool, store: bool) {
         .map(|item| search_id(&item).to_owned())
         .collect();
     assert_eq!(
-        search_calls, expected_search_calls,
+        *search_calls, expected_search_calls,
         "only actual model search calls may be emitted"
     );
     for table in ["responses", "items", "conversations"] {
         let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-            .fetch_one(pool.as_ref())
+            .fetch_one(pool)
             .await
             .unwrap();
         if !store {

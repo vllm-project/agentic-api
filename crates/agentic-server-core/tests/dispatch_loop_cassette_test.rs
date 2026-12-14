@@ -177,7 +177,9 @@ async fn openai_parallel_client_owned_calls_preserved_on_output() {
         support::MockServer::start_deque(vec![cassette_turn("openai_responses_tool_calls_parallel.yaml", 0)]).await;
     let exec_ctx = build_exec_ctx(llm.url()).await;
 
-    let result = ExecuteRequest::new(request("check status and search", None), exec_ctx)
+    let mut payload = request("check status and search", None);
+    payload.parallel_tool_calls = Some(true);
+    let result = ExecuteRequest::new(payload, exec_ctx)
         .run()
         .await
         .expect("execute should succeed");

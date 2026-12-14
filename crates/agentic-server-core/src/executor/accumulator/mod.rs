@@ -83,7 +83,15 @@ pub(super) struct AccumulatedFunctionCall<'a> {
     arguments: &'a str,
 }
 
-impl AccumulatedFunctionCall<'_> {
+impl<'a> AccumulatedFunctionCall<'a> {
+    pub(super) const fn new(item: &'a FunctionToolCall, output_index: u32, arguments: &'a str) -> Self {
+        Self {
+            item,
+            output_index,
+            arguments,
+        }
+    }
+
     pub(super) fn arguments(&self) -> &str {
         if self.item.arguments.is_empty() {
             self.arguments

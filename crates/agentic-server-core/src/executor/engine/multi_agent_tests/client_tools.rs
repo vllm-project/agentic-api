@@ -209,7 +209,7 @@ async fn assert_invalid_batches_are_rejected(exec: &Arc<ExecutionContext>, previ
         ExecutorError::Tool(ToolError::UnknownCallOutput { call_id }) if call_id == "unknown"
     ));
     assert!(matches!(
-        rejected_continuation(exec, previous, outputs[..3].to_vec()).await,
+        rejected_continuation(exec, previous, outputs[..outputs.len() - 1].to_vec()).await,
         ExecutorError::Tool(ToolError::MissingOutput { .. })
     ));
 }
@@ -294,7 +294,13 @@ async fn client_tools_preserve_ownership_discovery_and_namespace_across_continua
                 }
                 _ => None,
             }).collect();
-            assert_eq!(outputs.len(), 4, "{:#?}", first.output);
+            // `/root/weather` emitted two tool_search calls, but `parallel_tool_calls: false`
+            // keeps only its first call alongside `/root/timezone`'s search and `/root/echo`'s custom call.
+            assert_eq!(outputs.len(), 3, "{:#?}", first.output);
+            assert!(
+                !outputs.iter().any(|output| output["call_id"] == "search_weather_again"),
+                "second client call in the same round must be dropped"
+            );
             assert_invalid_batches_are_rejected(&exec, &first.id, &outputs).await;
             // Resolve outputs in a different order from the agents' calls.
             let second = response(
@@ -363,14 +369,15 @@ async fn root_discovery_is_inherited_by_children_without_repeating_execution() {
                 .filter_map(|item| match item {
                     OutputItem::ToolSearchCall(call) => {
                         assert_eq!(call.agent.as_ref().unwrap().agent_name, "/root");
+                        assert_eq!(call.call_id.as_deref(), Some("search_weather"));
                         Some(json!({"type":"tool_search_output", "call_id":call.call_id,
                         "execution":"client", "status":"completed",
-                        "tools":[if call.call_id.as_deref() == Some("search_weather") { weather() } else { travel() }]}))
+                        "tools":[weather(), travel()]}))
                     }
                     _ => None,
                 })
                 .collect();
-            assert_eq!(searches.len(), 2);
+            assert_eq!(searches.len(), 1);
             let compacted = super::explicit_compaction::compact_checkpoint(&first.id, stream, exec.clone()).await;
             let delegated = response(continuation(&compacted, stream, json!(searches)), exec.clone()).await;
             let outputs: Vec<_> = delegated

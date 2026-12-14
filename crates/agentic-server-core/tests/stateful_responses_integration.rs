@@ -590,6 +590,7 @@ async fn test_mcp_namespace_showcase_round_trip_rehydrates_calls_tools_and_outpu
     let fixture = TestFixture::new_with_responses(vec![tool_call_response, text_response("showcase complete")]).await;
 
     let mut first = make_request("use the agentic_fixture MCP toolbox", true, false, None, None);
+    first.parallel_tool_calls = Some(true);
     first.tools = Some(tools);
     let p1 = unwrap_blocking(
         ExecuteRequest::new(first, Arc::clone(&fixture.exec_ctx))
