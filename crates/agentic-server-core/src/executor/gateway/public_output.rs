@@ -3,7 +3,7 @@
 use super::{GatewayCallResult, GatewayEventPlan};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::tool::mcp::handler::started_list_tools_output_item;
-use crate::tool::{CustomHandler, ShellHandler, ToolRegistry};
+use crate::tool::{ComputerHandler, CustomHandler, ShellHandler, ToolRegistry};
 use crate::types::io::OutputItem;
 
 /// Supplies the public output that completes a gateway event plan.
@@ -44,6 +44,11 @@ pub(in crate::executor) fn public_output_items(
                 OutputItem::FunctionCall(call) if registry.is_client_shell_name(&call.name) => {
                     ShellHandler::output_item(call).ok_or_else(|| {
                         ExecutorError::ParseError("shell function call contains invalid action arguments".to_owned())
+                    })?
+                }
+                OutputItem::FunctionCall(call) if registry.is_client_computer_name(&call.name) => {
+                    ComputerHandler::output_item(call).ok_or_else(|| {
+                        ExecutorError::ParseError("computer function call contains invalid action arguments".to_owned())
                     })?
                 }
                 OutputItem::FunctionCall(call) if registry.is_gateway_owned_name(&call.name) => {

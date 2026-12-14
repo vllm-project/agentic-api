@@ -6,7 +6,7 @@ use crate::types::tools::ToolSearchExecution;
 
 impl ToolRegistry {
     /// Whether an output item waits for the client: a function call no gateway executor owns, a client-executed
-    /// tool search, or a custom or shell call.
+    /// tool search, or a custom, shell or computer call.
     #[must_use]
     pub fn requires_client_action(&self, item: &OutputItem) -> bool {
         match item {
@@ -14,7 +14,7 @@ impl ToolRegistry {
                 .lookup(&call.name)
                 .is_none_or(|entry| !entry.ownership.is_gateway()),
             OutputItem::ToolSearchCall(call) => call.execution == ToolSearchExecution::Client,
-            OutputItem::CustomToolCall(_) | OutputItem::ShellCall(_) => true,
+            OutputItem::CustomToolCall(_) | OutputItem::ShellCall(_) | OutputItem::ComputerCall(_) => true,
             OutputItem::Message(_)
             | OutputItem::ToolSearchOutput(_)
             | OutputItem::CodeInterpreterCall(_)

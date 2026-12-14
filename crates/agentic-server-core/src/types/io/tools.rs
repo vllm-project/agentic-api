@@ -34,6 +34,7 @@ pub enum ToolChoice {
     None,
     Required,
     Shell,
+    Computer,
     FileSearch,
     WebSearch,
     Function {
@@ -81,7 +82,7 @@ impl utoipa::PartialSchema for ToolChoice {
                 ObjectBuilder::new()
                     .property(
                         "type",
-                        str_type().enum_values(Some(["file_search", "shell", "web_search"])),
+                        str_type().enum_values(Some(["computer", "file_search", "shell", "web_search"])),
                     )
                     .required("type"),
             )
@@ -153,6 +154,11 @@ impl Serialize for ToolChoice {
             Self::Shell => {
                 let mut map = serializer.serialize_map(Some(1))?;
                 map.serialize_entry("type", "shell")?;
+                map.end()
+            }
+            Self::Computer => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("type", "computer")?;
                 map.end()
             }
             Self::FileSearch => {
@@ -245,6 +251,12 @@ impl ToolChoice {
             Value::Object(object) => {
                 if object.get("type").and_then(Value::as_str) == Some("shell") {
                     return Ok(Self::Shell);
+                }
+                if object.get("type").and_then(Value::as_str) == Some("computer") {
+                    if object.len() != 1 {
+                        return Err(de::Error::custom("computer selector accepts only type"));
+                    }
+                    return Ok(Self::Computer);
                 }
                 if object.get("type").and_then(Value::as_str) == Some("file_search") {
                     if object.len() != 1 {
@@ -346,6 +358,7 @@ impl ToolChoice {
             | Self::None
             | Self::Required
             | Self::Shell
+            | Self::Computer
             | Self::FileSearch
             | Self::WebSearch
             | Self::Function { .. }

@@ -5,6 +5,7 @@ use crate::utils::uuid7_str;
 
 use super::code_interpreter::CodeInterpreterHandler;
 use super::codex::CodexNamespaceHandler;
+use super::computer::ComputerHandler;
 use super::custom::CustomHandler;
 use super::declaration::ToolDeclaration;
 use super::file_search::handler::FileSearchHandler;
@@ -52,6 +53,7 @@ impl ToolDeclaration {
             // Runtime availability is checked before the request is normalized.
             Self::CodeInterpreter(param) => CodeInterpreterHandler.validate(param),
             Self::Shell(param) => ShellHandler.validate(param),
+            Self::Computer(param) => ComputerHandler.validate(param),
             Self::Namespace(param) => CodexNamespaceHandler.validate(param),
             Self::Custom(param) => CustomHandler.validate(param),
         }
@@ -73,6 +75,7 @@ impl ToolDeclaration {
             Self::FileSearch(param) => param.unsupported_async.is_some(),
             Self::CodeInterpreter(param) => param.unsupported_async.is_some(),
             Self::Shell(param) => param.unsupported_async.is_some(),
+            Self::Computer(param) => param.unsupported_async.is_some(),
             Self::Namespace(param) => param.unsupported_async.is_some(),
         }
     }
@@ -91,6 +94,7 @@ impl ToolDeclaration {
             Self::Namespace(_) => Some(ToolType::CodexNamespace),
             Self::Custom(_) => Some(ToolType::Custom),
             Self::Shell(_) => Some(ToolType::Shell),
+            Self::Computer(_) => Some(ToolType::Computer),
             Self::Unsupported => None,
         }
     }
@@ -137,6 +141,7 @@ impl ToolDeclaration {
             Self::FileSearch(param) => FileSearchHandler::spec_only().normalize(param),
             Self::CodeInterpreter(param) => CodeInterpreterHandler.normalize(param),
             Self::Shell(param) => ShellHandler.normalize(param),
+            Self::Computer(param) => ComputerHandler.normalize(param),
             Self::Namespace(param) => CodexNamespaceHandler.normalize(param),
             Self::Custom(param) => CustomHandler.normalize(param),
             Self::Unsupported => {

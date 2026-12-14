@@ -255,6 +255,10 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
         if self.declares_async_tools() || self.input.has_async_call() {
             return Some("async tools");
         }
+        // Computer items reach the model only through the gateway's lowering to function calls.
+        if self.input.has_computer_items() {
+            return Some("computer items");
+        }
         // Resolved file content comes from the gateway's file store before inference.
         if !file_references(&self.input).is_empty() {
             return Some("file_id references");

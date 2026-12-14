@@ -1,17 +1,28 @@
 //! Translator associations for client-executed tools, including namespace members.
 
+use super::computer::ComputerTranslator;
 use super::custom::CustomTranslator;
 use super::function::FunctionTranslator;
 use super::shell::ShellTranslator;
 use super::tool_search::ToolSearchTranslator;
 use super::{CallExecution, HasTranslator};
-use crate::tool::{CodexNamespaceHandler, CustomHandler, FunctionHandler, ShellHandler, ToolSearchHandler};
+use crate::tool::{
+    CodexNamespaceHandler, ComputerHandler, CustomHandler, FunctionHandler, ShellHandler, ToolSearchHandler,
+};
 
 impl HasTranslator for ShellHandler {
     type Translator = ShellTranslator;
 
     fn new_translator(_execution: CallExecution) -> Self::Translator {
         ShellTranslator::default()
+    }
+}
+
+impl HasTranslator for ComputerHandler {
+    type Translator = ComputerTranslator;
+
+    fn new_translator(_execution: CallExecution) -> Self::Translator {
+        ComputerTranslator::default()
     }
 }
 

@@ -66,6 +66,8 @@ from httpx import AsyncClient
 from yaml import dump as yaml_dump
 from yaml import safe_load as yaml_load
 
+from computer.scenarios import COMPUTER_SCENARIOS, INPUTS as COMPUTER_INPUTS, Session as ComputerSession
+from computer.scenarios import call_output as computer_call_output
 from multi_turn_steering.fixtures import steering_settings_profile
 from replay_old_cassettes import run_multi_agent_store_false, run_tool_items
 
@@ -1573,6 +1575,23 @@ def run_items(
         return
     if scenario in TOOL_CHOICE_SCENARIOS:
         TOOL_CHOICE_SCENARIOS[scenario][0](client, proxy_url, model, stream)
+        return
+    if scenario in COMPUTER_SCENARIOS:
+        limits = {} if max_output_tokens is None else {"max_output_tokens": max_output_tokens}
+
+        def upload(name: str) -> str:
+            path = COMPUTER_INPUTS / name
+            uploaded = _files_upload(client, proxy_url, name, path.read_bytes(), "image/png", "vision")
+            if not isinstance(uploaded.get("id"), str):
+                raise RuntimeError(f"screenshot upload returned no file id: {uploaded}")
+            return uploaded["id"]
+
+        COMPUTER_SCENARIOS[scenario](ComputerSession(
+            turn=lambda body: _observed_turn(client, proxy_url, {**body, **limits}),
+            request=lambda method, path, **kw: _item_request(client, proxy_url, method, path, expected_status=None,
+                                                             **kw),
+            upload=upload, model=model, stream=stream,
+        ))
         return
     if scenario in ("stale-compaction", "competing-tool-outputs", "overlapping-multi-agent"):
         if not stream:
@@ -3195,7 +3214,7 @@ def _extract_tool_calls(response_data: dict | None) -> list[dict]:
     return [
         item
         for item in output
-        if item.get("type") in {"function_call", "custom_tool_call", "shell_call"}
+        if item.get("type") in {"function_call", "custom_tool_call", "shell_call", "computer_call"}
         or (item.get("type") == "tool_search_call" and item.get("execution") != "server")
     ]
 
@@ -3250,6 +3269,9 @@ def _build_tool_output_input(
             Shell calls use the key/function `shell`. Its value (or return value
             from `shell(action=...)`) is an object containing the structured
             `output` array and optional `max_output_length`, not a JSON string.
+            Computer calls use the function `computer(actions=...)`, which
+            returns the `computer_screenshot` output object; any reported
+            `pending_safety_checks` are acknowledged.
         user_prompt: the next user message (None for tool-output-only turns).
         tool_search_tools: tools returned for public or synthetic tool search.
 
@@ -3265,6 +3287,12 @@ def _build_tool_output_input(
             )
 
         call_type = call.get("type")
+        if call_type == "computer_call":
+            fn = getattr(tool_outputs, "computer", None) if isinstance(tool_outputs, types.ModuleType) else None
+            if fn is None:
+                raise click.UsageError("computer calls need a --tool-outputs Python module defining computer(actions=...)")
+            input_items.append(computer_call_output(call, fn(actions=call.get("actions", []))))
+            continue
         if call_type == "shell_call":
             if isinstance(tool_outputs, types.ModuleType):
                 fn = getattr(tool_outputs, "shell", None)
@@ -3871,7 +3899,7 @@ def run_responses(
 )
 @click.option(
     "--items-scenario",
-    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
+    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, *COMPUTER_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
     default="continuation",
     help="Fixed Conversation Items or Responses API scenario (for --mode items).",
 )
@@ -4170,6 +4198,8 @@ def main(
                           COMPACTION_SCENARIOS[items_scenario][1] if items_scenario in COMPACTION_SCENARIOS else
                           MCP_SCENARIOS[items_scenario][1] if items_scenario in MCP_SCENARIOS else
                           TOOL_CHOICE_SCENARIOS[items_scenario][1] if items_scenario in TOOL_CHOICE_SCENARIOS else
+                          # The computer loop's length depends on the model: no fixed step count.
+                          turns if items_scenario in COMPUTER_SCENARIOS else
                           9 if items_scenario == "competing-tool-outputs" else
                           7 if items_scenario == "overlapping-multi-agent" else 5)
         if turns != expected_turns:

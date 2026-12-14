@@ -28,10 +28,10 @@ pub use mcp_approval::{
 pub use names::BuiltInTool;
 pub(crate) use params::McpToolFilter;
 pub use params::{
-    CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam, CustomToolParam, EmptyToolNameError,
-    FileSearchToolParam, FunctionToolParam, LocalShellEnvironment, McpDiscoveredToolParam, McpToolParam,
-    NonEmptyToolName, ResponsesTool, ShellEnvironment, ShellToolParam, ToolSearchExecution, ToolSearchStatus,
-    ToolSearchToolParam, WebSearchContextSize, WebSearchToolParam, WebSearchUserLocation,
+    CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam, ComputerToolParam, CustomToolParam,
+    EmptyToolNameError, FileSearchToolParam, FunctionToolParam, LocalShellEnvironment, McpDiscoveredToolParam,
+    McpToolParam, NonEmptyToolName, ResponsesTool, ShellEnvironment, ShellToolParam, ToolSearchExecution,
+    ToolSearchStatus, ToolSearchToolParam, WebSearchContextSize, WebSearchToolParam, WebSearchUserLocation,
 };
 pub use web_fetch::WebFetchToolParam;
 

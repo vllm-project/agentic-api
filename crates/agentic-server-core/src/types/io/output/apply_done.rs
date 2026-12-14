@@ -3,6 +3,7 @@ use super::{
     ReasoningTextContent, ToolSearchCall,
 };
 use crate::events::EventPayload;
+use crate::types::io::ComputerCall;
 use crate::utils::common::deserialize_from_value_opt;
 use serde_json::Value;
 
@@ -112,6 +113,17 @@ impl ApplyDone for FunctionToolCall {
                 *self = call;
             }
             _ => {}
+        }
+    }
+}
+
+impl ApplyDone for ComputerCall {
+    fn apply_done(&mut self, payload: &EventPayload, _buffer: &mut String) {
+        let EventPayload::OutputItemDone { item, .. } = payload else {
+            return;
+        };
+        if let Some(call) = deserialize_from_value_opt(item.clone()) {
+            *self = call;
         }
     }
 }

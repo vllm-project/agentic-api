@@ -745,6 +745,7 @@ fn catalog_entries(catalog: &ToolCatalog) -> Vec<CatalogEntry> {
                 | ResponsesTool::FileSearch(_)
                 | ResponsesTool::CodeInterpreter(_)
                 | ResponsesTool::Shell(_)
+                | ResponsesTool::Computer(_)
                 | ResponsesTool::Custom(_)
                 | ResponsesTool::Unknown => None,
             }
@@ -881,6 +882,7 @@ pub(crate) fn offered_tools(
             | ResponsesTool::FileSearch(_)
             | ResponsesTool::CodeInterpreter(_)
             | ResponsesTool::Shell(_)
+            | ResponsesTool::Computer(_)
             | ResponsesTool::Custom(_)
             | ResponsesTool::Unknown => Some(tool.clone()),
         })
@@ -908,6 +910,7 @@ fn available_public_tools(public_tools: &[ResponsesTool], loaded_tools: &[Respon
             | ResponsesTool::FileSearch(_)
             | ResponsesTool::CodeInterpreter(_)
             | ResponsesTool::Shell(_)
+            | ResponsesTool::Computer(_)
             | ResponsesTool::Custom(_)
             | ResponsesTool::Unknown => {}
         }
@@ -954,6 +957,7 @@ fn available_public_tools(public_tools: &[ResponsesTool], loaded_tools: &[Respon
             | ResponsesTool::FileSearch(_)
             | ResponsesTool::CodeInterpreter(_)
             | ResponsesTool::Shell(_)
+            | ResponsesTool::Computer(_)
             | ResponsesTool::Custom(_)
             | ResponsesTool::Unknown => Some(tool.clone()),
             ResponsesTool::ToolSearch(_) => None,
@@ -981,6 +985,7 @@ fn private_definition(tool: &ResponsesTool, catalog: &ToolCatalog) -> Option<Res
         | ResponsesTool::FileSearch(_)
         | ResponsesTool::CodeInterpreter(_)
         | ResponsesTool::Shell(_)
+        | ResponsesTool::Computer(_)
         | ResponsesTool::Custom(_)
         | ResponsesTool::Unknown => None,
     }
