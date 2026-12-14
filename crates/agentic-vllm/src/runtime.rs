@@ -12,10 +12,10 @@ use agentic_core::types::request_response::UpstreamRequest;
 use futures::future::BoxFuture;
 use http::StatusCode;
 use tokio::sync::watch;
-use vllm_chat::{ChatLlm, LoadModelBackendsOptions, load_model_backends};
+use vllm_chat::{ChatLlm, Error as ChatError, LoadModelBackendsOptions, load_model_backends};
 use vllm_engine_core_client::{EngineCoreClient, EngineCoreClientConfig};
 use vllm_llm::EngineCoreLlm;
-use vllm_text::TextLlm;
+use vllm_text::{Error as TextError, TextLlm, TokenIdsError};
 
 use crate::model_config::ModelConfig;
 use crate::{Result, events, prepare};
@@ -163,9 +163,13 @@ pub(crate) fn backend_error(error: impl std::error::Error + Send + Sync + 'stati
     }
 }
 
-fn request_error(error: vllm_chat::Error) -> ExecutorError {
+fn request_error(error: ChatError) -> ExecutorError {
     let (status, param) = if error.is_request_validation_error() {
-        (StatusCode::BAD_REQUEST, error.param())
+        let param = match &error {
+            ChatError::Text(TextError::TokenIds(TokenIdsError::OutOfVocab { parameter, .. })) => Some(*parameter),
+            _ => error.param(),
+        };
+        (StatusCode::BAD_REQUEST, param)
     } else if error.is_unavailable() {
         (StatusCode::SERVICE_UNAVAILABLE, None)
     } else {

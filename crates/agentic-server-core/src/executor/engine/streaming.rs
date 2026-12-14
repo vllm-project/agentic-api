@@ -103,7 +103,12 @@ pub(super) async fn run_stream(
                             execution.failed(&e);
                             if options.defer_http_status
                                 && next_sequence_number == 0
-                                && matches!(e, ExecutorError::LLMRequest { .. } | ExecutorError::LLMTransport { .. })
+                                && matches!(
+                                    e,
+                                    ExecutorError::LLMRequest { .. }
+                                        | ExecutorError::LLMTransport { .. }
+                                        | ExecutorError::DirectInference { .. }
+                                )
                             {
                                 execution.not_delivered();
                                 yield Err(e);

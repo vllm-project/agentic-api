@@ -71,6 +71,11 @@ pub struct InputMessage {
     pub content: InputMessageContent,
 }
 
+/// A sampled stop may complete an assistant turn before it has any content parts.
+fn allows_empty_message(role: &str, status: Option<MessageStatus>) -> bool {
+    role == "assistant" && status == Some(MessageStatus::Completed)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum InputMessageContent {
