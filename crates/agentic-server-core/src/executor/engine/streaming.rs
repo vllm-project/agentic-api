@@ -107,6 +107,7 @@ pub(super) async fn run_stream(
                                     e,
                                     ExecutorError::LLMRequest { .. }
                                         | ExecutorError::LLMTransport { .. }
+                                        | ExecutorError::DirectInference { .. }
                                         | ExecutorError::Tool(ToolError::ToolChoiceNotFound { .. })
                                 )
                             {
