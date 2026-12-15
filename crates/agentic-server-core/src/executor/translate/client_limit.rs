@@ -14,10 +14,35 @@ use crate::events::{EventFrame, SSEItemType};
 use crate::types::io::OutputItem;
 use crate::types::tools::ToolSearchExecution;
 
+/// How many client-executed tool calls a round may retain.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(in crate::executor) enum ClientCallPolicy {
+    /// Admit every client-executed tool call emitted by the model.
+    #[default]
+    AllowParallel,
+    /// Enforce `parallel_tool_calls: false` by retaining at most one client-executed call per round.
+    Single,
+}
+
+impl ClientCallPolicy {
+    /// Resolves the round's client call limit from `parallel_tool_calls` (defaults to `false`).
+    pub(in crate::executor) const fn from_parallel_tool_calls(parallel_tool_calls: Option<bool>) -> Self {
+        if matches!(parallel_tool_calls, Some(true)) {
+            Self::AllowParallel
+        } else {
+            Self::Single
+        }
+    }
+
+    pub(super) const fn is_single(self) -> bool {
+        matches!(self, Self::Single)
+    }
+}
+
 /// Per-round stream state for enforcing at most one client-executed tool call.
 #[derive(Debug)]
 pub(super) struct ClientCallLimit {
-    enabled: bool,
+    policy: ClientCallPolicy,
     kept_client_call: Option<u32>,
     dropped_calls: BTreeSet<u32>,
     classified_indexes: BTreeSet<u32>,
@@ -25,9 +50,9 @@ pub(super) struct ClientCallLimit {
 }
 
 impl ClientCallLimit {
-    pub(super) const fn new(enabled: bool) -> Self {
+    pub(super) const fn new(policy: ClientCallPolicy) -> Self {
         Self {
-            enabled,
+            policy,
             kept_client_call: None,
             dropped_calls: BTreeSet::new(),
             classified_indexes: BTreeSet::new(),
@@ -36,13 +61,13 @@ impl ClientCallLimit {
     }
 
     pub(super) const fn is_enabled(&self) -> bool {
-        self.enabled
+        self.policy.is_single()
     }
 
     /// Whether `output_index` must wait behind an earlier unseen or unnamed index so
     /// streaming admission and dropped-index shifting stay in canonical `output_index` order.
     pub(super) const fn should_defer(&self, output_index: u32) -> bool {
-        self.enabled && output_index > self.next_unclassified
+        self.policy.is_single() && output_index > self.next_unclassified
     }
 
     pub(super) const fn next_unclassified(&self) -> u32 {
@@ -52,7 +77,7 @@ impl ClientCallLimit {
     /// Records that `output_index` has been classified (kept client, dropped client, gateway,
     /// or non-client) and advances the contiguous classified frontier.
     pub(super) fn mark_classified(&mut self, output_index: u32) {
-        if !self.enabled || output_index < self.next_unclassified {
+        if !self.policy.is_single() || output_index < self.next_unclassified {
             return;
         }
         self.classified_indexes.insert(output_index);
@@ -65,9 +90,9 @@ impl ClientCallLimit {
     }
 
     /// Admits the first client call in canonical `output_index` order (and re-admits events
-    /// for that same index); rejects any subsequent client call when `single_client_call` is enabled.
+    /// for that same index); rejects any subsequent client call when [`ClientCallPolicy::Single`] is active.
     pub(super) fn admit(&mut self, output_index: u32) -> bool {
-        if !self.enabled {
+        if !self.policy.is_single() {
             return true;
         }
         match self.kept_client_call {

@@ -31,7 +31,9 @@ fn translation_context(registry: &ToolRegistry, agent: &AgentPipeline) -> Transl
     )
     .with_self_namespaced_functions(registry.hosted_deferred_functions())
     .with_collaboration(agent.request.enriched_request.multi_agent_enabled())
-    .with_single_client_call(!agent.request.enriched_request.parallel_tool_calls.unwrap_or(false))
+    .with_client_call_policy(crate::executor::translate::ClientCallPolicy::from_parallel_tool_calls(
+        agent.request.enriched_request.parallel_tool_calls,
+    ))
     .with_gateway_owned_names(
         registry
             .tool_classifications()

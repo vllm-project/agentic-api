@@ -13,6 +13,7 @@ mod pending;
 mod shell;
 mod tool_search;
 
+pub(super) use client_limit::ClientCallPolicy;
 pub(super) use context::TranslationContext;
 pub(super) use dispatcher::TranslationDispatcher;
 

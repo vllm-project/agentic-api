@@ -2152,7 +2152,8 @@ fn single_client_call_suppresses_excess_calls_and_shifts_later_indexes() {
         ),
     ] {
         let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
-        let context = test_context(HashMap::from([(name.to_owned(), kind)])).with_single_client_call(true);
+        let context =
+            test_context(HashMap::from([(name.to_owned(), kind)])).with_client_call_policy(ClientCallPolicy::Single);
         let mut translator = TranslationDispatcher::new(context);
 
         let mut events = call_lifecycle_events(0, "fc_first", "call_first", name, arguments);
@@ -2207,7 +2208,7 @@ fn single_client_call_suppresses_excess_calls_and_shifts_later_indexes() {
 #[test]
 fn single_client_call_suppresses_native_custom_shell_and_tool_search_calls() {
     let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
-    let context = TranslationContext::default().with_single_client_call(true);
+    let context = TranslationContext::default().with_client_call_policy(ClientCallPolicy::Single);
     let mut translator = TranslationDispatcher::new(context);
 
     let mut events = call_lifecycle_events(0, "fc_first", "call_first", "lookup", "{}");
@@ -2295,7 +2296,7 @@ fn single_client_call_defers_later_frames_behind_unnamed_call_and_resolves_in_or
             false,
         )
         .with_gateway_owned_names(HashSet::from(["web_search".to_owned()]))
-        .with_single_client_call(true);
+        .with_client_call_policy(ClientCallPolicy::Single);
         let mut translator = TranslationDispatcher::new(context);
 
         // Item 0 arrives unnamed; items 1 (client call) and 2 (message) arrive before item 0 resolves.
@@ -2352,7 +2353,7 @@ fn single_client_call_shifts_gateway_defer_window_after_dropped_client_call() {
         false,
     )
     .with_gateway_owned_names(HashSet::from(["web_search".to_owned()]))
-    .with_single_client_call(true);
+    .with_client_call_policy(ClientCallPolicy::Single);
     let mut translator = TranslationDispatcher::new(context);
 
     for event in call_lifecycle_events(0, "fc_keep", "call_keep", "get_weather", "{}") {
@@ -2384,7 +2385,7 @@ fn single_client_call_interleaved_index_1_before_0_uses_canonical_index_order() 
         ("get_weather".to_owned(), ToolType::Function),
         ("get_time".to_owned(), ToolType::Function),
     ]))
-    .with_single_client_call(true);
+    .with_client_call_policy(ClientCallPolicy::Single);
     let mut translator = TranslationDispatcher::new(context);
 
     let call_1 = call_lifecycle_events(1, "fc_1", "call_1", "get_time", r#"{"city":"Tokyo"}"#);
@@ -2456,7 +2457,7 @@ fn single_client_call_interleaved_index_1_before_0_uses_canonical_index_order() 
 fn single_client_call_out_of_order_native_call_and_lenient_eof_gap_agree_with_payload() {
     // 1. Native custom_tool_call at index 1 arriving before named function_call at index 0: index 0 wins.
     let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
-    let context = TranslationContext::default().with_single_client_call(true);
+    let context = TranslationContext::default().with_client_call_policy(ClientCallPolicy::Single);
     let mut translator = TranslationDispatcher::new(context);
     let native_events = [
         serde_json::json!({
@@ -2489,7 +2490,7 @@ fn single_client_call_out_of_order_native_call_and_lenient_eof_gap_agree_with_pa
     // 2. Lenient EOF with permanent gap at index 0 (only indexes 1 and 2 arrive, no response.completed):
     // flush_pending drains in canonical output_index order so index 1 is kept and index 2 is dropped.
     let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
-    let context = TranslationContext::default().with_single_client_call(true);
+    let context = TranslationContext::default().with_client_call_policy(ClientCallPolicy::Single);
     let mut translator = TranslationDispatcher::new(context);
     for event in call_lifecycle_events(2, "fc_2", "call_2", "second", "{}")
         .into_iter()
@@ -2527,7 +2528,7 @@ fn single_client_call_out_of_order_client_before_gateway_preserves_defer_window_
         false,
     )
     .with_gateway_owned_names(HashSet::from(["web_search".to_owned()]))
-    .with_single_client_call(true);
+    .with_client_call_policy(ClientCallPolicy::Single);
     let mut translator = TranslationDispatcher::new(context);
 
     // Client calls at indexes 2 and 1 arrive before gateway call at index 0.

@@ -46,7 +46,7 @@ pub(in crate::executor) struct TranslationDispatcher {
 
 impl TranslationDispatcher {
     pub(in crate::executor) fn new(context: TranslationContext) -> Self {
-        let client_limit = ClientCallLimit::new(context.single_client_call());
+        let client_limit = ClientCallLimit::new(context.client_call_policy());
         Self {
             context,
             active: HashMap::new(),

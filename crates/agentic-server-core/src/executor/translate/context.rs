@@ -1,3 +1,4 @@
+use super::client_limit::ClientCallPolicy;
 use crate::events::WireEvent;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::tool::custom::CustomToolMap;
@@ -26,7 +27,7 @@ pub(in crate::executor) struct TranslationContext {
     self_namespaced_functions: HashSet<String>,
     tool_search_active: bool,
     collaboration_enabled: bool,
-    single_client_call: bool,
+    client_call_policy: ClientCallPolicy,
     namespace_map: Option<NamespaceMap>,
     custom_tool_map: Option<CustomToolMap>,
     response_tools: Option<Vec<ResponsesTool>>,
@@ -62,14 +63,14 @@ impl TranslationContext {
         self
     }
 
-    /// Enforce `parallel_tool_calls: false` by retaining at most one client tool call per round.
-    pub(in crate::executor) fn with_single_client_call(mut self, enabled: bool) -> Self {
-        self.single_client_call = enabled;
+    /// Controls how many client-executed tool calls a round retains.
+    pub(in crate::executor) fn with_client_call_policy(mut self, policy: ClientCallPolicy) -> Self {
+        self.client_call_policy = policy;
         self
     }
 
-    pub(super) const fn single_client_call(&self) -> bool {
-        self.single_client_call
+    pub(super) const fn client_call_policy(&self) -> ClientCallPolicy {
+        self.client_call_policy
     }
 
     pub(super) fn is_collaboration(&self, name: &str) -> bool {
@@ -162,7 +163,7 @@ impl TranslationContext {
             }
             complete_response_fields(response, &self.response_fields)?;
             if let Some(output) = response.get_mut("output").and_then(Value::as_array_mut) {
-                if self.single_client_call {
+                if self.client_call_policy.is_single() {
                     super::client_limit::retain_single_client_wire_call(self, output);
                 }
                 for item in output {
@@ -328,7 +329,7 @@ impl TranslationContext {
                 citations.restore_output(item);
             }
         }
-        if self.single_client_call {
+        if self.client_call_policy.is_single() {
             super::client_limit::retain_single_client_call(self, output);
         }
         for item in output.iter_mut() {
