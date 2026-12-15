@@ -72,12 +72,10 @@ impl TranslationDispatcher {
             _ => self.terminal,
         };
 
-        if self.client_limit.is_enabled()
-            && let Some(min_unnamed) = self.pending.min_unnamed_index()
-            && let Some(index) = frame.output_index()
-            && index > min_unnamed
+        if let Some(index) = frame.output_index()
+            && self.client_limit.should_defer(index)
         {
-            self.pending.defer_post_unnamed(index, frame, call, item_type)?;
+            self.pending.defer_out_of_order(index, frame, call, item_type)?;
             return Ok(Translation {
                 frames: Vec::new(),
                 defer_from_output_index: self.defer_from_output_index(),
@@ -90,13 +88,10 @@ impl TranslationDispatcher {
         );
         let mut frames = Vec::new();
         if is_terminal {
-            while let Some(deferred) = self.pending.pop_all() {
-                let borrowed = deferred.call.as_ref().map(OwnedFunctionCall::as_borrowed);
-                frames.extend(self.translate_single(deferred.frame, borrowed, deferred.item_type)?);
-            }
+            self.drain_all_deferred(&mut frames)?;
         }
         frames.extend(self.translate_single(frame, call, item_type)?);
-        while let Some(deferred) = self.pending.pop_ready() {
+        while let Some(deferred) = self.pending.pop_ready(self.client_limit.next_unclassified()) {
             let borrowed = deferred.call.as_ref().map(OwnedFunctionCall::as_borrowed);
             frames.extend(self.translate_single(deferred.frame, borrowed, deferred.item_type)?);
         }
@@ -105,6 +100,28 @@ impl TranslationDispatcher {
             frames,
             defer_from_output_index: self.defer_from_output_index(),
         })
+    }
+
+    /// Drains any out-of-order frames still buffered when a lenient stream ends or cuts before
+    /// an earlier `output_index` ever arrived.
+    pub(in crate::executor) fn flush_pending(&mut self) -> ExecutorResult<Option<Translation>> {
+        if !self.pending.has_deferred() {
+            return Ok(None);
+        }
+        let mut frames = Vec::new();
+        self.drain_all_deferred(&mut frames)?;
+        Ok(Some(Translation {
+            frames,
+            defer_from_output_index: self.defer_from_output_index(),
+        }))
+    }
+
+    fn drain_all_deferred(&mut self, frames: &mut Vec<EventFrame>) -> ExecutorResult<()> {
+        while let Some(deferred) = self.pending.pop_all() {
+            let borrowed = deferred.call.as_ref().map(OwnedFunctionCall::as_borrowed);
+            frames.extend(self.translate_single(deferred.frame, borrowed, deferred.item_type)?);
+        }
+        Ok(())
     }
 
     fn translate_single(
@@ -190,7 +207,16 @@ impl TranslationDispatcher {
             {
                 Vec::new()
             }
-            _ => vec![frame],
+            _ => {
+                if matches!(
+                    frame.payload,
+                    EventPayload::OutputItemAdded { .. } | EventPayload::OutputItemDone { .. }
+                ) && let Some(index) = frame.output_index()
+                {
+                    self.client_limit.mark_classified(index);
+                }
+                vec![frame]
+            }
         };
         self.client_limit.shift_frames(&mut frames);
         for frame in &mut frames {
@@ -207,6 +233,7 @@ impl TranslationDispatcher {
     }
 
     fn admit_native_client_call(&mut self, output_index: u32, frame: EventFrame) -> Vec<EventFrame> {
+        self.client_limit.mark_classified(output_index);
         if self.client_limit.admit(output_index) {
             vec![frame]
         } else {
@@ -217,6 +244,7 @@ impl TranslationDispatcher {
     }
 
     fn finish_native_client_call(&mut self, output_index: u32, frame: EventFrame) -> Vec<EventFrame> {
+        self.client_limit.mark_classified(output_index);
         if matches!(self.active.remove(&output_index), Some(ActiveCall::DroppedClient))
             || !self.client_limit.admit(output_index)
         {
@@ -280,6 +308,7 @@ impl TranslationDispatcher {
         original: Option<EventFrame>,
         call: Option<AccumulatedFunctionCall<'_>>,
     ) -> ExecutorResult<Vec<EventFrame>> {
+        self.client_limit.mark_classified(output_index);
         if !self.context.is_client_call(name) {
             return Ok(self.start_gateway_call(name, output_index));
         }
@@ -455,9 +484,12 @@ impl TranslationDispatcher {
     }
 
     pub(in crate::executor) fn defer_from_output_index(&self) -> Option<u32> {
+        let out_of_order_boundary = (self.client_limit.is_enabled() && self.pending.has_deferred())
+            .then_some(self.client_limit.next_unclassified());
         self.first_gateway_output_index
             .into_iter()
             .chain(self.pending.min_unnamed_index())
+            .chain(out_of_order_boundary)
             .min()
             .map(|index| self.client_limit.shifted_index(index))
     }

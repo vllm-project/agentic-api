@@ -33,10 +33,10 @@ impl OwnedFunctionCall {
     }
 }
 
-/// A later-indexed frame waiting for an earlier unnamed function call to resolve its name,
-/// so client-call admission and dropped-index shifting stay in output order.
+/// A later-indexed frame waiting for earlier unseen or unnamed indexes to be classified,
+/// so client-call admission and dropped-index shifting stay in canonical `output_index` order.
 #[derive(Debug)]
-pub(super) struct DeferredPostUnnamed {
+pub(super) struct DeferredFrame {
     pub(super) output_index: u32,
     pub(super) frame: EventFrame,
     pub(super) call: Option<OwnedFunctionCall>,
@@ -44,17 +44,22 @@ pub(super) struct DeferredPostUnnamed {
     bytes: usize,
 }
 
-/// Owns buffered events for unnamed function calls and later-indexed frames waiting behind them.
+/// Owns buffered events for unnamed function calls and later-indexed frames waiting behind
+/// earlier unseen or unnamed indexes.
 #[derive(Debug, Default)]
 pub(super) struct UnnamedCallBuffer {
     unnamed: HashMap<u32, PendingFunctionCall>,
-    deferred: VecDeque<DeferredPostUnnamed>,
+    deferred: VecDeque<DeferredFrame>,
     bytes: usize,
 }
 
 impl UnnamedCallBuffer {
     pub(super) fn min_unnamed_index(&self) -> Option<u32> {
         self.unnamed.keys().copied().min()
+    }
+
+    pub(super) fn has_deferred(&self) -> bool {
+        !self.deferred.is_empty()
     }
 
     pub(super) fn unfinished_item_ids(&self) -> impl Iterator<Item = String> + '_ {
@@ -96,7 +101,7 @@ impl UnnamedCallBuffer {
         pending.frames
     }
 
-    pub(super) fn defer_post_unnamed(
+    pub(super) fn defer_out_of_order(
         &mut self,
         output_index: u32,
         frame: EventFrame,
@@ -120,7 +125,7 @@ impl UnnamedCallBuffer {
             .partition_point(|queued| queued.output_index <= output_index);
         self.deferred.insert(
             at,
-            DeferredPostUnnamed {
+            DeferredFrame {
                 output_index,
                 frame,
                 call,
@@ -131,15 +136,15 @@ impl UnnamedCallBuffer {
         Ok(())
     }
 
-    pub(super) fn pop_ready(&mut self) -> Option<DeferredPostUnnamed> {
+    pub(super) fn pop_ready(&mut self, ready_through: u32) -> Option<DeferredFrame> {
         let next_index = self.deferred.front()?.output_index;
-        if self.min_unnamed_index().is_some_and(|min| next_index > min) {
+        if next_index > ready_through {
             return None;
         }
         self.pop_all()
     }
 
-    pub(super) fn pop_all(&mut self) -> Option<DeferredPostUnnamed> {
+    pub(super) fn pop_all(&mut self) -> Option<DeferredFrame> {
         let deferred = self.deferred.pop_front()?;
         self.bytes = self.bytes.saturating_sub(deferred.bytes);
         Some(deferred)

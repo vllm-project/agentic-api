@@ -78,6 +78,10 @@ impl RoundIngestion {
         self.accumulator.ensure_steering_settled()
     }
 
+    pub(in crate::executor) fn flush_pending(&mut self) -> ExecutorResult<Option<Translation>> {
+        self.translator.flush_pending()
+    }
+
     pub(in crate::executor) fn translate_frame(
         accumulator: &mut ResponseAccumulator,
         frame: EventFrame,

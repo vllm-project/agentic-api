@@ -563,3 +563,224 @@ async fn single_client_call_preserves_gateway_calls_and_contiguous_streaming_ind
         }
     }
 }
+
+fn sse_body(events: &[Value]) -> support::MockResponse {
+    let mut body = String::new();
+    for event in events {
+        writeln!(body, "data: {event}\n").unwrap();
+    }
+    body.push_str("data: [DONE]\n\n");
+    support::MockResponse::Sse(body)
+}
+
+fn interleaved_out_of_order_events() -> Vec<Value> {
+    let call_0 = function_call("fc_0", "call_fn_0", "get_weather", r#"{"city":"Paris"}"#);
+    let call_1 = function_call("fc_1", "call_fn_1", "get_time", r#"{"city":"Tokyo"}"#);
+    let msg_2 = assistant_message("msg_tail", "checking");
+
+    // Named client call at output_index 1 arrives and streams deltas before output_index 0 arrives,
+    // and finishes before output_index 0 finishes; a trailing message sits at output_index 2.
+    vec![
+        json!({"type": "response.created", "response": {"id": "resp_interleaved", "status": "in_progress"}}),
+        json!({"type": "response.in_progress", "response": {"id": "resp_interleaved", "status": "in_progress"}}),
+        json!({
+            "type": "response.output_item.added",
+            "output_index": 1,
+            "item": {"id": "fc_1", "type": "function_call", "call_id": "call_fn_1", "name": "get_time", "arguments": "", "status": "in_progress"}
+        }),
+        json!({
+            "type": "response.function_call_arguments.delta",
+            "output_index": 1,
+            "item_id": "fc_1",
+            "call_id": "call_fn_1",
+            "delta": "{\"city\":\"Tokyo\""
+        }),
+        json!({
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {"id": "fc_0", "type": "function_call", "call_id": "call_fn_0", "name": "get_weather", "arguments": "", "status": "in_progress"}
+        }),
+        json!({
+            "type": "response.function_call_arguments.delta",
+            "output_index": 0,
+            "item_id": "fc_0",
+            "call_id": "call_fn_0",
+            "delta": "{\"city\":\"Paris\"}"
+        }),
+        json!({
+            "type": "response.function_call_arguments.delta",
+            "output_index": 1,
+            "item_id": "fc_1",
+            "call_id": "call_fn_1",
+            "delta": "}"
+        }),
+        json!({
+            "type": "response.function_call_arguments.done",
+            "output_index": 1,
+            "item_id": "fc_1",
+            "call_id": "call_fn_1",
+            "name": "get_time",
+            "arguments": "{\"city\":\"Tokyo\"}"
+        }),
+        json!({"type": "response.output_item.done", "output_index": 1, "item": call_1}),
+        json!({
+            "type": "response.output_item.added",
+            "output_index": 2,
+            "item": {"id": "msg_tail", "type": "message", "role": "assistant", "status": "in_progress", "content": []}
+        }),
+        json!({
+            "type": "response.output_text.delta",
+            "output_index": 2,
+            "item_id": "msg_tail",
+            "content_index": 0,
+            "delta": "checking"
+        }),
+        json!({
+            "type": "response.function_call_arguments.done",
+            "output_index": 0,
+            "item_id": "fc_0",
+            "call_id": "call_fn_0",
+            "name": "get_weather",
+            "arguments": "{\"city\":\"Paris\"}"
+        }),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": call_0}),
+        json!({
+            "type": "response.output_text.done",
+            "output_index": 2,
+            "item_id": "msg_tail",
+            "content_index": 0,
+            "text": "checking"
+        }),
+        json!({"type": "response.output_item.done", "output_index": 2, "item": msg_2}),
+        json!({
+            "type": "response.completed",
+            "response": {"id": "resp_interleaved", "status": "completed", "output": [call_0, call_1, msg_2]}
+        }),
+    ]
+}
+
+fn assert_interleaved_stream_events(events: &[Value], parallel_tool_calls: Option<bool>) {
+    assert!(
+        !events.iter().any(|event| event.to_string().contains("call_fn_1")),
+        "dropped index-1 call leaked into SSE frames (parallel_tool_calls={parallel_tool_calls:?})"
+    );
+    let item_events = |event_type: &str| -> Vec<(u64, String, Option<String>)> {
+        events
+            .iter()
+            .filter(|event| event["type"] == event_type)
+            .map(|event| {
+                (
+                    event["output_index"].as_u64().expect("output_index"),
+                    event["item"]["type"].as_str().unwrap().to_owned(),
+                    event["item"].get("call_id").and_then(Value::as_str).map(str::to_owned),
+                )
+            })
+            .collect()
+    };
+    let expected_lifecycle = vec![
+        (0, "function_call".to_owned(), Some("call_fn_0".to_owned())),
+        (1, "message".to_owned(), None),
+    ];
+    assert_eq!(item_events("response.output_item.added"), expected_lifecycle);
+    assert_eq!(item_events("response.output_item.done"), expected_lifecycle);
+    assert!(
+        events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event["type"].as_str(),
+                    Some("response.function_call_arguments.delta" | "response.function_call_arguments.done")
+                )
+            })
+            .all(|event| event["output_index"] == 0),
+        "all streamed argument events must belong to output_index 0"
+    );
+    assert!(
+        events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event["type"].as_str(),
+                    Some("response.output_text.delta" | "response.output_text.done")
+                )
+            })
+            .all(|event| event["output_index"] == 1),
+        "all streamed text events must shift cleanly to output_index 1"
+    );
+}
+
+#[tokio::test]
+async fn single_client_call_interleaved_out_of_order_indexes_agree_across_stream_terminal_store_and_continuation() {
+    let tools = json!([
+        {"type": "function", "name": "get_weather", "parameters": {"type": "object"}},
+        {"type": "function", "name": "get_time", "parameters": {"type": "object"}}
+    ]);
+    let interleaved_events = interleaved_out_of_order_events();
+
+    for parallel_tool_calls in [None, Some(false)] {
+        let fixture = support::TestFixture::new_with_responses(vec![
+            sse_body(&interleaved_events),
+            upstream_response(true, "resp_turn_2", &[assistant_message("msg_done", "all done")]),
+        ])
+        .await;
+
+        let (first, events) = run_request(
+            make_request(true, parallel_tool_calls, &json!("run tools"), &tools, None),
+            Arc::clone(&fixture.exec_ctx),
+        )
+        .await;
+
+        // 1. Streamed frames only carry call_fn_0 (output_index 0) and msg_tail (output_index 1).
+        assert_interleaved_stream_events(&events, parallel_tool_calls);
+
+        // 2. Terminal response.completed agrees with the stream.
+        assert_eq!(first.output.len(), 2);
+        let first_json = serde_json::to_value(&first.output).unwrap();
+        assert_eq!(first_json[0]["call_id"], "call_fn_0");
+        assert_eq!(first_json[1]["type"], "message");
+        assert!(!first_json.to_string().contains("call_fn_1"));
+
+        // 3. Persisted snapshot agrees with the stream and terminal payload.
+        let stored = fixture
+            .exec_ctx
+            .resp_handler
+            .get_snapshot(&first.id)
+            .await
+            .expect("stored snapshot");
+        assert_eq!(serde_json::to_value(&stored.output).unwrap(), first_json);
+
+        // 4. Continuation rejects the dropped index-1 call and succeeds with the kept index-0 call.
+        let err = ExecuteRequest::new(
+            make_request(
+                true,
+                parallel_tool_calls,
+                &json!([{"type": "function_call_output", "call_id": "call_fn_1", "output": "12:00"}]),
+                &tools,
+                Some(first.id.clone()),
+            ),
+            Arc::clone(&fixture.exec_ctx),
+        )
+        .run()
+        .await
+        .err()
+        .expect("output for dropped call_fn_1 must fail");
+        assert!(
+            matches!(&err, ExecutorError::Tool(ToolError::UnknownCallOutput { call_id }) if call_id == "call_fn_1"),
+            "unexpected error: {err}"
+        );
+
+        let (second, _) = run_request(
+            make_request(
+                true,
+                parallel_tool_calls,
+                &json!([{"type": "function_call_output", "call_id": "call_fn_0", "output": "21C"}]),
+                &tools,
+                Some(first.id.clone()),
+            ),
+            Arc::clone(&fixture.exec_ctx),
+        )
+        .await;
+        assert_eq!(second.status, "completed");
+        assert_eq!(support::output_text(&second), "all done");
+    }
+}

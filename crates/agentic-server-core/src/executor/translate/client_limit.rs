@@ -20,6 +20,8 @@ pub(super) struct ClientCallLimit {
     enabled: bool,
     kept_client_call: Option<u32>,
     dropped_calls: BTreeSet<u32>,
+    classified_indexes: BTreeSet<u32>,
+    next_unclassified: u32,
 }
 
 impl ClientCallLimit {
@@ -28,6 +30,8 @@ impl ClientCallLimit {
             enabled,
             kept_client_call: None,
             dropped_calls: BTreeSet::new(),
+            classified_indexes: BTreeSet::new(),
+            next_unclassified: 0,
         }
     }
 
@@ -35,8 +39,33 @@ impl ClientCallLimit {
         self.enabled
     }
 
-    /// Admits the first client call of the round (and re-admits events for that same index);
-    /// rejects any subsequent client call when `single_client_call` is enabled.
+    /// Whether `output_index` must wait behind an earlier unseen or unnamed index so
+    /// streaming admission and dropped-index shifting stay in canonical `output_index` order.
+    pub(super) const fn should_defer(&self, output_index: u32) -> bool {
+        self.enabled && output_index > self.next_unclassified
+    }
+
+    pub(super) const fn next_unclassified(&self) -> u32 {
+        self.next_unclassified
+    }
+
+    /// Records that `output_index` has been classified (kept client, dropped client, gateway,
+    /// or non-client) and advances the contiguous classified frontier.
+    pub(super) fn mark_classified(&mut self, output_index: u32) {
+        if !self.enabled || output_index < self.next_unclassified {
+            return;
+        }
+        self.classified_indexes.insert(output_index);
+        while self.classified_indexes.remove(&self.next_unclassified) {
+            let Some(next) = self.next_unclassified.checked_add(1) else {
+                break;
+            };
+            self.next_unclassified = next;
+        }
+    }
+
+    /// Admits the first client call in canonical `output_index` order (and re-admits events
+    /// for that same index); rejects any subsequent client call when `single_client_call` is enabled.
     pub(super) fn admit(&mut self, output_index: u32) -> bool {
         if !self.enabled {
             return true;
