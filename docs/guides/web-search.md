@@ -12,9 +12,9 @@ upstream model must support function tool selection. See
 | Setting | Environment variable | `config.toml` key | Default |
 | :--- | :--- | :--- | :--- |
 | Provider | `AGENTIC_WEB_SEARCH_PROVIDER` | `[web_search] provider` | `you` |
-| API key | variable named by `api_key_env` | `[web_search] api_key_env` | `YOU_API_KEY` / `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SERPLY_API_KEY` / `KEENABLE_API_KEY` (optional) / `SOFYA_API_KEY` / `SEARXNG_API_KEY` (optional) |
-| Endpoint | `AGENTIC_WEB_SEARCH_BASE_URL` (or `YOU_API_BASE_URL` for You.com) | `[web_search] base_url` | none for You.com; `https://api.search.brave.com` for Brave; `https://api.tavily.com` for Tavily; `https://api.serply.io` for Serply; `https://api.keenable.ai` for Keenable; `https://sofya.co` for Sofya; **required** for SearXNG |
-| Concurrent queries | `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES` | `[web_search] max_concurrent_queries` | You.com, Tavily, Serply, Keenable, Sofya and SearXNG inherit `max_concurrent_gateway_calls`; Brave `1` |
+| API key | variable named by `api_key_env` | `[web_search] api_key_env` | `YOU_API_KEY` / `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SERPLY_API_KEY` / `KEENABLE_API_KEY` (optional) / `SOFYA_API_KEY` / `SEARCHAPI_API_KEY` / `SEARXNG_API_KEY` (optional) |
+| Endpoint | `AGENTIC_WEB_SEARCH_BASE_URL` (or `YOU_API_BASE_URL` for You.com) | `[web_search] base_url` | none for You.com; `https://api.search.brave.com` for Brave; `https://api.tavily.com` for Tavily; `https://api.serply.io` for Serply; `https://api.keenable.ai` for Keenable; `https://sofya.co` for Sofya; `https://www.searchapi.io` for SearchApi; **required** for SearXNG |
+| Concurrent queries | `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES` | `[web_search] max_concurrent_queries` | You.com, Tavily, Serply, Keenable, Sofya, SearchApi and SearXNG inherit `max_concurrent_gateway_calls`; Brave `1` |
 
 **You.com** (`provider = "you"`) is the default and behaves exactly as before: domain filters are applied by the
 provider, `count` accepts 1–100, and the You.com-specific `livecrawl`, `livecrawl_formats`, `crawl_timeout`, and
@@ -120,7 +120,31 @@ gateway adapts the shared tool contract to Sofya:
   of credits, or the key reached its spending limit) and a rate-limited request (HTTP 429, reported with its
   `Retry-After` value) fail that `web_search_call` without an automatic retry.
 
-If you switch an existing deployment to Brave, Tavily, Serply, or Sofya, update `api_key_env` if an older `config.toml` pins
+**SearchApi** (`provider = "searchapi"`) needs only `SEARCHAPI_API_KEY` and returns Google results; see
+[docs](https://www.searchapi.io/docs/google).
+Requests are `GET`s against `https://www.searchapi.io/api/v1/search` with the key sent as a bearer token. The gateway
+adapts the shared tool contract to SearchApi:
+
+- `allowed_domains` / `blocked_domains` (and the model's `include_domains` / `exclude_domains`) are sent as `site:` /
+  `-site:` query operators and re-checked by the gateway on the response as defense in depth, so a filtered search can
+  return fewer than `count` results.
+- `count` is clamped to 10 (Google returns up to 10 results per page and has phased out the `num` parameter); extra
+  results are trimmed. `freshness` maps to Google's `tbs=qdr:d`/`w`/`m`/`y`, while a date range becomes `after:` /
+  `before:` operators with the end widened by one day so both boundary dates stay in scope; `country` maps to `gl`;
+  `safesearch: "strict"` becomes `safe=active`.
+- `language` sets Google's interface language `hl` and, for the languages Google can restrict results to, the
+  result-language restrict `lr` (`ja` becomes `lr=lang_ja`, `zh-TW` becomes `lr=lang_zh-TW`); any other language is
+  sent as `hl` only.
+- All hits land in `results.web` and `results.news` is always empty. Recency-filtered responses can carry opaque
+  `google.com/goto` redirect links; they are kept as-is (they redirect to the page), and the domain filter checks them
+  against the real host in SearchApi's `domain` field. `page_age` carries SearchApi's `date` when present.
+- The You.com-specific arguments above are ignored (logged at debug level).
+- Each per-query `metadata[]` entry carries `"provider": "searchapi"` plus SearchApi's `total_time_taken` as `latency`.
+- Batched queries inherit the gateway concurrency limit. A rate-limited request (HTTP 429) fails that
+  `web_search_call` without an automatic retry and reports the upstream `Retry-After` value. HTTP 401 names
+  `SEARCHAPI_API_KEY` without echoing the upstream body.
+
+If you switch an existing deployment to Brave, Tavily, Serply, Sofya, or SearchApi, update `api_key_env` if an older `config.toml` pins
 it (or remove it) and drop a You.com `base_url`; a mismatched key variable is reported in the failed `web_search_call`
 message. Example:
 

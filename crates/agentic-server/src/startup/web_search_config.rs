@@ -9,7 +9,7 @@ use agentic_core::tool::validate_searxng_base_url;
 use crate::startup::config_file::WebSearchFileConfig;
 
 /// Environment override for the `web_search` backend (`you`, `brave`, `tavily`, `searxng`, `serply`,
-/// `keenable`, or `sofya`).
+/// `keenable`, `sofya`, or `searchapi`).
 const WEB_SEARCH_PROVIDER_ENV: &str = "AGENTIC_WEB_SEARCH_PROVIDER";
 /// Provider-neutral environment override for the `web_search` endpoint.
 const WEB_SEARCH_BASE_URL_ENV: &str = "AGENTIC_WEB_SEARCH_BASE_URL";
@@ -282,6 +282,28 @@ mod tests {
     }
 
     #[test]
+    fn web_search_config_selects_searchapi_from_environment() {
+        let config = resolve_web_search_config(
+            &WebSearchFileConfig::default(),
+            env_from(&[
+                ("AGENTIC_WEB_SEARCH_PROVIDER", "searchapi"),
+                ("SEARCHAPI_API_KEY", "searchapi-secret"),
+                ("YOU_API_KEY", "you-secret"),
+                ("YOU_API_BASE_URL", "https://you.example"),
+            ]),
+        )
+        .expect("resolve searchapi");
+        assert_eq!(config.provider, WebSearchProviderKind::SearchApi);
+        assert_eq!(config.api_key.as_deref(), Some("searchapi-secret"));
+        assert_eq!(
+            config.base_url.as_deref(),
+            Some("https://www.searchapi.io"),
+            "YOU_API_BASE_URL must not leak into the SearchApi endpoint"
+        );
+        assert_eq!(config.max_concurrent_queries, None);
+    }
+
+    #[test]
     fn web_search_config_selects_searxng_and_requires_its_endpoint() {
         let config = resolve_web_search_config(
             &WebSearchFileConfig::default(),
@@ -391,7 +413,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "AGENTIC_WEB_SEARCH_PROVIDER: unknown web_search provider \"bing\"; \
-             expected one of: you, brave, tavily, searxng, serply, keenable, sofya"
+             expected one of: you, brave, tavily, searxng, serply, keenable, sofya, searchapi"
         );
 
         let error = resolve_web_search_config(
