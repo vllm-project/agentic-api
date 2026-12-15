@@ -166,6 +166,13 @@ async fn native_failure_after_output_is_not_retried_or_persisted_as_success() {
         .send()
         .await
         .unwrap();
+    assert_eq!(reply.status(), 200);
+    assert!(
+        reply.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
     let raw = reply.text().await.unwrap();
     let frames = events(raw.lines());
     assert!(frames.iter().any(|event| event["type"] == "response.output_text.delta"));
