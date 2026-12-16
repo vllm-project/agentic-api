@@ -1680,3 +1680,271 @@ async fn function_selector_forces_a_discovered_mcp_tool_by_its_model_name() {
     );
     assert!(fixture.request_bodies().await.is_empty(), "no inference runs");
 }
+
+#[tokio::test]
+async fn mcp_tool_choice_lowers_relaxes_and_echoes_in_json_and_sse() {
+    let mcp_url = spawn_forecast_mcp().await;
+    for stream in [false, true] {
+        let fixture = support::TestFixture::new_with_responses(mcp_inference_responses(
+            stream,
+            "mcp__stub__forecast",
+            &json!({"city": "Paris"}),
+        ))
+        .await;
+        let mut request = forecast_request(stream, &mcp_url);
+        request.tool_choice =
+            Some(serde_json::from_value(json!({"type": "mcp", "server_label": "stub", "name": "forecast"})).unwrap());
+        let response = complete_mcp_response(request, &fixture).await;
+        assert_eq!(
+            response["tool_choice"],
+            json!({"type": "mcp", "server_label": "stub", "name": "forecast"}),
+            "stream={stream}"
+        );
+        let bodies = fixture.request_bodies().await;
+        assert_eq!(bodies.len(), 2, "stream={stream}");
+        assert_eq!(
+            bodies[0]["tool_choice"],
+            json!({"type": "function", "name": "mcp__stub__forecast"}),
+            "round 1 lowers MCP selector (stream={stream})"
+        );
+        assert!(
+            bodies[1].get("tool_choice").is_none() || bodies[1]["tool_choice"] == json!("auto"),
+            "round 2 relaxes forced MCP selector (stream={stream}): {}",
+            bodies[1]
+        );
+    }
+}
+
+#[tokio::test]
+async fn mcp_tool_choice_continuation_and_allowed_tools_lower_from_discovered_tools() {
+    let mcp_url = spawn_forecast_mcp().await;
+    let fixture = support::TestFixture::new_with_responses(vec![
+        support::text_response("First turn."),
+        support::text_response("Second turn."),
+    ])
+    .await;
+    let first = complete_mcp_response(forecast_request(false, &mcp_url), &fixture).await;
+
+    let continuation: RequestPayload = serde_json::from_value(json!({
+        "model": "test-model",
+        "input": "check again",
+        "store": true,
+        "previous_response_id": first["id"],
+        "tools": forecast_declaration(&mcp_url),
+        "tool_choice": {
+            "type": "allowed_tools",
+            "mode": "required",
+            "tools": [{"type": "mcp", "server_label": "stub"}]
+        }
+    }))
+    .unwrap();
+    let second = complete_mcp_response(continuation, &fixture).await;
+    assert_eq!(
+        second["tool_choice"],
+        json!({
+            "type": "allowed_tools",
+            "mode": "required",
+            "tools": [{"type": "mcp", "server_label": "stub"}]
+        })
+    );
+    let bodies = fixture.request_bodies().await;
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(
+        bodies[1]["tool_choice"],
+        json!({
+            "type": "allowed_tools",
+            "mode": "required",
+            "tools": [{"type": "function", "name": "mcp__stub__forecast"}]
+        })
+    );
+}
+
+#[tokio::test]
+async fn undeclared_mcp_tool_choice_fails_before_discovery_or_upstream() {
+    let fixture = support::TestFixture::new_with_responses(vec![]).await;
+    // A multi-agent run checks the server label before listing too: the declared server is unreachable, so listing it
+    // would fail the request with 424 instead.
+    for (multi_agent, choice) in [false, true].into_iter().flat_map(|multi_agent| {
+        [
+            json!({"type": "mcp", "server_label": "missing"}),
+            json!({
+                "type": "allowed_tools",
+                "mode": "auto",
+                "tools": [{"type": "mcp", "server_label": "missing"}]
+            }),
+        ]
+        .map(|choice| (multi_agent, choice))
+    }) {
+        let mut request = json!({
+            "model": "test-model",
+            "input": "hi",
+            "tools": [{
+                "type": "mcp",
+                "server_label": "unreachable",
+                "server_url": "http://127.0.0.1:9/mcp",
+                "require_approval": "never"
+            }],
+            "tool_choice": choice
+        });
+        if multi_agent {
+            request["multi_agent"] = json!({"enabled": true});
+        }
+        let request: RequestPayload = serde_json::from_value(request).unwrap();
+        let error = Box::pin(ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx)).run())
+            .await
+            .err()
+            .expect("undeclared server_label must fail before tools/list");
+        assert_eq!(error.http_status().as_u16(), 400, "multi_agent={multi_agent}: {error}");
+        assert!(
+            error
+                .to_string()
+                .contains("MCP server 'missing' not found in 'tools' parameter."),
+            "multi_agent={multi_agent}: {error}"
+        );
+    }
+    assert!(fixture.request_bodies().await.is_empty());
+}
+
+/// A stub MCP server offering `forecast` and `alerts`; returns its URL.
+async fn spawn_forecast_and_alerts_mcp() -> String {
+    let app = Router::new().route(
+        "/mcp",
+        post(|axum::Json(request): axum::Json<Value>| async move {
+            let id = request["id"].clone();
+            if id.is_null() {
+                return StatusCode::ACCEPTED.into_response();
+            }
+            let reply = match request["method"].as_str() {
+                Some("initialize") => json!({"result": {
+                    "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "multi", "version": "0"}
+                }}),
+                Some("tools/list") => json!({"result": {"tools": [
+                    {"name": "forecast", "description": "Forecast.", "inputSchema": {"type": "object"}},
+                    {"name": "alerts", "description": "Alerts.", "inputSchema": {"type": "object"}}
+                ]}}),
+                Some("tools/call") => json!({"result": {
+                    "content": [{"type": "text", "text": "ok"}], "isError": false
+                }}),
+                _ => json!({"error": {"code": -32601, "message": "method not found"}}),
+            };
+            let mut body = json!({"jsonrpc": "2.0", "id": id});
+            body.as_object_mut().unwrap().extend(reply.as_object().unwrap().clone());
+            axum::Json(body).into_response()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mcp_url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    mcp_url
+}
+
+/// An `allowed_tools` selector keeps limiting the model after a tool runs, in `auto` mode, as the Responses API keeps
+/// it for every round of a response; the response echoes the selector as sent.
+#[tokio::test]
+async fn allowed_tools_mcp_selector_keeps_limiting_later_rounds() {
+    let mcp_url = spawn_forecast_and_alerts_mcp().await;
+    let fixture =
+        support::TestFixture::new_with_responses(mcp_inference_responses(false, "mcp__stub__forecast", &json!({})))
+            .await;
+    let choice = json!({"type": "allowed_tools", "mode": "required",
+        "tools": [{"type": "mcp", "server_label": "stub", "name": "forecast"}]});
+    let request: RequestPayload = serde_json::from_value(json!({
+        "model": "test-model",
+        "input": "weather",
+        "tools": [{"type": "mcp", "server_label": "stub", "server_url": mcp_url, "require_approval": "never"}],
+        "tool_choice": choice
+    }))
+    .unwrap();
+    let response = complete_mcp_response(request, &fixture).await;
+    assert_eq!(response["tool_choice"], choice);
+    let bodies = fixture.request_bodies().await;
+    assert_eq!(bodies.len(), 2);
+    let forecast_only = |mode: &str| {
+        json!({"type": "allowed_tools", "mode": mode,
+            "tools": [{"type": "function", "name": "mcp__stub__forecast"}]})
+    };
+    assert_eq!(bodies[0]["tool_choice"], forecast_only("required"));
+    assert_eq!(
+        bodies[1]["tool_choice"],
+        forecast_only("auto"),
+        "round 2 still excludes alerts"
+    );
+}
+
+#[tokio::test]
+async fn multi_tool_mcp_server_only_selector_lowers_relaxes_and_inherits_on_continuation() {
+    let mcp_url = spawn_forecast_and_alerts_mcp().await;
+
+    let mut responses = mcp_inference_responses(false, "mcp__stub__forecast", &json!({}));
+    responses.push(support::text_response("Inherited turn."));
+    let fixture = support::TestFixture::new_with_responses(responses).await;
+
+    let first_req: RequestPayload = serde_json::from_value(json!({
+        "model": "test-model",
+        "input": "weather",
+        "store": true,
+        // No `allowed_tools` filter: the server offers both tools.
+        "tools": [{"type": "mcp", "server_label": "stub", "server_url": mcp_url, "require_approval": "never"}],
+        "tool_choice": {"type": "mcp", "server_label": "stub"}
+    }))
+    .unwrap();
+    let first = complete_mcp_response(first_req, &fixture).await;
+    // The reference echoes `"name": null`; the gateway echoes the selector without the omitted `name`.
+    assert_eq!(first["tool_choice"], json!({"type": "mcp", "server_label": "stub"}));
+
+    // Continuation omitting both `tools` and `tool_choice` inherits the stored MCP selector.
+    let second_req: RequestPayload = serde_json::from_value(json!({
+        "model": "test-model",
+        "input": "again",
+        "store": true,
+        "previous_response_id": first["id"]
+    }))
+    .unwrap();
+    let second = complete_mcp_response(second_req, &fixture).await;
+    assert_eq!(second["tool_choice"], json!({"type": "mcp", "server_label": "stub"}));
+
+    let bodies = fixture.request_bodies().await;
+    assert_eq!(bodies.len(), 3);
+    let expected_lowered = json!({
+        "type": "allowed_tools",
+        "mode": "required",
+        "tools": [
+            {"type": "function", "name": "mcp__stub__forecast"},
+            {"type": "function", "name": "mcp__stub__alerts"}
+        ]
+    });
+    assert_eq!(bodies[0]["tool_choice"], expected_lowered);
+    assert!(
+        bodies[1].get("tool_choice").is_none() || bodies[1]["tool_choice"] == json!("auto"),
+        "round 2 relaxes forced selector: {}",
+        bodies[1]
+    );
+    assert_eq!(bodies[2]["tool_choice"], expected_lowered);
+}
+
+#[tokio::test]
+async fn streaming_unknown_mcp_tool_choice_returns_http_400_before_first_frame() {
+    let mcp_url = spawn_forecast_mcp().await;
+    let fixture = support::TestFixture::new_with_responses(vec![]).await;
+    let request: RequestPayload = serde_json::from_value(json!({
+        "model": "test-model",
+        "input": "hi",
+        "stream": true,
+        "tools": forecast_declaration(&mcp_url),
+        "tool_choice": {"type": "mcp", "server_label": "stub", "name": "missing_tool"}
+    }))
+    .unwrap();
+    let Err(error) = Box::pin(ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx)).run_http()).await else {
+        panic!("unknown MCP tool_choice must fail before HTTP 200 SSE");
+    };
+    assert_eq!(error.http_status().as_u16(), 400);
+    let body: Value = serde_json::from_slice(&error.into_response_body()).expect("JSON error envelope");
+    assert_eq!(
+        body["error"],
+        json!({"message": "Tool choice 'missing_tool' MCP tool not found for MCP server 'stub'",
+            "type": "invalid_request_error", "param": "tool_choice", "code": null}),
+        "the Responses API's error object"
+    );
+    assert!(fixture.request_bodies().await.is_empty());
+}

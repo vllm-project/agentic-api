@@ -29,9 +29,7 @@ use serde_helpers::{
 };
 pub use standard_response::{ResponseReasoning, StandardResponseFields};
 pub use text_config::{ResponseTextConfig, ResponseTextFormat};
-pub use unsupported::{
-    BACKGROUND_PARAM, Background, PROMPT_PARAM, RejectedValue, TOOL_CHOICE_PARAM, UnsupportedParameterError,
-};
+pub use unsupported::{BACKGROUND_PARAM, Background, PROMPT_PARAM, RejectedValue, UnsupportedParameterError};
 #[cfg(feature = "openapi")]
 mod schema;
 
@@ -157,8 +155,8 @@ pub struct UpstreamRequest<'a> {
     /// Skipped when empty so vLLM does not receive an empty array.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<UpstreamTool>>,
-    /// Already lowered by `RequestPayload::to_upstream_request`: shell, file search, web search and custom selectors,
-    /// and the custom and built-in entries of `allowed_tools`, arrive as function selectors.
+    /// Already lowered by `RequestPayload::to_upstream_request`: shell, file search, web search, custom and MCP
+    /// selectors, and the custom, built-in and MCP entries of `allowed_tools`, arrive as function selectors.
     #[serde(skip_serializing_if = "is_absent_or_default_tool_choice")]
     pub tool_choice: Option<ToolChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1693,14 +1691,17 @@ mod tests {
     }
 
     #[test]
-    fn mcp_allowed_tool_entries_are_parsed_but_unsupported() {
+    fn mcp_allowed_tool_entry_needs_a_declared_server() {
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test",
             "input": "hi",
             "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "docs"}]}
         }))
         .unwrap();
-        assert!(!payload.tool_choice.as_ref().unwrap().is_supported());
+        let error = payload
+            .to_upstream_request(false, &HashMap::default())
+            .expect_err("an undeclared MCP server is rejected");
+        assert_eq!(error.to_string(), "MCP server 'docs' not found in 'tools' parameter.");
     }
 
     #[test]

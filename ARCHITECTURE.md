@@ -1110,8 +1110,10 @@ all persisted data comes from the enriched copy. Use the field-specific rules be
 `original_request` retains the client input and request policy, but it is not an
 immutable wire capture. The deliberate selector exception is
 `RequestContext::relax_tool_choice()`: it replaces the enriched selector with
-`"auto"` and moves the previous resolved selector into the original request if that
-field was absent. This transition does not clone the selector. After this step,
+`"auto"`, or an `allowed_tools` selector with the same tools in `auto` mode (the
+Responses API keeps that restriction for every round of a response), and moves the
+previous resolved selector into the original request if that field was absent. Only
+an `allowed_tools` list is cloned. After this step,
 `original_request.tool_choice.is_some()` no longer proves that the client explicitly
 supplied the field. Make inheritance and omission decisions during rehydration,
 before this mutation. Persistence may also
