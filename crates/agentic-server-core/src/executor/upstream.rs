@@ -12,7 +12,7 @@ use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::TranslationContext;
 use crate::tool::{McpDiscoveryState, ToolRegistry, ToolSearchState};
-use crate::types::io::{InputItem, InputMessage, MultiAgentAction};
+use crate::types::io::{AllowedTool, InputItem, InputMessage, MultiAgentAction, ToolChoice};
 use crate::types::request_response::{ResponsePayload, UpstreamRequest, UpstreamTool};
 use crate::utils::common::serialized_size_up_to;
 use std::sync::Arc;
@@ -113,6 +113,9 @@ async fn model_request<'a>(
         }
         tools.extend(collaboration::tools());
     }
+    if withheld.is_some() {
+        keep_offered_tool_choice(&mut request);
+    }
     if let Some(guidance) = guidance {
         request.input.to_mut().push(InputItem::Message(guidance.clone()));
     }
@@ -123,6 +126,31 @@ async fn model_request<'a>(
         )));
     }
     Ok(request)
+}
+
+/// Narrows an `allowed_tools` selector to the functions the request still offers once withheld gateway tools are
+/// removed: `none` when it allows none of them, and no selector when the request offers no tools.
+fn keep_offered_tool_choice(request: &mut UpstreamRequest<'_>) {
+    let Some(ToolChoice::AllowedTools { tools: allowed, .. }) = request.tool_choice.as_mut() else {
+        return;
+    };
+    let Some(offered) = request.tools.as_deref() else {
+        request.tool_choice = None;
+        return;
+    };
+    allowed.retain(|entry| match entry {
+        AllowedTool::Function { name } => offered
+            .iter()
+            .any(|UpstreamTool::Function(function)| function.name == name.as_str()),
+        AllowedTool::Custom { .. }
+        | AllowedTool::BuiltIn(_)
+        | AllowedTool::Mcp { .. }
+        | AllowedTool::ImageGeneration
+        | AllowedTool::Other(_) => true,
+    });
+    if allowed.is_empty() {
+        request.tool_choice = Some(ToolChoice::None);
+    }
 }
 
 /// The model request for the pipeline's next round, once its request is prepared. The future borrows the request

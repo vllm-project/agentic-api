@@ -572,3 +572,58 @@ async fn a_failed_call_spends_the_budget_shared_across_tool_kinds() {
         "built-in tools are withheld after the refusal: {tool_names:?}"
     );
 }
+
+/// After a refusal the final round withholds the built-in tools, so an `allowed_tools` selector kept for later rounds
+/// names only the tools still offered: `none` when it allowed only withheld tools, and no selector with no tools left.
+#[tokio::test]
+async fn allowed_tools_after_a_refusal_names_only_the_tools_still_offered() {
+    let web_search = json!({"type": "web_search"});
+    let get_weather = json!({"type": "function", "name": "get_weather", "parameters": {"type": "object"}});
+    for (tools, allowed, follow_up) in [
+        (
+            json!([web_search, get_weather]),
+            json!([{"type": "web_search"}]),
+            json!("none"),
+        ),
+        (
+            json!([web_search, get_weather]),
+            json!([{"type": "web_search"}, {"type": "function", "name": "get_weather"}]),
+            json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "get_weather"}]}),
+        ),
+        (json!([web_search]), json!([{"type": "web_search"}]), Value::Null),
+    ] {
+        let (search_url, searches) = spawn_counting_search().await;
+        let llm = support::MockServer::start_deque(vec![
+            calls_response(&[("web_search", "a"), ("web_search", "b")]),
+            support::text_response("done"),
+        ])
+        .await;
+        let exec_ctx = execution_context(llm.url(), &search_url).await;
+        let mut payload = request(Some(1), false, None);
+        payload.tools = Some(serde_json::from_value(tools.clone()).unwrap());
+        payload.tool_choice = Some(
+            serde_json::from_value(json!({"type": "allowed_tools", "mode": "required", "tools": allowed})).unwrap(),
+        );
+
+        let response = run_blocking(&exec_ctx, payload).await;
+
+        assert_eq!(response.status, "completed", "{allowed}");
+        assert_eq!(
+            searches.load(Ordering::SeqCst),
+            1,
+            "the second search is refused: {allowed}"
+        );
+        let bodies = llm.request_bodies().await;
+        assert_eq!(bodies.len(), 2, "{allowed}");
+        let offered: Vec<_> = bodies[1]["tools"]
+            .as_array()
+            .map(|tools| tools.iter().map(|tool| tool["name"].clone()).collect())
+            .unwrap_or_default();
+        assert!(!offered.contains(&json!("web_search")), "{allowed}: {offered:?}");
+        assert_eq!(
+            bodies[1].get("tool_choice").cloned().unwrap_or(Value::Null),
+            follow_up,
+            "{allowed}: the final round's selector names only offered tools"
+        );
+    }
+}
