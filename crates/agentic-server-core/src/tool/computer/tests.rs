@@ -1,10 +1,11 @@
-use std::collections::HashSet;
+use std::borrow::Cow;
 
 use serde_json::{Value, json};
 
 use super::*;
 use crate::types::file_search::FileObject;
-use crate::types::io::input::{ResolvedFiles, file_references_except};
+use crate::types::io::computer::{SCREENSHOT_NOT_RETAINED, ScreenshotWindow};
+use crate::types::io::input::{ResolvedFiles, model_file_references};
 use crate::types::request_response::RequestPayload;
 
 fn model_call(arguments: &str) -> FunctionToolCall {
@@ -189,6 +190,21 @@ fn file_lineage(execution: Option<&str>) -> RequestPayload {
     lineage(execution, &[false; 5])
 }
 
+/// The call ids of the screenshots the model is no longer sent, in input order.
+fn outdated(request: &RequestPayload) -> Vec<String> {
+    let input = request.input.model_input();
+    let items: Vec<InputItem> = input.input_items().map(Cow::into_owned).collect();
+    let mut window = ScreenshotWindow::over(&items);
+    items
+        .iter()
+        .filter(|item| window.outdated(item))
+        .map(|item| match item {
+            InputItem::ComputerCallOutput(output) => output.call_id.clone(),
+            other => panic!("only computer outputs are windowed here: {other:?}"),
+        })
+        .collect()
+}
+
 #[test]
 fn only_the_latest_file_screenshots_are_resolved_and_sent_whoever_ran_the_computer() {
     // The gateway fetches every file, so a lineage is windowed on every turn: with the tool, without it, or with a
@@ -198,32 +214,44 @@ fn only_the_latest_file_screenshots_are_resolved_and_sent_whoever_ran_the_comput
         file_lineage(None),
         file_lineage(Some("client")),
     ] {
-        assert_lineage_is_windowed(&request);
+        assert_eq!(outdated(&request), ["call_0", "call_1"], "all but the last three");
+        assert_sends_the_latest_three(&request, &["file-0", "file-1", "file-2", "file-3", "file-4"]);
     }
+}
+
+#[test]
+fn repeated_outputs_for_one_call_are_windowed_one_by_one() {
+    // A replay may answer one call several times; only the oldest of its four file screenshots is outdated.
+    let mut input = vec![json!({"type": "computer_call", "call_id": "call_0",
+        "actions": [{"type": "screenshot"}], "status": "completed"})];
+    for index in 0..4 {
+        input.push(json!({"type": "computer_call_output", "call_id": "call_0",
+            "output": {"type": "computer_screenshot", "file_id": format!("file-{index}")}}));
+    }
+    let request: RequestPayload = serde_json::from_value(json!({"model": "test-model", "input": input})).unwrap();
+    assert_eq!(outdated(&request), ["call_0"]);
+    assert_sends_the_latest_three(&request, &["file-0", "file-1", "file-2", "file-3"]);
 }
 
 #[test]
 fn a_screenshot_a_client_sent_inline_is_never_replaced_nor_counted() {
     for execution in [Some("client"), None] {
-        assert!(lineage(execution, &[true; 5]).outdated_screenshots().is_empty());
+        assert!(outdated(&lineage(execution, &[true; 5])).is_empty());
     }
     // Only the four files count toward the three kept.
     let mixed = lineage(None, &[true, false, true, false, false, true, false]);
-    assert_eq!(mixed.outdated_screenshots(), HashSet::from(["call_1".to_owned()]));
+    assert_eq!(outdated(&mixed), ["call_1"]);
 }
 
-fn assert_lineage_is_windowed(request: &RequestPayload) {
-    let outdated = request.outdated_screenshots();
-    assert_eq!(
-        outdated,
-        HashSet::from(["call_0".to_owned(), "call_1".to_owned()]),
-        "all but the last three"
-    );
-    let resolved: Vec<String> = file_references_except(&request.input, &outdated)
+/// Of a request whose screenshots are the files `file_ids`, in order, only the last three are read and sent as
+/// images; the older ones reach the model as the note.
+fn assert_sends_the_latest_three(request: &RequestPayload, file_ids: &[&str]) {
+    let kept = file_ids.len() - 3;
+    let resolved: Vec<String> = model_file_references(&request.input)
         .into_iter()
         .map(|reference| reference.file_id)
         .collect();
-    assert_eq!(resolved, ["file-2", "file-3", "file-4"]);
+    assert_eq!(resolved, file_ids[kept..]);
 
     let file = |id: &str| {
         (
@@ -242,7 +270,7 @@ fn assert_lineage_is_windowed(request: &RequestPayload) {
             ),
         )
     };
-    let files = ResolvedFiles::from([file("file-2"), file("file-3"), file("file-4")]);
+    let files: ResolvedFiles = file_ids[kept..].iter().map(|id| file(id)).collect();
     let tools = request.tools.as_deref().unwrap_or_default();
     let model = serde_json::to_value(request.input.normalized_model_input(tools, &files).unwrap()).unwrap();
     let outputs: Vec<&Value> = model
@@ -252,11 +280,11 @@ fn assert_lineage_is_windowed(request: &RequestPayload) {
         .filter(|item| item["type"] == "function_call_output")
         .map(|item| &item["output"])
         .collect();
-    assert_eq!(outputs.len(), 5);
-    for older in &outputs[..2] {
+    assert_eq!(outputs.len(), file_ids.len());
+    for older in &outputs[..kept] {
         assert_eq!(older.as_str(), Some(SCREENSHOT_NOT_RETAINED));
     }
-    for latest in &outputs[2..] {
+    for latest in &outputs[kept..] {
         assert_eq!(latest[0]["image_url"], "data:image/png;base64,cG5n");
     }
 }

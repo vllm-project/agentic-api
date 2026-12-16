@@ -1,6 +1,5 @@
 //! Message-content validation for typed Responses execution.
 
-use std::collections::HashSet;
 use std::fmt;
 
 use thiserror::Error;
@@ -12,6 +11,7 @@ use super::{
     CustomToolCallOutputMessage, FunctionToolResultMessage, InputContent, InputItem, InputMessage, InputMessageContent,
     ResponsesInput, ToolCallOutput, ToolOutputContent, allows_empty_message,
 };
+use crate::types::io::computer::ScreenshotWindow;
 use crate::types::io::{ComputerItemError, InOutItem, OutputItem};
 
 impl ResponsesInput {
@@ -95,13 +95,26 @@ pub(crate) struct FileReference {
 /// included. The executor resolves each reference before building the model-facing request;
 /// split execution rejects input that has any.
 pub(crate) fn file_references(input: &ResponsesInput) -> Vec<FileReference> {
-    file_references_except(input, &HashSet::new())
+    collect_file_references(input, false)
 }
 
-/// [`file_references`] without the screenshots of the calls in `outdated`, which the model is not sent.
-pub(crate) fn file_references_except(input: &ResponsesInput, outdated: &HashSet<String>) -> Vec<FileReference> {
+/// [`file_references`] without the screenshots the model is no longer sent (see [`ScreenshotWindow`]).
+pub(crate) fn model_file_references(input: &ResponsesInput) -> Vec<FileReference> {
+    collect_file_references(input, true)
+}
+
+fn collect_file_references(input: &ResponsesInput, windowed: bool) -> Vec<FileReference> {
+    let items = expand_carried_windows(input.input_items());
+    let mut window = if windowed {
+        ScreenshotWindow::over(items.iter().map(AsRef::as_ref))
+    } else {
+        ScreenshotWindow::default()
+    };
     let mut references = Vec::new();
-    for (item_index, item) in expand_carried_windows(input.input_items()).iter().enumerate() {
+    for (item_index, item) in items.iter().enumerate() {
+        if window.outdated(item) {
+            continue;
+        }
         match item.as_ref() {
             InputItem::Message(message) => collect_message_references(message, item_index, &mut references),
             InputItem::FunctionCallOutput(output) => {
@@ -110,7 +123,7 @@ pub(crate) fn file_references_except(input: &ResponsesInput, outdated: &HashSet<
             InputItem::CustomToolCallOutput(output) => {
                 collect_tool_output_references(&output.output, item_index, &mut references);
             }
-            InputItem::ComputerCallOutput(output) if !outdated.contains(&output.call_id) => {
+            InputItem::ComputerCallOutput(output) => {
                 if let Some(file_id) = output.output.image().file_id.as_deref() {
                     references.push(FileReference {
                         file_id: file_id.to_owned(),

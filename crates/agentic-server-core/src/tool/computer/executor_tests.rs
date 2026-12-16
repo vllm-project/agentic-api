@@ -13,9 +13,13 @@ use super::lease::ComputerScope;
 use super::pool::SessionPool;
 use super::*;
 use crate::config::ComputerConfig;
+use crate::storage::create_pool_with_schema;
 use crate::test_support::fake_browser::{FAKE_SCREENSHOT_BYTES, FakeBrowser};
+use crate::tool::file_search::FileSearchService;
 use crate::tool::handler::{GatewayExecutor, ToolOutput, ToolOutputImage};
-use crate::types::io::input::FunctionToolResultMessage;
+use crate::types::file_search::FileSearchConfig;
+use crate::types::io::computer::SCREENSHOT_NOT_RETAINED;
+use crate::types::io::input::{FunctionToolResultMessage, ToolCallOutput, ToolOutputContent};
 use crate::types::io::output::GatewayCallStatus;
 use crate::types::io::{ComputerCallOutputMessage, ComputerCallStatus, ComputerScreenshot};
 use crate::types::tools::ComputerScreenshotRetention;
@@ -430,4 +434,49 @@ async fn a_tls_endpoint_fails_its_handshake_instead_of_panicking() {
         "{}",
         output.output
     );
+}
+
+#[tokio::test]
+async fn a_screenshot_that_cannot_be_kept_as_a_file_leaves_the_call_incomplete() {
+    let browser = FakeBrowser::start().await;
+    let executor = executor(&config(browser.url()));
+    let storage = tempfile::tempdir().unwrap();
+    let directory = storage.path().join("files");
+    let files = FileSearchService::new(
+        create_pool_with_schema(Some("sqlite::memory:")).await.unwrap(),
+        Arc::new(reqwest::Client::new()),
+        FileSearchConfig {
+            files_storage_dir: Some(directory.clone()),
+            ..FileSearchConfig::default()
+        },
+    )
+    .unwrap();
+    // The storage directory becomes a plain file, so storing the screenshot fails.
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::write(&directory, b"").unwrap();
+    let mut params = params(&executor, "resp_a", None);
+    params.retention = ComputerScreenshotRetention::File;
+    params.files = Some(files);
+
+    let actions = json!([{"type": "screenshot"}]);
+    let output = run(&executor, &params, &actions).await;
+    assert!(output.is_failure(), "{}", output.output);
+    assert!(
+        output.output.contains("The screenshot was not kept as a file"),
+        "{}",
+        output.output
+    );
+    let image = output.image.as_ref().expect("the model still sees the screen");
+    assert!(image.file_id.is_none());
+    let follow_up = executor.follow_up_output(
+        &model_call(&arguments(&actions)),
+        &output,
+        GatewayCallStatus::Completed,
+        &params,
+    );
+    let Some(OutputItem::ComputerCallOutput(follow_up)) = follow_up else {
+        panic!("a computer_call_output");
+    };
+    assert_eq!(follow_up.status, Some(ComputerCallStatus::Incomplete));
+    assert!(follow_up.output.image().file_id.is_none());
 }

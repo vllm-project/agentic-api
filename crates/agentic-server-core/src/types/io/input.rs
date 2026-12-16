@@ -16,7 +16,7 @@ pub(crate) use search_history::{SearchHistory, SearchHistoryDefect, hosted_searc
 pub(super) use tool_search::check_tool_search_call_id;
 pub use tool_search::{InputToolSearchCall, ToolSearchOutputMessage};
 pub use validation::InputValidationError;
-pub(crate) use validation::{FileReference, file_references, file_references_except};
+pub(crate) use validation::{FileReference, file_references, model_file_references};
 
 pub(crate) use window::{
     async_records, expand_carried_windows, latest_compaction_window, model_items, open_async_call_ids, retain_window,

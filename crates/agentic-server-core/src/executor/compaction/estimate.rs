@@ -1,7 +1,6 @@
 use std::borrow::{Borrow, Cow};
-use std::collections::HashSet;
 
-use crate::types::io::computer::SCREENSHOT_NOT_RETAINED;
+use crate::types::io::computer::{SCREENSHOT_NOT_RETAINED, ScreenshotWindow};
 use crate::types::io::input::{SearchHistory, expand_carried_windows, is_search_item, model_items};
 use crate::types::io::{
     CodeInterpreterCallOutput, InputContent, InputFileContent, InputItem, InputMessageContent, ReasoningOutput,
@@ -27,8 +26,6 @@ pub(super) const ESTIMATED_IMAGE_TOKENS: u64 = 1_024;
 struct InputTokenEstimate {
     text_bytes: u64,
     fixed_tokens: u64,
-    /// Calls whose screenshots the model is no longer sent, estimated as the note it reads instead.
-    outdated: HashSet<String>,
 }
 
 impl InputTokenEstimate {
@@ -125,7 +122,8 @@ impl InputTokenEstimate {
         }
     }
 
-    fn add_item(&mut self, item: &InputItem) {
+    /// Adds an item; `outdated` when it is a screenshot the model is no longer sent.
+    fn add_item(&mut self, item: &InputItem, outdated: bool) {
         if !item.is_model_visible() {
             return;
         }
@@ -174,9 +172,7 @@ impl InputTokenEstimate {
             }
             // A screenshot is estimated like any image input, not by its data URL length; one with no image reaches
             // the model as a short note.
-            InputItem::ComputerCallOutput(output)
-                if output.has_screenshot_source() && !self.outdated.contains(&output.call_id) =>
-            {
+            InputItem::ComputerCallOutput(output) if output.has_screenshot_source() && !outdated => {
                 self.add_tokens(ESTIMATED_IMAGE_TOKENS);
             }
             InputItem::ComputerCallOutput(output) => {
@@ -279,7 +275,7 @@ pub(crate) fn estimate_history_tokens(items: &[InputItem]) -> u64 {
 
 /// Estimates items as the model reads them: a compaction that carries its window counts as that window.
 fn estimate_items<'a>(items: impl IntoIterator<Item = Cow<'a, InputItem>>) -> u64 {
-    InputTokenEstimate::from_items(expand_carried_windows(items), HashSet::new()).total_tokens()
+    InputTokenEstimate::from_items(expand_carried_windows(items), false).total_tokens()
 }
 
 /// [`estimate_input_tokens`] for a request's input as its model reads it: outdated screenshots count as the note that
@@ -287,32 +283,33 @@ fn estimate_items<'a>(items: impl IntoIterator<Item = Cow<'a, InputItem>>) -> u6
 pub(crate) fn estimate_request_tokens(request: &RequestPayload) -> u64 {
     match &request.input {
         ResponsesInput::Text(_) => estimate_input_tokens(&request.input),
-        ResponsesInput::Items(_) => InputTokenEstimate::from_items(
-            expand_carried_windows(request.input.input_items()),
-            request.outdated_screenshots(),
-        )
-        .total_tokens(),
+        ResponsesInput::Items(_) => {
+            InputTokenEstimate::from_items(expand_carried_windows(request.input.input_items()), true).total_tokens()
+        }
     }
 }
 
 impl InputTokenEstimate {
     /// Estimates what the model reads: a search item counts as the function call or output it is lowered to.
-    fn from_items<T: Borrow<InputItem>>(items: Vec<T>, outdated: HashSet<String>) -> Self {
-        let mut estimate = Self {
-            outdated,
-            ..Self::default()
-        };
+    fn from_items<T: Borrow<InputItem>>(items: Vec<T>, windowed: bool) -> Self {
+        let mut estimate = Self::default();
         estimate.add_tokens(ESTIMATED_INPUT_OVERHEAD_TOKENS);
         let items: Vec<T> = model_items(items).collect();
         let search_history = SearchHistory::scan(&items);
+        let mut window = if windowed {
+            ScreenshotWindow::over(items.iter().map(Borrow::borrow))
+        } else {
+            ScreenshotWindow::default()
+        };
         for (position, item) in items.iter().enumerate() {
             let item = item.borrow();
+            let outdated = window.outdated(item);
             if is_search_item(item) {
                 if let Some(lowered) = search_history.lowered(position, item) {
-                    estimate.add_item(&lowered);
+                    estimate.add_item(&lowered, false);
                 }
             } else {
-                estimate.add_item(item);
+                estimate.add_item(item, outdated);
             }
         }
         estimate

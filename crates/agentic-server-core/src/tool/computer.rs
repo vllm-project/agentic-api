@@ -3,8 +3,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::types::io::computer::{SCREENSHOT_NOT_RETAINED, outdated_screenshots};
-use crate::types::io::input::{InputTextContent, ToolCallOutput, ToolOutputContent};
+use crate::types::io::computer::{ScreenshotWindow, forget_screenshot};
 use crate::types::io::{
     ComputerAction, ComputerCall, FunctionTool, FunctionToolCall, FunctionToolType, InOutItem, InputItem, OutputItem,
     ResponsesInput, ToolChoice,
@@ -275,31 +274,24 @@ pub(crate) fn cdp_settings(
 }
 
 /// Replaces the image of each of this response's gateway-executed computer outputs that the model is no longer sent
-/// (see [`outdated_screenshots`]) with the "not retained" note. Returns the bytes of the images dropped.
+/// (see [`ScreenshotWindow`]) with the "not retained" note. Returns the bytes of the images dropped.
 pub(crate) fn retain_recent_screenshots(input: &mut ResponsesInput) -> usize {
     let ResponsesInput::Items(items) = input else {
         return 0;
     };
-    let outdated = outdated_screenshots(items.iter().filter_map(|item| match item {
+    let mut window = ScreenshotWindow::over(items.iter().filter_map(|item| match item {
         InOutItem::Input(item) => Some(item),
         InOutItem::Output(_) => None,
     }));
     let mut dropped = 0;
-    for item in items {
-        let InOutItem::Input(InputItem::FunctionCallOutput(output)) = item else {
-            continue;
-        };
-        let ToolCallOutput::Content(parts) = &mut output.output else {
-            continue;
-        };
-        if !outdated.contains(&output.call_id) {
-            continue;
-        }
-        for part in parts.iter_mut() {
-            if let ToolOutputContent::InputImage(image) = part {
-                dropped += image.image_url.as_ref().map_or(0, String::len);
-                *part = ToolOutputContent::InputText(InputTextContent::new(SCREENSHOT_NOT_RETAINED));
-            }
+    for item in items.iter_mut().filter_map(|item| match item {
+        InOutItem::Input(item) => Some(item),
+        InOutItem::Output(_) => None,
+    }) {
+        if window.outdated(item)
+            && let InputItem::FunctionCallOutput(output) = item
+        {
+            dropped += forget_screenshot(&mut output.output);
         }
     }
     dropped

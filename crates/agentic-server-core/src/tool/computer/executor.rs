@@ -148,15 +148,25 @@ impl ComputerExecutor {
             .await
             .unwrap_or(Err(CdpError::Timeout("Page.captureScreenshot")));
         drop(leased);
+        let mut unkept = false;
         let image = match screenshot {
-            Ok(data) => Some(self.image(call_id, data, params, report_deadline).await),
+            Ok(data) => {
+                let (image, unkept_reason) = self.image(call_id, data, params, report_deadline).await;
+                if let Some(reason) = unkept_reason {
+                    let _ = write!(report, " The screenshot was not kept as a file: {reason}.");
+                    unkept = true;
+                }
+                Some(image)
+            }
             Err(error) => {
                 let _ = write!(report, " No screenshot: {error}.");
                 None
             }
         };
         let report = truncated(&report, MAX_REPORT_BYTES).into_owned();
-        let output = if failed || image.is_none() {
+        // A screenshot the declaration keeps as a file but that was not stored leaves the call incomplete: the client
+        // asked for the file and does not get it.
+        let output = if failed || unkept || image.is_none() {
             ToolOutput::failure(call_id, report)
         } else {
             ToolOutput::success(call_id, report)
@@ -167,15 +177,16 @@ impl ComputerExecutor {
         }
     }
 
-    /// The screenshot for the model, stored as a file too when the declaration keeps it.
+    /// The screenshot for the model, stored as a file too when the declaration keeps it, and why a screenshot the
+    /// declaration keeps was not stored.
     async fn image(
         &self,
         call_id: &str,
         data: String,
         params: &ComputerExecutionParams,
         deadline: tokio::time::Instant,
-    ) -> ToolOutputImage {
-        let file_id = match (&params.retention, &params.files) {
+    ) -> (ToolOutputImage, Option<String>) {
+        let (file_id, unkept) = match (&params.retention, &params.files) {
             (ComputerScreenshotRetention::File, Some(files)) => {
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(&data)
@@ -184,23 +195,25 @@ impl ComputerExecutor {
                 match tokio::time::timeout_at(deadline, files.upload_file(&filename, "image/jpeg", "vision", bytes))
                     .await
                 {
-                    Ok(Ok(file)) => Some(file.id),
+                    Ok(Ok(file)) => (Some(file.id), None),
                     Err(_) => {
                         tracing::warn!("computer screenshot was not stored in time");
-                        None
+                        (None, Some("it was not stored in time".to_owned()))
                     }
                     Ok(Err(error)) => {
-                        tracing::warn!(error = %error.public_message(), "computer screenshot could not be stored");
-                        None
+                        let reason = error.public_message();
+                        tracing::warn!(error = %reason, "computer screenshot could not be stored");
+                        (None, Some(reason))
                     }
                 }
             }
-            (ComputerScreenshotRetention::File | ComputerScreenshotRetention::None, _) => None,
+            (ComputerScreenshotRetention::File | ComputerScreenshotRetention::None, _) => (None, None),
         };
-        ToolOutputImage {
+        let image = ToolOutputImage {
             data_url: format!("data:image/jpeg;base64,{data}"),
             file_id,
-        }
+        };
+        (image, unkept)
     }
 }
 

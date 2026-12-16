@@ -11,7 +11,7 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use super::input::{InputImageContent, InputItem, ToolCallOutput, ToolOutputContent};
+use super::input::{InputImageContent, InputItem, InputTextContent, ToolCallOutput, ToolOutputContent};
 use super::multi_agent::AgentAttribution;
 use crate::types::event::MessageStatus;
 use crate::types::tools::names::COMPUTER_FUNCTION_NAME;
@@ -20,40 +20,79 @@ use crate::types::tools::names::COMPUTER_FUNCTION_NAME;
 /// [`SCREENSHOT_NOT_RETAINED`], so a long loop or lineage does not resend every screen.
 pub(crate) const MAX_RETAINED_SCREENSHOTS: usize = 3;
 
-/// The calls whose screenshots the model is no longer sent: of the screenshots the gateway itself supplies, all but
-/// the last [`MAX_RETAINED_SCREENSHOTS`]. Those are this response's own computer outputs, lowered with their image,
-/// and every screenshot kept as a file, which the gateway fetches whoever ran its call. A screenshot a client sent
-/// inline is sent as given, as `OpenAI` does, and is not counted.
-pub(crate) fn outdated_screenshots<'a, I>(items: I) -> HashSet<String>
-where
-    I: IntoIterator<Item = &'a InputItem>,
-    I::IntoIter: DoubleEndedIterator + Clone,
-{
-    let items = items.into_iter();
-    let computer_calls: HashSet<&str> = items
-        .clone()
-        .filter_map(|item| match item {
-            InputItem::FunctionCall(call) if call.name == COMPUTER_FUNCTION_NAME => Some(call.call_id.as_str()),
-            _ => None,
-        })
-        .collect();
-    items
-        .rev()
-        .filter_map(|item| match item {
-            InputItem::ComputerCallOutput(output) if output.output.image().file_id.is_some() => {
-                Some(output.call_id.clone())
-            }
-            InputItem::FunctionCallOutput(output)
-                if computer_calls.contains(output.call_id.as_str())
+/// Which screenshots of a sequence of items the model is no longer sent: of the screenshots the gateway itself
+/// supplies, all but the last [`MAX_RETAINED_SCREENSHOTS`]. Those are this response's own computer outputs, lowered
+/// with their image, and every screenshot kept as a file, which the gateway fetches whoever ran its call. A
+/// screenshot a client sent inline is sent as given, as `OpenAI` does, and is not counted.
+///
+/// Each screenshot is judged by its position, so repeated outputs for one call are judged one by one: build the
+/// window over the sequence a caller walks, then ask [`Self::outdated`] about each of its items, in order.
+#[derive(Debug, Default)]
+pub(crate) struct ScreenshotWindow {
+    computer_calls: HashSet<String>,
+    /// Outdated screenshots not yet reached.
+    remaining: usize,
+}
+
+impl ScreenshotWindow {
+    pub(crate) fn over<'a, I>(items: I) -> Self
+    where
+        I: IntoIterator<Item = &'a InputItem>,
+        I::IntoIter: Clone,
+    {
+        let items = items.into_iter();
+        let computer_calls = items
+            .clone()
+            .filter_map(|item| match item {
+                InputItem::FunctionCall(call) if call.name == COMPUTER_FUNCTION_NAME => Some(call.call_id.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut window = Self {
+            computer_calls,
+            remaining: 0,
+        };
+        let supplied = items.filter(|item| window.counts(item)).count();
+        window.remaining = supplied.saturating_sub(MAX_RETAINED_SCREENSHOTS);
+        window
+    }
+
+    /// Whether `item`, the next item of the sequence, is a screenshot the model is no longer sent.
+    pub(crate) fn outdated(&mut self, item: &InputItem) -> bool {
+        if self.remaining == 0 || !self.counts(item) {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+
+    fn counts(&self, item: &InputItem) -> bool {
+        match item {
+            InputItem::ComputerCallOutput(output) => output.output.image().file_id.is_some(),
+            InputItem::FunctionCallOutput(output) => {
+                self.computer_calls.contains(output.call_id.as_str())
                     && matches!(&output.output, ToolCallOutput::Content(parts)
-                        if parts.iter().any(|part| matches!(part, ToolOutputContent::InputImage(_)))) =>
-            {
-                Some(output.call_id.clone())
+                        if parts.iter().any(|part| matches!(part, ToolOutputContent::InputImage(_))))
             }
-            _ => None,
-        })
-        .skip(MAX_RETAINED_SCREENSHOTS)
-        .collect()
+            _ => false,
+        }
+    }
+}
+
+/// Replaces the images of a lowered computer output with the [`SCREENSHOT_NOT_RETAINED`] note. Returns the bytes of
+/// the images dropped.
+pub(crate) fn forget_screenshot(output: &mut ToolCallOutput) -> usize {
+    let ToolCallOutput::Content(parts) = output else {
+        return 0;
+    };
+    let mut dropped = 0;
+    for part in parts.iter_mut() {
+        if let ToolOutputContent::InputImage(image) = part {
+            dropped += image.image_url.as_ref().map_or(0, String::len);
+            *part = ToolOutputContent::InputText(InputTextContent::new(SCREENSHOT_NOT_RETAINED));
+        }
+    }
+    dropped
 }
 
 /// What the model reads in place of a screenshot that was not kept: a gateway-executed call's output after its

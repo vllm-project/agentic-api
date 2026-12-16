@@ -6,7 +6,6 @@
 //! summary show the model its history the same way.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
 
 use super::async_execution::lower_async_calls;
 use super::computer::ComputerHandler;
@@ -16,8 +15,7 @@ use super::{
     ToolDeclaration, ToolError, responses_declarations, validate_allowed_built_in_tools,
     validate_web_search_tool_choice,
 };
-use crate::types::io::computer::outdated_screenshots;
-use crate::types::io::input::{HistoryNaming, InputItem, InputValidationError, ResolvedFiles};
+use crate::types::io::input::{HistoryNaming, InputValidationError, ResolvedFiles};
 use crate::types::io::{AllowedTool, ResponsesInput, ToolChoice};
 use crate::types::request_response::{RequestPayload, UnsupportedParameterError, UpstreamRequest, UpstreamTool};
 use crate::types::tools::{BuiltInTool, NonEmptyToolName, ResponsesTool};
@@ -49,13 +47,6 @@ impl RequestPayload {
                 .iter()
                 .any(|tool| matches!(tool, ResponsesTool::Computer(param) if param.is_server_executed()))
         })
-    }
-
-    /// The calls whose screenshots the model is no longer sent (see [`outdated_screenshots`]).
-    pub(crate) fn outdated_screenshots(&self) -> HashSet<String> {
-        let input = self.input.model_input();
-        let items: Vec<Cow<'_, InputItem>> = input.input_items().collect();
-        outdated_screenshots(items.iter().map(AsRef::as_ref))
     }
 
     /// Validates the `function` selectors in `tool_choice` — a single [`ToolChoice::Function`] or

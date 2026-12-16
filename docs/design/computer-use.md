@@ -41,9 +41,10 @@ fails the response instead of reaching the client as a `function_call`.
 Stored `computer_call` and `computer_call_output` items stay in history in their public shape. At the model-facing
 lowering point a call becomes a `computer` function call, and an output becomes a `function_call_output` whose one
 content part is the screenshot as `input_image`. A screenshot given by `file_id` is resolved from the gateway file
-store before inference, as message images are; history keeps the reference. The model-facing output carries no `id` and, being a
-content array, no `status`: `OpenAI` accepts only `fc`-prefixed ids on a `function_call_output`, and vLLM fails with an
-empty HTTP 500 on one that has an `id`, a `status` and a content array together (probed December 2026).
+store before inference, as message images are; history keeps the reference. The model-facing output carries no `id`:
+`OpenAI` accepts only `fc`-prefixed ids on a `function_call_output`. vLLM fails with an empty HTTP 500 on one that has
+an `id`, a `status` and a content array together (probed December 2026), so a model-facing content output that has an
+`id` drops its `status`; one without an `id` keeps it.
 
 ## Streaming
 
@@ -163,10 +164,10 @@ new watcher and a new session. Gateway shutdown closes every session, leased or 
   The output's screenshot has no `image_url` and, unless kept as a file, no `file_id`:
   `{"type":"computer_screenshot"}`. A stream emits `output_item.added` and `output_item.done` for each, with no
   function-call events.
-- A call whose batch did not finish (an action failed, the batch ran out of time, or no screenshot could be taken) has
-  `status: "incomplete"` on both items. A call whose arguments are not an action batch runs nothing and is returned,
-  and stored, with an empty `actions` array. `OpenAI`'s `computer_call_output` has no error field, so the reason reaches
-  the model only, with the audit log.
+- A call whose batch did not finish (an action failed, the batch ran out of time, or no screenshot could be taken), or
+  whose screenshot the declaration keeps as a file but could not be stored, has `status: "incomplete"` on both items. A
+  call whose arguments are not an action batch runs nothing and is returned, and stored, with an empty `actions` array.
+  `OpenAI`'s `computer_call_output` has no error field, so the reason reaches the model only, with the audit log.
 - The model reads a short report (actions run, the page's address, hosts the policy blocked, popups closed, dialogs
   answered), at most 8 KiB with the address cut at 2 KiB, and the screenshot as an image. The model is sent the last 3
   of the screenshots the gateway supplies: this response's own, and every screenshot kept as a file, which the gateway

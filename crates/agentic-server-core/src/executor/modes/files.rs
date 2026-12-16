@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::tool::file_search::FileSearchService;
 use crate::types::file_search::{DeleteObject, FileObject, FileSearchError, ListParams, ListResponse};
-use crate::types::io::input::{FileReference, ResolvedFiles, file_references_except};
+use crate::types::io::input::{FileReference, ResolvedFiles, model_file_references};
 use crate::types::request_response::RequestPayload;
 
 /// Owns Files API operations and reads content behind `file_id` references.
@@ -105,9 +105,7 @@ impl FileHandler {
     /// Returns one not-found error listing every missing id or a file store error. The
     /// lookup is never stored.
     pub(crate) async fn resolve_model_input(&self, request: &RequestPayload) -> ExecutorResult<ResolvedFiles> {
-        let outdated = request.outdated_screenshots();
-        self.resolve_references(file_references_except(&request.input, &outdated))
-            .await
+        self.resolve_references(model_file_references(&request.input)).await
     }
 
     async fn resolve_references(&self, references: Vec<FileReference>) -> ExecutorResult<ResolvedFiles> {

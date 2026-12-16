@@ -1,5 +1,5 @@
 use crate::types::event::MessageStatus;
-use crate::types::io::computer::{SCREENSHOT_NOT_RETAINED, outdated_screenshots};
+use crate::types::io::computer::{SCREENSHOT_NOT_RETAINED, ScreenshotWindow, forget_screenshot};
 use crate::types::io::{ComputerAction, ComputerCall};
 use crate::types::io::{
     ComputerCallOutputMessage, ComputerCallStatus, ComputerScreenshot, InOutItem, McpCall, OutputItem, OutputMessage,
@@ -298,9 +298,10 @@ impl ResponsesInput {
             return Ok(input);
         };
         let items = Vec::<InputItem>::from(input);
-        let outdated = outdated_screenshots(&items);
+        let mut window = ScreenshotWindow::over(&items);
         let mut model = Vec::new();
         for item in items {
+            let outdated = window.outdated(&item);
             match item {
                 InputItem::McpCall(call) => model.extend(self.mcp_call_input(call, tools)),
                 InputItem::FileSearchCall(call) => model.extend([
@@ -317,6 +318,9 @@ impl ResponsesInput {
                 ]),
                 InputItem::CustomToolCall(call) => model.push(InputItem::FunctionCall(call.into())),
                 InputItem::FunctionCallOutput(mut output) => {
+                    if outdated {
+                        forget_screenshot(&mut output.output);
+                    }
                     output.output.inline_files(files, model.len())?;
                     model.push(InputItem::FunctionCallOutput(output));
                 }
@@ -328,7 +332,6 @@ impl ResponsesInput {
                 InputItem::ShellCallOutput(output) => model.push(InputItem::FunctionCallOutput(output.into())),
                 InputItem::ComputerCall(call) => model.push(InputItem::FunctionCall(call.into())),
                 InputItem::ComputerCallOutput(output) => {
-                    let outdated = outdated.contains(&output.call_id);
                     model.push(lower_computer_output(output, outdated, files, model.len())?);
                 }
                 InputItem::Reasoning(mut reasoning) => {
@@ -379,9 +382,10 @@ impl ResponsesInput {
         }
         // vLLM's Responses parser fails with HTTP 500 and an empty message on a `function_call_output` that carries an
         // `id`, a `status` and a content array (probed against vLLM serving Qwen3.6, December 2026); any two of them
-        // pass. The model reads neither field, so the model-facing copy of a content output drops its status.
+        // pass. The model reads neither field, so the model-facing copy of such an output drops its status.
         for item in &mut model {
             if let InputItem::FunctionCallOutput(output) = item
+                && output.id.is_some()
                 && matches!(output.output, ToolCallOutput::Content(_))
             {
                 output.status = None;
@@ -726,14 +730,20 @@ mod tests {
     }
 
     #[test]
-    fn a_content_tool_output_reaches_the_model_without_its_status() {
+    fn only_an_output_with_an_id_and_content_reaches_the_model_without_its_status() {
+        let content = json!([{"type": "input_text", "text": "sunny"}]);
         let input: ResponsesInput = deserialize_from_value(json!([
             {"type": "computer_call", "id": "cu_1", "call_id": "call_1", "status": "completed",
              "actions": [{"type": "screenshot"}]},
             {"type": "computer_call_output", "id": "cuo_1", "call_id": "call_1", "status": "completed",
              "output": {"type": "computer_screenshot", "image_url": "data:image/png;base64,AA=="}},
             {"type": "function_call", "call_id": "call_2", "name": "lookup", "arguments": "{}"},
-            {"type": "function_call_output", "id": "fco_2", "call_id": "call_2", "status": "completed",
+            {"type": "function_call_output", "id": "fc_2", "call_id": "call_2", "status": "completed",
+             "output": content},
+            {"type": "function_call", "call_id": "call_3", "name": "lookup", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "call_3", "status": "completed", "output": content},
+            {"type": "function_call", "call_id": "call_4", "name": "lookup", "arguments": "{}"},
+            {"type": "function_call_output", "id": "fc_4", "call_id": "call_4", "status": "completed",
              "output": "sunny"}
         ]))
         .unwrap();
@@ -742,12 +752,20 @@ mod tests {
             model[1].get("id").is_none(),
             "OpenAI accepts only fc-prefixed output ids: {model}"
         );
-        assert_eq!(model[3]["id"], "fco_2", "other outputs keep their id");
+        assert_eq!(
+            model[1]["status"], "completed",
+            "without its id the computer output passes: {model}"
+        );
+        assert_eq!(model[3]["id"], "fc_2");
         assert!(
-            model[1].get("status").is_none(),
+            model[3].get("status").is_none(),
             "vLLM fails on id, status and content together: {model}"
         );
-        assert_eq!(model[3]["status"], "completed", "a text output is unchanged");
+        assert_eq!(
+            model[5]["status"], "completed",
+            "content without an id is unchanged: {model}"
+        );
+        assert_eq!(model[7]["status"], "completed", "a text output is unchanged: {model}");
     }
 
     #[test]
