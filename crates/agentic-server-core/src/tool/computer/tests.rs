@@ -48,10 +48,22 @@ fn malformed_model_arguments_are_not_restored() {
         r#"{"actions":[{"type":"click","x":1}]}"#,
         r#"{"action":{"type":"screenshot"}}"#,
         r#"{"actions":[],"extra":true}"#,
+        r#"{"actions":[{"type":"drag","path":[{"x":1,"y":2}],"keys":null}]}"#,
+        r#"{"actions":[{"type":"keypress","keys":[]}]}"#,
         "not json",
     ] {
         assert!(
             ComputerHandler::output_item(&model_call(arguments)).is_none(),
+            "{arguments}"
+        );
+    }
+    // The schema's minimums themselves are restored.
+    for arguments in [
+        r#"{"actions":[{"type":"drag","path":[{"x":1,"y":2},{"x":3,"y":4}],"keys":null}]}"#,
+        r#"{"actions":[{"type":"keypress","keys":["ENTER"]}]}"#,
+    ] {
+        assert!(
+            ComputerHandler::output_item(&model_call(arguments)).is_some(),
             "{arguments}"
         );
     }

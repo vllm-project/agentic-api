@@ -21,6 +21,12 @@ use super::{ToolDeclaration, ToolEntry, ToolError, ToolHandler, ToolType};
 #[derive(Debug)]
 pub struct ComputerHandler;
 
+/// Fewest points a `drag` path has, as the action schema requires.
+const MIN_DRAG_POINTS: usize = 2;
+
+/// Fewest keys a `keypress` presses, as the action schema requires.
+const MIN_KEYPRESS_KEYS: usize = 1;
+
 /// The model-facing arguments of the normalized `computer` function.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,8 +35,9 @@ struct ComputerArguments {
 }
 
 impl ComputerArguments {
-    /// Parses the model's arguments. Qwen3.6 usually writes a point as `"x": [x, y]` with no `y`, despite the
-    /// schema (recorded in `computer-gateway-*`); that one form is split into `x` and `y` before typed parsing.
+    /// Parses the model's arguments; `None` when they do not match the action schema. Qwen3.6 usually writes a point
+    /// as `"x": [x, y]` with no `y`, despite the schema (recorded in `computer-gateway-*`); that one form is split
+    /// into `x` and `y` before typed parsing.
     fn parse(arguments: &str) -> Option<Self> {
         let mut value: Value = deserialize_from_str(arguments).ok()?;
         if let Some(actions) = value.get_mut("actions").and_then(Value::as_array_mut) {
@@ -47,7 +54,13 @@ impl ComputerArguments {
                 action.insert("y".to_owned(), point.1);
             }
         }
-        serde_json::from_value(value).ok()
+        let arguments: Self = serde_json::from_value(value).ok()?;
+        // Typed parsing checks every field but not the schema's array minimums.
+        let short = |action: &ComputerAction| {
+            matches!(action, ComputerAction::Drag { path, .. } if path.len() < MIN_DRAG_POINTS)
+                || matches!(action, ComputerAction::Keypress { keys } if keys.len() < MIN_KEYPRESS_KEYS)
+        };
+        (!arguments.actions.iter().any(short)).then_some(arguments)
     }
 }
 
@@ -154,8 +167,12 @@ fn arguments_schema() -> Value {
                         "x": x, "y": y, "keys": keys
                     })),
                     action("double_click", json!({"x": x, "y": y, "keys": keys})),
-                    action("drag", json!({"path": {"type": "array", "minItems": 2, "items": point}, "keys": keys})),
-                    action("keypress", json!({"keys": {"type": "array", "items": {"type": "string"}, "minItems": 1}})),
+                    action("drag", json!({
+                        "path": {"type": "array", "minItems": MIN_DRAG_POINTS, "items": point}, "keys": keys
+                    })),
+                    action("keypress", json!({
+                        "keys": {"type": "array", "items": {"type": "string"}, "minItems": MIN_KEYPRESS_KEYS}
+                    })),
                     action("move", json!({"x": x, "y": y, "keys": keys})),
                     action("screenshot", json!({})),
                     action("scroll", json!({"x": x, "y": y, "scroll_x": offset, "scroll_y": offset, "keys": keys})),
