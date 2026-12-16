@@ -18,31 +18,12 @@ use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::modes::ResponseHandler;
 use crate::storage::BackgroundStatus;
 use crate::storage::models::background::Writer;
+pub(crate) use crate::storage::types::LeaseTiming;
 use crate::types::request_response::ResponsePayload;
 use crate::utils::common::uuid7_str;
 
-/// How long a row stays owned without renewal, and how often its job renews it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LeaseTiming {
-    pub lease: Duration,
-    pub renew_every: Duration,
-}
-
-impl Default for LeaseTiming {
-    fn default() -> Self {
-        Self {
-            lease: Duration::from_secs(30),
-            renew_every: Duration::from_secs(10),
-        }
-    }
-}
-
 /// Rows recovery, and deletion after retention, read per query.
 pub(super) const RECOVERY_BATCH: i64 = 100;
-
-/// How long maintenance keeps a `store: false` response past its retention, hidden from reads. A turn that continued
-/// it before then may still be running, and storing that turn needs its parent's row.
-const DELETE_AFTER_RETENTION_MS: i64 = 60 * 60 * 1000;
 
 /// Background jobs of one gateway instance.
 ///
@@ -214,20 +195,16 @@ impl BackgroundJobs {
         }
     }
 
-    /// Delete every `store: false` background response whose retention ended an hour ago or more, as maintenance
-    /// does. Reads treat a response as missing from the end of its retention.
+    /// Delete every `store: false` background response whose retention has ended, as maintenance does, except those
+    /// a running turn continues. Reads already treat all of them as missing.
     ///
     /// # Errors
     /// Returns a storage error when the responses cannot be listed or deleted.
     pub async fn delete_past_retention(&self) -> ExecutorResult<usize> {
-        let ended_by = now_millis() - DELETE_AFTER_RETENTION_MS;
+        let now = now_millis();
         let mut deleted = 0;
         loop {
-            let listed = self
-                .inner
-                .responses
-                .delete_past_retention(ended_by, RECOVERY_BATCH)
-                .await?;
+            let listed = self.inner.responses.delete_past_retention(now, RECOVERY_BATCH).await?;
             deleted += listed;
             if i64::try_from(listed).is_ok_and(|listed| listed < RECOVERY_BATCH) {
                 return Ok(deleted);
@@ -328,8 +305,7 @@ impl BackgroundJob {
 
     /// The lease expiry for a renewal made now.
     pub(crate) fn lease_deadline(&self) -> i64 {
-        let lease = i64::try_from(self.timing().lease.as_millis()).unwrap_or(i64::MAX);
-        now_millis().saturating_add(lease)
+        LeaseTiming::deadline(self.timing().lease)
     }
 
     /// Wait for a run slot. Returns `None` once the instance shuts down.

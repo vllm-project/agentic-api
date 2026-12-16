@@ -590,8 +590,9 @@ reaches a terminal status and lasts `background_store_false_retention_seconds`
 `400` with `code: "previous_response_not_found"`. Its conversation keeps the items.
 Unlike after [`DELETE`](#delete-v1responsesresponse_id), a stored response that
 continued it keeps the context it inherited, including one still running when the
-retention ends. The gateway deletes the expired response an hour later. As with
-`DELETE`, the rows that hold its input and output items stay in the database. OpenAI's
+retention ends. The gateway deletes the expired response once no running turn
+continues it. As with `DELETE`, the rows that hold its input and output items stay in
+the database. OpenAI's
 [data controls](https://developers.openai.com/api/docs/guides/your-data) say it
 keeps such a response "for roughly 10 minutes" and then deletes it.
 

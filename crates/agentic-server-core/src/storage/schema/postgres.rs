@@ -2,7 +2,7 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 65;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 66;
 pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 21;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
@@ -41,6 +41,7 @@ where
                  ('responses', 'background_lease_expires_at', 'bigint', 'YES'), \
                  ('responses', 'background_retention_ms', 'bigint', 'YES'), \
                  ('responses', 'background_retained_until', 'bigint', 'YES'), \
+                 ('responses', 'background_held_until', 'bigint', 'YES'), \
                  ('file_search_files', 'id', 'text', 'NO'), \
                  ('file_search_files', 'created_at', 'bigint', 'NO'), \
                  ('file_search_files', 'data', 'text', 'NO'), \

@@ -22,9 +22,9 @@ All notable changes to Agentic API are documented here.
   `"store": false`, and a conversation turn's items join its conversation. Once it reaches a terminal status it is
   kept for `[responses] background_store_false_retention_seconds` (default 600, after OpenAI's documented "roughly 10
   minutes"; `AGENTIC_BACKGROUND_STORE_FALSE_RETENTION_SECONDS`), after which reads return `404`. Stored
-  responses that continued it keep the context they inherited. The server's maintenance deletes the response an hour
-  later, which keeps its `items` rows. Migration `0015_background_retention.sql` adds two nullable columns and a
-  partial index to `responses`.
+  responses that continued it keep the context they inherited. The server's maintenance then deletes the response, once
+  no running turn continues it, and keeps its `items` rows. Migration `0015_background_retention.sql` adds three
+  nullable columns and a partial index to `responses`.
 
 ### Changed
 

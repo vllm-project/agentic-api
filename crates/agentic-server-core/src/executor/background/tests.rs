@@ -404,7 +404,8 @@ async fn a_store_false_row_is_retained_from_its_terminal_status_through_its_dead
 
     // Reads treat a row past its deadline as gone before maintenance deletes it.
     for (until, found) in [(now_millis() + RETENTION, true), (now_millis() - 1, false)] {
-        sqlx::query("UPDATE responses SET background_retained_until = $1 WHERE id = $2")
+        // Rehydrating it took a hold, which lapses here.
+        sqlx::query("UPDATE responses SET background_retained_until = $1, background_held_until = NULL WHERE id = $2")
             .bind(until)
             .bind("resp_unstored")
             .execute(pool.as_ref())

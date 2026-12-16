@@ -307,7 +307,9 @@ pub async fn commit(
     {
         // A split context omits the checkpoint. Load the parent with its history, so the turn's history starts where
         // rehydration starts it: at the latest compaction a turn produced. Only storage keeps the history items.
-        if let Some(mut checkpoint) = exec_ctx.resp_handler.rehydrate(&mut ctx, None).await? {
+        // The turn was admitted when its context was issued, so its parent's retention may have ended since.
+        let handler = exec_ctx.resp_handler.for_admitted_turn();
+        if let Some(mut checkpoint) = handler.rehydrate(&mut ctx, None).await? {
             checkpoint.history = Vec::new();
             ctx.checkpoint = Some(checkpoint);
         }

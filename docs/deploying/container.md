@@ -233,9 +233,9 @@ COMMIT;
 
 Migration 0013 adds and backfills `file_search_files.purpose` as `TEXT NOT NULL`. Migration 0014 adds the nullable
 `responses.background_status`, `background_owner`, and `background_lease_expires_at` columns and a partial index.
-Migration 0015 adds the nullable `responses.background_retention_ms` and `background_retained_until` columns and a
-partial index. The compatibility check requires all three migrations before rollout, even when background jobs are
-unused.
+Migration 0015 adds the nullable `responses.background_retention_ms`, `background_retained_until`, and
+`background_held_until` columns and a partial index. The compatibility check requires all three migrations before
+rollout, even when background jobs are unused.
 
 Enable automated backups and point-in-time recovery in the managed database service according to the deployment's recovery-point and recovery-time requirements. Test restores separately; gateway replicas do not create database backups.
 

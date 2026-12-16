@@ -32,6 +32,10 @@ pub struct Response {
 
     /// Creation timestamp as Unix timestamp in seconds.
     pub created_at: i64,
+
+    /// How many milliseconds a `store: false` background response is kept once it finishes; absent for a response
+    /// that stays stored.
+    pub background_retention_ms: Option<i64>,
 }
 
 /// Create a response in a transaction and return it.
@@ -83,8 +87,8 @@ where
     .await
 }
 
-/// [`get`], also returning a response past its retention until maintenance deletes it: a turn that continued the
-/// response in time may finish later.
+/// [`get`], also returning a response past its retention until maintenance deletes it, for a turn that continued it
+/// in time.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
@@ -147,39 +151,62 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: &str) -> DbResult<bool
     Ok(true)
 }
 
-/// Up to `limit` `store: false` background responses whose retention ended at or before `ended_by`, oldest first.
+/// Keep a `store: false` background response from [`past_retention`] until `until` at least, whether or not its
+/// retention has ended. Returns whether it was still there.
+///
+/// # Errors
+/// Returns an error if the update fails.
+pub async fn hold<'e, E>(executor: E, id: &str, until: i64) -> DbResult<bool>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Any>,
+{
+    let held = sqlx::query(
+        "UPDATE responses SET background_held_until = \
+         CASE WHEN background_held_until > $1 THEN background_held_until ELSE $1 END WHERE id = $2",
+    )
+    .bind(until)
+    .bind(id)
+    .execute(executor)
+    .await?;
+    Ok(held.rows_affected() == 1)
+}
+
+/// Up to `limit` `store: false` background responses whose retention ended at or before `now` and whose [`hold`], if
+/// any, has lapsed, oldest first.
 ///
 /// # Errors
 /// Returns an error if the query fails.
-pub async fn past_retention(pool: &DbPool, ended_by: i64, limit: i64) -> DbResult<Vec<String>> {
+pub async fn past_retention(pool: &DbPool, now: i64, limit: i64) -> DbResult<Vec<String>> {
     sqlx::query_scalar(
         "SELECT id FROM responses WHERE background_retained_until <= $1 \
+         AND (background_held_until IS NULL OR background_held_until <= $1) \
          ORDER BY background_retained_until, id LIMIT $2",
     )
-    .bind(ended_by)
+    .bind(now)
     .bind(limit)
     .fetch_all(pool)
     .await
 }
 
-/// Delete a response [`past_retention`] listed. Unlike [`delete_in_tx`], its descendants keep the context they
-/// inherited from it: no client asked to delete it. Its children then continue its parent, so [`delete_in_tx`] of an
-/// earlier response still reaches them. Returns whether it was still there.
+/// Delete a response [`past_retention`] listed, unless a turn holds it since. Unlike [`delete_in_tx`], its descendants
+/// keep the context they inherited from it: no client asked to delete it. Its children then continue its parent, so
+/// [`delete_in_tx`] of an earlier response still reaches them. Returns whether it deleted the response.
 ///
 /// # Errors
 /// Returns an error if the transaction fails.
-pub async fn delete_past_retention_in_tx(tx: &mut DbTransaction<'_>, id: &str, ended_by: i64) -> DbResult<bool> {
-    // A write first, as in `background::hold_in_tx`. It makes a concurrent `delete_in_tx` that listed this row wait,
-    // then find it missing.
-    let held = sqlx::query_scalar::<_, Option<String>>(
+pub async fn delete_past_retention_in_tx(tx: &mut DbTransaction<'_>, id: &str, now: i64) -> DbResult<bool> {
+    // A write first, as in `background::hold_in_tx`. It makes a concurrent `delete_in_tx` that listed this row, or a
+    // `hold` of it, wait, then find it missing.
+    let row = sqlx::query_scalar::<_, Option<String>>(
         "UPDATE responses SET background_retained_until = background_retained_until \
-         WHERE id = $1 AND background_retained_until <= $2 RETURNING previous_response_id",
+         WHERE id = $1 AND background_retained_until <= $2 \
+         AND (background_held_until IS NULL OR background_held_until <= $2) RETURNING previous_response_id",
     )
     .bind(id)
-    .bind(ended_by)
+    .bind(now)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some(parent) = held else {
+    let Some(parent) = row else {
         return Ok(false);
     };
     sqlx::query("UPDATE responses SET previous_response_id = $1 WHERE previous_response_id = $2")
@@ -208,6 +235,7 @@ mod tests {
             snapshot: None,
             metadata: None,
             created_at: 1_704_067_200,
+            background_retention_ms: None,
         };
 
         let ids = response.history_item_ids_vec().expect("legacy empty history");
@@ -224,6 +252,7 @@ mod tests {
             snapshot: None,
             metadata: None,
             created_at: 1_704_067_200,
+            background_retention_ms: None,
         };
 
         let ids = response.history_item_ids_vec().expect("valid history references");

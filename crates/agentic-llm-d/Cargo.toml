@@ -29,5 +29,6 @@ workspace = true
 agentic-core = { workspace = true, features = ["test-support"] }
 reqwest = { workspace = true, features = ["json"] }
 serde_json.workspace = true
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "any", "sqlite"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower.workspace = true

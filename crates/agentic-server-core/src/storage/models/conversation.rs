@@ -46,6 +46,8 @@ pub struct ConversationHistory {
 pub struct LatestTurn {
     /// Its `metadata` column.
     pub metadata: Option<String>,
+    /// Its `background_retention_ms` column.
+    pub background_retention_ms: Option<i64>,
 }
 
 /// Get what rehydration needs from a conversation in one statement.
@@ -60,7 +62,8 @@ pub async fn get_with_items(pool: &DbPool, id: &str) -> DbResult<Option<Conversa
     let rows = sqlx::query(
         "SELECT conversations.id AS conversation, conversations.latest_response_id, responses.id AS turn_id, \
                 NULL AS id, NULL AS public_id, responses.metadata AS metadata, NULL AS data, \
-                NULL AS created_at, NULL AS conversation_id, NULL AS seq, NULL AS tenant_id \
+                NULL AS created_at, NULL AS conversation_id, NULL AS seq, NULL AS tenant_id, \
+                responses.background_retention_ms \
          FROM conversations \
          LEFT JOIN responses ON responses.id = conversations.latest_response_id \
              AND responses.conversation_id = conversations.id \
@@ -68,7 +71,7 @@ pub async fn get_with_items(pool: &DbPool, id: &str) -> DbResult<Option<Conversa
          UNION ALL \
          SELECT NULL, NULL, NULL, \
                 items.id, items.public_id, items.metadata, items.data, \
-                items.created_at, items.conversation_id, items.seq, items.tenant_id \
+                items.created_at, items.conversation_id, items.seq, items.tenant_id, NULL \
          FROM items WHERE items.conversation_id = $1",
     )
     .bind(id)
@@ -85,6 +88,7 @@ pub async fn get_with_items(pool: &DbPool, id: &str) -> DbResult<Option<Conversa
                     .map(|_| {
                         Ok::<_, sqlx::Error>(LatestTurn {
                             metadata: row.try_get("metadata")?,
+                            background_retention_ms: row.try_get("background_retention_ms")?,
                         })
                     })
                     .transpose()?;

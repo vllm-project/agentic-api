@@ -16,9 +16,6 @@ use serde_json::{Value, json};
 /// A `store: false` retention short enough to pass during a test.
 const RETENTION: Duration = Duration::from_millis(300);
 
-/// How long maintenance keeps a response after its retention.
-const DELETE_AFTER_RETENTION: Duration = Duration::from_hours(1);
-
 fn text(response: &Value) -> &str {
     response["output"][0]["content"][0]["text"]
         .as_str()
@@ -144,6 +141,14 @@ async fn end_retentions(gateway: &Gateway, earlier: Duration) {
         .unwrap();
 }
 
+/// Let the holds of finished turns lapse, as if a lease had passed.
+async fn end_holds(gateway: &Gateway) {
+    sqlx::query("UPDATE responses SET background_held_until = 0 WHERE background_held_until IS NOT NULL")
+        .execute(gateway.exec.storage_pool().expect("storage pool"))
+        .await
+        .unwrap();
+}
+
 /// The text of each message the model received.
 fn input_texts(request: &Value) -> Vec<&str> {
     request["input"]
@@ -234,16 +239,15 @@ async fn a_store_false_background_response_is_kept_for_its_retention_then_delete
     assert_eq!(gateway.get(id(&child)).await.0, StatusCode::OK);
     assert_eq!(gateway.get(id(&stored)).await.1["status"], "completed");
 
-    // Maintenance deletes the rows an hour later; a stored response is never deleted.
+    // Maintenance deletes the rows; a stored response is never deleted.
     let pool = gateway.exec.storage_pool().expect("storage pool");
     let rows = |response: &Value| {
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM responses WHERE id = $1")
             .bind(id(response).to_owned())
             .fetch_one(pool)
     };
-    assert_eq!(delete_past_retention(&gateway).await, 0);
     assert_eq!(rows(&unstored).await.unwrap(), 1, "hidden until maintenance deletes it");
-    end_retentions(&gateway, DELETE_AFTER_RETENTION).await;
+    end_holds(&gateway).await;
     assert_eq!(delete_past_retention(&gateway).await, 3);
     for response in [&unstored, &in_conversation, &held] {
         assert_eq!(rows(response).await.unwrap(), 0, "{response}");
@@ -266,47 +270,129 @@ async fn a_store_false_background_response_is_kept_for_its_retention_then_delete
 }
 
 #[tokio::test]
-async fn a_response_still_running_when_its_parents_retention_ends_is_stored() {
-    let mut model = Model::start(vec![
-        Turn::Answer("unstored answer"),
-        Turn::Hold("held answer"),
-        Turn::Hold("held answer"),
-    ])
-    .await;
+async fn maintenance_keeps_an_expired_parent_until_the_turns_that_continue_it_are_stored() {
+    for (path, stream) in [
+        ("/v1/responses", false),
+        ("/v1/responses", true),
+        ("/v1/responses/compact", false),
+    ] {
+        let mut model = Model::start(vec![Turn::Answer("unstored answer"), Turn::Hold("held answer")]).await;
+        let db = TestDb::new().await;
+        let config = Gateway::config(&model.url, &db);
+        let gateway = Gateway::start(&config).await;
+        let parent = gateway.create_background(json!({"store": false})).await;
+        gateway.wait_for_status(id(&parent), "completed").await;
+
+        let mut request = json!({"model": "test-model", "input": "again", "previous_response_id": parent["id"]});
+        if stream {
+            request["stream"] = json!(true);
+        }
+        let child = async {
+            let response = gateway
+                .client
+                .post(format!("{}{path}", gateway.url))
+                .bearer_auth("test-key")
+                .json(&request)
+                .send()
+                .await
+                .expect("gateway reachable");
+            assert_eq!(response.status(), StatusCode::OK, "{path} {request}");
+            response.text().await.expect("response body")
+        };
+        let (child, ()) = tokio::join!(child, async {
+            model.wait_started(1).await;
+            end_retentions(&gateway, config.responses.background.store_false_retention).await;
+            assert_eq!(gateway.get(id(&parent)).await.0, StatusCode::NOT_FOUND);
+            assert_eq!(delete_past_retention(&gateway).await, 0, "{path} {request} is running");
+            model.release();
+        });
+
+        // The child is stored, and continues with the context it inherited once its parent is deleted.
+        end_holds(&gateway).await;
+        assert_eq!(delete_past_retention(&gateway).await, 1);
+        let child_id = if stream {
+            let created = child
+                .lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .expect("an event");
+            serde_json::from_str::<Value>(created).expect("JSON event")["response"]["id"].clone()
+        } else {
+            serde_json::from_str::<Value>(&child).expect("JSON body")["id"].clone()
+        };
+        let (status, next) = gateway
+            .create(json!({"model": "test-model", "input": "later", "previous_response_id": child_id}))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{path} {request}: {next}");
+        let sent = model
+            .requests
+            .lock()
+            .await
+            .last()
+            .cloned()
+            .expect("a model request")
+            .to_string();
+        for text in ["hi", "again", "held answer", "later"] {
+            assert!(sent.contains(text), "{path} {request}: {text} in {sent}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn maintenance_keeps_a_conversations_expired_latest_response_until_its_call_is_answered() {
+    let mut model = Model::start(vec![Turn::Search, Turn::Hold("held answer")]).await;
+    let db = TestDb::new().await;
+    let config = Gateway::config(&model.url, &db);
+    let gateway = Gateway::start(&config).await;
+    let conversation = gateway.create_conversation().await;
+    let tools = json!([{"type": "function", "name": "web_search", "parameters": {"type": "object"}}]);
+    let calling = gateway
+        .create_background(json!({"store": false, "conversation": conversation, "tools": tools}))
+        .await;
+    let calling = gateway.wait_for_status(id(&calling), "completed").await;
+    assert_eq!(calling["output"][0]["type"], "function_call", "{calling}");
+
+    // Only the conversation's next turn may answer the call.
+    let request = json!({"model": "test-model", "conversation": conversation, "tools": tools, "input": [
+        {"type": "function_call_output", "call_id": "call_search", "output": "found"}
+    ]});
+    let ((status, body), ()) = tokio::join!(gateway.create(request), async {
+        model.wait_started(1).await;
+        end_retentions(&gateway, config.responses.background.store_false_retention).await;
+        assert_eq!(
+            delete_past_retention(&gateway).await,
+            0,
+            "the answering turn is running"
+        );
+        model.release();
+    });
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(text(&body), "held answer");
+    end_holds(&gateway).await;
+    assert_eq!(delete_past_retention(&gateway).await, 1);
+    let items = gateway.conversation_items(&conversation).await;
+    assert_eq!(items["data"].as_array().map(Vec::len), Some(4), "{items}");
+}
+
+#[tokio::test]
+async fn a_queued_background_child_needs_nothing_from_its_expired_parent() {
+    let mut model = Model::start(vec![Turn::Answer("unstored answer"), Turn::Hold("held answer")]).await;
     let db = TestDb::new().await;
     let config = Gateway::config(&model.url, &db);
     let gateway = Gateway::start(&config).await;
     let parent = gateway.create_background(json!({"store": false})).await;
     gateway.wait_for_status(id(&parent), "completed").await;
-
-    let queued = gateway
+    let child = gateway
         .create_background(json!({"input": "again", "previous_response_id": parent["id"]}))
         .await;
-    let request = json!({"model": "test-model", "input": "again", "previous_response_id": parent["id"]});
-    let ((status, foreground), ()) = tokio::join!(gateway.create(request), async {
-        model.wait_started(2).await;
-        end_retentions(&gateway, config.responses.background.store_false_retention).await;
-        assert_eq!(gateway.get(id(&parent)).await.0, StatusCode::NOT_FOUND);
-        assert_eq!(
-            delete_past_retention(&gateway).await,
-            0,
-            "kept while a turn may extend it"
-        );
-        model.release();
-        model.release();
-    });
-    assert_eq!(status, StatusCode::OK, "{foreground}");
-    let background = gateway.wait_for_status(id(&queued), "completed").await;
-
-    // Both are stored with the context they ran with, which the parent's deletion leaves.
-    end_retentions(&gateway, DELETE_AFTER_RETENTION).await;
+    model.wait_started(1).await;
+    end_retentions(&gateway, config.responses.background.store_false_retention).await;
+    end_holds(&gateway).await;
     assert_eq!(delete_past_retention(&gateway).await, 1);
-    for child in [&foreground, &background] {
-        assert_eq!(text(child), "held answer");
-        let (status, items) = gateway.input_items(id(child)).await;
-        assert_eq!(status, StatusCode::OK, "{items}");
-        assert_eq!(texts(&items), ["again", "unstored answer", "hi"]);
-    }
+    model.release();
+    let child = gateway.wait_for_status(id(&child), "completed").await;
+    assert_eq!(text(&child), "held answer");
+    let (_, items) = gateway.input_items(id(&child)).await;
+    assert_eq!(texts(&items), ["again", "unstored answer", "hi"]);
 }
 
 #[tokio::test]

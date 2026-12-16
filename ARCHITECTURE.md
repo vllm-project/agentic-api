@@ -2061,13 +2061,24 @@ A `store: false` row carries `background_retention_ms` from the admitting instan
 `background_store_false_retention_seconds`, and every terminal update above sets
 `background_retained_until` to that long after it writes; a running row has no deadline.
 `storage::models::response::get` treats a row past its deadline as missing, so retrieval,
-`input_items`, continuation, cancel, and `DELETE` agree on it. A turn that continued the
-response before then may still be running, so `ResponseStore::insert` still finds its row,
-and the server's 10-second maintenance tick deletes the row only an hour later
-(`BackgroundJobs::delete_past_retention`). This is not the deletion `DELETE` makes: no
-client asked for it, so descendants keep the context they inherited. The deleted row's
-children take its parent as their `previous_response_id`, so a later `DELETE` of an earlier
-response still reaches them. Its `items` rows stay.
+`input_items`, continuation, cancel, and `DELETE` agree on it, and the server's 10-second
+maintenance tick deletes the row (`BackgroundJobs::delete_past_retention`).
+
+A turn that continued the response before then may still be running, and storing that turn
+needs the row. Rehydrating such a response, or a conversation whose latest turn it is,
+therefore takes a `storage::hold::ResponseHold`: a 30-second lease in
+`background_held_until`, renewed every 10 seconds while the turn's `ResponseCheckpoint`
+lives. Maintenance on any instance skips a held row, reads still treat it as missing, and
+the hold of a stopped instance lapses. A background turn gives its hold up once it is
+queued, because its own row holds its history. A split turn runs outside the process, so
+`hydrate` holds the response until its sealed context can no longer be opened. A client's
+`DELETE` ignores holds. Continuing any other response takes no hold and runs no extra
+statement.
+
+This is not the deletion `DELETE` makes: no client asked for it, so descendants keep the
+context they inherited. The deleted row's children take its parent as their
+`previous_response_id`, so a later `DELETE` of an earlier response still reaches them. Its
+`items` rows stay.
 
 ### `storage/` — persistence
 
@@ -2144,8 +2155,8 @@ response still reaches them. Its `items` rows stay.
   typed value. Split commit reuses a checkpoint or, when its wire context omitted it, rehydrates the parent and
   resolves the turn's input against it.
   Conversation `rehydrate` is one query; response `rehydrate` reads the response row and then its
-  history items. Conversation `persist` locks the conversation and appends the turn after whatever it holds
-  then, as OpenAI does. A turn that answers the history's pending call fails with `conversation_locked` when another
+  history items. Both also hold a continued `store: false` background response (`hold.rs`). Conversation `persist`
+  locks the conversation and appends the turn after whatever it holds then, as OpenAI does. A turn that answers the history's pending call fails with `conversation_locked` when another
   turn was stored since it rehydrated, because that turn had to answer the same call; writes run in one transaction
   via
   `pool.begin()` / `tx.commit()`. **These are not to be called outside `executor/` and `storage/`
@@ -2250,7 +2261,7 @@ What a continuation sees, and therefore what each turn's list holds, follows Ope
   ID repeated in its input, before inference. An unstored turn is not checked.
 - **Deletion.** Deleting a response removes its rows from every descendant's `history_item_ids`, and a turn that
   was running at the time does not restore them. A `store: false` background response whose retention ends leaves its
-  descendants' history as it is.
+  descendants' history as it is, and its row stays until the turns that continue it are stored.
 - **Conversations.** A conversation turn stores the history it started from plus its own items, appended at commit
   after whatever the conversation holds then. A turn that answers a pending call, or runs with multi-agent enabled,
   must still continue the latest turn, and is refused with `conversation_locked` otherwise.

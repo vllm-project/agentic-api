@@ -106,6 +106,10 @@ async fn enqueue(
     if let Err(error) = enqueue_background(&mut turn.ctx, &queued, claim, &turn.exec_ctx).await {
         return Err(not_started(execution, error));
     }
+    // The queued row holds the history the turn continues, so finishing it needs nothing from its parent.
+    if let Some(checkpoint) = &mut turn.ctx.checkpoint {
+        checkpoint.hold = None;
+    }
     let supervisor = Supervisor {
         snapshot: queued.clone(),
         turn: Some(turn),

@@ -300,9 +300,10 @@ the older pods reject `background: true`, answer `POST /v1/responses/{response_i
 continue from a running background response as if it had no history; finish the rollout before clients rely on
 background mode.
 
-Migration `0015_background_retention.sql` likewise only adds two nullable columns and a partial index to `responses`.
+Migration `0015_background_retention.sql` likewise only adds three nullable columns and a partial index to `responses`.
 Until every pod runs the new release, the older pods reject `background: true` with `store: false`, and such a
-response that an older pod cancels or marks `failed` never expires and must be deleted with `DELETE`; finish the
+response that an older pod cancels or marks `failed` never expires and must be deleted with `DELETE`. A turn that an
+older pod runs does not keep the response it continues from being deleted, so it can fail to be stored. Finish the
 rollout before clients rely on it.
 
 Background jobs run in the pod that admitted them. Stopping a pod stops its jobs: the bounded drain records each

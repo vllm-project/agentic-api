@@ -574,6 +574,25 @@ async fn postgres_background_owner_finishes_its_row_and_recovery_uses_the_index(
     );
 }
 
+/// Wait until another connection's statement starting with `statement` waits for a lock.
+async fn wait_for_lock(pool: &DbPool, statement: &str) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let waiting = "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
+                       AND wait_event_type = 'Lock' AND query LIKE $1";
+        while sqlx::query_scalar::<_, i64>(waiting)
+            .bind(format!("{statement}%"))
+            .fetch_one(pool)
+            .await
+            .expect("read waiting statements")
+            == 0
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{statement} never waited for a lock"));
+}
+
 #[tokio::test]
 #[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
 async fn postgres_deleting_a_response_reaches_past_one_deleted_by_retention_meanwhile() {
@@ -615,25 +634,71 @@ async fn postgres_deleting_a_response_reaches_past_one_deleted_by_retention_mean
             tx.commit().await.expect("commit");
         }
     });
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        let waiting = "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
-                       AND wait_event_type = 'Lock' AND query LIKE 'UPDATE responses SET history_item_ids%'";
-        while sqlx::query_scalar::<_, i64>(waiting)
-            .fetch_one(pool.as_ref())
-            .await
-            .unwrap()
-            == 0
-        {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the client's deletion waits for maintenance");
+    wait_for_lock(&pool, "UPDATE responses SET history_item_ids").await;
     maintenance.commit().await.expect("commit");
     deletion.await.expect("the client's deletion");
 
     let child = get(pool.as_ref(), &child).await.unwrap().expect("the child is kept");
     assert_eq!(child.history_item_ids.as_deref(), Some(r#"["gone","child"]"#));
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
+async fn postgres_a_hold_and_a_deletion_by_retention_never_both_succeed() {
+    use agentic_core::storage::models::response::{delete_past_retention_in_tx, get_including_past_retention, hold};
+
+    let database_url = std::env::var("TEST_POSTGRES_URL").expect("TEST_POSTGRES_URL must be set");
+    let pool =
+        create_pool_with_schema_and_configs(Some(&database_url), SqliteConfig::default(), PostgresConfig::default())
+            .await
+            .expect("initialize PostgreSQL database");
+    let [held, deleted] = [
+        enqueue_background_row_retained(&pool, "bgo_a", i64::MAX, Some(1)).await,
+        enqueue_background_row_retained(&pool, "bgo_a", i64::MAX, Some(1)).await,
+    ];
+    sqlx::query("UPDATE responses SET background_retained_until = 1 WHERE id = $1 OR id = $2")
+        .bind(&held)
+        .bind(&deleted)
+        .execute(pool.as_ref())
+        .await
+        .expect("end their retention");
+
+    // A turn's hold is written first: maintenance waits for it, then keeps the response.
+    let mut turn = pool.begin().await.expect("begin");
+    assert!(hold(&mut *turn, &held, 100).await.expect("hold"));
+    let maintenance = tokio::spawn({
+        let (pool, held) = (std::sync::Arc::clone(&pool), held.clone());
+        async move {
+            let mut tx = pool.begin().await.expect("begin");
+            let deleted = delete_past_retention_in_tx(&mut tx, &held, 50).await.expect("delete");
+            tx.commit().await.expect("commit");
+            deleted
+        }
+    });
+    wait_for_lock(&pool, "UPDATE responses SET background_retained_until").await;
+    turn.commit().await.expect("commit");
+    assert!(!maintenance.await.expect("maintenance"));
+    let kept = get_including_past_retention(pool.as_ref(), &held).await.expect("read");
+    assert!(kept.is_some());
+    // Maintenance takes it once the hold lapses.
+    let mut tx = pool.begin().await.expect("begin");
+    assert!(delete_past_retention_in_tx(&mut tx, &held, 100).await.expect("delete"));
+    tx.commit().await.expect("commit");
+
+    // Maintenance deletes first: the hold waits for it, then finds the response gone.
+    let mut maintenance = pool.begin().await.expect("begin");
+    assert!(
+        delete_past_retention_in_tx(&mut maintenance, &deleted, 50)
+            .await
+            .expect("delete")
+    );
+    let turn = tokio::spawn({
+        let (pool, deleted) = (std::sync::Arc::clone(&pool), deleted.clone());
+        async move { hold(pool.as_ref(), &deleted, 100).await.expect("hold") }
+    });
+    wait_for_lock(&pool, "UPDATE responses SET background_held_until").await;
+    maintenance.commit().await.expect("commit");
+    assert!(!turn.await.expect("the turn"));
 }
 
 #[tokio::test]
