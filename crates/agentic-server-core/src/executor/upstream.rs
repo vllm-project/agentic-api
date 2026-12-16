@@ -11,7 +11,7 @@ use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::TranslationContext;
-use crate::tool::{ToolRegistry, ToolSearchState};
+use crate::tool::{McpDiscoveryState, ToolRegistry, ToolSearchState};
 use crate::types::io::{InputItem, InputMessage, MultiAgentAction};
 use crate::types::request_response::{ResponsePayload, UpstreamRequest, UpstreamTool};
 use crate::utils::common::serialized_size_up_to;
@@ -77,6 +77,8 @@ pub async fn upstream_request(
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
 ) -> ExecutorResult<String> {
+    // The split (llm-d) flow lowers here without the executor's preparation or MCP discovery.
+    ctx.validate_function_tool_choice(McpDiscoveryState::Discovered)?;
     encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld).await?)
 }
 

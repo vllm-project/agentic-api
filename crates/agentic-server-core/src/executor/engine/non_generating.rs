@@ -7,9 +7,11 @@ use serde_json::Value;
 
 use crate::executor::error::ExecutorResult;
 use crate::executor::persist::persist_turn;
+use crate::executor::prepare::prepared_tool_view;
 use crate::executor::rehydrate::rehydrate;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::session::ResponseSession;
+use crate::tool::McpDiscoveryState;
 use crate::types::io::ResponseUsage;
 use crate::types::request_response::{PromptCacheOptions, RequestPayload};
 use crate::utils::common::{serialize_to_value, utcnow_str};
@@ -68,6 +70,15 @@ impl NonGeneratingTurn {
         session: Option<&ResponseSession>,
     ) -> ExecutorResult<Self> {
         let mut ctx = rehydrate(payload, exec, session).await?;
+        // Checked against the tools a generating turn offers, its searched functions included; a multi-agent turn
+        // checks each agent's view as it prepares it, and a compaction turn, which runs no agent, its public tools.
+        // This turn discovers no MCP tools: its MCP names are checked when a later turn discovers them.
+        if !ctx.enriched_request.multi_agent_enabled() {
+            let names = ctx.checked_tool_choice_names();
+            prepared_tool_view(&mut ctx)?.validate_function_tool_choice(McpDiscoveryState::PreDiscovery, names)?;
+        } else if ctx.original_request.input.has_compaction_trigger() {
+            ctx.validate_function_tool_choice(McpDiscoveryState::PreDiscovery)?;
+        }
         super::multi_agent::prepare_without_inference(&mut ctx, exec)?;
         Ok(Self {
             ctx,
