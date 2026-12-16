@@ -156,3 +156,37 @@ async fn a_background_response_is_recovered_under_its_tenant() {
             .is_not_found()
     );
 }
+
+#[tokio::test]
+async fn stored_item_ids_resolve_only_within_the_owning_tenant() {
+    let pool = pool().await;
+    let store = ResponseStore::new(Arc::clone(&pool));
+    let item: InOutItem = serde_json::from_value(json!({
+        "type": "function_call", "id": "fc_owned", "call_id": "call_owned", "name": "lookup", "arguments": "{}"
+    }))
+    .unwrap();
+    store
+        .persist(
+            "tenant_a",
+            "resp_items",
+            None,
+            vec![item],
+            None,
+            &ResponseMetadata::default(),
+        )
+        .await
+        .unwrap();
+
+    let ids = ["fc_owned".to_owned()];
+    assert!(
+        store
+            .get_input_items_by_id("tenant_a", &ids)
+            .await
+            .unwrap()
+            .contains_key("fc_owned")
+    );
+    assert!(
+        store.get_input_items_by_id("tenant_b", &ids).await.unwrap().is_empty(),
+        "another tenant cannot resolve the owner's public item ID"
+    );
+}

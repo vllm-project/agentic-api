@@ -344,7 +344,7 @@ async fn a_turn_that_lost_its_row_stores_none_of_its_items() {
     assert!(matches!(error, StorageError::BackgroundClaimLost { .. }), "{error:?}");
     assert!(
         store
-            .get_input_items_by_id(&["msg_kept_out".to_owned()])
+            .get_input_items_by_id(DEFAULT_TENANT_ID, &["msg_kept_out".to_owned()])
             .await
             .unwrap()
             .is_empty(),

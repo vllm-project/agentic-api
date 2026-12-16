@@ -91,12 +91,13 @@ impl ResponseStore {
                 &mut tx,
                 queued.into_iter().chain(new_items).collect(),
                 Some(conversation_id),
+                tenant_id,
             )
             .await?;
             conversation::set_latest_response_in_tx(&mut tx, conversation_id, response_id).await?;
             created.split_off(joined)
         } else {
-            item::create_in_tx(&mut tx, new_items, None).await?
+            item::create_in_tx(&mut tx, new_items, None, tenant_id).await?
         };
         item_ids.extend(created.into_iter().map(|item| item.id));
         let history_item_ids_json = encode_history(&item_ids)?;
