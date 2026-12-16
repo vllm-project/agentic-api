@@ -71,7 +71,7 @@ impl AgentStore {
         agent_session::create_in_tx(&mut tx, &row).await?;
         agent_session::write_turn_in_tx(&mut tx, &turn).await?;
         agent_session::claim_in_tx(&mut tx, &turn.session_id, self.claim()).await?;
-        for mut row in item::create_in_tx(&mut tx, items, None).await? {
+        for mut row in item::create_in_tx(&mut tx, items, None, tenant).await? {
             row.session_id = Some(turn.session_id.clone());
             row.turn_id = Some(turn.id.clone());
             row.agent_id = Some(turn.agent_id.clone());

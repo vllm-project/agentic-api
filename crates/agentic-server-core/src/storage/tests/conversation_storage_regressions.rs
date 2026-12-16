@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::storage::models::Item;
 use crate::storage::models::{conversation as conversation_model, item as item_model, response as response_model};
 use crate::storage::types::item::encode;
+use crate::types::tenant::DEFAULT_TENANT_ID;
 use agentic_core::executor::{ConversationHandler, ExecutorError};
 use agentic_core::storage::{
     ConversationStore, DbPool, ResponseMetadata, ResponseStore, StoreResult, create_pool_with_schema,
@@ -243,7 +244,7 @@ async fn insert_with_ids(
         .collect::<StoreResult<Vec<_>>>()?;
     let mut tx = pool.begin().await?;
     crate::storage::models::conversation::lock_in_tx(&mut tx, id).await?;
-    item_model::create_in_tx(&mut tx, items, Some(id)).await?;
+    item_model::create_in_tx(&mut tx, items, Some(id), DEFAULT_TENANT_ID).await?;
     tx.commit().await?;
     Ok(())
 }

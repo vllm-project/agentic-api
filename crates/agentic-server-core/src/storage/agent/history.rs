@@ -125,7 +125,7 @@ impl AgentStore {
         // The shared insert returns exactly one row per input in input order.
         // Carry only the publication state until ownership is attached below.
         let visibility: Vec<_> = rows.iter_mut().map(|row| row.session_visibility.take()).collect();
-        let mut created = item::create_in_tx(&mut tx, rows, None).await?;
+        let mut created = item::create_in_tx(&mut tx, rows, None, tenant).await?;
         if created.len() != visibility.len() {
             return Err(StorageError::Validation("session item insertion count changed".into()));
         }

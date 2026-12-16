@@ -61,6 +61,7 @@ pub(crate) async fn verify_persistence_writable(pool: &DbPool) -> DbResult<()> {
                 tenant_id: None,
             }],
             Some(&conversation_id),
+            crate::types::tenant::DEFAULT_TENANT_ID,
         )
         .await
         .map_err(|error| match error {
