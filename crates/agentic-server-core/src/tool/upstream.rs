@@ -6,6 +6,7 @@
 //! summary show the model its history the same way.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use super::async_execution::lower_async_calls;
 use super::computer::ComputerHandler;
@@ -14,10 +15,11 @@ use super::{
     CodexNamespaceHandler, CustomHandler, NamespaceMap, ToolDeclaration, ToolError, responses_declarations,
     validate_allowed_built_in_tools, validate_web_search_tool_choice,
 };
-use crate::types::io::input::{HistoryNaming, InputValidationError, ResolvedFiles};
+use crate::types::io::computer::outdated_screenshots;
+use crate::types::io::input::{HistoryNaming, InputItem, InputValidationError, ResolvedFiles};
 use crate::types::io::{AllowedTool, ResponsesInput, ToolChoice};
 use crate::types::request_response::{RequestPayload, UnsupportedParameterError, UpstreamRequest, UpstreamTool};
-use crate::types::tools::{BuiltInTool, NonEmptyToolName};
+use crate::types::tools::{BuiltInTool, NonEmptyToolName, ResponsesTool};
 
 /// Validation failures while constructing a typed upstream request.
 #[derive(Debug, thiserror::Error)]
@@ -36,6 +38,23 @@ impl RequestPayload {
     #[must_use]
     pub fn tool_declarations(&self) -> Option<Vec<ToolDeclaration>> {
         self.tools.as_deref().map(responses_declarations)
+    }
+
+    /// Whether the request declares a computer tool whose actions the gateway runs.
+    #[must_use]
+    pub fn declares_server_computer(&self) -> bool {
+        self.tools.as_deref().is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|tool| matches!(tool, ResponsesTool::Computer(param) if param.is_server_executed()))
+        })
+    }
+
+    /// The calls whose screenshots the model is no longer sent (see [`outdated_screenshots`]).
+    pub(crate) fn outdated_screenshots(&self) -> HashSet<String> {
+        let input = self.input.model_input();
+        let items: Vec<Cow<'_, InputItem>> = input.input_items().collect();
+        outdated_screenshots(items.iter().map(AsRef::as_ref))
     }
 
     /// Construct an `UpstreamRequest` suitable for forwarding to vLLM.

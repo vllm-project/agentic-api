@@ -1,6 +1,8 @@
 use crate::types::event::MessageStatus;
 use crate::types::io::FunctionTool;
-use crate::types::io::input::FunctionToolResultMessage;
+use crate::types::io::input::{
+    FunctionToolResultMessage, InputImageContent, InputTextContent, ToolCallOutput, ToolOutputContent,
+};
 use crate::utils::uuid7_str;
 
 use super::code_interpreter::CodeInterpreterHandler;
@@ -104,6 +106,8 @@ impl ToolDeclaration {
         match self {
             // The declaration, not the tool kind, says where a search runs.
             Self::ToolSearch(param) => param.is_hosted(),
+            // Likewise for a computer: the client runs its actions unless the declaration asks the gateway to.
+            Self::Computer(param) => param.is_server_executed(),
             _ => self.tool_type().is_some_and(ToolType::is_gateway_owned),
         }
     }
@@ -153,12 +157,27 @@ impl ToolDeclaration {
 }
 
 impl From<ToolOutput> for FunctionToolResultMessage {
+    /// Text alone stays a string output; an image follows the text as an `input_image` part.
     fn from(o: ToolOutput) -> Self {
+        let output = match o.image {
+            None => o.output.into(),
+            Some(image) => {
+                let text =
+                    (!o.output.is_empty()).then(|| ToolOutputContent::InputText(InputTextContent::new(o.output)));
+                let image = ToolOutputContent::InputImage(InputImageContent {
+                    file_id: None,
+                    image_url: Some(image.data_url),
+                    detail: Some("auto".to_owned()),
+                    extra: serde_json::Map::new(),
+                });
+                ToolCallOutput::Content(text.into_iter().chain([image]).collect())
+            }
+        };
         Self {
             id: Some(uuid7_str("fc_")),
             status: Some(MessageStatus::Completed),
             call_id: o.call_id,
-            output: o.output.into(),
+            output,
         }
     }
 }

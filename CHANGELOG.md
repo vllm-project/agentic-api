@@ -4,6 +4,15 @@ All notable changes to Agentic API are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Gateway-executed computer use (#171): `{"type":"computer","execution":"server"}` makes the gateway run computer
+  actions in a remote browser its operator configures (`[computer]`, `AGENTIC_COMPUTER_*`), with a required domain
+  allow-list, session reuse along a response lineage, and an audit log. Each executed call is returned as a
+  `computer_call` and a `computer_call_output`; `"screenshot": "file"` keeps the screenshots through the Files API.
+  The allow-list filters the HTTP(S) requests of pages, frames and workers; WebSocket, WebRTC, and speculation-rules
+  prefetches need network-level egress control, and shared and service workers do not run.
+
 ### Upgrade notes
 
 - `agentic_core`'s `AllowedTool` changes from a `type_`/`name` struct to an enum by entry kind; embedders that build
@@ -14,6 +23,12 @@ All notable changes to Agentic API are documented here.
 
 ### Changed
 
+- `agentic_core`: `ToolOutput` gains `image: Option<ToolOutputImage>`, an image the model reads after the text output;
+  code that builds a `ToolOutput` with a struct literal must set it (the `success` and `failure` constructors set
+  `None`). `GatewayExecutor` gains `follow_up_output`, defaulting to `None`. `OutputItem` gains `ComputerCallOutput`,
+  and `ComputerToolParam` gains `execution` and `screenshot`. `RequestContext` gains `computer_session`, the request's
+  hold on its browser session; code that builds a `RequestContext` with a struct literal sets it to
+  `ComputerSessionHold::default()` (#171).
 - `agentic_core`: `AllowedTool`, an entry of an `allowed_tools` tool choice, is an enum by entry kind (#550, #616):
   `Function { name }`, `Custom { name }`, `BuiltIn(BuiltInSelector)`, `Mcp { server_label, name }`,
   `ImageGeneration`, or `Other(UnknownAllowedTool)` for a type the gateway does not know, kept as sent. It is

@@ -447,8 +447,10 @@ pub(super) async fn prepare(
     }
     // Fail before any tool preparation or response event if the model can't be given this input:
     // a missing referenced file returns its JSON 404 and a mismatched file type its 400 first.
-    let files = exec.file_handler.resolve(&ctx.enriched_request.input).await?;
-    ctx.enriched_request.input.normalized_model_input(&[], &files)?;
+    let files = exec.file_handler.resolve_model_input(&ctx.enriched_request).await?;
+    ctx.enriched_request
+        .input
+        .normalized_model_input(ctx.enriched_request.tools.as_deref().unwrap_or_default(), &files)?;
     let (ctx, tools) = prepare_request_tools(ctx)?;
     // Resolve file-search resources before a streaming response can report success.
     for tool in ctx.enriched_request.tools.iter().flatten() {

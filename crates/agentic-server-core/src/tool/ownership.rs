@@ -30,6 +30,13 @@ trait ErasedGatewayExecutor: Send + Sync {
         output: &ToolOutput,
         status: GatewayCallStatus,
     ) -> Option<OutputItem>;
+
+    fn follow_up_output(
+        &self,
+        call: &FunctionToolCall,
+        output: &ToolOutput,
+        status: GatewayCallStatus,
+    ) -> Option<OutputItem>;
 }
 
 struct TypedGatewayExecutor<E>
@@ -68,6 +75,15 @@ where
         status: GatewayCallStatus,
     ) -> Option<OutputItem> {
         self.executor.public_output(call, output, status, &self.params)
+    }
+
+    fn follow_up_output(
+        &self,
+        call: &FunctionToolCall,
+        output: &ToolOutput,
+        status: GatewayCallStatus,
+    ) -> Option<OutputItem> {
+        self.executor.follow_up_output(call, output, status, &self.params)
     }
 }
 
@@ -132,6 +148,16 @@ impl GatewayBinding {
         status: GatewayCallStatus,
     ) -> Option<OutputItem> {
         self.executor.public_output(call, output, status)
+    }
+
+    #[must_use]
+    pub(crate) fn follow_up_output(
+        &self,
+        call: &FunctionToolCall,
+        output: &ToolOutput,
+        status: GatewayCallStatus,
+    ) -> Option<OutputItem> {
+        self.executor.follow_up_output(call, output, status)
     }
 }
 

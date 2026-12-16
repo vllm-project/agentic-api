@@ -1,6 +1,6 @@
 mod estimate;
 use crate::executor::inference::UpstreamHeaders;
-pub(crate) use estimate::{estimate_history_tokens, estimate_input_tokens};
+pub(crate) use estimate::{estimate_history_tokens, estimate_request_tokens};
 
 mod carry_over;
 mod context;
@@ -203,7 +203,7 @@ pub(super) async fn maybe_compact_context(
     let Some(threshold) = ctx.enriched_request.compact_threshold() else {
         return Ok(None);
     };
-    let estimated_tokens = estimate_input_tokens(&ctx.enriched_request.input);
+    let estimated_tokens = estimate_request_tokens(&ctx.enriched_request);
     if estimated_tokens <= threshold {
         return Ok(None);
     }
@@ -323,6 +323,7 @@ pub async fn compact_response(
 #[cfg(test)]
 mod tests {
     use super::estimate::ESTIMATED_IMAGE_TOKENS;
+    use crate::tool::ComputerSessionHold;
     use std::sync::{Arc, Mutex};
 
     use axum::Router;
@@ -343,10 +344,12 @@ mod tests {
     };
     use crate::types::request_response::{CompactRequest, ContextManagement, RequestPayload};
 
+    use super::estimate::estimate_input_tokens;
     use super::{
         build_compacted_window, compact_response, completed_summary_text, estimate_history_tokens,
-        estimate_input_tokens, maybe_compact_context,
+        estimate_request_tokens, maybe_compact_context, summarize_items,
     };
+    use crate::executor::telemetry::stages::CompactionTrigger;
 
     fn user_message(text: &str) -> InputItem {
         InputItem::Message(InputMessage {
@@ -414,6 +417,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         }
     }
 
@@ -1174,6 +1178,67 @@ mod tests {
             assert!(matches!(error, crate::executor::ExecutorError::InvalidRequest(_)));
         }
         server.abort();
+    }
+
+    /// A request continuing five computer calls, each answered with a screenshot.
+    /// Five computer calls whose screenshots were sent inline, or kept as files.
+    fn computer_lineage(execution: &str, inline: bool) -> RequestPayload {
+        let mut input = Vec::new();
+        for index in 0..5 {
+            input.push(
+                serde_json::json!({"type": "computer_call", "call_id": format!("call_{index}"),
+                "actions": [{"type": "screenshot"}], "status": "completed"}),
+            );
+            let screenshot = if inline {
+                serde_json::json!({"type": "computer_screenshot", "image_url": "data:image/png;base64,AA=="})
+            } else {
+                serde_json::json!({"type": "computer_screenshot", "file_id": format!("file-{index}")})
+            };
+            input.push(
+                serde_json::json!({"type": "computer_call_output", "call_id": format!("call_{index}"),
+                "output": screenshot}),
+            );
+        }
+        serde_json::from_value(serde_json::json!({
+            "model": "test-model",
+            "input": input,
+            "tools": [{"type": "computer", "execution": execution}]
+        }))
+        .expect("valid computer lineage")
+    }
+
+    #[tokio::test]
+    async fn a_summary_reads_every_screenshot_a_client_sent_inline() {
+        let (exec_ctx, requests, server) = mock_execution_context(ResponseStore::disabled()).await;
+        // The summary is lowered like any turn: screenshots a client sent inline are all sent, whoever ran the calls.
+        for execution in ["server", "client"] {
+            let request = computer_lineage(execution, true);
+            summarize_items(
+                &request,
+                request.input.clone(),
+                &exec_ctx,
+                None,
+                CompactionTrigger::Explicit,
+            )
+            .await
+            .expect("the lineage is summarized");
+            let body = requests
+                .lock()
+                .expect("request capture lock")
+                .pop()
+                .expect("a summary request");
+            assert_eq!(body.to_string().matches("\"input_image\"").count(), 5, "{execution}");
+        }
+        server.abort();
+    }
+
+    #[test]
+    fn the_compaction_estimate_counts_outdated_screenshots_as_notes() {
+        assert!(
+            estimate_request_tokens(&computer_lineage("client", false))
+                < estimate_request_tokens(&computer_lineage("client", true)),
+            "two of five file screenshots are not sent, so compaction is not triggered for them"
+        );
     }
 
     #[tokio::test]

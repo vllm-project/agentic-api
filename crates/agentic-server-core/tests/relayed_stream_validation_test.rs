@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use agentic_core::events::{EventPayload, SSEItemType, normalize_sse_line};
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{UpstreamBody, decode_upstream};
+use agentic_core::tool::ComputerSessionHold;
 use agentic_core::types::io::{OutputAnnotation, OutputItem, OutputMessageContent};
 use agentic_core::types::request_response::RequestPayload;
 use multi_agent_contract::RecordedSession;
@@ -30,6 +31,7 @@ fn request_context() -> RequestContext {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        computer_session: ComputerSessionHold::default(),
     }
 }
 

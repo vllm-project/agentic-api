@@ -27,9 +27,12 @@ use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::telemetry::metrics::Stage;
 use crate::executor::telemetry::stages::inference_round;
 use crate::executor::upstream::{fetch_blocking_payload, fetch_stream_payload};
+use crate::tool::computer::lease::ComputerScope;
+use crate::tool::computer::retain_recent_screenshots;
 use crate::tool::{ToolRegistry, record_discovered_mcp_tools, responses_declarations};
 use crate::types::io::{OutputItem, ResponseUsage, ResponsesInput};
 use crate::types::request_response::ResponsePayload;
+use crate::types::tools::names::COMPUTER_FUNCTION_NAME;
 
 /// Outcome of inspecting one inference round's output, deciding whether the
 /// gateway tool loop should run another round, stop, or surface a partial result.
@@ -65,6 +68,20 @@ pub(super) async fn build_tool_registry(
     history: Option<&ResponsesInput>,
 ) -> ExecutorResult<ToolRegistry> {
     let mut executors = exec_ctx.gateway_executors.request_scoped();
+    // A gateway-executed computer's browser session follows this response's lineage.
+    executors.bind_computer_scope(ComputerScope {
+        response_id: agent.request.response_id.clone(),
+        predecessor: agent
+            .request
+            .checkpoint
+            .as_ref()
+            .and_then(|checkpoint| checkpoint.response_id.clone()),
+        keep: agent.request.original_request.store || agent.request.continuation.is_some(),
+    });
+    // The request keeps the session's lease until it ends, so the session is released after persistence.
+    if !agent.request.computer_session.is_held() && agent.request.enriched_request.declares_server_computer() {
+        agent.request.computer_session = executors.hold_computer_session();
+    }
     executors.include_file_search_results = agent
         .request
         .original_request
@@ -293,7 +310,7 @@ impl<'a> AgentTurn<'a> {
             self.append_round_input(&current_output, &payload.output, multi_agent);
         }
         let hosted_loads = hosted_search::hosted_search_loads(&gateway_results);
-        self.record_gateway_results(gateway_results);
+        self.record_gateway_results(gateway_results, response_budget);
         // Loads persist with the response whatever this round decided.
         self.load_hosted_tools(&hosted_loads).await?;
         Ok(RoundResult { payload, decision })
@@ -404,10 +421,15 @@ impl<'a> AgentTurn<'a> {
         }
     }
 
-    /// Give the model each built-in tool's output; history keeps the public output items.
-    fn record_gateway_results(&mut self, results: Vec<GatewayCallResult>) {
+    /// Give the model each built-in tool's output; history keeps the public output items. A screenshot the model is
+    /// no longer sent gives its bytes back to the response budget.
+    fn record_gateway_results(&mut self, results: Vec<GatewayCallResult>, response_budget: &ExecutorResponseBudget) {
         for result in results {
             self.pipeline.request.enriched_request.input.extend(result.input);
+        }
+        if self.registry.is_gateway_owned_name(COMPUTER_FUNCTION_NAME) {
+            let dropped = retain_recent_screenshots(&mut self.pipeline.request.enriched_request.input);
+            response_budget.release(dropped);
         }
     }
 

@@ -21,8 +21,8 @@ pub use storage::{
 };
 pub use tool::{
     CodeInterpreterHandler, CodexNamespaceHandler, FunctionHandler, GatewayExecutor, GatewayExecutorRegistration,
-    McpServerEntry, ToolEntry, ToolError, ToolHandler, ToolOutput, ToolOutputStatus, ToolRegistry, ToolSearchHandler,
-    ToolType, WebSearchHandler,
+    McpServerEntry, ToolEntry, ToolError, ToolHandler, ToolOutput, ToolOutputImage, ToolOutputStatus, ToolRegistry,
+    ToolSearchHandler, ToolType, WebSearchHandler,
 };
 pub use types::{
     AllowedTool, AllowedToolsMode, BuiltInSelector, CodeInterpreterCall, CodeInterpreterCallArguments,

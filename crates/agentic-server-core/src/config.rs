@@ -10,6 +10,11 @@ use crate::tool::McpServerEntry;
 use crate::types::file_search::FileSearchConfig;
 use crate::types::model_capabilities::ModelCapabilities;
 
+mod computer;
+pub use computer::{
+    ComputerConfig, ComputerConfigError, DEFAULT_COMPUTER_DISPLAY_HEIGHT, DEFAULT_COMPUTER_DISPLAY_WIDTH,
+    DEFAULT_COMPUTER_IDLE_TIMEOUT, DEFAULT_COMPUTER_MAX_SESSION_LIFETIME, DEFAULT_COMPUTER_MAX_SESSIONS,
+};
 mod web_fetch;
 pub use web_fetch::{
     DEFAULT_WEB_FETCH_MAX_REDIRECTS, DEFAULT_WEB_FETCH_MAX_RESPONSE_BYTES, DEFAULT_WEB_FETCH_TIMEOUT, WebFetchConfig,
@@ -537,6 +542,8 @@ pub struct ToolRuntimeConfig {
     /// Operator-only limits for the opt-in code interpreter. A default config
     /// is disabled and does not make the tool available.
     pub code_interpreter: CodeInterpreterRuntimeConfig,
+    /// The remote browser for gateway-executed computer actions. A default config is disabled.
+    pub computer: ComputerConfig,
     /// Upper bound on gateway-owned tool calls executing concurrently within one
     /// round. A sliding window admits another call as one finishes. Handlers with
     /// nested outbound work also use this value as their provider-level concurrency
@@ -557,6 +564,7 @@ impl Default for ToolRuntimeConfig {
             messages_gateway_tool_aliases: None,
             messages_upstream_server_tools: None,
             code_interpreter: CodeInterpreterRuntimeConfig::default(),
+            computer: ComputerConfig::default(),
             max_concurrent_gateway_calls: DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
         }
     }

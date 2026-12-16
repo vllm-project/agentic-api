@@ -126,6 +126,7 @@ impl OutputItem {
             Self::CustomToolCall(item) => Some(item.id.as_str()).filter(|id| !id.is_empty()),
             Self::ShellCall(item) => item.id.as_deref(),
             Self::ComputerCall(item) => item.id.as_deref(),
+            Self::ComputerCallOutput(item) => item.id.as_deref(),
             Self::FileSearchCall(item) => Some(&item.id),
             Self::WebSearchCall(item) => Some(&item.id),
             Self::McpCall(item) => Some(&item.id),
@@ -188,6 +189,7 @@ impl InOutItem {
                 OutputItem::CustomToolCall(_) => Some(&["ctc_", "ctco_"]),
                 OutputItem::ShellCall(_) => Some(&["sh_", "sho_"]),
                 OutputItem::ComputerCall(_) => Some(&["cu_"]),
+                OutputItem::ComputerCallOutput(_) => Some(&["cuo_"]),
                 OutputItem::FileSearchCall(_) => Some(&["fs_"]),
                 OutputItem::WebSearchCall(_) => Some(&["ws_"]),
                 OutputItem::McpCall(_) => Some(&["mcp_"]),
@@ -312,6 +314,7 @@ impl InOutItem {
                 OutputItem::Reasoning(item) => item.id = id,
                 OutputItem::ShellCall(item) => item.id = Some(id),
                 OutputItem::ComputerCall(item) => item.id = Some(id),
+                OutputItem::ComputerCallOutput(item) => item.id = Some(id),
                 OutputItem::Compaction(item) => item.id = Some(id),
                 OutputItem::Unknown => {}
             },

@@ -1,5 +1,7 @@
+mod computer;
 mod file_search;
 mod models;
+pub(crate) use computer::ComputerFileConfig;
 use file_search::{FileSearchFileConfig, FilesFileConfig};
 use models::ModelFileConfig;
 
@@ -260,6 +262,8 @@ pub(crate) struct FileConfig {
     pub tools: ToolsFileConfig,
     #[serde(skip_serializing_if = "CodeInterpreterFileConfig::is_empty")]
     pub code_interpreter: CodeInterpreterFileConfig,
+    #[serde(skip_serializing_if = "ComputerFileConfig::is_empty")]
+    pub computer: ComputerFileConfig,
     #[serde(skip_serializing_if = "MessagesGatewayFileConfig::is_empty")]
     pub messages_gateway: MessagesGatewayFileConfig,
     #[serde(skip_serializing_if = "ResponsesFileConfig::is_empty")]

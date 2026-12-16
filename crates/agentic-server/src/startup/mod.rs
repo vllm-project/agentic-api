@@ -27,11 +27,13 @@ use environment::{
     CodeInterpreterEnvironmentValues, code_interpreter_config_from_operator_values, database_configs_from_env,
     parse_env_nonzero_usize, parse_env_nonzero_usize_value, sqlite_config_from_env,
 };
+mod computer_config;
 mod server_settings;
 mod web_fetch_config;
 mod web_search_config;
 use responses_config::{generated_responses_file_config, resolve_responses_config};
 
+use computer_config::resolve_computer_config;
 use config_file::{CodeInterpreterFileConfig, FileConfig, McpFileConfig, MessagesGatewayFileConfig, ToolsFileConfig};
 use server::GatewayOptions;
 use server_settings::{RateLimitArgs, generated_server_file_config, resolve_max_request_body_size, resolve_rate_limit};
@@ -156,6 +158,7 @@ fn build_config(llm_api_base: String, common: &CommonArgs, file: &FileConfig) ->
     };
     let web_search = resolve_web_search_config(&file.web_search, environment_value)?;
     let web_fetch = resolve_web_fetch_config(&file.web_fetch, environment_value)?;
+    let computer = resolve_computer_config(&file.computer, environment_value)?;
     let mcp_allowed_hosts = environment_value("AGENTIC_MCP_ALLOWED_HOSTS")
         .map_or_else(|| file.mcp.allowed_hosts.clone(), |value| parse_comma_list(&value));
     let max_concurrent_gateway_calls_default = file
@@ -207,6 +210,7 @@ fn build_config(llm_api_base: String, common: &CommonArgs, file: &FileConfig) ->
             messages_gateway_tool_aliases: file.messages_gateway.tool_aliases.clone(),
             messages_upstream_server_tools: file.messages_gateway.upstream_server_tools.clone(),
             code_interpreter,
+            computer,
             max_concurrent_gateway_calls,
         },
         responses: responses_config,

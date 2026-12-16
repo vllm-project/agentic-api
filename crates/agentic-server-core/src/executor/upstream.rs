@@ -87,7 +87,7 @@ async fn model_request<'a>(
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
 ) -> ExecutorResult<UpstreamRequest<'a>> {
-    let files = exec_ctx.file_handler.resolve(&ctx.enriched_request.input).await?;
+    let files = exec_ctx.file_handler.resolve_model_input(&ctx.enriched_request).await?;
     let mut request = ctx.enriched_request.to_upstream_request(stream, &files)?;
     if let Some(registry) = withheld {
         if let Some(tools) = request.tools.as_mut() {
@@ -288,6 +288,7 @@ pub(super) mod tests {
     use crate::executor::response_budget::test_support::test_budget;
     use crate::storage::create_pool_with_schema;
     use crate::test_support::TestContext;
+    use crate::tool::ComputerSessionHold;
     use crate::tool::file_search::FileSearchService;
     use crate::types::file_search::FileSearchConfig;
     use crate::types::io::ResponsesInput;
@@ -658,6 +659,7 @@ pub(super) mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         }
     }
 

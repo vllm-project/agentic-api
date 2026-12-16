@@ -22,7 +22,7 @@ use crate::storage::schema::verify_persistence_ready;
 use crate::storage::{
     ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore, create_pool_with_schema_and_configs,
 };
-use crate::tool::{GatewayExecutorRegistration, GatewayExecutors, file_search::FileSearchService};
+use crate::tool::{ComputerSessionHold, GatewayExecutorRegistration, GatewayExecutors, file_search::FileSearchService};
 use crate::types::io::{InOutItem, ToolChoice};
 use crate::types::model_capabilities::ModelCapabilities;
 use crate::types::request_response::RequestPayload;
@@ -52,6 +52,9 @@ pub struct RequestContext {
     pub checkpoint: Option<ResponseCheckpoint>,
     /// Optional transient-session lease and canonical parent snapshot. Never serialized.
     pub continuation: Option<ResponseContinuation>,
+    /// The response's hold on its gateway-executed computer session, released when the request ends. Never
+    /// serialized.
+    pub computer_session: ComputerSessionHold,
 }
 
 impl RequestContext {
@@ -71,6 +74,7 @@ impl RequestContext {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         }
     }
 
@@ -305,6 +309,7 @@ impl ExecutionContext {
         gateway_executors.insert(GatewayExecutorRegistration::FileSearch(Arc::new(
             crate::tool::file_search::FileSearchHandler::new(file_search.clone()),
         )));
+        gateway_executors.set_computer_files(file_search.clone());
         Ok(Self {
             file_handler: FileHandler::new(file_search),
             max_request_body_size: cfg.max_request_body_size,

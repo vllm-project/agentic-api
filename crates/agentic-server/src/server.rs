@@ -107,6 +107,7 @@ async fn serve_gateway(
     let shutdown_on_error = shutdown_token.clone();
     let cleanup_service = state.exec_ctx.file_handler.service().cloned();
     let background_jobs = state.exec_ctx.background_jobs().clone();
+    let gateway_executors = state.exec_ctx.gateway_executors.clone();
     let router = build_router_with_auth(state, &server_config, authenticator);
     let listener = TcpListener::bind(&addr).await?;
     let addr = listener.local_addr()?;
@@ -177,6 +178,8 @@ async fn serve_gateway(
     messages_threads.shutdown().await;
     // Each stopped job records its row `failed` within the drain timeout.
     background_jobs.shutdown().await;
+    // After every request has ended, so no browser session is still leased.
+    gateway_executors.shutdown_computer().await;
     result?;
     Ok(())
 }

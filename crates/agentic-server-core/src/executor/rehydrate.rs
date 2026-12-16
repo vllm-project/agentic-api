@@ -73,6 +73,9 @@ pub(crate) async fn rehydrate_with_continuation(
             .gateway_executors
             .validate_declarations(request.tool_declarations().as_deref())?;
         request.input.validate()?;
+        if !request.declares_server_computer() {
+            request.input.validate_client_screenshots()?;
+        }
         let response_id = uuid7_str("resp_");
         // Persistence keeps the public items. Tool lowering belongs to the enriched
         // inference copy, including when a later turn loads these items from storage.

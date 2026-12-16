@@ -70,6 +70,7 @@ pub async fn test_state_with_max_request_body_size(config: &Config, max_request_
 }
 
 /// Spawn a minimal mock LLM that responds to `GET /health` with 200.
+#[allow(dead_code)]
 pub async fn spawn_mock_llm() -> (String, tokio::task::JoinHandle<()>) {
     let app = Router::new().route("/health", get(|| async { StatusCode::OK.into_response() }));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

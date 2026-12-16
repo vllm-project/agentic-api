@@ -2388,6 +2388,17 @@ the operator enables it, and Eryx runtime readiness succeeds.
   install a service with alternate providers. Files HTTP handlers delegate through `FileHandler`; vector
   store HTTP handlers access that handler's same service. See [file search](docs/api/file-search.md) for configuration,
   resource limits, and optional PDF ingestion.
+- **`computer/`** — the `computer` tool. A client-executed declaration lowers to the `computer` function and restores
+  the model's call to a `computer_call` (`ComputerHandler`). A gateway-executed one binds `ComputerExecutor`, which runs
+  the batch over the browser's debugging protocol (`cdp.rs`, one task per connection; `responder.rs` answers request
+  interception and new targets) and returns the screenshot as the output's image; its plan reserves the output index
+  of the `computer_call_output` the executed result fills. Besides one connection per session, the pool keeps one
+  watcher connection that holds every new page and shared or service worker of the browser, since Chrome lets the
+  first client that holds a target decide when it runs. The browser session is the first gateway resource that
+  outlives a response: `pool.rs` keeps it under the response id and hands it to the response that continues it. The
+  request holds its `ComputerLease` in `RequestContext::computer_session` until it ends, so the session returns to
+  the pool only after `persist` committed the response (`GatewayExecutors::commit_computer_session`) or the request
+  failed; a response that is never stored leaves the session to a retry against its predecessor.
 - **`async_execution.rs`** — the model-visible hints for async client tools. A vLLM-served
   model stops at a call, so the gateway continues the response with the call pending.
   `FunctionHandler`, `CustomHandler`, and `CodexNamespaceHandler` normalization append

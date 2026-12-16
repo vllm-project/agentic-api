@@ -5,15 +5,61 @@
 //! provider sends but this gateway does not interpret are kept in `extra`, so a stored item is
 //! returned exactly as it was received.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use super::input::InputImageContent;
+use super::input::{InputImageContent, InputItem, ToolCallOutput, ToolOutputContent};
 use super::multi_agent::AgentAttribution;
 use crate::types::event::MessageStatus;
+use crate::types::tools::names::COMPUTER_FUNCTION_NAME;
+
+/// Screenshots the gateway supplies that the model is sent: the most recent ones. Older ones become
+/// [`SCREENSHOT_NOT_RETAINED`], so a long loop or lineage does not resend every screen.
+pub(crate) const MAX_RETAINED_SCREENSHOTS: usize = 3;
+
+/// The calls whose screenshots the model is no longer sent: of the screenshots the gateway itself supplies, all but
+/// the last [`MAX_RETAINED_SCREENSHOTS`]. Those are this response's own computer outputs, lowered with their image,
+/// and every screenshot kept as a file, which the gateway fetches whoever ran its call. A screenshot a client sent
+/// inline is sent as given, as `OpenAI` does, and is not counted.
+pub(crate) fn outdated_screenshots<'a, I>(items: I) -> HashSet<String>
+where
+    I: IntoIterator<Item = &'a InputItem>,
+    I::IntoIter: DoubleEndedIterator + Clone,
+{
+    let items = items.into_iter();
+    let computer_calls: HashSet<&str> = items
+        .clone()
+        .filter_map(|item| match item {
+            InputItem::FunctionCall(call) if call.name == COMPUTER_FUNCTION_NAME => Some(call.call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    items
+        .rev()
+        .filter_map(|item| match item {
+            InputItem::ComputerCallOutput(output) if output.output.image().file_id.is_some() => {
+                Some(output.call_id.clone())
+            }
+            InputItem::FunctionCallOutput(output)
+                if computer_calls.contains(output.call_id.as_str())
+                    && matches!(&output.output, ToolCallOutput::Content(parts)
+                        if parts.iter().any(|part| matches!(part, ToolOutputContent::InputImage(_)))) =>
+            {
+                Some(output.call_id.clone())
+            }
+            _ => None,
+        })
+        .skip(MAX_RETAINED_SCREENSHOTS)
+        .collect()
+}
+
+/// What the model reads in place of a screenshot that was not kept: a gateway-executed call's output after its
+/// response, unless the declaration kept the screenshot as a file.
+pub(crate) const SCREENSHOT_NOT_RETAINED: &str =
+    "Screenshot not retained. The screen may have changed since; take a screenshot to see it.";
 
 /// Lifecycle status of a computer call or computer call output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,16 +336,35 @@ impl ComputerCall {
 }
 
 impl ComputerCallOutputMessage {
-    /// A screenshot names exactly one source: `image_url` or `file_id`.
+    /// A screenshot a client supplies names exactly one source: `image_url` or `file_id`.
     ///
     /// # Errors
     /// [`ComputerItemError::ScreenshotSource`] when both or neither are set.
     pub fn validate_input(&self) -> Result<(), ComputerItemError> {
+        if !self.has_screenshot_source() {
+            return Err(ComputerItemError::ScreenshotSource);
+        }
+        self.validate_history()
+    }
+
+    /// A screenshot in history names at most one source. A gateway-executed call's output has none unless its
+    /// declaration kept the screenshot as a file.
+    ///
+    /// # Errors
+    /// [`ComputerItemError::ScreenshotSource`] when both are set.
+    pub fn validate_history(&self) -> Result<(), ComputerItemError> {
         let image = self.output.image();
-        if image.image_url.is_some() == image.file_id.is_some() {
+        if image.image_url.is_some() && image.file_id.is_some() {
             return Err(ComputerItemError::ScreenshotSource);
         }
         Ok(())
+    }
+
+    /// Whether the screenshot carries an image: an `image_url` or a `file_id`.
+    #[must_use]
+    pub fn has_screenshot_source(&self) -> bool {
+        let image = self.output.image();
+        image.image_url.is_some() || image.file_id.is_some()
     }
 }
 

@@ -39,6 +39,7 @@ use agentic_core::types::io::{CompactionItem, InputItem, ResponsesInput};
 use agentic_core::types::tools::ResponsesTool;
 use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, WebSocketTracker};
 
+use agentic_core::tool::ComputerSessionHold;
 use agentic_core::utils::common::{deserialize_from_value, serialize_to_value};
 use common::persist_turn;
 use common::{spawn_gateway, test_config};
@@ -2295,6 +2296,7 @@ async fn test_websocket_generate_false_prewarm_redacts_mcp_runtime_credentials()
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        computer_session: ComputerSessionHold::default(),
     };
     let stored = fixture
         .state

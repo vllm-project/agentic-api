@@ -7,6 +7,7 @@ use thiserror::Error;
 
 /// This module contains validated model-call argument types.
 pub mod code_interpreter;
+pub mod computer;
 /// Domain lists shared by the web tools' declarations.
 pub mod domain;
 /// The `require_approval` policy of an MCP declaration.
@@ -21,6 +22,7 @@ pub mod tool_search;
 pub mod web_fetch;
 
 pub use code_interpreter::{CodeInterpreterCallArguments, CodeInterpreterCallArgumentsError};
+pub use computer::{ComputerExecution, ComputerScreenshotRetention, ComputerToolParam};
 pub use domain::DomainFilters;
 pub use mcp_approval::{
     McpApprovalFilter, McpApprovalMode, McpApprovalPolicy, McpApprovalPolicyError, McpApprovalToolFilter,
@@ -28,10 +30,10 @@ pub use mcp_approval::{
 pub use names::BuiltInTool;
 pub(crate) use params::McpToolFilter;
 pub use params::{
-    CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam, ComputerToolParam, CustomToolParam,
-    EmptyToolNameError, FileSearchToolParam, FunctionToolParam, LocalShellEnvironment, McpDiscoveredToolParam,
-    McpToolParam, NonEmptyToolName, ResponsesTool, ShellEnvironment, ShellToolParam, ToolSearchExecution,
-    ToolSearchStatus, ToolSearchToolParam, WebSearchContextSize, WebSearchToolParam, WebSearchUserLocation,
+    CodeInterpreterToolParam, CodexNamespaceMember, CodexNamespaceToolParam, CustomToolParam, EmptyToolNameError,
+    FileSearchToolParam, FunctionToolParam, LocalShellEnvironment, McpDiscoveredToolParam, McpToolParam,
+    NonEmptyToolName, ResponsesTool, ShellEnvironment, ShellToolParam, ToolSearchExecution, ToolSearchStatus,
+    ToolSearchToolParam, WebSearchContextSize, WebSearchToolParam, WebSearchUserLocation,
 };
 pub use web_fetch::WebFetchToolParam;
 

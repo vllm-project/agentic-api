@@ -49,7 +49,7 @@ fn should_persist(ctx: &RequestContext) -> bool {
 /// For a generated response, [`ExecutorError::Conflict`] and [`ExecutorError::PayloadTooLarge`] as they are and any
 /// other failure logged and returned as [`ExecutorError::Persistence`]; for any other turn, the failure as it is.
 pub(crate) async fn persist(
-    ctx: RequestContext,
+    mut ctx: RequestContext,
     output: TurnOutput<'_>,
     tool_search_metadata: Option<ToolSearchMetadata>,
     exec_ctx: &ExecutionContext,
@@ -68,6 +68,16 @@ pub(crate) async fn persist(
     }
     let compaction = matches!(output, TurnOutput::Compaction);
     let generated = matches!(output, TurnOutput::Response(_) | TurnOutput::Background(..));
+    // A stored turn can be continued (a response, an empty session turn, a compaction's window), so its browser
+    // session, or its predecessor's, is kept for that continuation.
+    let continued_by = (
+        ctx.response_id.clone(),
+        ctx.checkpoint
+            .as_ref()
+            .and_then(|checkpoint| checkpoint.response_id.clone()),
+    );
+    // The browser session stays held until the response is committed below, or the write failed.
+    let computer_session = std::mem::take(&mut ctx.computer_session);
     let timer = exec_ctx.metrics.stage(Stage::Persist);
     let persisted = Box::pin(write_turn(ctx, output, tool_search_metadata, exec_ctx)).await;
     match &persisted {
@@ -90,7 +100,14 @@ pub(crate) async fn persist(
             error!(error = ?source, "failed to persist response");
             Err(ExecutorError::Persistence(Box::new(source)))
         }
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            let (response_id, predecessor) = continued_by;
+            exec_ctx
+                .gateway_executors
+                .commit_computer_session(&response_id, predecessor.as_deref());
+            drop(computer_session);
+            Ok(())
+        }
     }
 }
 

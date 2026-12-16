@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::tool::file_search::FileSearchService;
 use crate::types::file_search::{DeleteObject, FileObject, FileSearchError, ListParams, ListResponse};
-use crate::types::io::ResponsesInput;
-use crate::types::io::input::{FileReference, ResolvedFiles, file_references};
+use crate::types::io::input::{FileReference, ResolvedFiles, file_references_except};
+use crate::types::request_response::RequestPayload;
 
 /// Owns Files API operations and reads content behind `file_id` references.
 #[derive(Debug, Clone, Default)]
@@ -94,18 +94,23 @@ impl FileHandler {
         Ok(self.service()?.delete_file(id).await?)
     }
 
-    /// Read every referenced file once and return the content keyed by `file_id`.
+    /// Read every file the request's model-facing input references once and return the content keyed by `file_id`.
     ///
-    /// `input` is the input this request lowers, so the lookup holds exactly the references
-    /// the model-facing request will read. A missing file is reported with `OpenAI`'s
-    /// `Files [<id>...] were not found` envelope. Each file kind is checked once, where its
-    /// reference is lowered, and the resolved body is size-checked after serialization.
+    /// The lookup holds exactly the references the model-facing request will read: screenshots kept as files that the
+    /// model is no longer sent are not read. A missing file is reported with
+    /// `OpenAI`'s `Files [<id>...] were not found` envelope. Each file kind is checked once, where its reference is
+    /// lowered, and the resolved body is size-checked after serialization.
     ///
     /// # Errors
     /// Returns one not-found error listing every missing id or a file store error. The
     /// lookup is never stored.
-    pub(crate) async fn resolve(&self, input: &ResponsesInput) -> ExecutorResult<ResolvedFiles> {
-        let references = file_references(input);
+    pub(crate) async fn resolve_model_input(&self, request: &RequestPayload) -> ExecutorResult<ResolvedFiles> {
+        let outdated = request.outdated_screenshots();
+        self.resolve_references(file_references_except(&request.input, &outdated))
+            .await
+    }
+
+    async fn resolve_references(&self, references: Vec<FileReference>) -> ExecutorResult<ResolvedFiles> {
         if references.is_empty() {
             return Ok(HashMap::new());
         }
@@ -153,6 +158,14 @@ fn no_store_error(reference: &FileReference) -> ExecutorError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::io::ResponsesInput;
+
+    fn model_request(input: ResponsesInput) -> RequestPayload {
+        RequestPayload {
+            input,
+            ..RequestPayload::default()
+        }
+    }
     use crate::storage::create_pool_with_schema;
     use crate::types::file_search::FileSearchConfig;
     use serde_json::json;
@@ -203,7 +216,10 @@ mod tests {
             ]}
         ]));
 
-        let files = FileHandler::new(service).resolve(&input).await.unwrap();
+        let files = FileHandler::new(service)
+            .resolve_model_input(&model_request(input))
+            .await
+            .unwrap();
         assert_eq!(files.len(), 2, "a repeated reference is read once");
         let (object, bytes) = files.get(&text.id).expect("text content");
         assert_eq!(object.filename, "notes.txt");
@@ -226,7 +242,10 @@ mod tests {
                 {"type": "input_file", "file_id": second}
             ]}
         ]));
-        let error = FileHandler::new(service).resolve(&input).await.unwrap_err();
+        let error = FileHandler::new(service)
+            .resolve_model_input(&model_request(input))
+            .await
+            .unwrap_err();
         assert_eq!(error.http_status(), http::StatusCode::NOT_FOUND);
         assert_eq!(error.error_type(), "invalid_request_error");
         assert_eq!(error.error_code(), "invalid_request_error");
@@ -249,7 +268,10 @@ mod tests {
         // The part kind is checked once, where each reference is lowered, not here.
         for (part, file_id) in [("input_image", &text.id), ("input_file", &image.id)] {
             let input = input(json!([{"role": "user", "content": [{"type": part, "file_id": file_id}]}]));
-            let files = FileHandler::new(service.clone()).resolve(&input).await.unwrap();
+            let files = FileHandler::new(service.clone())
+                .resolve_model_input(&model_request(input))
+                .await
+                .unwrap();
             assert_eq!(files.len(), 1);
         }
     }
@@ -258,7 +280,10 @@ mod tests {
     async fn references_require_a_configured_file_store() {
         for (kind, part) in [("input_image", "input_image"), ("input_file", "input_file")] {
             let input = input(json!([{"role": "user", "content": [{"type": kind, "file_id": "file-1"}]}]));
-            let error = FileHandler::default().resolve(&input).await.unwrap_err();
+            let error = FileHandler::default()
+                .resolve_model_input(&model_request(input))
+                .await
+                .unwrap_err();
             assert_eq!(error.http_status(), http::StatusCode::BAD_REQUEST);
             assert_eq!(
                 message(error),
@@ -270,7 +295,7 @@ mod tests {
         }
         assert!(
             FileHandler::default()
-                .resolve(&ResponsesInput::default())
+                .resolve_model_input(&RequestPayload::default())
                 .await
                 .unwrap()
                 .is_empty()
@@ -292,7 +317,10 @@ mod tests {
         let compaction = CompactionItem::carrying(None, "summary".into(), retained).unwrap();
         let input = ResponsesInput::from(vec![crate::types::io::InputItem::Compaction(compaction)]);
 
-        let files = FileHandler::new(service).resolve(&input).await.unwrap();
+        let files = FileHandler::new(service)
+            .resolve_model_input(&model_request(input))
+            .await
+            .unwrap();
         assert!(files.contains_key(&text.id));
     }
 }

@@ -5,6 +5,7 @@ mod file_search;
 mod openapi;
 pub use file_search::FileSearchToolParam;
 
+use super::computer::ComputerToolParam;
 use super::domain::DomainFilters;
 use super::mcp_approval::McpApprovalPolicy;
 pub use super::tool_search::{ToolSearchExecution, ToolSearchStatus, ToolSearchToolParam};
@@ -350,18 +351,6 @@ pub struct ShellToolParam {
     pub environment: ShellEnvironment,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_callers: Option<Vec<String>>,
-    /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
-    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(ignore))]
-    pub unsupported_async: Option<bool>,
-    #[serde(default, flatten)]
-    pub extra: HashMap<String, Value>,
-}
-
-/// Parameters for the client-executed computer built-in tool. `OpenAI` defines no fields; any sent are kept as sent.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct ComputerToolParam {
     /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
     #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(ignore))]

@@ -1,4 +1,5 @@
 use crate::types::event::MessageStatus;
+use crate::types::io::computer::{SCREENSHOT_NOT_RETAINED, outdated_screenshots};
 use crate::types::io::{ComputerAction, ComputerCall};
 use crate::types::io::{
     ComputerCallOutputMessage, ComputerCallStatus, ComputerScreenshot, InOutItem, McpCall, OutputItem, OutputMessage,
@@ -106,20 +107,29 @@ impl From<ComputerCall> for InputFunctionToolCall {
 }
 
 impl From<ComputerCallOutputMessage> for FunctionToolResultMessage {
-    /// The screenshot becomes the function output's one image part, which the model reads as the screen.
+    /// The screenshot becomes the function output's one image part, which the model reads as the screen. A screenshot
+    /// with no image (a gateway-executed call's, not kept) becomes a note saying so.
     fn from(output: ComputerCallOutputMessage) -> Self {
+        let has_source = output.has_screenshot_source();
         let image = match output.output {
             ComputerScreenshot::ComputerScreenshot(image) | ComputerScreenshot::InputImage(image) => image,
         };
+        let content = if has_source {
+            ToolCallOutput::Content(vec![ToolOutputContent::InputImage(image)])
+        } else {
+            ToolCallOutput::Text(SCREENSHOT_NOT_RETAINED.to_owned())
+        };
         Self {
-            id: output.id,
+            // The model reads no item id, and `OpenAI` accepts only `fc`-prefixed ids on a `function_call_output`
+            // (`Invalid 'input[i].id': 'cuo_...'. Expected an ID that begins with 'fc'.`, probed December 2026).
+            id: None,
             status: match output.status {
                 Some(ComputerCallStatus::Completed) => Some(MessageStatus::Completed),
                 Some(ComputerCallStatus::InProgress) => Some(MessageStatus::InProgress),
                 Some(ComputerCallStatus::Incomplete) | None => None,
             },
             call_id: output.call_id,
-            output: ToolCallOutput::Content(vec![ToolOutputContent::InputImage(image)]),
+            output: content,
         }
     }
 }
@@ -288,8 +298,10 @@ impl ResponsesInput {
         let Self::Items(_) = input else {
             return Ok(input);
         };
+        let items = Vec::<InputItem>::from(input);
+        let outdated = outdated_screenshots(&items);
         let mut model = Vec::new();
-        for item in Vec::<InputItem>::from(input) {
+        for item in items {
             match item {
                 InputItem::McpCall(call) => model.extend(self.mcp_call_input(call, tools)),
                 InputItem::FileSearchCall(call) => model.extend([
@@ -316,13 +328,9 @@ impl ResponsesInput {
                 InputItem::ShellCall(call) => model.push(InputItem::FunctionCall(call.into())),
                 InputItem::ShellCallOutput(output) => model.push(InputItem::FunctionCallOutput(output.into())),
                 InputItem::ComputerCall(call) => model.push(InputItem::FunctionCall(call.into())),
-                InputItem::ComputerCallOutput(mut output) => {
-                    let image = output.output.image_mut();
-                    image.detail.get_or_insert_with(|| "auto".to_owned());
-                    image
-                        .inline_file(files)
-                        .map_err(|reason| InputValidationError::unsupported_file(model.len(), 0, reason))?;
-                    model.push(InputItem::FunctionCallOutput(output.into()));
+                InputItem::ComputerCallOutput(output) => {
+                    let outdated = outdated.contains(&output.call_id);
+                    model.push(lower_computer_output(output, outdated, files, model.len())?);
                 }
                 InputItem::Reasoning(mut reasoning) => {
                     if reasoning.content.iter().all(|content| content.text.is_empty()) {
@@ -364,6 +372,16 @@ impl ResponsesInput {
                     model.push(InputItem::Message(message));
                 }
                 other => model.push(other),
+            }
+        }
+        // vLLM's Responses parser fails with HTTP 500 and an empty message on a `function_call_output` that carries an
+        // `id`, a `status` and a content array (probed against vLLM serving Qwen3.6, December 2026); any two of them
+        // pass. The model reads neither field, so the model-facing copy of a content output drops its status.
+        for item in &mut model {
+            if let InputItem::FunctionCallOutput(output) = item
+                && matches!(output.output, ToolCallOutput::Content(_))
+            {
+                output.status = None;
             }
         }
         Ok(Self::from(model))
@@ -408,6 +426,27 @@ impl From<ResponsesInput> for Vec<InputItem> {
             ResponsesInput::Items(items) => InOutItem::into_input_items(items),
         }
     }
+}
+
+/// A computer output as the model reads it: its screenshot as an image, or the "not retained" note for an outdated
+/// one, which is never resolved.
+fn lower_computer_output(
+    mut output: ComputerCallOutputMessage,
+    outdated: bool,
+    files: &ResolvedFiles,
+    position: usize,
+) -> Result<InputItem, InputValidationError> {
+    let image = output.output.image_mut();
+    if outdated {
+        image.image_url = None;
+        image.file_id = None;
+    } else {
+        image.detail.get_or_insert_with(|| "auto".to_owned());
+        image
+            .inline_file(files)
+            .map_err(|reason| InputValidationError::unsupported_file(position, 0, reason))?;
+    }
+    Ok(InputItem::FunctionCallOutput(output.into()))
 }
 
 #[cfg(test)]
@@ -681,6 +720,31 @@ mod tests {
             model[2]["output"],
             json!([{"type": "input_image", "image_url": "data:image/png;base64,AA==", "detail": "original"}])
         );
+    }
+
+    #[test]
+    fn a_content_tool_output_reaches_the_model_without_its_status() {
+        let input: ResponsesInput = deserialize_from_value(json!([
+            {"type": "computer_call", "id": "cu_1", "call_id": "call_1", "status": "completed",
+             "actions": [{"type": "screenshot"}]},
+            {"type": "computer_call_output", "id": "cuo_1", "call_id": "call_1", "status": "completed",
+             "output": {"type": "computer_screenshot", "image_url": "data:image/png;base64,AA=="}},
+            {"type": "function_call", "call_id": "call_2", "name": "lookup", "arguments": "{}"},
+            {"type": "function_call_output", "id": "fco_2", "call_id": "call_2", "status": "completed",
+             "output": "sunny"}
+        ]))
+        .unwrap();
+        let model = serialize_to_value(&input.normalized_model_input(&[], &HashMap::default()).unwrap()).unwrap();
+        assert!(
+            model[1].get("id").is_none(),
+            "OpenAI accepts only fc-prefixed output ids: {model}"
+        );
+        assert_eq!(model[3]["id"], "fco_2", "other outputs keep their id");
+        assert!(
+            model[1].get("status").is_none(),
+            "vLLM fails on id, status and content together: {model}"
+        );
+        assert_eq!(model[3]["status"], "completed", "a text output is unchanged");
     }
 
     #[test]

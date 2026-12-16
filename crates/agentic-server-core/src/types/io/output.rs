@@ -3,6 +3,8 @@ mod apply_done;
 mod computer_call;
 pub(crate) mod file_search;
 mod history;
+#[cfg(feature = "openapi")]
+mod openapi_schemas;
 mod text;
 pub use annotation::OutputAnnotation;
 pub use file_search::{FileCitation, FileSearchCall, FileSearchCallResult, FileSearchCallStatus};
@@ -23,7 +25,7 @@ use crate::utils::common::{deserialize_from_value_opt, deserialize_nullable_vec}
 use crate::utils::uuid7_str;
 
 use super::code_interpreter::CodeInterpreterCall;
-use super::computer::ComputerCall;
+use super::computer::{ComputerCall, ComputerCallOutputMessage};
 #[cfg(test)]
 use super::input::InputFunctionToolCall;
 use super::input::{CompactionItem, InputTextContent, ToolSearchOutputMessage};
@@ -880,6 +882,9 @@ pub enum OutputItem {
     ShellCall(ShellCall),
     #[serde(rename = "computer_call")]
     ComputerCall(ComputerCall),
+    /// The screen after a gateway-executed computer call; produced only by the gateway, after its call.
+    #[serde(rename = "computer_call_output")]
+    ComputerCallOutput(ComputerCallOutputMessage),
     #[serde(rename = "file_search_call")]
     FileSearchCall(FileSearchCall),
     #[serde(rename = "web_search_call")]
@@ -894,57 +899,6 @@ pub enum OutputItem {
     Compaction(CompactionItem),
     #[serde(other)]
     Unknown,
-}
-
-#[cfg(feature = "openapi")]
-impl utoipa::PartialSchema for OutputItem {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        use utoipa::openapi::Ref;
-        use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, OneOfBuilder, SchemaType, Type};
-
-        fn tagged(type_value: &str, schema: &str) -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-            AllOfBuilder::new()
-                .item(
-                    ObjectBuilder::new()
-                        .property(
-                            "type",
-                            ObjectBuilder::new()
-                                .schema_type(SchemaType::new(Type::String))
-                                .enum_values(Some([type_value])),
-                        )
-                        .required("type"),
-                )
-                .item(Ref::from_schema_name(schema))
-                .into()
-        }
-
-        OneOfBuilder::new()
-            .discriminator(Some(utoipa::openapi::schema::Discriminator::new("type")))
-            .item(tagged("message", "OutputMessage"))
-            .item(tagged("function_call", "FunctionToolCall"))
-            .item(tagged("code_interpreter_call", "CodeInterpreterCall"))
-            .item(tagged("tool_search_call", "ToolSearchCall"))
-            .item(tagged("tool_search_output", "ToolSearchOutputMessage"))
-            .item(tagged("custom_tool_call", "CustomToolCall"))
-            .item(tagged("shell_call", "ShellCall"))
-            .item(tagged("computer_call", "ComputerCall"))
-            .item(tagged("file_search_call", "FileSearchCall"))
-            .item(tagged("web_search_call", "WebSearchCall"))
-            .item(tagged("mcp_call", "McpCall"))
-            .item(tagged("mcp_list_tools", "McpListTools"))
-            .item(tagged("reasoning", "ReasoningOutput"))
-            .item(tagged("compaction", "CompactionItem"))
-            .item(tagged("multi_agent_call", "MultiAgentCall"))
-            .item(tagged("multi_agent_call_output", "MultiAgentCallOutput"))
-            .item(tagged("agent_message", "AgentMessage"))
-            .into()
-    }
-}
-#[cfg(feature = "openapi")]
-impl utoipa::ToSchema for OutputItem {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("OutputItem")
-    }
 }
 
 impl OutputItem {
@@ -968,7 +922,8 @@ impl OutputItem {
             Self::McpListTools(item) => item.agent.as_ref(),
             Self::Reasoning(item) => item.agent.as_ref(),
             Self::Compaction(item) => item.agent.as_ref(),
-            Self::Unknown { .. } => None,
+            // Computer use is single-agent: the request admission rejects it with `multi_agent`.
+            Self::ComputerCallOutput(_) | Self::Unknown { .. } => None,
         }
     }
 
@@ -992,7 +947,7 @@ impl OutputItem {
             Self::McpListTools(item) => &mut item.agent,
             Self::Reasoning(item) => &mut item.agent,
             Self::Compaction(item) => &mut item.agent,
-            Self::Unknown { .. } => return,
+            Self::ComputerCallOutput(_) | Self::Unknown { .. } => return,
         };
         *slot = Some(agent);
     }
@@ -1007,6 +962,7 @@ impl OutputItem {
             | Self::ToolSearchOutput(_)
             | Self::ShellCall(_)
             | Self::ComputerCall(_)
+            | Self::ComputerCallOutput(_)
             | Self::Message(_)
             | Self::CodeInterpreterCall(_)
             | Self::FileSearchCall(_)

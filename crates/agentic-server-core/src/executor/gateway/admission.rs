@@ -100,6 +100,7 @@ pub(super) fn refused_output(started: &OutputItem) -> Option<OutputItem> {
         | OutputItem::CustomToolCall(_)
         | OutputItem::ShellCall(_)
         | OutputItem::ComputerCall(_)
+        | OutputItem::ComputerCallOutput(_)
         | OutputItem::Reasoning(_)
         | OutputItem::Compaction(_)
         | OutputItem::MultiAgentCall(_)

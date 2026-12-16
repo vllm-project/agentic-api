@@ -30,6 +30,18 @@ pub struct ToolOutput {
     pub call_id: String,
     pub output: String,
     pub status: ToolOutputStatus,
+    /// An image the model reads after `output`, such as a computer screenshot. Counted with `output` against the
+    /// gateway's tool output limit.
+    pub image: Option<ToolOutputImage>,
+}
+
+/// An image a gateway tool returns to the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolOutputImage {
+    /// The image as a `data:` URL, which the model reads.
+    pub data_url: String,
+    /// The same image stored through the Files API, when the tool keeps it for the client.
+    pub file_id: Option<String>,
 }
 
 impl ToolOutput {
@@ -40,6 +52,7 @@ impl ToolOutput {
             call_id: call_id.into(),
             output: output.into(),
             status: ToolOutputStatus::Success,
+            image: None,
         }
     }
 
@@ -50,12 +63,27 @@ impl ToolOutput {
             call_id: call_id.into(),
             output: output.into(),
             status: ToolOutputStatus::Failure,
+            image: None,
         }
+    }
+
+    /// The output with an image the model reads after its text.
+    #[must_use]
+    pub fn with_image(mut self, image: ToolOutputImage) -> Self {
+        self.image = Some(image);
+        self
     }
 
     #[must_use]
     pub const fn is_failure(&self) -> bool {
         matches!(self.status, ToolOutputStatus::Failure)
+    }
+
+    /// Bytes the model reads: the text and the image's data URL, as the output limit and the response budget count
+    /// them.
+    #[must_use]
+    pub fn model_len(&self) -> usize {
+        self.output.len() + self.image.as_ref().map_or(0, |image| image.data_url.len())
     }
 }
 
@@ -67,6 +95,7 @@ impl ToolOutput {
 pub struct GatewayToolEventPlan {
     started_output: Option<OutputItem>,
     planned_result: Option<PlannedResult>,
+    executed_follow_up: bool,
 }
 
 impl GatewayToolEventPlan {
@@ -75,6 +104,7 @@ impl GatewayToolEventPlan {
         Self {
             started_output,
             planned_result: None,
+            executed_follow_up: false,
         }
     }
 
@@ -85,9 +115,18 @@ impl GatewayToolEventPlan {
         self
     }
 
+    /// The executed call has a second public item after its own, built by [`GatewayExecutor::follow_up_output`];
+    /// the scheduler reserves its output index when the call is planned.
     #[must_use]
-    pub(crate) fn into_parts(self) -> (Option<OutputItem>, Option<PlannedResult>) {
-        (self.started_output, self.planned_result)
+    pub(crate) const fn with_executed_follow_up(mut self) -> Self {
+        self.executed_follow_up = true;
+        self
+    }
+
+    /// The started item, the planned result, and whether an executed follow-up item is reserved.
+    #[must_use]
+    pub(crate) fn into_parts(self) -> (Option<OutputItem>, Option<PlannedResult>, bool) {
+        (self.started_output, self.planned_result, self.executed_follow_up)
     }
 }
 
@@ -288,6 +327,20 @@ pub trait GatewayExecutor: ToolHandler + 'static {
         status: GatewayCallStatus,
         params: &Self::ExecutionParams,
     ) -> Option<OutputItem>;
+
+    /// The second public item of an executed call whose plan reserved one
+    /// ([`GatewayToolEventPlan::with_executed_follow_up`]), such as a `computer_call_output`. Called for failed and
+    /// timed-out calls too, so a reserved position is always filled.
+    #[must_use]
+    fn follow_up_output(
+        &self,
+        _call: &FunctionToolCall,
+        _output: &ToolOutput,
+        _status: GatewayCallStatus,
+        _params: &Self::ExecutionParams,
+    ) -> Option<OutputItem> {
+        None
+    }
 }
 
 #[cfg(test)]

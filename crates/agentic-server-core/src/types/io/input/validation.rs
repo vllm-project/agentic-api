@@ -1,5 +1,6 @@
 //! Message-content validation for typed Responses execution.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use thiserror::Error;
@@ -94,6 +95,11 @@ pub(crate) struct FileReference {
 /// included. The executor resolves each reference before building the model-facing request;
 /// split execution rejects input that has any.
 pub(crate) fn file_references(input: &ResponsesInput) -> Vec<FileReference> {
+    file_references_except(input, &HashSet::new())
+}
+
+/// [`file_references`] without the screenshots of the calls in `outdated`, which the model is not sent.
+pub(crate) fn file_references_except(input: &ResponsesInput, outdated: &HashSet<String>) -> Vec<FileReference> {
     let mut references = Vec::new();
     for (item_index, item) in expand_carried_windows(input.input_items()).iter().enumerate() {
         match item.as_ref() {
@@ -104,7 +110,7 @@ pub(crate) fn file_references(input: &ResponsesInput) -> Vec<FileReference> {
             InputItem::CustomToolCallOutput(output) => {
                 collect_tool_output_references(&output.output, item_index, &mut references);
             }
-            InputItem::ComputerCallOutput(output) => {
+            InputItem::ComputerCallOutput(output) if !outdated.contains(&output.call_id) => {
                 if let Some(file_id) = output.output.image().file_id.as_deref() {
                     references.push(FileReference {
                         file_id: file_id.to_owned(),
@@ -330,12 +336,27 @@ impl InputMessageContent {
     }
 }
 
+/// How many sources a computer screenshot must name.
+#[derive(Clone, Copy)]
+enum ScreenshotRule {
+    /// A screenshot the client supplies.
+    ExactlyOne,
+    /// A screenshot in history, where a gateway-executed call's output has none.
+    AtMostOne,
+}
+
 impl InputItem {
-    /// The computer item rules: a call carries its batched `actions`, and a screenshot names one source.
-    fn validate_computer(&self, field: &'static str, item_index: usize) -> Result<(), MessageContentError> {
-        let result = match self {
-            Self::ComputerCall(call) => call.validate_input(),
-            Self::ComputerCallOutput(output) => output.validate_input(),
+    /// The computer item rules: a call carries its batched `actions`, and a screenshot names its source by `rule`.
+    fn validate_computer(
+        &self,
+        field: &'static str,
+        item_index: usize,
+        rule: ScreenshotRule,
+    ) -> Result<(), MessageContentError> {
+        let result = match (self, rule) {
+            (Self::ComputerCall(call), _) => call.validate_input(),
+            (Self::ComputerCallOutput(output), ScreenshotRule::ExactlyOne) => output.validate_input(),
+            (Self::ComputerCallOutput(output), ScreenshotRule::AtMostOne) => output.validate_history(),
             _ => Ok(()),
         };
         result.map_err(|error| match error {
@@ -358,7 +379,7 @@ impl InOutItem {
             .enumerate()
             .try_for_each(|(item_index, item)| match item.as_input() {
                 Some(input) => input
-                    .validate_computer(field, item_index)
+                    .validate_computer(field, item_index, ScreenshotRule::ExactlyOne)
                     .map_err(|source| InputValidationError {
                         item_index: Some(item_index),
                         source,
@@ -382,7 +403,9 @@ impl InputItem {
     fn validate(&self, item_index: usize) -> Result<(), MessageContentError> {
         match self {
             Self::Message(message) => message.content.validate(item_index),
-            Self::ComputerCall(_) | Self::ComputerCallOutput(_) => self.validate_computer("input", item_index),
+            Self::ComputerCall(_) | Self::ComputerCallOutput(_) => {
+                self.validate_computer("input", item_index, ScreenshotRule::AtMostOne)
+            }
             _ => Ok(()),
         }
     }
@@ -426,6 +449,29 @@ impl ResponsesInput {
                 })
             }),
         }
+    }
+}
+
+impl ResponsesInput {
+    /// A screenshot the client supplies for its own computer calls names exactly one source. Run on the request's
+    /// submitted input only, and only when its computer tool is client-executed: stored history and a replayed
+    /// gateway-executed call's output may have none.
+    ///
+    /// # Errors
+    /// The first `computer_call_output` whose screenshot names no source or two.
+    pub fn validate_client_screenshots(&self) -> Result<(), InputValidationError> {
+        let Self::Items(items) = self else {
+            return Ok(());
+        };
+        items.iter().enumerate().try_for_each(|(item_index, item)| match item {
+            InOutItem::Input(input @ InputItem::ComputerCallOutput(_)) => input
+                .validate_computer("input", item_index, ScreenshotRule::ExactlyOne)
+                .map_err(|source| InputValidationError {
+                    item_index: Some(item_index),
+                    source,
+                }),
+            _ => Ok(()),
+        })
     }
 }
 

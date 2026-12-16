@@ -84,6 +84,7 @@ impl<'a> Lifecycle<'a> {
             | OutputItem::CustomToolCall(_)
             | OutputItem::ShellCall(_)
             | OutputItem::ComputerCall(_)
+            | OutputItem::ComputerCallOutput(_)
             | OutputItem::FileSearchCall(_)
             | OutputItem::WebSearchCall(_)
             | OutputItem::McpCall(_)

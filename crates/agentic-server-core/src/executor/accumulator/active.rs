@@ -192,8 +192,8 @@ impl ActiveItem {
             SSEItemType::ToolSearchCall => Self::ToolSearchCall {
                 item: ToolSearchCall::try_from(payload).ok()?,
             },
-            // Only the gateway produces search outputs; an upstream never streams one.
-            SSEItemType::ToolSearchOutput => return None,
+            // Only the gateway produces search and computer outputs; an upstream never streams one.
+            SSEItemType::ToolSearchOutput | SSEItemType::ComputerCallOutput => return None,
             SSEItemType::CustomToolCall => Self::CustomToolCall(CustomToolCallState {
                 item: CustomToolCall::try_from(payload).ok()?,
                 input: String::with_capacity(256),
@@ -241,7 +241,8 @@ impl ActiveItem {
             OutputItem::MultiAgentCall(item) => Self::MultiAgentCall { item },
             OutputItem::MultiAgentCallOutput(item) => Self::MultiAgentCallOutput { item },
             OutputItem::AgentMessage(item) => Self::AgentMessage(AgentMessageState::new(item)),
-            OutputItem::ToolSearchOutput(_) | OutputItem::Unknown => return None,
+            // Produced only by the gateway after a call it ran, never streamed by the model.
+            OutputItem::ToolSearchOutput(_) | OutputItem::ComputerCallOutput(_) | OutputItem::Unknown => return None,
         })
     }
 

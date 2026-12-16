@@ -405,6 +405,22 @@ impl TestFixture {
         Self { exec_ctx, pool, server }
     }
 
+    /// Like [`Self::new_with_responses`], with the test context adjusted by `configure` before it is built.
+    pub async fn new_with_context(
+        responses: Vec<MockResponse>,
+        configure: impl FnOnce(TestContext) -> TestContext,
+    ) -> Self {
+        let server = MockServer::start_deque(responses).await;
+        let pool = setup_pool().await;
+        let conv_handler = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
+        let resp_handler = ResponseHandler::new(ResponseStore::new(Arc::clone(&pool)));
+        let context = TestContext::new(server.url().to_string())
+            .handlers(conv_handler, resp_handler)
+            .client(Arc::new(reqwest::Client::new()));
+        let exec_ctx = Arc::new(configure(context).build().await);
+        Self { exec_ctx, pool, server }
+    }
+
     pub async fn request_bodies(&self) -> Vec<Value> {
         self.server.request_bodies().await
     }
@@ -747,6 +763,7 @@ pub fn output_text(payload: &ResponsePayload) -> String {
             | OutputItem::CustomToolCall(_)
             | OutputItem::ShellCall(_)
             | OutputItem::ComputerCall(_)
+            | OutputItem::ComputerCallOutput(_)
             | OutputItem::FileSearchCall(_)
             | OutputItem::WebSearchCall(_)
             | OutputItem::McpCall(_)

@@ -9,11 +9,20 @@ use crate::types::io::OutputItem;
 /// Supplies the public output that completes a gateway event plan.
 pub(in crate::executor) trait GatewayPublicOutputSource {
     fn public_output(&self) -> Option<&OutputItem>;
+
+    /// The second public item after the call's own, when its plan reserved one.
+    fn follow_up_output(&self) -> Option<&OutputItem> {
+        None
+    }
 }
 
 impl GatewayPublicOutputSource for GatewayCallResult {
     fn public_output(&self) -> Option<&OutputItem> {
         self.public_output.as_ref()
+    }
+
+    fn follow_up_output(&self) -> Option<&OutputItem> {
+        self.follow_up_output.as_ref()
     }
 }
 
@@ -81,7 +90,7 @@ pub(in crate::executor) fn mcp_list_tools_event_plans(
                 output_index: u32::try_from(output_offset.saturating_add(index)).unwrap_or(u32::MAX),
                 started_output: Some(started_list_tools_output_item(list_tools)),
                 completed_output: Some(item.clone()),
-                follow_up_output: None,
+                follow_up: false,
                 arguments: None,
             })
         })
@@ -100,7 +109,7 @@ pub(in crate::executor) fn compaction_event_plans(
             output_index: u32::try_from(output_offset.saturating_add(index)).unwrap_or(u32::MAX),
             started_output: Some(item.clone()),
             completed_output: Some(item.clone()),
-            follow_up_output: None,
+            follow_up: false,
             arguments: None,
         })
         .collect()
