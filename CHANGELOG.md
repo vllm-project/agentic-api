@@ -21,6 +21,10 @@ All notable changes to Agentic API are documented here.
   may hold an entry such as `{"type":"shell"}`, which an earlier version cannot read, so roll back only with fresh
   response storage or after those responses expire.
 
+### Added
+
+- Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+
 ### Changed
 
 - `agentic_core`: `ToolOutput` gains `image: Option<ToolOutputImage>`, an image the model reads after the text output;
