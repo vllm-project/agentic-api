@@ -110,16 +110,21 @@ impl ResponseStore {
         Ok(())
     }
 
-    /// Resolve supplied public item IDs to their stored public items, in one query, when storage is configured.
+    /// Resolve supplied public item IDs to their stored public items for `tenant_id`, in one query, when storage is
+    /// configured. Public IDs are scoped to the tenant that stored them.
     ///
     /// # Errors
     /// Returns an error if the database query fails or a stored item is invalid.
-    pub async fn get_input_items_by_id(&self, ids: &[String]) -> StoreResult<HashMap<String, InOutItem>> {
+    pub async fn get_input_items_by_id(
+        &self,
+        tenant_id: &str,
+        ids: &[String],
+    ) -> StoreResult<HashMap<String, InOutItem>> {
         let Some(pool) = self.pool.as_deref().filter(|_| !ids.is_empty()) else {
             return Ok(HashMap::new());
         };
         let mut items = HashMap::new();
-        for row in item::get_items_by_public_id(pool, ids).await? {
+        for row in item::get_items_by_public_id(pool, tenant_id, ids).await? {
             items.insert(row.public_id.clone(), decode_public(&row)?);
         }
         Ok(items)
@@ -247,7 +252,7 @@ impl ResponseStore {
         let mut tx = pool.begin().await?;
 
         // History rows get their own row IDs, so repeated public IDs keep every position.
-        let created = item::create_in_tx(&mut tx, new_items, None).await?;
+        let created = item::create_in_tx(&mut tx, new_items, None, tenant_id).await?;
         item_ids.extend(created.into_iter().map(|item| item.id));
         let history_item_ids_json = encode_history(&item_ids)?;
 

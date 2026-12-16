@@ -61,9 +61,11 @@ impl ResponseHandler {
     }
 
     /// Resolve client references without overwriting the stored item with supplied content. An item ID may occur once
-    /// in the input and the `history` it continues together.
+    /// in the input and the `history` it continues together. Only items stored by `tenant_id` resolve, so another
+    /// tenant's item ID cannot be substituted into this turn.
     pub(crate) async fn resolve_input_items<'a>(
         &self,
+        tenant_id: &str,
         items: &mut [InOutItem],
         history: impl Iterator<Item = &'a InputItem>,
     ) -> ExecutorResult<()> {
@@ -85,7 +87,7 @@ impl ResponseHandler {
         }
         let mut stored = self
             .store
-            .get_input_items_by_id(&seen.into_iter().collect::<Vec<_>>())
+            .get_input_items_by_id(tenant_id, &seen.into_iter().collect::<Vec<_>>())
             .await?;
         for item in items {
             if let Some(stored) = item.id().and_then(|id| stored.remove(id)) {
@@ -212,7 +214,8 @@ impl ResponseHandler {
             .iter()
             .filter(|_| store)
             .flat_map(|checkpoint| &checkpoint.history);
-        self.resolve_input_items(&mut ctx.new_input_items, history).await?;
+        self.resolve_input_items(&ctx.tenant_id, &mut ctx.new_input_items, history)
+            .await?;
         Ok(checkpoint)
     }
 
@@ -349,7 +352,7 @@ mod tests {
         ]))
         .unwrap();
         ResponseHandler::new(store)
-            .resolve_input_items(&mut references, std::iter::empty())
+            .resolve_input_items(DEFAULT_TENANT_ID, &mut references, std::iter::empty())
             .await
             .unwrap();
         let resolved: Vec<_> = serde_json::to_value(&references)
@@ -394,5 +397,53 @@ mod tests {
 
         let stored = store.get(DEFAULT_TENANT_ID, "resp_test").await.unwrap();
         assert_eq!(stored.metadata.effective_tool_choice, ToolChoice::Required);
+    }
+
+    /// Another principal replaying an item ID it knows must not substitute the owner's stored item into its input.
+    #[tokio::test]
+    async fn cross_principal_item_reference_is_not_replayed_from_another_tenants_store() {
+        use crate::storage::create_pool_with_schema;
+        use serde_json::json;
+
+        let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await.unwrap();
+        let store = ResponseStore::new(pool);
+        let owner = "tenant_a";
+        let other = "tenant_b";
+        let stored: Vec<InOutItem> = serde_json::from_value(json!([{
+            "type": "function_call", "id": "fc_owner", "call_id": "call_owner", "name": "lookup", "arguments": "{}"
+        }]))
+        .unwrap();
+        store
+            .persist(owner, "resp_owner", None, stored, None, &ResponseMetadata::default())
+            .await
+            .unwrap();
+        let handler = ResponseHandler::new(store);
+
+        let supplied: Vec<InOutItem> = serde_json::from_value(json!([{
+            "type": "function_call", "id": "fc_owner", "call_id": "call_other", "name": "other", "arguments": "{}"
+        }]))
+        .unwrap();
+        let mut ctx = make_ctx(None);
+        ctx.tenant_id = other.to_owned();
+        ctx.new_input_items = supplied;
+        handler.rehydrate(&mut ctx, None).await.unwrap();
+        let replayed = serde_json::to_value(&ctx.new_input_items[0]).unwrap();
+        assert_eq!(replayed["id"], "fc_owner");
+        assert_eq!(
+            replayed["call_id"], "call_other",
+            "the other principal's supplied item stays as sent"
+        );
+        assert_eq!(replayed["name"], "other");
+
+        let mut ctx = make_ctx(None);
+        ctx.tenant_id = owner.to_owned();
+        ctx.new_input_items = serde_json::from_value(json!([{
+            "type": "function_call", "id": "fc_owner", "call_id": "call_other", "name": "other", "arguments": "{}"
+        }]))
+        .unwrap();
+        handler.rehydrate(&mut ctx, None).await.unwrap();
+        let replayed = serde_json::to_value(&ctx.new_input_items[0]).unwrap();
+        assert_eq!(replayed["call_id"], "call_owner", "the owner replays its stored item");
+        assert_eq!(replayed["name"], "lookup");
     }
 }

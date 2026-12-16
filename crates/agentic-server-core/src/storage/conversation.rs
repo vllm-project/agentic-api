@@ -69,7 +69,7 @@ impl ConversationStore {
         let id = uuid7_str("conv_");
         let mut tx = self.pool()?.begin().await?;
         let row = conversation::create_in_tx(&mut tx, &id, Some(tenant_id), Some(&metadata)).await?;
-        item::create_in_tx(&mut tx, items, Some(&id)).await?;
+        item::create_in_tx(&mut tx, items, Some(&id), tenant_id).await?;
         tx.commit().await?;
         row.try_into()
     }
@@ -201,14 +201,14 @@ impl ConversationStore {
         // The response keeps the history the turn continued, as OpenAI does: items added to or removed from the
         // conversation while the turn ran are not part of it.
         let mut history_item_ids = checkpoint.history_item_ids.clone();
+        // The turn's items and response belong to the conversation's tenant, so tenant-scoped reads find them.
+        let tenant_id = conversation.tenant_id.as_deref().unwrap_or(DEFAULT_TENANT_ID);
         // A queued background turn's items join the conversation when it finishes.
         let joins = claim.is_none().then_some(conversation_id);
-        let created = item::create_in_tx(&mut tx, new_items, joins).await?;
+        let created = item::create_in_tx(&mut tx, new_items, joins, tenant_id).await?;
         history_item_ids.extend(created.into_iter().map(|row| row.id));
         let history_item_ids_json = encode_history(&history_item_ids)?;
 
-        // The turn's response belongs to the conversation's tenant, so a tenant-scoped read finds it.
-        let tenant_id = conversation.tenant_id.as_deref().unwrap_or(DEFAULT_TENANT_ID);
         response::create_in_tx(
             &mut tx,
             response::NewResponse {
@@ -290,7 +290,7 @@ impl ConversationStore {
 
         let mut tx = self.pool()?.begin().await?;
         lock_owned(&mut tx, tenant_id, id).await?;
-        let rows = item::create_in_tx(&mut tx, items, Some(id)).await?;
+        let rows = item::create_in_tx(&mut tx, items, Some(id), tenant_id).await?;
         tx.commit().await?;
         rows.iter().map(decode_public).collect()
     }
