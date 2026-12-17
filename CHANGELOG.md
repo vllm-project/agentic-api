@@ -27,6 +27,10 @@ All notable changes to Agentic API are documented here.
   in their failure event or failed response. Off by default. New instruments:
   `agentic.upstream.circuit.state` and `agentic.upstream.circuit.transitions`.
 
+### Added
+
+- Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+
 ### Changed
 
 - `agentic_core`: `AllowedTool`, an entry of an `allowed_tools` tool choice, is an enum by entry kind (#550, #616):
