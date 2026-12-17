@@ -24,21 +24,21 @@ pub(crate) struct FileReference {
 /// included. The executor resolves each reference before building the model-facing request;
 /// split execution rejects input that has any.
 pub(crate) fn file_references(input: &ResponsesInput) -> Vec<FileReference> {
-    collect_file_references(input, false)
+    collect_file_references(input, None)
 }
 
-/// [`file_references`] without the screenshots the model is no longer sent (see [`ScreenshotWindow`]).
-pub(crate) fn model_file_references(input: &ResponsesInput) -> Vec<FileReference> {
-    collect_file_references(input, true)
+/// [`file_references`] without the screenshots the model is no longer sent (see [`ScreenshotWindow`]), for a request
+/// that declares a computer the gateway runs when `server_computer` is set.
+pub(crate) fn model_file_references(input: &ResponsesInput, server_computer: bool) -> Vec<FileReference> {
+    collect_file_references(input, Some(server_computer))
 }
 
-fn collect_file_references(input: &ResponsesInput, windowed: bool) -> Vec<FileReference> {
+/// `window` is `Some(server_computer)` to leave out outdated screenshots, `None` to collect every reference.
+fn collect_file_references(input: &ResponsesInput, window: Option<bool>) -> Vec<FileReference> {
     let items = expand_carried_windows(input.input_items());
-    let mut window = if windowed {
-        ScreenshotWindow::over(items.iter().map(AsRef::as_ref))
-    } else {
-        ScreenshotWindow::default()
-    };
+    let mut window = window.map_or_else(ScreenshotWindow::default, |server_computer| {
+        ScreenshotWindow::over(items.iter().map(AsRef::as_ref), server_computer)
+    });
     let mut references = Vec::new();
     for (item_index, item) in items.iter().enumerate() {
         // An outdated screenshot is not read; lowering replaces only the images of an outdated output, so its other

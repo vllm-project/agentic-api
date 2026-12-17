@@ -105,7 +105,11 @@ impl FileHandler {
     /// Returns one not-found error listing every missing id or a file store error. The
     /// lookup is never stored.
     pub(crate) async fn resolve_model_input(&self, request: &RequestPayload) -> ExecutorResult<ResolvedFiles> {
-        self.resolve_references(model_file_references(&request.input)).await
+        self.resolve_references(model_file_references(
+            &request.input,
+            request.declares_server_computer(),
+        ))
+        .await
     }
 
     async fn resolve_references(&self, references: Vec<FileReference>) -> ExecutorResult<ResolvedFiles> {
@@ -226,6 +230,40 @@ mod tests {
             files.get(&image.id).map(|(object, _)| object.filename.as_str()),
             Some("plot.png")
         );
+    }
+
+    #[tokio::test]
+    async fn every_screenshot_of_a_client_function_named_computer_is_read() {
+        // Without a gateway-run computer, a function named `computer` is the client's own and all four of its files
+        // are read; with one, its oldest screenshot is outdated and is not.
+        let (service, _files) = file_search().await;
+        let mut input = Vec::new();
+        for index in 0..4 {
+            let file = service
+                .upload_file("screen.png", "image/png", "vision", b"png".to_vec())
+                .await
+                .unwrap();
+            input.push(
+                json!({"type": "function_call", "call_id": format!("call_{index}"), "name": "computer",
+                "arguments": "{}"}),
+            );
+            input.push(
+                json!({"type": "function_call_output", "call_id": format!("call_{index}"),
+                "output": [{"type": "input_image", "file_id": file.id}]}),
+            );
+        }
+        for (tools, read) in [
+            (json!([]), 4),
+            (json!([{"type": "computer", "execution": "server"}]), 3),
+        ] {
+            let request: RequestPayload =
+                serde_json::from_value(json!({"model": "test-model", "input": input, "tools": tools})).unwrap();
+            let files = FileHandler::new(service.clone())
+                .resolve_model_input(&request)
+                .await
+                .unwrap();
+            assert_eq!(files.len(), read, "{tools}");
+        }
     }
 
     #[tokio::test]

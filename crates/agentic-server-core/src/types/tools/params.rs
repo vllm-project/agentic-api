@@ -472,6 +472,12 @@ impl ResponsesTool {
         }
     }
 
+    /// Whether this declaration is a computer tool whose actions the gateway runs.
+    #[must_use]
+    pub(crate) fn is_server_computer(&self) -> bool {
+        matches!(self, Self::Computer(param) if param.is_server_executed())
+    }
+
     /// Removes request-scoped MCP state before a tool declaration is persisted
     /// as effective response metadata.
     pub(crate) fn sanitize_for_persistence(&mut self) {

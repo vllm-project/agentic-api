@@ -194,7 +194,7 @@ fn file_lineage(execution: Option<&str>) -> RequestPayload {
 fn outdated(request: &RequestPayload) -> Vec<String> {
     let input = request.input.model_input();
     let items: Vec<InputItem> = input.input_items().map(Cow::into_owned).collect();
-    let mut window = ScreenshotWindow::over(&items);
+    let mut window = ScreenshotWindow::over(&items, request.declares_server_computer());
     items
         .iter()
         .filter(|item| window.outdated(item))
@@ -247,7 +247,7 @@ fn a_screenshot_a_client_sent_inline_is_never_replaced_nor_counted() {
 /// images; the older ones reach the model as the note.
 fn assert_sends_the_latest_three(request: &RequestPayload, file_ids: &[&str]) {
     let kept = file_ids.len() - 3;
-    let resolved: Vec<String> = model_file_references(&request.input)
+    let resolved: Vec<String> = model_file_references(&request.input, request.declares_server_computer())
         .into_iter()
         .map(|reference| reference.file_id)
         .collect();
@@ -307,9 +307,11 @@ fn an_outdated_computer_output_keeps_its_other_attachments() {
         }
         input.push(json!({"type": "function_call_output", "call_id": format!("call_{index}"), "output": parts}));
     }
-    let request: RequestPayload = serde_json::from_value(json!({"model": "test-model", "input": input})).unwrap();
+    let request: RequestPayload = serde_json::from_value(json!({"model": "test-model", "input": input,
+        "tools": [{"type": "computer", "execution": "server"}]}))
+    .unwrap();
 
-    let resolved: Vec<String> = model_file_references(&request.input)
+    let resolved: Vec<String> = model_file_references(&request.input, request.declares_server_computer())
         .into_iter()
         .map(|reference| reference.file_id)
         .collect();
@@ -329,9 +331,61 @@ fn an_outdated_computer_output_keeps_its_other_attachments() {
         status: "processed".to_owned(),
     };
     let files = ResolvedFiles::from([("file-notes".to_owned(), (notes, b"hello".to_vec()))]);
-    let model = serde_json::to_value(request.input.normalized_model_input(&[], &files).unwrap()).unwrap();
+    let tools = request.tools.as_deref().unwrap_or_default();
+    let model = serde_json::to_value(request.input.normalized_model_input(tools, &files).unwrap()).unwrap();
     let oldest = model[1]["output"].to_string();
     assert!(oldest.contains(SCREENSHOT_NOT_RETAINED), "{oldest}");
     assert!(!oldest.contains("input_image"), "{oldest}");
     assert!(oldest.contains("hello"), "the attachment is inlined: {oldest}");
+}
+
+#[test]
+fn a_client_function_named_computer_is_sent_as_given() {
+    // Without a gateway-run computer, a function named `computer` is the client's own: none of its five images, inline
+    // or kept as files, is replaced, and every file is read.
+    let mut input = Vec::new();
+    for index in 0..5 {
+        input.push(
+            json!({"type": "function_call", "call_id": format!("call_{index}"), "name": COMPUTER_FUNCTION_NAME,
+            "arguments": "{}"}),
+        );
+        let image = if index % 2 == 0 {
+            json!({"type": "input_image", "image_url": "data:image/png;base64,AA=="})
+        } else {
+            json!({"type": "input_image", "file_id": format!("file-{index}")})
+        };
+        input.push(json!({"type": "function_call_output", "call_id": format!("call_{index}"), "output": [image]}));
+    }
+    for tools in [
+        json!([{"type": "function", "name": COMPUTER_FUNCTION_NAME, "parameters": {}}]),
+        json!([]),
+    ] {
+        let request: RequestPayload =
+            serde_json::from_value(json!({"model": "test-model", "input": input, "tools": tools})).unwrap();
+        assert!(!request.declares_server_computer());
+        let resolved: Vec<String> = model_file_references(&request.input, request.declares_server_computer())
+            .into_iter()
+            .map(|reference| reference.file_id)
+            .collect();
+        assert_eq!(resolved, ["file-1", "file-3"], "every file is read");
+
+        let file = |id: &str| {
+            let object = FileObject {
+                id: id.to_owned(),
+                object: "file".to_owned(),
+                bytes: 3,
+                created_at: 0,
+                filename: "screen.png".to_owned(),
+                purpose: "vision".to_owned(),
+                status: "processed".to_owned(),
+            };
+            (id.to_owned(), (object, b"png".to_vec()))
+        };
+        let files: ResolvedFiles = resolved.iter().map(|id| file(id)).collect();
+        let tools = request.tools.as_deref().unwrap_or_default();
+        let model = serde_json::to_value(request.input.normalized_model_input(tools, &files).unwrap()).unwrap();
+        let model = model.to_string();
+        assert!(!model.contains(SCREENSHOT_NOT_RETAINED), "{model}");
+        assert_eq!(model.matches("input_image").count(), 5, "{model}");
+    }
 }

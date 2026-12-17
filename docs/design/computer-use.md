@@ -175,7 +175,8 @@ new watcher and a new session. Gateway shutdown closes every session, leased or 
   windows them too. Older ones become a note, are not read from the Files API, and stop counting against the response's
   retained-size budget. The window applies on every turn, with or without the computer tool, a conversation turn and a
   compaction's summary request and token estimate included. A screenshot a client sent inline is sent as the client sent
-  it and is not counted, as in `OpenAI`, so a client can still grow a stored lineage with inline images.
+  it and is not counted, as in `OpenAI`, so a client can still grow a stored lineage with inline images. A client's
+  own function named `computer`, on a request that declares no gateway-executed computer, is sent as given too.
 - History stores the public items, `file_id`s included. On continuation a screenshot without an image reaches the
   model as the note "Screenshot not retained ...", so the model takes a new screenshot when it needs one.
 

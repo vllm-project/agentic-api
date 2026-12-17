@@ -42,11 +42,9 @@ impl RequestPayload {
     /// Whether the request declares a computer tool whose actions the gateway runs.
     #[must_use]
     pub fn declares_server_computer(&self) -> bool {
-        self.tools.as_deref().is_some_and(|tools| {
-            tools
-                .iter()
-                .any(|tool| matches!(tool, ResponsesTool::Computer(param) if param.is_server_executed()))
-        })
+        self.tools
+            .as_deref()
+            .is_some_and(|tools| tools.iter().any(ResponsesTool::is_server_computer))
     }
 
     /// Validates the `function` selectors in `tool_choice` — a single [`ToolChoice::Function`] or

@@ -275,7 +275,7 @@ pub(crate) fn estimate_history_tokens(items: &[InputItem]) -> u64 {
 
 /// Estimates items as the model reads them: a compaction that carries its window counts as that window.
 fn estimate_items<'a>(items: impl IntoIterator<Item = Cow<'a, InputItem>>) -> u64 {
-    InputTokenEstimate::from_items(expand_carried_windows(items), false).total_tokens()
+    InputTokenEstimate::from_items(expand_carried_windows(items), None).total_tokens()
 }
 
 /// [`estimate_input_tokens`] for a request's input as its model reads it: outdated screenshots count as the note that
@@ -283,24 +283,25 @@ fn estimate_items<'a>(items: impl IntoIterator<Item = Cow<'a, InputItem>>) -> u6
 pub(crate) fn estimate_request_tokens(request: &RequestPayload) -> u64 {
     match &request.input {
         ResponsesInput::Text(_) => estimate_input_tokens(&request.input),
-        ResponsesInput::Items(_) => {
-            InputTokenEstimate::from_items(expand_carried_windows(request.input.input_items()), true).total_tokens()
-        }
+        ResponsesInput::Items(_) => InputTokenEstimate::from_items(
+            expand_carried_windows(request.input.input_items()),
+            Some(request.declares_server_computer()),
+        )
+        .total_tokens(),
     }
 }
 
 impl InputTokenEstimate {
     /// Estimates what the model reads: a search item counts as the function call or output it is lowered to.
-    fn from_items<T: Borrow<InputItem>>(items: Vec<T>, windowed: bool) -> Self {
+    /// `window` is `Some(server_computer)` to count each outdated screenshot as its note (see [`ScreenshotWindow`]).
+    fn from_items<T: Borrow<InputItem>>(items: Vec<T>, window: Option<bool>) -> Self {
         let mut estimate = Self::default();
         estimate.add_tokens(ESTIMATED_INPUT_OVERHEAD_TOKENS);
         let items: Vec<T> = model_items(items).collect();
         let search_history = SearchHistory::scan(&items);
-        let mut window = if windowed {
-            ScreenshotWindow::over(items.iter().map(Borrow::borrow))
-        } else {
-            ScreenshotWindow::default()
-        };
+        let mut window = window.map_or_else(ScreenshotWindow::default, |server_computer| {
+            ScreenshotWindow::over(items.iter().map(Borrow::borrow), server_computer)
+        });
         for (position, item) in items.iter().enumerate() {
             let item = item.borrow();
             let outdated = window.outdated(item);

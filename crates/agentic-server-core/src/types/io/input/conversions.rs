@@ -298,7 +298,7 @@ impl ResponsesInput {
             return Ok(input);
         };
         let items = Vec::<InputItem>::from(input);
-        let mut window = ScreenshotWindow::over(&items);
+        let mut window = ScreenshotWindow::over(&items, tools.iter().any(ResponsesTool::is_server_computer));
         let mut model = Vec::new();
         for item in items {
             let outdated = window.outdated(&item);
@@ -443,11 +443,10 @@ fn lower_computer_output(
     files: &ResolvedFiles,
     position: usize,
 ) -> Result<InputItem, InputValidationError> {
-    let image = output.output.image_mut();
     if outdated {
-        image.image_url = None;
-        image.file_id = None;
+        output.drop_screenshot();
     } else {
+        let image = output.output.image_mut();
         image.detail.get_or_insert_with(|| "auto".to_owned());
         image
             .inline_file(files)

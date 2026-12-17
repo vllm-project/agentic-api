@@ -35,7 +35,12 @@ pub(crate) struct ScreenshotWindow {
 }
 
 impl ScreenshotWindow {
-    pub(crate) fn over<'a, I>(items: I) -> Self
+    /// The window over `items`. `server_computer` says whether the request declares a computer tool the gateway runs:
+    /// only then is a function call named `computer` taken as one of this response's own computer calls, since that
+    /// declaration refuses another tool of the name. Without it, such a call is the client's own function, sent as
+    /// given. A lineage that called its own `computer` function and later declares the gateway's computer has those
+    /// earlier calls counted too.
+    pub(crate) fn over<'a, I>(items: I, server_computer: bool) -> Self
     where
         I: IntoIterator<Item = &'a InputItem>,
         I::IntoIter: Clone,
@@ -43,6 +48,7 @@ impl ScreenshotWindow {
         let items = items.into_iter();
         let computer_calls = items
             .clone()
+            .filter(|_| server_computer)
             .filter_map(|item| match item {
                 InputItem::FunctionCall(call) if call.name == COMPUTER_FUNCTION_NAME => Some(call.call_id.clone()),
                 _ => None,
@@ -93,6 +99,23 @@ pub(crate) fn forget_screenshot(output: &mut ToolCallOutput) -> usize {
         }
     }
     dropped
+}
+
+/// Forgets each screenshot of `items` that the model is no longer sent (see [`ScreenshotWindow`]), as lowering does,
+/// for a request built from these items that declares no tools: a compaction summary is sent the screenshots its
+/// source request is sent.
+pub(crate) fn forget_outdated_screenshots(items: &mut [InputItem], server_computer: bool) {
+    let mut window = ScreenshotWindow::over(items.iter(), server_computer);
+    for item in items.iter_mut() {
+        if !window.outdated(item) {
+            continue;
+        }
+        if let InputItem::FunctionCallOutput(output) = item {
+            forget_screenshot(&mut output.output);
+        } else if let InputItem::ComputerCallOutput(output) = item {
+            output.drop_screenshot();
+        }
+    }
 }
 
 /// What the model reads in place of a screenshot that was not kept: a gateway-executed call's output after its
@@ -397,6 +420,13 @@ impl ComputerCallOutputMessage {
             return Err(ComputerItemError::ScreenshotSource);
         }
         Ok(())
+    }
+
+    /// Removes the screenshot's image, which the model then reads as the "not retained" note.
+    pub(crate) fn drop_screenshot(&mut self) {
+        let image = self.output.image_mut();
+        image.image_url = None;
+        image.file_id = None;
     }
 
     /// Whether the screenshot carries an image: an `image_url` or a `file_id`.

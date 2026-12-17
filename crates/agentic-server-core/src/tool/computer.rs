@@ -274,15 +274,17 @@ pub(crate) fn cdp_settings(
 }
 
 /// Replaces the image of each of this response's gateway-executed computer outputs that the model is no longer sent
-/// (see [`ScreenshotWindow`]) with the "not retained" note. Returns the bytes of the images dropped.
+/// (see [`ScreenshotWindow`]) with the "not retained" note. Returns the bytes of the images dropped. Called only for a
+/// response whose computer the gateway runs.
 pub(crate) fn retain_recent_screenshots(input: &mut ResponsesInput) -> usize {
     let ResponsesInput::Items(items) = input else {
         return 0;
     };
-    let mut window = ScreenshotWindow::over(items.iter().filter_map(|item| match item {
+    let inputs = items.iter().filter_map(|item| match item {
         InOutItem::Input(item) => Some(item),
         InOutItem::Output(_) => None,
-    }));
+    });
+    let mut window = ScreenshotWindow::over(inputs, true);
     let mut dropped = 0;
     for item in items.iter_mut().filter_map(|item| match item {
         InOutItem::Input(item) => Some(item),
