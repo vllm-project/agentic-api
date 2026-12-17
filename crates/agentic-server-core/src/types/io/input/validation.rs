@@ -77,88 +77,6 @@ impl fmt::Display for InputValidationError {
     }
 }
 
-/// One `file_id` reference in the request input and where it appears.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FileReference {
-    /// The client's `file_id`.
-    pub(crate) file_id: String,
-    /// The wire part type that carries the reference: `input_file` or `input_image`.
-    pub(crate) part: &'static str,
-    /// The request position: `input[i].content[p]` or `input[i].output[p]`.
-    pub(crate) location: String,
-}
-
-/// Every `file_id` reference in `input`, in request order, with its position.
-///
-/// Carried compaction windows are expanded so a restored window's retained messages are
-/// included. The executor resolves each reference before building the model-facing request;
-/// split execution rejects input that has any.
-pub(crate) fn file_references(input: &ResponsesInput) -> Vec<FileReference> {
-    let mut references = Vec::new();
-    for (item_index, item) in expand_carried_windows(input.input_items()).iter().enumerate() {
-        match item.as_ref() {
-            InputItem::Message(message) => collect_message_references(message, item_index, &mut references),
-            InputItem::FunctionCallOutput(output) => {
-                collect_tool_output_references(&output.output, item_index, &mut references);
-            }
-            InputItem::CustomToolCallOutput(output) => {
-                collect_tool_output_references(&output.output, item_index, &mut references);
-            }
-            InputItem::ComputerCallOutput(output) => {
-                if let Some(file_id) = output.output.image().file_id.as_deref() {
-                    references.push(FileReference {
-                        file_id: file_id.to_owned(),
-                        part: "computer_screenshot",
-                        location: format!("input[{item_index}].output"),
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    references
-}
-
-fn collect_message_references(message: &InputMessage, item_index: usize, references: &mut Vec<FileReference>) {
-    let InputMessageContent::Parts(parts) = &message.content else {
-        return;
-    };
-    for (part_index, part) in parts.iter().enumerate() {
-        let reference = match part {
-            InputContent::InputFile(file) => file.file_id.as_deref().map(|file_id| (file_id, "input_file")),
-            InputContent::InputImage(image) => image.file_id.as_deref().map(|file_id| (file_id, "input_image")),
-            _ => None,
-        };
-        if let Some((file_id, part)) = reference {
-            references.push(FileReference {
-                file_id: file_id.to_owned(),
-                part,
-                location: content_location(item_index, part_index),
-            });
-        }
-    }
-}
-
-fn collect_tool_output_references(output: &ToolCallOutput, item_index: usize, references: &mut Vec<FileReference>) {
-    let ToolCallOutput::Content(parts) = output else {
-        return;
-    };
-    for (part_index, part) in parts.iter().enumerate() {
-        let reference = match part {
-            ToolOutputContent::InputFile(file) => file.file_id.as_deref().map(|file_id| (file_id, "input_file")),
-            ToolOutputContent::InputImage(image) => image.file_id.as_deref().map(|file_id| (file_id, "input_image")),
-            ToolOutputContent::InputText(_) => None,
-        };
-        if let Some((file_id, part)) = reference {
-            references.push(FileReference {
-                file_id: file_id.to_owned(),
-                part,
-                location: output_location(item_index, part_index),
-            });
-        }
-    }
-}
-
 impl InputValidationError {
     /// A reasoning item at `input[item_index]` that carries only provider-encrypted state, which vLLM cannot replay.
     pub(super) fn encrypted_reasoning(item_index: usize) -> Self {
@@ -258,11 +176,11 @@ impl InputValidationError {
     }
 }
 
-fn content_location(item_index: usize, part_index: usize) -> String {
+pub(super) fn content_location(item_index: usize, part_index: usize) -> String {
     format!("input[{item_index}].content[{part_index}]")
 }
 
-fn output_location(item_index: usize, part_index: usize) -> String {
+pub(super) fn output_location(item_index: usize, part_index: usize) -> String {
     format!("input[{item_index}].output[{part_index}]")
 }
 
@@ -332,12 +250,27 @@ impl InputMessage {
     }
 }
 
+/// How many sources a computer screenshot must name.
+#[derive(Clone, Copy)]
+enum ScreenshotRule {
+    /// A screenshot the client supplies.
+    ExactlyOne,
+    /// A screenshot in history, where a gateway-executed call's output has none.
+    AtMostOne,
+}
+
 impl InputItem {
-    /// The computer item rules: a call carries its batched `actions`, and a screenshot names one source.
-    fn validate_computer(&self, field: &'static str, item_index: usize) -> Result<(), MessageContentError> {
-        let result = match self {
-            Self::ComputerCall(call) => call.validate_input(),
-            Self::ComputerCallOutput(output) => output.validate_input(),
+    /// The computer item rules: a call carries its batched `actions`, and a screenshot names its source by `rule`.
+    fn validate_computer(
+        &self,
+        field: &'static str,
+        item_index: usize,
+        rule: ScreenshotRule,
+    ) -> Result<(), MessageContentError> {
+        let result = match (self, rule) {
+            (Self::ComputerCall(call), _) => call.validate_input(),
+            (Self::ComputerCallOutput(output), ScreenshotRule::ExactlyOne) => output.validate_input(),
+            (Self::ComputerCallOutput(output), ScreenshotRule::AtMostOne) => output.validate_history(),
             _ => Ok(()),
         };
         result.map_err(|error| match error {
@@ -360,7 +293,7 @@ impl InOutItem {
             .enumerate()
             .try_for_each(|(item_index, item)| match item.as_input() {
                 Some(input) => input
-                    .validate_computer(field, item_index)
+                    .validate_computer(field, item_index, ScreenshotRule::ExactlyOne)
                     .map_err(|source| InputValidationError {
                         item_index: Some(item_index),
                         source,
@@ -384,7 +317,9 @@ impl InputItem {
     fn validate(&self, item_index: usize) -> Result<(), MessageContentError> {
         match self {
             Self::Message(message) => message.validate(item_index),
-            Self::ComputerCall(_) | Self::ComputerCallOutput(_) => self.validate_computer("input", item_index),
+            Self::ComputerCall(_) | Self::ComputerCallOutput(_) => {
+                self.validate_computer("input", item_index, ScreenshotRule::AtMostOne)
+            }
             _ => Ok(()),
         }
     }
@@ -432,6 +367,29 @@ impl ResponsesInput {
                 })
             }),
         }
+    }
+}
+
+impl ResponsesInput {
+    /// A screenshot the client supplies for its own computer calls names exactly one source. Run on the request's
+    /// submitted input only, and only when its computer tool is client-executed: stored history and a replayed
+    /// gateway-executed call's output may have none.
+    ///
+    /// # Errors
+    /// The first `computer_call_output` whose screenshot names no source or two.
+    pub fn validate_client_screenshots(&self) -> Result<(), InputValidationError> {
+        let Self::Items(items) = self else {
+            return Ok(());
+        };
+        items.iter().enumerate().try_for_each(|(item_index, item)| match item {
+            InOutItem::Input(input @ InputItem::ComputerCallOutput(_)) => input
+                .validate_computer("input", item_index, ScreenshotRule::ExactlyOne)
+                .map_err(|source| InputValidationError {
+                    item_index: Some(item_index),
+                    source,
+                }),
+            _ => Ok(()),
+        })
     }
 }
 

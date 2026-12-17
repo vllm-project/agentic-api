@@ -65,6 +65,7 @@ fn restored_loaded_tools(ctx: &mut RequestContext) -> Vec<ResponsesTool> {
 
 #[cfg(test)]
 mod tests {
+    use crate::tool::ComputerSessionHold;
 
     use super::*;
     use crate::storage::{ResponseCheckpoint, ResponseMetadata};
@@ -99,6 +100,7 @@ mod tests {
             conversation_id: None,
             checkpoint: Some(checkpoint),
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         };
         let restored = restored_loaded_tools(&mut ctx);
         assert_eq!(serde_json::to_value(restored).unwrap(), serde_json::json!([loaded]));

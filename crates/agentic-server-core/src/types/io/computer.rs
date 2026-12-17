@@ -5,15 +5,123 @@
 //! provider sends but this gateway does not interpret are kept in `extra`, so a stored item is
 //! returned exactly as it was received.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use super::input::InputImageContent;
+use super::input::{InputImageContent, InputItem, InputTextContent, ToolCallOutput, ToolOutputContent};
 use super::multi_agent::AgentAttribution;
 use crate::types::event::MessageStatus;
+use crate::types::tools::names::COMPUTER_FUNCTION_NAME;
+
+/// Screenshots the gateway supplies that the model is sent: the most recent ones. Older ones become
+/// [`SCREENSHOT_NOT_RETAINED`], so a long loop or lineage does not resend every screen.
+pub(crate) const MAX_RETAINED_SCREENSHOTS: usize = 3;
+
+/// Which screenshots of a sequence of items the model is no longer sent: of the screenshots the gateway itself
+/// supplies, all but the last [`MAX_RETAINED_SCREENSHOTS`]. Those are this response's own computer outputs, lowered
+/// with their image, and every screenshot kept as a file, which the gateway fetches whoever ran its call. A
+/// screenshot a client sent inline is sent as given, as `OpenAI` does, and is not counted.
+///
+/// Each screenshot is judged by its position, so repeated outputs for one call are judged one by one: build the
+/// window over the sequence a caller walks, then ask [`Self::outdated`] about each of its items, in order.
+#[derive(Debug, Default)]
+pub(crate) struct ScreenshotWindow {
+    computer_calls: HashSet<String>,
+    /// Outdated screenshots not yet reached.
+    remaining: usize,
+}
+
+impl ScreenshotWindow {
+    /// The window over `items`. `server_computer` says whether the request declares a computer tool the gateway runs:
+    /// only then is a function call named `computer` taken as one of this response's own computer calls, since that
+    /// declaration refuses another tool of the name. Without it, such a call is the client's own function, sent as
+    /// given. A lineage that called its own `computer` function and later declares the gateway's computer has those
+    /// earlier calls counted too.
+    pub(crate) fn over<'a, I>(items: I, server_computer: bool) -> Self
+    where
+        I: IntoIterator<Item = &'a InputItem>,
+        I::IntoIter: Clone,
+    {
+        let items = items.into_iter();
+        let computer_calls = items
+            .clone()
+            .filter(|_| server_computer)
+            .filter_map(|item| match item {
+                InputItem::FunctionCall(call) if call.name == COMPUTER_FUNCTION_NAME => Some(call.call_id.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut window = Self {
+            computer_calls,
+            remaining: 0,
+        };
+        let supplied = items.filter(|item| window.counts(item)).count();
+        window.remaining = supplied.saturating_sub(MAX_RETAINED_SCREENSHOTS);
+        window
+    }
+
+    /// Whether `item`, the next item of the sequence, is a screenshot the model is no longer sent.
+    pub(crate) fn outdated(&mut self, item: &InputItem) -> bool {
+        if self.remaining == 0 || !self.counts(item) {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+
+    fn counts(&self, item: &InputItem) -> bool {
+        match item {
+            InputItem::ComputerCallOutput(output) => output.output.image().file_id.is_some(),
+            InputItem::FunctionCallOutput(output) => {
+                self.computer_calls.contains(output.call_id.as_str())
+                    && matches!(&output.output, ToolCallOutput::Content(parts)
+                        if parts.iter().any(|part| matches!(part, ToolOutputContent::InputImage(_))))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Replaces the images of a lowered computer output with the [`SCREENSHOT_NOT_RETAINED`] note. Returns the bytes of
+/// the images dropped.
+pub(crate) fn forget_screenshot(output: &mut ToolCallOutput) -> usize {
+    let ToolCallOutput::Content(parts) = output else {
+        return 0;
+    };
+    let mut dropped = 0;
+    for part in parts.iter_mut() {
+        if let ToolOutputContent::InputImage(image) = part {
+            dropped += image.image_url.as_ref().map_or(0, String::len);
+            *part = ToolOutputContent::InputText(InputTextContent::new(SCREENSHOT_NOT_RETAINED));
+        }
+    }
+    dropped
+}
+
+/// Forgets each screenshot of `items` that the model is no longer sent (see [`ScreenshotWindow`]), as lowering does,
+/// for a request built from these items that declares no tools: a compaction summary is sent the screenshots its
+/// source request is sent.
+pub(crate) fn forget_outdated_screenshots(items: &mut [InputItem], server_computer: bool) {
+    let mut window = ScreenshotWindow::over(items.iter(), server_computer);
+    for item in items.iter_mut() {
+        if !window.outdated(item) {
+            continue;
+        }
+        if let InputItem::FunctionCallOutput(output) = item {
+            forget_screenshot(&mut output.output);
+        } else if let InputItem::ComputerCallOutput(output) = item {
+            output.drop_screenshot();
+        }
+    }
+}
+
+/// What the model reads in place of a screenshot that was not kept: a gateway-executed call's output after its
+/// response, unless the declaration kept the screenshot as a file.
+pub(crate) const SCREENSHOT_NOT_RETAINED: &str =
+    "Screenshot not retained. The screen may have changed since; take a screenshot to see it.";
 
 /// Lifecycle status of a computer call or computer call output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,16 +398,42 @@ impl ComputerCall {
 }
 
 impl ComputerCallOutputMessage {
-    /// A screenshot names exactly one source: `image_url` or `file_id`.
+    /// A screenshot a client supplies names exactly one source: `image_url` or `file_id`.
     ///
     /// # Errors
     /// [`ComputerItemError::ScreenshotSource`] when both or neither are set.
     pub fn validate_input(&self) -> Result<(), ComputerItemError> {
+        if !self.has_screenshot_source() {
+            return Err(ComputerItemError::ScreenshotSource);
+        }
+        self.validate_history()
+    }
+
+    /// A screenshot in history names at most one source. A gateway-executed call's output has none unless its
+    /// declaration kept the screenshot as a file.
+    ///
+    /// # Errors
+    /// [`ComputerItemError::ScreenshotSource`] when both are set.
+    pub fn validate_history(&self) -> Result<(), ComputerItemError> {
         let image = self.output.image();
-        if image.image_url.is_some() == image.file_id.is_some() {
+        if image.image_url.is_some() && image.file_id.is_some() {
             return Err(ComputerItemError::ScreenshotSource);
         }
         Ok(())
+    }
+
+    /// Removes the screenshot's image, which the model then reads as the "not retained" note.
+    pub(crate) fn drop_screenshot(&mut self) {
+        let image = self.output.image_mut();
+        image.image_url = None;
+        image.file_id = None;
+    }
+
+    /// Whether the screenshot carries an image: an `image_url` or a `file_id`.
+    #[must_use]
+    pub fn has_screenshot_source(&self) -> bool {
+        let image = self.output.image();
+        image.image_url.is_some() || image.file_id.is_some()
     }
 }
 

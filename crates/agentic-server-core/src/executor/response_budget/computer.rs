@@ -1,7 +1,18 @@
-//! Retained size of computer calls.
+//! Retained size of computer calls, and the bytes a screenshot gives back when the model is no longer sent it.
 
-use super::{RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedSize, opt_len, sum_retained};
-use crate::types::io::{ComputerAction, ComputerCall, ComputerPoint};
+use std::sync::atomic::Ordering;
+
+use super::{ExecutorResponseBudget, RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedSize, opt_len, sum_retained};
+use crate::types::io::{ComputerAction, ComputerCall, ComputerCallOutputMessage, ComputerPoint};
+
+impl ExecutorResponseBudget {
+    /// Gives back `bytes` charged for screenshots the request no longer keeps: the model is not sent them again.
+    pub(in crate::executor) fn release(&self, bytes: usize) {
+        let _ = self.used.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            Some(used.saturating_sub(bytes))
+        });
+    }
+}
 
 impl RetainedSize for ComputerAction {
     fn retained_bytes(&self) -> usize {
@@ -52,6 +63,33 @@ impl RetainedSize for ComputerCall {
             + opt_len(self.id.as_ref())
             + self.call_id.len()
             + self.actions.as_ref().map_or(0, sum_retained)
+            + checks
+            + extras
+    }
+}
+
+impl RetainedSize for ComputerCallOutputMessage {
+    fn retained_bytes(&self) -> usize {
+        let extras = self
+            .extra
+            .iter()
+            .map(|(key, value)| key.len() + value.retained_bytes())
+            .sum::<usize>();
+        let checks = self.acknowledged_safety_checks.as_ref().map_or(0, |checks| {
+            checks
+                .iter()
+                .map(|check| {
+                    RETAINED_CONTAINER_OVERHEAD_BYTES
+                        + check.id.len()
+                        + opt_len(check.code.as_ref())
+                        + opt_len(check.message.as_ref())
+                })
+                .sum()
+        });
+        RETAINED_CONTAINER_OVERHEAD_BYTES
+            + opt_len(self.id.as_ref())
+            + self.call_id.len()
+            + self.output.image().retained_bytes()
             + checks
             + extras
     }

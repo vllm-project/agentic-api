@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use agentic_core::executor::RequestContext;
+use agentic_core::tool::ComputerSessionHold;
 use agentic_core::tool::responses_declarations;
 use agentic_core::tool::{
     CodexNamespaceHandler, GatewayExecutors, ToolDeclaration, ToolRegistry, ToolType,
@@ -108,6 +109,7 @@ fn upstream_request_value(payload: RequestPayload, stream: bool) -> Value {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        computer_session: ComputerSessionHold::default(),
     };
     let upstream_request = ctx
         .enriched_request

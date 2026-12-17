@@ -263,6 +263,7 @@ mod tests {
     use super::*;
     use crate::storage::{ResponseCheckpoint, ResponseMetadata, create_pool_with_schema};
     use crate::test_support::TestContext;
+    use crate::tool::ComputerSessionHold;
     use crate::types::io::ResponsesInput;
     use crate::types::io::{InputItem, InputMessageContent};
     use crate::types::request_response::RequestPayload;
@@ -288,6 +289,7 @@ mod tests {
             conversation_id: conversation_id.map(str::to_string),
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         }
     }
 

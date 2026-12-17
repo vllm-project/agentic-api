@@ -5,6 +5,7 @@ mod file_search;
 mod openapi;
 pub use file_search::FileSearchToolParam;
 
+use super::computer::ComputerToolParam;
 use super::domain::DomainFilters;
 use super::mcp_approval::McpApprovalPolicy;
 pub use super::tool_search::{ToolSearchExecution, ToolSearchStatus, ToolSearchToolParam};
@@ -370,18 +371,6 @@ pub struct ShellToolParam {
     pub extra: HashMap<String, Value>,
 }
 
-/// Parameters for the client-executed computer built-in tool. `OpenAI` defines no fields; any sent are kept as sent.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct ComputerToolParam {
-    /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
-    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(ignore))]
-    pub unsupported_async: Option<bool>,
-    #[serde(default, flatten)]
-    pub extra: HashMap<String, Value>,
-}
-
 /// Environment in which shell calls are executed.
 #[non_exhaustive]
 #[derive(Debug, Clone)]
@@ -481,6 +470,12 @@ impl ResponsesTool {
             | Self::Computer(_)
             | Self::Unknown => false,
         }
+    }
+
+    /// Whether this declaration is a computer tool whose actions the gateway runs.
+    #[must_use]
+    pub(crate) fn is_server_computer(&self) -> bool {
+        matches!(self, Self::Computer(param) if param.is_server_executed())
     }
 
     /// Removes request-scoped MCP state before a tool declaration is persisted

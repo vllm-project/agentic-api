@@ -2,12 +2,14 @@ mod admission;
 #[cfg(test)]
 #[path = "gateway/admission_tests.rs"]
 mod admission_tests;
+mod call_result;
 mod lifecycle;
 mod policy;
 mod public_output;
 mod timing;
 
 pub(crate) use admission::BuiltInToolCallBudget;
+use call_result::{enforce_gateway_tool_output_size, execution_error_output, planned_call_result, unexecuted_result};
 use lifecycle::emit_calls_in_order;
 pub(super) use lifecycle::{
     emit_gateway_completed_events, emit_gateway_start_events, emit_response_start_events, relay_round_events,
@@ -32,11 +34,10 @@ use crate::executor::relay::StreamRelay;
 use crate::executor::request::ExecutionContext;
 use crate::executor::response_budget::{ExecutorResponseBudget, RetainedSize};
 use crate::executor::telemetry::metrics::ExecutorMetrics;
-use crate::tool::handler::{MAX_GATEWAY_TOOL_OUTPUT_BYTES, PlannedResult};
+use crate::tool::handler::PlannedResult;
 use crate::tool::{GatewayBinding, ToolError, ToolOutput, ToolOwnership, ToolRegistry, ToolType};
 use crate::types::io::output::{FunctionToolCall, GatewayCallStatus};
 use crate::types::io::{InputItem, OutputItem};
-use crate::utils::common::serialize_to_string;
 
 /// Per-call budget; expiry yields a model-facing error. `Duration::ZERO` disables it.
 /// Total request latency can span multiple rounds and calls.
@@ -69,7 +70,8 @@ pub(super) struct GatewayCallResult {
     /// Model-facing continuation items; history retains the public output instead.
     pub(super) input: Vec<InputItem>,
     pub(super) public_output: Option<OutputItem>,
-    /// A second public item at the next output index (a hosted `tool_search_output`).
+    /// A second public item at the next output index: a hosted `tool_search_output`, or a gateway-executed call's
+    /// `computer_call_output`.
     pub(super) follow_up_output: Option<OutputItem>,
     /// A call refused by `max_tool_calls` that the public response does not show.
     pub(super) omitted: bool,
@@ -92,8 +94,9 @@ pub(super) struct GatewayEventPlan {
     output_index: u32,
     started_output: Option<OutputItem>,
     completed_output: Option<OutputItem>,
-    /// Complete at planning time; emitted after `completed_output` at the next index.
-    follow_up_output: Option<OutputItem>,
+    /// The call's result has a second public item, emitted after the call's own at the next index. Reserved when
+    /// the call is planned; the item comes with the result ([`GatewayCallResult::follow_up_output`]).
+    follow_up: bool,
     arguments: Option<String>,
 }
 
@@ -181,7 +184,7 @@ impl GatewayScheduler {
                     return None;
                 };
 
-                let (started_output, planned_result) = binding
+                let (started_output, planned_result, executed_follow_up) = binding
                     .as_ref()
                     .map(|binding| binding.plan_gateway_events(call).into_parts())
                     .unwrap_or_default();
@@ -222,8 +225,9 @@ impl GatewayScheduler {
                     omitted_items.push(item_index);
                 }
                 let planned_result = planned_result.filter(|_| refused.is_none());
-                let follow_up_output = planned_result.as_ref().map(PlannedResult::follow_up_output);
-                if follow_up_output.is_some() {
+                // A refused call is never executed, so it has no follow-up item.
+                let follow_up = refused.is_none() && (planned_result.is_some() || executed_follow_up);
+                if follow_up {
                     expanded_items.push(item_index);
                 }
                 Some(GatewayCallPlan {
@@ -237,7 +241,7 @@ impl GatewayScheduler {
                         output_index: u32::try_from(public_index).unwrap_or(u32::MAX),
                         started_output,
                         completed_output,
-                        follow_up_output,
+                        follow_up,
                         arguments: Some(call.arguments.clone()),
                     },
                 })
@@ -307,7 +311,7 @@ impl GatewayScheduler {
     pub(super) fn start_run_end(&self, from: usize) -> usize {
         self.calls
             .get(from..)
-            .and_then(|calls| calls.iter().position(|call| call.events.follow_up_output.is_some()))
+            .and_then(|calls| calls.iter().position(|call| call.events.follow_up))
             .map_or(self.calls.len(), |offset| from + offset + 1)
     }
 
@@ -388,7 +392,7 @@ impl GatewayScheduler {
         };
 
         if let Some(result) = planned_result {
-            return planned_call_result(item_index, &result, events.follow_up_output, response_budget)
+            return planned_call_result(item_index, &result, response_budget)
                 .map(|result| (result, GatewayCallStatus::Completed));
         }
         let (_permits, result) =
@@ -406,74 +410,32 @@ impl GatewayScheduler {
                 GatewayCallStatus::Failed,
             ),
         };
-        enforce_gateway_tool_output_size(output.output.len())?;
-        response_budget.consume(output.output.len())?;
+        enforce_gateway_tool_output_size(output.model_len())?;
+        response_budget.consume(output.model_len())?;
         let public_output = binding.public_output(&call, &output, status);
-        let result = GatewayCallResult::new(
-            item_index,
-            vec![InputItem::FunctionCallOutput(output.into())],
-            public_output,
-            false,
-        );
+        let follow_up_output = if events.follow_up {
+            let follow_up = binding.follow_up_output(&call, &output, status).ok_or_else(|| {
+                ExecutorError::StreamError(format!(
+                    "gateway tool '{}' reserved a follow-up output item but returned none",
+                    call.name
+                ))
+            })?;
+            response_budget.consume(follow_up.retained_bytes())?;
+            Some(follow_up)
+        } else {
+            None
+        };
+        let result = GatewayCallResult {
+            follow_up_output,
+            ..GatewayCallResult::new(
+                item_index,
+                vec![InputItem::FunctionCallOutput(output.into())],
+                public_output,
+                false,
+            )
+        };
         Ok((result, status))
     }
-}
-
-/// Records a call its tool answered when it was planned: no permit, timeout or execution. The model-facing output is
-/// bounded and budgeted as an executed call's would be, and so is the follow-up item.
-fn planned_call_result(
-    item_index: usize,
-    result: &PlannedResult,
-    follow_up_output: Option<OutputItem>,
-    response_budget: &ExecutorResponseBudget,
-) -> ExecutorResult<GatewayCallResult> {
-    let model_output_len = result.model_output_len();
-    enforce_gateway_tool_output_size(model_output_len)?;
-    response_budget.consume(model_output_len)?;
-    if let Some(follow_up) = &follow_up_output {
-        response_budget.consume(follow_up.retained_bytes())?;
-    }
-    Ok(GatewayCallResult {
-        item_index,
-        input: result.input_items(),
-        public_output: Some(result.completed_output()),
-        follow_up_output,
-        omitted: false,
-    })
-}
-
-fn enforce_gateway_tool_output_size(bytes: usize) -> ExecutorResult<()> {
-    if bytes > MAX_GATEWAY_TOOL_OUTPUT_BYTES {
-        return Err(ExecutorError::StreamError(format!(
-            "gateway tool output exceeded {MAX_GATEWAY_TOOL_OUTPUT_BYTES} bytes"
-        )));
-    }
-    Ok(())
-}
-
-/// Result for a call that is not executed; the model sees `message` as its tool call output.
-fn unexecuted_result(
-    item_index: usize,
-    call: &FunctionToolCall,
-    message: &str,
-    public_output: Option<OutputItem>,
-    omitted: bool,
-    response_budget: &ExecutorResponseBudget,
-) -> ExecutorResult<GatewayCallResult> {
-    let output = execution_error_output(call, message)?;
-    enforce_gateway_tool_output_size(output.output.len())?;
-    response_budget.consume(output.output.len())?;
-    Ok(GatewayCallResult::new(
-        item_index,
-        vec![InputItem::FunctionCallOutput(output.into())],
-        public_output,
-        omitted,
-    ))
-}
-
-fn execution_error_output(call: &FunctionToolCall, message: &str) -> ExecutorResult<ToolOutput> {
-    let output = serialize_to_string(&serde_json::json!({ "error": message })).map_err(ExecutorError::JsonError)?;
-    Ok(ToolOutput::failure(call.call_id.clone(), output))
 }
 
 /// Plan, execute and relay one round's gateway calls under the execution
@@ -1585,7 +1547,7 @@ mod tests {
             tool_type: crate::tool::ToolType::WebSearch,
             item_index,
             events: GatewayEventPlan {
-                follow_up_output: None,
+                follow_up: false,
                 output_index: u32::try_from(item_index).expect("test item index fits in u32"),
                 started_output: None,
                 completed_output: None,
@@ -1676,7 +1638,7 @@ mod tests {
             )
             .expect("public output"),
         );
-        plan.events.follow_up_output = Some(planned.follow_up_output());
+        plan.events.follow_up = true;
         plan.planned_result = Some(planned);
         let scheduler = GatewayScheduler {
             calls: vec![plan],
@@ -1856,7 +1818,7 @@ mod tests {
     #[tokio::test]
     async fn code_interpreter_gateway_events_follow_openai_lifecycle() {
         let plans = vec![super::GatewayEventPlan {
-            follow_up_output: None,
+            follow_up: false,
             output_index: 4,
             started_output: Some(OutputItem::CodeInterpreterCall(CodeInterpreterCall {
                 agent: None,
@@ -1953,7 +1915,7 @@ mod tests {
             None,
         ));
         let plans = vec![super::GatewayEventPlan {
-            follow_up_output: None,
+            follow_up: false,
             output_index: 0,
             started_output: Some(started),
             completed_output: None,
@@ -2042,7 +2004,7 @@ mod tests {
             namespace: None,
         };
         let plans = vec![super::GatewayEventPlan {
-            follow_up_output: None,
+            follow_up: false,
             output_index: 0,
             started_output: Some(OutputItem::McpCall(crate::types::io::McpCall::new(
                 "mcp_1",

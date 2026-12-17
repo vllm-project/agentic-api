@@ -17,6 +17,7 @@ use agentic_core::events::normalize_sse_line;
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{ConversationHandler, ResponseHandler, UpstreamBody, decode_upstream};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::tool::ComputerSessionHold;
 use agentic_core::tool::WebSearchHandler;
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use dependencies::Dependencies;
@@ -206,6 +207,7 @@ async fn assert_reference_contract(mode: &str, actual_turns: &[Value]) {
                 conversation_id: None,
                 checkpoint: None,
                 continuation: None,
+                computer_session: ComputerSessionHold::default(),
             };
             decode_upstream(context, UpstreamBody::Sse(&stream))
                 .await

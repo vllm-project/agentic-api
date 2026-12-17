@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::config::{Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig};
+use crate::config::{ComputerConfig, Config, PostgresConfig, ResponsesConfig, SqliteConfig, ToolRuntimeConfig};
 use crate::executor::messages_threads::MessagesThreadStore;
 use crate::executor::request::{DEFAULT_STREAMING_TIMEOUT, EnvironmentSettings};
 use crate::executor::telemetry::ExecutorMetrics;
@@ -110,6 +110,12 @@ impl TestContext {
         self
     }
 
+    /// Lets the gateway run computer actions in the browser `config` names.
+    pub fn computer(mut self, config: ComputerConfig) -> Self {
+        self.config.tools.computer = config;
+        self
+    }
+
     pub fn metrics(mut self, metrics: ExecutorMetrics) -> Self {
         self.metrics = Some(metrics);
         self
@@ -155,6 +161,8 @@ impl TestContext {
         context
     }
 }
+
+pub mod fake_browser;
 
 #[cfg(test)]
 mod tests;

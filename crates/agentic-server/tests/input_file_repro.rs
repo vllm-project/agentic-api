@@ -14,6 +14,7 @@ use std::time::Duration;
 use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::pool::DbPool;
 use agentic_core::storage::{ConversationStore, ResponseMetadata, ResponseStore, create_pool_with_schema};
+use agentic_core::tool::ComputerSessionHold;
 use agentic_core::types::RequestPayload;
 use agentic_core::types::io::InOutItem;
 use axum::Router;
@@ -660,6 +661,7 @@ async fn composed_upstream_request_cannot_bypass_file_validation() {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        computer_session: ComputerSessionHold::default(),
     };
     let exec_ctx = TestContext::new("http://localhost:8000").build().await;
     for stream in [false, true] {

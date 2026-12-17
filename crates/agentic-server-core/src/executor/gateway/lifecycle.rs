@@ -222,6 +222,7 @@ pub(in crate::executor) async fn emit_gateway_start_events<'a>(
             | OutputItem::CustomToolCall(_)
             | OutputItem::ShellCall(_)
             | OutputItem::ComputerCall(_)
+            | OutputItem::ComputerCallOutput(_)
             | OutputItem::Reasoning(_)
             | OutputItem::Compaction(_)
             | OutputItem::MultiAgentCall(_)
@@ -270,6 +271,7 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
             | OutputItem::Compaction(_)
             | OutputItem::ShellCall(_)
             | OutputItem::ComputerCall(_)
+            | OutputItem::ComputerCallOutput(_)
             | OutputItem::ToolSearchCall(_)
             | OutputItem::ToolSearchOutput(_) => None,
             OutputItem::Message(_)
@@ -304,7 +306,13 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
         }
         let mut done_event = item_done_frame(public_output, u64::from(output_index))?;
         relay.emit_local(&mut done_event).await?;
-        if let Some(follow_up) = &plan.follow_up_output {
+        if plan.follow_up {
+            let follow_up = results
+                .get(index)
+                .and_then(GatewayPublicOutputSource::follow_up_output)
+                .ok_or_else(|| {
+                    ExecutorError::StreamError("gateway call reserved a follow-up output item it did not fill".into())
+                })?;
             emit_follow_up_events(output_index.saturating_add(1), follow_up, relay).await?;
         }
     }

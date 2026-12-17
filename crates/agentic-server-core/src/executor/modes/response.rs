@@ -249,6 +249,7 @@ impl ResponseHandler {
 mod tests {
     use super::*;
     use crate::test_support::TestContext;
+    use crate::tool::ComputerSessionHold;
     use crate::types::io::ResponsesInput;
     use crate::types::request_response::RequestPayload;
 
@@ -273,6 +274,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         }
     }
 

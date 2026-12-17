@@ -261,17 +261,21 @@ async fn run_blocking(
 
 #[cfg(test)]
 mod tests {
+    use crate::tool::ComputerSessionHold;
 
     use super::*;
+    use crate::config::ComputerConfig;
     use crate::executor::modes::ResponseHandler;
     use crate::storage::{ResponseStore, create_pool_with_schema};
     use crate::test_support::TestContext;
+    use crate::test_support::fake_browser::FakeBrowser;
     use crate::tool::{GatewayExecutorRegistration, McpDiscoveredHandler, McpHandler};
     use crate::types::io::{InOutItem, InputItem};
     use crate::types::tools::{McpDiscoveredToolParam, ResponsesTool};
     use futures::StreamExt;
     use std::sync::Arc;
     use tokio::sync::Mutex;
+    use url::Url;
 
     #[test]
     fn usage_accumulation_preserves_missing_and_explicit_zero_usage() {
@@ -412,6 +416,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         };
         let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
@@ -471,6 +476,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         };
         let plain_payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test-model",
@@ -487,6 +493,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         };
         let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
@@ -570,6 +577,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         };
         let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
@@ -995,5 +1003,39 @@ mod tests {
                 .contains("compaction_trigger")
         );
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_request_holds_its_browser_session_until_it_ends() {
+        let browser = FakeBrowser::start().await;
+        let config = ComputerConfig::default()
+            .with_endpoint(Some(Url::parse(browser.url()).expect("browser URL")))
+            .with_allowed_domains(vec!["example.com".to_owned()]);
+        let exec_ctx = TestContext::new("http://127.0.0.1:1").computer(config).build().await;
+        let request = |execution: &str| {
+            let payload: RequestPayload = serde_json::from_value(serde_json::json!({
+                "model": "test-model",
+                "input": "open the page",
+                "tools": [{"type": "computer", "execution": execution}]
+            }))
+            .expect("valid computer request");
+            RequestContext::fresh(payload.clone(), payload, "resp_computer".to_owned())
+        };
+
+        let mut agent = AgentPipeline::new(request("server"), None, StreamRelay::detached(), None);
+        let registry = build_tool_registry(&mut agent, &exec_ctx, &test_budget(), None)
+            .await
+            .expect("registry with a gateway-executed computer");
+        drop(registry);
+        assert!(
+            agent.request.computer_session.is_held(),
+            "the lease outlives the registry, so the session is released after persistence"
+        );
+
+        let mut agent = AgentPipeline::new(request("client"), None, StreamRelay::detached(), None);
+        build_tool_registry(&mut agent, &exec_ctx, &test_budget(), None)
+            .await
+            .expect("registry with a client-executed computer");
+        assert!(!agent.request.computer_session.is_held());
     }
 }

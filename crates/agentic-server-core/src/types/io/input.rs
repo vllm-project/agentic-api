@@ -1,6 +1,7 @@
 mod calls;
 mod content;
 mod conversions;
+mod file_references;
 mod file_text;
 mod history_naming;
 mod search_history;
@@ -9,6 +10,7 @@ mod validation;
 mod window;
 
 pub(crate) use conversions::internal_mcp_tool_name;
+pub(crate) use file_references::{FileReference, file_references, model_file_references};
 pub use file_text::InputFileError;
 pub(crate) use file_text::kinds::{IMAGE_MEDIA_TYPES, is_image_media_type};
 pub(crate) use history_naming::HistoryNaming;
@@ -16,7 +18,6 @@ pub(crate) use search_history::{SearchHistory, SearchHistoryDefect, hosted_searc
 pub(super) use tool_search::check_tool_search_call_id;
 pub use tool_search::{InputToolSearchCall, ToolSearchOutputMessage};
 pub use validation::InputValidationError;
-pub(crate) use validation::{FileReference, file_references};
 
 pub(crate) use window::{
     async_records, expand_carried_windows, latest_compaction_window, model_items, open_async_call_ids, retain_window,

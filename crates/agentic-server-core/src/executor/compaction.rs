@@ -1,6 +1,6 @@
 mod estimate;
 use crate::executor::inference::UpstreamHeaders;
-pub(crate) use estimate::{estimate_history_tokens, estimate_input_tokens};
+pub(crate) use estimate::{estimate_history_tokens, estimate_request_tokens};
 
 mod carry_over;
 mod context;
@@ -27,6 +27,7 @@ use crate::executor::upstream::fetch_blocking_payload;
 use crate::storage::ResponseCheckpoint;
 use crate::tool::{CodexNamespaceHandler, ToolRegistry, ToolSearchState};
 use crate::types::event::MessageStatus;
+use crate::types::io::computer::forget_outdated_screenshots;
 use crate::types::io::input::{InputTextContent, expand_carried_windows, latest_compaction_window};
 use crate::types::io::{
     CompactionItem, InOutItem, InputContent, InputItem, InputMessage, InputMessageContent, OutputItem, ResponseUsage,
@@ -147,6 +148,9 @@ pub(crate) async fn summarize_items(
             .into_iter()
             .filter(|item| !item.is_compaction_trigger())
             .collect();
+        // The summary declares no tools, so it cannot tell this response's computer calls from a client's function of
+        // the name: it is given the screenshots the source request's model is sent.
+        forget_outdated_screenshots(&mut summary_items, request.declares_server_computer());
         summary_items.push(InputItem::Message(InputMessage {
             role: "user".to_owned(),
             content: InputMessageContent::Text(COMPACTION_PROMPT.to_owned()),
@@ -203,7 +207,7 @@ pub(super) async fn maybe_compact_context(
     let Some(threshold) = ctx.enriched_request.compact_threshold() else {
         return Ok(None);
     };
-    let estimated_tokens = estimate_input_tokens(&ctx.enriched_request.input);
+    let estimated_tokens = estimate_request_tokens(&ctx.enriched_request);
     if estimated_tokens <= threshold {
         return Ok(None);
     }
@@ -323,6 +327,7 @@ pub async fn compact_response(
 #[cfg(test)]
 mod tests {
     use super::estimate::ESTIMATED_IMAGE_TOKENS;
+    use crate::tool::ComputerSessionHold;
     use std::sync::{Arc, Mutex};
 
     use axum::Router;
@@ -343,10 +348,12 @@ mod tests {
     };
     use crate::types::request_response::{CompactRequest, ContextManagement, RequestPayload};
 
+    use super::estimate::estimate_input_tokens;
     use super::{
         build_compacted_window, compact_response, completed_summary_text, estimate_history_tokens,
-        estimate_input_tokens, maybe_compact_context,
+        estimate_request_tokens, maybe_compact_context, summarize_items,
     };
+    use crate::executor::telemetry::stages::CompactionTrigger;
 
     fn user_message(text: &str) -> InputItem {
         InputItem::Message(InputMessage {
@@ -414,6 +421,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            computer_session: ComputerSessionHold::default(),
         }
     }
 
@@ -1174,6 +1182,140 @@ mod tests {
             assert!(matches!(error, crate::executor::ExecutorError::InvalidRequest(_)));
         }
         server.abort();
+    }
+
+    /// A request continuing five computer calls, each answered with a screenshot.
+    /// Five computer calls whose screenshots were sent inline, or kept as files.
+    fn computer_lineage(execution: &str, inline: bool) -> RequestPayload {
+        let mut input = Vec::new();
+        for index in 0..5 {
+            input.push(
+                serde_json::json!({"type": "computer_call", "call_id": format!("call_{index}"),
+                "actions": [{"type": "screenshot"}], "status": "completed"}),
+            );
+            let screenshot = if inline {
+                serde_json::json!({"type": "computer_screenshot", "image_url": "data:image/png;base64,AA=="})
+            } else {
+                serde_json::json!({"type": "computer_screenshot", "file_id": format!("file-{index}")})
+            };
+            input.push(
+                serde_json::json!({"type": "computer_call_output", "call_id": format!("call_{index}"),
+                "output": screenshot}),
+            );
+        }
+        serde_json::from_value(serde_json::json!({
+            "model": "test-model",
+            "input": input,
+            "tools": [{"type": "computer", "execution": execution}]
+        }))
+        .expect("valid computer lineage")
+    }
+
+    #[tokio::test]
+    async fn a_summary_reads_every_screenshot_a_client_sent_inline() {
+        let (exec_ctx, requests, server) = mock_execution_context(ResponseStore::disabled()).await;
+        // The summary is lowered like any turn: screenshots a client sent inline are all sent, whoever ran the calls.
+        for execution in ["server", "client"] {
+            let request = computer_lineage(execution, true);
+            summarize_items(
+                &request,
+                request.input.clone(),
+                &exec_ctx,
+                None,
+                CompactionTrigger::Explicit,
+            )
+            .await
+            .expect("the lineage is summarized");
+            let body = requests
+                .lock()
+                .expect("request capture lock")
+                .pop()
+                .expect("a summary request");
+            assert_eq!(body.to_string().matches("\"input_image\"").count(), 5, "{execution}");
+        }
+        server.abort();
+    }
+
+    /// `files` earlier screenshots kept as files, then `own` function calls named `computer` whose outputs carry an
+    /// inline image, on a request declaring `tools`.
+    fn function_lineage(files: usize, own: usize, tools: &serde_json::Value) -> RequestPayload {
+        let mut input = Vec::new();
+        for index in 0..files {
+            input.push(
+                serde_json::json!({"type": "computer_call", "call_id": format!("call_{index}"),
+                "actions": [{"type": "screenshot"}], "status": "completed"}),
+            );
+            input.push(
+                serde_json::json!({"type": "computer_call_output", "call_id": format!("call_{index}"),
+                "output": {"type": "computer_screenshot", "file_id": format!("file-{index}")}}),
+            );
+        }
+        for index in files..files + own {
+            input.push(
+                serde_json::json!({"type": "function_call", "call_id": format!("call_{index}"),
+                "name": "computer", "arguments": "{}"}),
+            );
+            input.push(
+                serde_json::json!({"type": "function_call_output", "call_id": format!("call_{index}"),
+                "output": [{"type": "input_image", "image_url": "data:image/png;base64,AA=="}]}),
+            );
+        }
+        serde_json::from_value(serde_json::json!({"model": "test-model", "input": input, "tools": tools}))
+            .expect("valid computer lineage")
+    }
+
+    #[tokio::test]
+    async fn a_summary_is_sent_the_screenshots_its_source_is_sent() {
+        let (exec_ctx, requests, server) = mock_execution_context(ResponseStore::disabled()).await;
+        // With the gateway's computer, three of this response's own outputs follow two earlier files: the source's
+        // model is sent the latest three, so the summary, which declares no tools, reads neither file. Without it, a
+        // function named `computer` is the client's own and all five of its images are sent.
+        let server_computer = serde_json::json!([{"type": "computer", "execution": "server"}]);
+        for (request, images, notes) in [
+            (function_lineage(2, 3, &server_computer), 3, 2),
+            (function_lineage(0, 5, &serde_json::json!([])), 5, 0),
+        ] {
+            summarize_items(
+                &request,
+                request.input.clone(),
+                &exec_ctx,
+                None,
+                CompactionTrigger::ContextManagement,
+            )
+            .await
+            .expect("the summary reads no file");
+            let body = requests
+                .lock()
+                .expect("request capture lock")
+                .pop()
+                .expect("a summary request")
+                .to_string();
+            assert_eq!(body.matches("\"input_image\"").count(), images, "{body}");
+            assert_eq!(body.matches("Screenshot not retained").count(), notes, "{body}");
+        }
+        server.abort();
+    }
+
+    #[test]
+    fn the_estimate_counts_this_responses_own_screenshots_only_with_the_gateways_computer() {
+        // With the gateway's computer its three own outputs push both earlier files out of the window, so they count
+        // as notes; a client's function of the name does not.
+        assert!(
+            estimate_request_tokens(&function_lineage(
+                2,
+                3,
+                &serde_json::json!([{"type": "computer", "execution": "server"}])
+            )) < estimate_request_tokens(&function_lineage(2, 3, &serde_json::json!([])))
+        );
+    }
+
+    #[test]
+    fn the_compaction_estimate_counts_outdated_screenshots_as_notes() {
+        assert!(
+            estimate_request_tokens(&computer_lineage("client", false))
+                < estimate_request_tokens(&computer_lineage("client", true)),
+            "two of five file screenshots are not sent, so compaction is not triggered for them"
+        );
     }
 
     #[tokio::test]

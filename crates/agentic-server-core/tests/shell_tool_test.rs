@@ -7,6 +7,7 @@ use std::sync::Arc;
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{ExecuteRequest, UpstreamBody, decode_upstream};
 use agentic_core::storage::ResponseStore;
+use agentic_core::tool::ComputerSessionHold;
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::io::{InputItem, OutputItem, ResponsesInput, ShellCall, ShellCallStatus};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
@@ -47,6 +48,7 @@ fn context() -> RequestContext {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        computer_session: ComputerSessionHold::default(),
     }
 }
 

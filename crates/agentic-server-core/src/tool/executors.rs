@@ -67,6 +67,8 @@ pub struct GatewayExecutors {
     web_fetch: Option<Arc<WebFetchExecutor>>,
     /// Present only after an opted-in provider passes startup readiness checks.
     code_interpreter: Option<Arc<CodeInterpreterExecutor>>,
+    /// Gateway-executed computer use, request scope included; see [`computer`].
+    computer: computer::ComputerExecutors,
 }
 
 impl GatewayExecutors {
@@ -94,6 +96,7 @@ impl GatewayExecutors {
             .map_err(|error| ToolError::Config(error.to_string()))?;
         #[cfg(not(feature = "embedded-code-interpreter"))]
         let code_interpreter = None;
+        let computer = computer::ComputerExecutors::from_config(&client, &config.computer)?;
         let executors = Self {
             file_search: None,
             include_file_search_results: false,
@@ -118,6 +121,7 @@ impl GatewayExecutors {
                 )) as Arc<WebFetchExecutor>
             }),
             code_interpreter,
+            computer,
         };
         if config.mcp_servers.is_empty() {
             return Ok(executors);
@@ -206,6 +210,9 @@ impl GatewayExecutors {
                 });
             }
             tool.validate()?;
+            if let ToolDeclaration::Computer(param) = tool {
+                self.computer.validate_declaration(param)?;
+            }
         }
         if tools
             .iter()
@@ -448,9 +455,12 @@ impl std::fmt::Debug for GatewayExecutors {
         debug.field("file_search", &self.file_search.is_some());
         debug.field("include_file_search_results", &self.include_file_search_results);
         debug.field("code_interpreter", &self.code_interpreter.is_some());
+        debug.field("computer", &self.computer.is_enabled());
         debug.finish()
     }
 }
+
+mod computer;
 
 #[cfg(test)]
 mod tests;

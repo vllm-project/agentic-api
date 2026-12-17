@@ -47,10 +47,12 @@ pub(super) fn item_has_meaningful_context(item: &InputItem) -> bool {
         InputItem::ComputerCall(_) => true,
         InputItem::ComputerCallOutput(output) => {
             let image = output.output.image();
-            [image.image_url.as_deref(), image.file_id.as_deref()]
-                .into_iter()
-                .flatten()
-                .any(|reference| !reference.trim().is_empty())
+            // A gateway-executed call's output without an image still answers its call, with a note.
+            !output.has_screenshot_source()
+                || [image.image_url.as_deref(), image.file_id.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|reference| !reference.trim().is_empty())
         }
         InputItem::Reasoning(reasoning) => {
             reasoning.content.iter().any(|content| !content.text.trim().is_empty())

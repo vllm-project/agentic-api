@@ -158,7 +158,7 @@ fn resolve_declarations(tools: &[ToolDeclaration]) -> Result<Vec<ToolDeclaration
     Ok(resolved_tools)
 }
 
-fn insert_unique_tool_entries(
+pub(super) fn insert_unique_tool_entries(
     entries: &mut HashMap<String, ToolEntry>,
     insert: impl FnOnce(&mut HashMap<String, ToolEntry>),
 ) -> Result<(), ToolError> {
@@ -370,7 +370,7 @@ impl ToolRegistry {
                         insert_shell_entry(resolved);
                     })?;
                 }
-                ToolDeclaration::Computer(_) => insert_unique_tool_entries(&mut entries, insert_computer_entry)?,
+                ToolDeclaration::Computer(param) => insert_computer_entry(&mut entries, executors, param)?,
                 ToolDeclaration::Namespace(p) => {
                     insert_unique_tool_entries(&mut entries, |resolved| insert_namespace_entries(resolved, p))?;
                 }

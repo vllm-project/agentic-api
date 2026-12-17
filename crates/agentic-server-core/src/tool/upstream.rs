@@ -18,7 +18,7 @@ use super::{
 use crate::types::io::input::{HistoryNaming, InputValidationError, ResolvedFiles};
 use crate::types::io::{AllowedTool, ResponsesInput, ToolChoice};
 use crate::types::request_response::{RequestPayload, UnsupportedParameterError, UpstreamRequest, UpstreamTool};
-use crate::types::tools::{BuiltInTool, NonEmptyToolName};
+use crate::types::tools::{BuiltInTool, NonEmptyToolName, ResponsesTool};
 
 /// Validation failures while constructing a typed upstream request.
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +37,14 @@ impl RequestPayload {
     #[must_use]
     pub fn tool_declarations(&self) -> Option<Vec<ToolDeclaration>> {
         self.tools.as_deref().map(responses_declarations)
+    }
+
+    /// Whether the request declares a computer tool whose actions the gateway runs.
+    #[must_use]
+    pub fn declares_server_computer(&self) -> bool {
+        self.tools
+            .as_deref()
+            .is_some_and(|tools| tools.iter().any(ResponsesTool::is_server_computer))
     }
 
     /// Validates the `function` selectors in `tool_choice` — a single [`ToolChoice::Function`] or

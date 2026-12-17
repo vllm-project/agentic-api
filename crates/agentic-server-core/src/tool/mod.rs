@@ -28,14 +28,15 @@ pub mod web_search;
 
 pub use code_interpreter::CodeInterpreterHandler;
 pub use codex::{CodexNamespaceHandler, NamespaceMap, model_visible_namespace_member_name};
-pub use computer::ComputerHandler;
+pub use computer::{ComputerHandler, ComputerSessionHold};
 pub use custom::CustomHandler;
 pub use declaration::{ToolDeclaration, record_discovered_mcp_tools, registry_tools, responses_declarations};
 pub use executors::{GatewayExecutorRegistration, GatewayExecutors};
 pub use function::FunctionHandler;
 pub(crate) use function::{McpDiscoveryState, SelectedNames};
 pub use handler::{
-    GatewayExecutor, GatewayToolEventPlan, ToolChoiceSelector, ToolError, ToolHandler, ToolOutput, ToolOutputStatus,
+    GatewayExecutor, GatewayToolEventPlan, ToolChoiceSelector, ToolError, ToolHandler, ToolOutput, ToolOutputImage,
+    ToolOutputStatus,
 };
 pub use mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpError, McpHandler, McpOperation, McpServerEntry};
 pub use ownership::{GatewayBinding, ToolOwnership};

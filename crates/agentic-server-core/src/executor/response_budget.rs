@@ -472,6 +472,7 @@ impl RetainedSize for OutputItem {
             Self::CustomToolCall(item) => item.retained_bytes(),
             Self::ShellCall(item) => item.retained_bytes(),
             Self::ComputerCall(item) => item.retained_bytes(),
+            Self::ComputerCallOutput(item) => item.retained_bytes(),
             Self::Reasoning(item) => item.retained_bytes(),
             Self::ToolSearchCall(item) => item.retained_bytes(),
             Self::FileSearchCall(item) => item.retained_bytes(),
@@ -934,5 +935,17 @@ mod tests {
             40,
             "a rejected charge leaves the account unchanged"
         );
+    }
+
+    #[test]
+    fn released_bytes_are_given_back_and_never_below_zero() {
+        let budget = ExecutorResponseBudget::with_limit(100);
+        budget.consume(100).expect("within the limit");
+        assert!(budget.consume(1).is_err());
+        budget.release(40);
+        assert_eq!(budget.used(), 60);
+        budget.consume(40).expect("released bytes can be charged again");
+        budget.release(1_000);
+        assert_eq!(budget.used(), 0);
     }
 }

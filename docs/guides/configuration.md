@@ -125,6 +125,22 @@ api_key_env = "YOU_API_KEY"
 # max_response_bytes = 10485760
 # timeout_secs = 20
 
+[computer]
+# A remote browser for {"type":"computer","execution":"server"}. Unset cdp_url disables it.
+# The bearer token is read from AGENTIC_COMPUTER_CDP_TOKEN only; use wss:// for a browser on another machine.
+# allowed_domains filters the HTTP(S) requests of the browser's pages, frames and workers. It does not stop
+# WebSocket or WebRTC traffic or speculation-rules prefetches: restrict the browser's own network egress to the
+# allowed hosts as well. Shared and service workers do not run in this browser.
+# cdp_url = "ws://browser.internal:9222/devtools/browser/<id>"
+# start_url = "https://www.example.com/"
+# allowed_domains = ["example.com"]  # required with cdp_url
+# blocked_domains = []
+# display_width = 1024   # at most 4096
+# display_height = 768   # at most 4096
+# max_sessions = 16
+# idle_timeout_secs = 300
+# max_session_lifetime_secs = 1800
+
 [mcp]
 allowed_hosts = ["mcp.example.com"]
 

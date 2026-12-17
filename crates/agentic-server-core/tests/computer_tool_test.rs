@@ -5,6 +5,7 @@ use std::sync::Arc;
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{ExecuteRequest, ExecutorError, UpstreamBody, decode_upstream};
 use agentic_core::storage::ResponseStore;
+use agentic_core::tool::ComputerSessionHold;
 use agentic_core::types::io::{ComputerCallStatus, InOutItem, InputItem, OutputItem, ResponsesInput};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use either::Either;
@@ -43,6 +44,7 @@ fn context() -> RequestContext {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        computer_session: ComputerSessionHold::default(),
     }
 }
 

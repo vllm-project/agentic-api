@@ -16,6 +16,7 @@ use agentic_core::types::request_response::RequestPayload;
 use agentic_core::types::tools::ResponsesTool;
 
 use crate::SigningKey;
+use agentic_core::tool::ComputerSessionHold;
 
 /// What `hydrate` returns. Raw JSON: the caller forwards it uninterpreted.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +71,7 @@ impl From<SplitContext> for RequestContext {
             checkpoint: None,
             continuation: None,
             multi_agent_tree: None,
+            computer_session: ComputerSessionHold::default(),
         }
     }
 }
