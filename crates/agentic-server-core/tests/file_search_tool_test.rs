@@ -559,7 +559,17 @@ async fn file_search_selector_rejects_missing_declaration_before_inference() {
             .err()
             .expect("missing declaration should fail");
         assert_eq!(error.http_status().as_u16(), 400);
-        assert!(error.error_message().contains("requires a declared file_search tool"));
+        // The Responses API's error object for either selector (no code).
+        let envelope: serde_json::Value = serde_json::from_slice(&error.into_response_body()).unwrap();
+        assert_eq!(
+            envelope,
+            json!({"error": {
+                "message": "Tool choice 'file_search' not found in 'tools' parameter.",
+                "type": "invalid_request_error",
+                "param": "tool_choice",
+                "code": null
+            }})
+        );
         assert!(llm.request_bodies().await.is_empty());
     }
 }

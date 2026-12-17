@@ -26,6 +26,10 @@ All notable changes to Agentic API are documented here.
   no running turn continues it, and keeps its `items` rows. Migration `0015_background_retention.sql` adds three
   nullable columns and a partial index to `responses`.
 
+### Added
+
+- Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+
 ### Changed
 
 - `agentic_core`: `AllowedTool`, an entry of an `allowed_tools` tool choice, is an enum by entry kind (#550, #616):

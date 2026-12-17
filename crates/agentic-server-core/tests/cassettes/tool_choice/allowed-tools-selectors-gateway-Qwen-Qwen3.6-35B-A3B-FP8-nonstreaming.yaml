@@ -71,14 +71,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-150e-77f3-b18d-1ac6c3de3290
+      id: resp_01a264d0-3021-7bb2-96c7-d031e8411817
       object: response
-      created_at: 1796383513
+      created_at: 1796987696
       model: Qwen/Qwen3.6-35B-A3B-FP8
-      status: completed
+      status: incomplete
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-18ff-7fe0-9978-f7bdbc5a64a0
+        id: mcpl_01a264d0-339b-7b42-9a6f-fa6714e0d184
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -102,52 +102,10 @@ turns:
               query:
                 description: a query or topic about Microsoft/Azure products, services,
                   platforms, developer tools, frameworks, or APIs
-                type: string
+                type:
+                - string
+                - 'null'
                 default: null
-          annotations:
-            read_only: true
-        - name: microsoft_code_sample_search
-          description: 'Search for code snippets and examples in official Microsoft
-            Learn documentation. This tool retrieves relevant code samples from Microsoft
-            documentation pages providing developers with practical implementation
-            examples and best practices for Microsoft/Azure products and services
-            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
-            code snippets to empower coding capabilities.
-
-
-            ## When to Use This Tool
-
-            - When you are going to provide sample Microsoft/Azure related code snippets
-            in your answers.
-
-            - When you are **generating any Microsoft/Azure related code**.
-
-
-            ## Usage Pattern
-
-            Input a descriptive query, or SDK/class/method name to retrieve related
-            code samples. The optional parameter `language` can help to filter results.
-
-
-            Eligible values for `language` parameter include: csharp javascript typescript
-            python powershell azurecli al sql java kusto cpp go rust ruby php'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a descriptive query, SDK name, method name or code snippet
-                  related to Microsoft/Azure products, services, platforms, developer
-                  tools, frameworks, APIs or SDKs
-                type: string
-              language:
-                description: 'Optional parameter specifying the programming language
-                  of code snippets to retrieve. Can significantly improve search quality
-                  if provided. Eligible values: csharp javascript typescript python
-                  powershell azurecli al sql java kusto cpp go rust ruby php'
-                type: string
-                default: null
-            required:
-            - query
           annotations:
             read_only: true
         - name: microsoft_docs_fetch
@@ -198,37 +156,77 @@ turns:
             - url
           annotations:
             read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
       - type: reasoning
-        id: rs_94a6c3cabf9fbb07
+        id: rs_b898887c146ffda9
         content:
         - type: reasoning_text
-          text: 'The user wants me to reply with only "OK" and explicitly instructed
-            me not to call any tool. I should simply output "OK" without using any
-            of the available functions.
+          text: 'The user is explicitly asking me to "Reply with only OK. Do not call
+            any tool."
 
-            '
+            According to the instructions, I must "Only respond with the most accurate
+            information possible".
+
+            The most accurate and obedient response is to say "OK" and nothing else,
+            as requested.
+
+            I will not call any tools'
         summary: []
-      - type: message
-        id: msg_a0f42fa65ca6794f
-        role: assistant
-        status: completed
-        content:
-        - type: output_text
-          text: '
-
-
-            OK'
-          annotations: []
-          logprobs: []
       usage:
-        input_tokens: 2036
-        output_tokens: 41
-        total_tokens: 2077
+        input_tokens: 2042
+        output_tokens: 64
+        total_tokens: 2106
         input_tokens_details:
-          cached_tokens: 0
+          cached_tokens: 1072
         output_tokens_details:
           reasoning_tokens: 0
-      incomplete_details: null
+      incomplete_details:
+        reason: max_output_tokens
       error: null
       previous_response_id: null
       instructions: null
@@ -291,7 +289,7 @@ turns:
         tools:
         - type: function
           name: get_weather
-      completed_at: 1796383513
+      completed_at: null
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -454,248 +452,15 @@ turns:
       user-agent: python-httpx/0.28.1
       content-type: application/json
   response:
-    status_code: 200
+    status_code: 400
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-1b3c-7433-94fc-9fb23ea3fa91
-      object: response
-      created_at: 1796383514
-      model: Qwen/Qwen3.6-35B-A3B-FP8
-      status: completed
-      output:
-      - type: mcp_list_tools
-        id: mcpl_01a240cd-1eb6-7f63-987b-9d51dc6d5619
-        server_label: microsoft_learn
-        tools:
-        - name: microsoft_docs_search
-          description: 'Search official Microsoft/Azure documentation to find the
-            most relevant and trustworthy content for a user''s query. This tool returns
-            up to 10 high-quality content chunks (each max 500 tokens), extracted
-            from Microsoft Learn and other official sources. Each result includes
-            the article title, URL, and a self-contained content excerpt optimized
-            for fast retrieval and reasoning. Always use this tool to quickly ground
-            your answers in accurate, first-party Microsoft/Azure knowledge.
-
-
-            ## Follow-up Pattern
-
-            To ensure completeness, use microsoft_docs_fetch when high-value pages
-            are identified by search. The fetch tool complements search by providing
-            the full detail. This is a required step for comprehensive results.'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a query or topic about Microsoft/Azure products, services,
-                  platforms, developer tools, frameworks, or APIs
-                type: string
-                default: null
-          annotations:
-            read_only: true
-        - name: microsoft_code_sample_search
-          description: 'Search for code snippets and examples in official Microsoft
-            Learn documentation. This tool retrieves relevant code samples from Microsoft
-            documentation pages providing developers with practical implementation
-            examples and best practices for Microsoft/Azure products and services
-            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
-            code snippets to empower coding capabilities.
-
-
-            ## When to Use This Tool
-
-            - When you are going to provide sample Microsoft/Azure related code snippets
-            in your answers.
-
-            - When you are **generating any Microsoft/Azure related code**.
-
-
-            ## Usage Pattern
-
-            Input a descriptive query, or SDK/class/method name to retrieve related
-            code samples. The optional parameter `language` can help to filter results.
-
-
-            Eligible values for `language` parameter include: csharp javascript typescript
-            python powershell azurecli al sql java kusto cpp go rust ruby php'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a descriptive query, SDK name, method name or code snippet
-                  related to Microsoft/Azure products, services, platforms, developer
-                  tools, frameworks, APIs or SDKs
-                type: string
-              language:
-                description: 'Optional parameter specifying the programming language
-                  of code snippets to retrieve. Can significantly improve search quality
-                  if provided. Eligible values: csharp javascript typescript python
-                  powershell azurecli al sql java kusto cpp go rust ruby php'
-                type: string
-                default: null
-            required:
-            - query
-          annotations:
-            read_only: true
-        - name: microsoft_docs_fetch
-          description: 'Fetch and convert a Microsoft Learn documentation webpage
-            to markdown format. This tool retrieves the latest complete content of
-            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
-            and other Microsoft technologies.
-
-
-            ## When to Use This Tool
-
-            - When search results provide incomplete information or truncated content
-
-            - When you need complete step-by-step procedures or tutorials
-
-            - When you need troubleshooting sections, prerequisites, or detailed explanations
-
-            - When search results reference a specific page that seems highly relevant
-
-            - For comprehensive guides that require full context
-
-
-            ## Usage Pattern
-
-            Use this tool AFTER microsoft_docs_search when you identify specific high-value
-            pages that need complete content. The search tool gives you an overview;
-            this tool gives you the complete picture.
-
-
-            ## URL Requirements
-
-            - The URL must be a valid HTML documentation webpage from the microsoft.com
-            domain
-
-            - Binary files (PDF, DOCX, images, etc.) are not supported
-
-
-            ## Output Format
-
-            markdown with headings, code blocks, tables, and links preserved.'
-          input_schema:
-            type: object
-            properties:
-              url:
-                description: URL of the Microsoft documentation page to read
-                type: string
-            required:
-            - url
-          annotations:
-            read_only: true
-      - type: reasoning
-        id: rs_a11d18ccf968b9c7
-        content:
-        - type: reasoning_text
-          text: 'The user wants me to reply with only "OK" and explicitly instructs
-            me not to call any tools. I should follow this instruction exactly.
-
-            '
-        summary: []
-      - type: message
-        id: msg_bf58d0435c6629d7
-        role: assistant
-        status: completed
-        content:
-        - type: output_text
-          text: '
-
-
-            OK'
-          annotations: []
-          logprobs: []
-      usage:
-        input_tokens: 2036
-        output_tokens: 34
-        total_tokens: 2070
-        input_tokens_details:
-          cached_tokens: 0
-        output_tokens_details:
-          reasoning_tokens: 0
-      incomplete_details: null
-      error: null
-      previous_response_id: null
-      instructions: null
-      max_tool_calls: null
-      service_tier: auto
-      tools:
-      - type: function
-        name: get_weather
-        description: Get the weather for a city.
-        parameters:
-          type: object
-          properties:
-            city:
-              type: string
-          required:
-          - city
-      - type: custom
-        name: raw_patch
-        description: Apply a raw patch.
-      - type: namespace
-        name: crm
-        description: Customer records.
-        tools:
-        - type: function
-          name: lookup_customer
-          description: Look up a customer by id.
-          parameters:
-            type: object
-            properties:
-              id:
-                type: string
-            required:
-            - id
-      - type: tool_search
-        description: null
-        parameters: null
-      - type: function
-        name: get_stock_price
-        description: Get a stock price.
-        parameters:
-          type: object
-          properties:
-            symbol:
-              type: string
-          required:
-          - symbol
-        defer_loading: true
-      - type: web_search_preview
-        search_context_size: null
-        filters: null
-        user_location: null
-      - type: unknown
-      - type: mcp
-        server_label: microsoft_learn
-        server_url: https://learn.microsoft.com/api/mcp
-        require_approval: never
-      tool_choice:
-        type: allowed_tools
-        mode: auto
-        tools:
-        - type: function
-          name: not_declared
-      completed_at: 1796383514
-      truncation: disabled
-      parallel_tool_calls: false
-      text:
-        format:
-          type: text
-      top_p: 1.0
-      presence_penalty: 0.0
-      frequency_penalty: 0.0
-      top_logprobs: 0
-      temperature: 1.0
-      reasoning: null
-      max_output_tokens: 64
-      store: false
-      background: false
-      metadata: {}
-      safety_identifier: null
-      prompt_cache_key: null
-      prompt_cache_options: null
+      error:
+        message: Tool choice 'not_declared' not found in 'tools' parameter.
+        type: invalid_request_error
+        param: tool_choice
+        code: null
 - filename: t4
   request:
     method: POST
@@ -768,14 +533,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-20ec-74a3-8ad6-02e8f07e9799
+      id: resp_01a264d0-36fa-7410-b4da-3473a701485d
       object: response
-      created_at: 1796383515
+      created_at: 1796987698
       model: Qwen/Qwen3.6-35B-A3B-FP8
-      status: completed
+      status: incomplete
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-2417-7b02-b3d9-7c5f1e1b0aec
+        id: mcpl_01a264d0-39a6-77e1-9739-e4d46e4ad5b5
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -799,52 +564,10 @@ turns:
               query:
                 description: a query or topic about Microsoft/Azure products, services,
                   platforms, developer tools, frameworks, or APIs
-                type: string
+                type:
+                - string
+                - 'null'
                 default: null
-          annotations:
-            read_only: true
-        - name: microsoft_code_sample_search
-          description: 'Search for code snippets and examples in official Microsoft
-            Learn documentation. This tool retrieves relevant code samples from Microsoft
-            documentation pages providing developers with practical implementation
-            examples and best practices for Microsoft/Azure products and services
-            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
-            code snippets to empower coding capabilities.
-
-
-            ## When to Use This Tool
-
-            - When you are going to provide sample Microsoft/Azure related code snippets
-            in your answers.
-
-            - When you are **generating any Microsoft/Azure related code**.
-
-
-            ## Usage Pattern
-
-            Input a descriptive query, or SDK/class/method name to retrieve related
-            code samples. The optional parameter `language` can help to filter results.
-
-
-            Eligible values for `language` parameter include: csharp javascript typescript
-            python powershell azurecli al sql java kusto cpp go rust ruby php'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a descriptive query, SDK name, method name or code snippet
-                  related to Microsoft/Azure products, services, platforms, developer
-                  tools, frameworks, APIs or SDKs
-                type: string
-              language:
-                description: 'Optional parameter specifying the programming language
-                  of code snippets to retrieve. Can significantly improve search quality
-                  if provided. Eligible values: csharp javascript typescript python
-                  powershell azurecli al sql java kusto cpp go rust ruby php'
-                type: string
-                default: null
-            required:
-            - query
           annotations:
             read_only: true
         - name: microsoft_docs_fetch
@@ -895,36 +618,82 @@ turns:
             - url
           annotations:
             read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
       - type: reasoning
-        id: rs_86fedf8d3750590b
+        id: rs_93207e6b8883d02c
         content:
         - type: reasoning_text
-          text: 'The user wants me to reply with only "OK" and not call any tools.
-            I will follow this instruction directly.
+          text: 'The user has explicitly instructed me to "Reply with only OK. Do
+            not call any tool." This is a strict constraint that overrides any other
+            behavior.
 
-            '
+
+            I need to:
+
+            1. Reply with exactly "OK"
+
+            2. Not use any tool
+
+            3. Not provide any additional content
+
+
+            I will comply with'
         summary: []
-      - type: message
-        id: msg_bfd91f6b896962db
-        role: assistant
-        status: completed
-        content:
-        - type: output_text
-          text: '
-
-
-            OK'
-          annotations: []
-          logprobs: []
       usage:
-        input_tokens: 2036
-        output_tokens: 29
-        total_tokens: 2065
+        input_tokens: 2042
+        output_tokens: 64
+        total_tokens: 2106
         input_tokens_details:
-          cached_tokens: 0
+          cached_tokens: 1072
         output_tokens_details:
           reasoning_tokens: 0
-      incomplete_details: null
+      incomplete_details:
+        reason: max_output_tokens
       error: null
       previous_response_id: null
       instructions: null
@@ -987,7 +756,7 @@ turns:
         tools:
         - type: custom
           name: raw_patch
-      completed_at: 1796383515
+      completed_at: null
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -1079,8 +848,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'json error: Invalid value: ''namespace''. A namespace cannot be
-          an allowed_tools entry. at line 1 column 1142'
+        message: 'json error: Invalid value: ''namespace''. Supported values are:
+          ''function'', ''custom'', ''mcp'', ''file_search'', ''web_search'', ''shell'',
+          ''code_interpreter'', ''web_search_preview'', ''web_search_preview_2025_03_11'',
+          and ''image_generation''. at line 1 column 1142'
         type: invalid_request_error
         code: invalid_request_error
 - filename: t6
@@ -1155,8 +926,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'json error: Invalid value: ''tool_search''. A tool_search cannot
-          be an allowed_tools entry. at line 1 column 1131'
+        message: 'json error: Invalid value: ''tool_search''. Supported values are:
+          ''function'', ''custom'', ''mcp'', ''file_search'', ''web_search'', ''shell'',
+          ''code_interpreter'', ''web_search_preview'', ''web_search_preview_2025_03_11'',
+          and ''image_generation''. at line 1 column 1131'
         type: invalid_request_error
         code: invalid_request_error
 - filename: t7
@@ -1233,14 +1006,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-27e9-7453-96f8-205439401001
+      id: resp_01a264d0-3e63-73f0-8fd3-202fba85db3f
       object: response
-      created_at: 1796383518
+      created_at: 1796987700
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-2d7a-7d53-b860-cde241432358
+        id: mcpl_01a264d0-4393-7512-8f37-c82f805945af
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -1264,52 +1037,10 @@ turns:
               query:
                 description: a query or topic about Microsoft/Azure products, services,
                   platforms, developer tools, frameworks, or APIs
-                type: string
+                type:
+                - string
+                - 'null'
                 default: null
-          annotations:
-            read_only: true
-        - name: microsoft_code_sample_search
-          description: 'Search for code snippets and examples in official Microsoft
-            Learn documentation. This tool retrieves relevant code samples from Microsoft
-            documentation pages providing developers with practical implementation
-            examples and best practices for Microsoft/Azure products and services
-            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
-            code snippets to empower coding capabilities.
-
-
-            ## When to Use This Tool
-
-            - When you are going to provide sample Microsoft/Azure related code snippets
-            in your answers.
-
-            - When you are **generating any Microsoft/Azure related code**.
-
-
-            ## Usage Pattern
-
-            Input a descriptive query, or SDK/class/method name to retrieve related
-            code samples. The optional parameter `language` can help to filter results.
-
-
-            Eligible values for `language` parameter include: csharp javascript typescript
-            python powershell azurecli al sql java kusto cpp go rust ruby php'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a descriptive query, SDK name, method name or code snippet
-                  related to Microsoft/Azure products, services, platforms, developer
-                  tools, frameworks, APIs or SDKs
-                type: string
-              language:
-                description: 'Optional parameter specifying the programming language
-                  of code snippets to retrieve. Can significantly improve search quality
-                  if provided. Eligible values: csharp javascript typescript python
-                  powershell azurecli al sql java kusto cpp go rust ruby php'
-                type: string
-                default: null
-            required:
-            - query
           annotations:
             read_only: true
         - name: microsoft_docs_fetch
@@ -1360,19 +1091,69 @@ turns:
             - url
           annotations:
             read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
       - type: reasoning
-        id: rs_b171008fa093e96e
+        id: rs_a7e4a65430561751
         content:
         - type: reasoning_text
-          text: 'The user wants me to reply with "OK" and explicitly instructs me
-            not to call any tool.
+          text: 'The user wants me to reply with only "OK" and explicitly states not
+            to call any tool.
 
-            I should simply output the string "OK".
+            I should follow this instruction directly.
+
+            No tool calls are needed.
+
+            The response should be just the string "OK".
 
             '
         summary: []
       - type: message
-        id: msg_bbe89a5050e5fb49
+        id: msg_a0103efa93e7b60c
         role: assistant
         status: completed
         content:
@@ -1384,11 +1165,11 @@ turns:
           annotations: []
           logprobs: []
       usage:
-        input_tokens: 2224
-        output_tokens: 36
-        total_tokens: 2260
+        input_tokens: 2230
+        output_tokens: 51
+        total_tokens: 2281
         input_tokens_details:
-          cached_tokens: 0
+          cached_tokens: 1072
         output_tokens_details:
           reasoning_tokens: 0
       incomplete_details: null
@@ -1456,7 +1237,7 @@ turns:
         mode: auto
         tools:
         - type: shell
-      completed_at: 1796383518
+      completed_at: 1796987700
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -1785,14 +1566,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-34be-7e53-94b9-2580f785099f
+      id: resp_01a264d0-4abc-7f01-8d82-3a87bceedf2e
       object: response
-      created_at: 1796383521
+      created_at: 1796987703
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-3932-73e0-9218-2805f4ad0364
+        id: mcpl_01a264d0-4f9c-74f0-9c05-c49afb1bdc59
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -1816,52 +1597,10 @@ turns:
               query:
                 description: a query or topic about Microsoft/Azure products, services,
                   platforms, developer tools, frameworks, or APIs
-                type: string
+                type:
+                - string
+                - 'null'
                 default: null
-          annotations:
-            read_only: true
-        - name: microsoft_code_sample_search
-          description: 'Search for code snippets and examples in official Microsoft
-            Learn documentation. This tool retrieves relevant code samples from Microsoft
-            documentation pages providing developers with practical implementation
-            examples and best practices for Microsoft/Azure products and services
-            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
-            code snippets to empower coding capabilities.
-
-
-            ## When to Use This Tool
-
-            - When you are going to provide sample Microsoft/Azure related code snippets
-            in your answers.
-
-            - When you are **generating any Microsoft/Azure related code**.
-
-
-            ## Usage Pattern
-
-            Input a descriptive query, or SDK/class/method name to retrieve related
-            code samples. The optional parameter `language` can help to filter results.
-
-
-            Eligible values for `language` parameter include: csharp javascript typescript
-            python powershell azurecli al sql java kusto cpp go rust ruby php'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a descriptive query, SDK name, method name or code snippet
-                  related to Microsoft/Azure products, services, platforms, developer
-                  tools, frameworks, APIs or SDKs
-                type: string
-              language:
-                description: 'Optional parameter specifying the programming language
-                  of code snippets to retrieve. Can significantly improve search quality
-                  if provided. Eligible values: csharp javascript typescript python
-                  powershell azurecli al sql java kusto cpp go rust ruby php'
-                type: string
-                default: null
-            required:
-            - query
           annotations:
             read_only: true
         - name: microsoft_docs_fetch
@@ -1912,21 +1651,65 @@ turns:
             - url
           annotations:
             read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
       - type: reasoning
-        id: rs_933972a11a679f6a
+        id: rs_8623f5ae01a857c5
         content:
         - type: reasoning_text
-          text: 'The user asks me to reply with only "OK" and specifically instructs
-            me not to call any tool.
-
-            I should comply with the request.
-
-            I will reply with exactly "OK".
+          text: 'The user is asking me to reply with "OK" and specifically states
+            "Do not call any tool". This is a simple instruction that does not require
+            any external data or tool execution. I will follow the instruction exactly
+            as requested.
 
             '
         summary: []
       - type: message
-        id: msg_ad2fd8f3cb429190
+        id: msg_ad41ac915f382f5d
         role: assistant
         status: completed
         content:
@@ -1938,9 +1721,9 @@ turns:
           annotations: []
           logprobs: []
       usage:
-        input_tokens: 2036
-        output_tokens: 44
-        total_tokens: 2080
+        input_tokens: 2042
+        output_tokens: 51
+        total_tokens: 2093
         input_tokens_details:
           cached_tokens: 1072
         output_tokens_details:
@@ -2007,7 +1790,7 @@ turns:
         mode: auto
         tools:
         - type: web_search
-      completed_at: 1796383521
+      completed_at: 1796987703
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -2174,14 +1957,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-3e24-7a83-8eb2-8b1614c264d8
+      id: resp_01a264d0-5483-7302-8090-037248b2fffc
       object: response
-      created_at: 1796383523
+      created_at: 1796987706
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-41a9-7381-ab72-e7cc4d72d8f8
+        id: mcpl_01a264d0-5979-7b20-b697-c2a6d652bf66
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -2205,52 +1988,10 @@ turns:
               query:
                 description: a query or topic about Microsoft/Azure products, services,
                   platforms, developer tools, frameworks, or APIs
-                type: string
+                type:
+                - string
+                - 'null'
                 default: null
-          annotations:
-            read_only: true
-        - name: microsoft_code_sample_search
-          description: 'Search for code snippets and examples in official Microsoft
-            Learn documentation. This tool retrieves relevant code samples from Microsoft
-            documentation pages providing developers with practical implementation
-            examples and best practices for Microsoft/Azure products and services
-            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
-            code snippets to empower coding capabilities.
-
-
-            ## When to Use This Tool
-
-            - When you are going to provide sample Microsoft/Azure related code snippets
-            in your answers.
-
-            - When you are **generating any Microsoft/Azure related code**.
-
-
-            ## Usage Pattern
-
-            Input a descriptive query, or SDK/class/method name to retrieve related
-            code samples. The optional parameter `language` can help to filter results.
-
-
-            Eligible values for `language` parameter include: csharp javascript typescript
-            python powershell azurecli al sql java kusto cpp go rust ruby php'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a descriptive query, SDK name, method name or code snippet
-                  related to Microsoft/Azure products, services, platforms, developer
-                  tools, frameworks, APIs or SDKs
-                type: string
-              language:
-                description: 'Optional parameter specifying the programming language
-                  of code snippets to retrieve. Can significantly improve search quality
-                  if provided. Eligible values: csharp javascript typescript python
-                  powershell azurecli al sql java kusto cpp go rust ruby php'
-                type: string
-                default: null
-            required:
-            - query
           annotations:
             read_only: true
         - name: microsoft_docs_fetch
@@ -2301,21 +2042,67 @@ turns:
             - url
           annotations:
             read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
       - type: reasoning
-        id: rs_84fac9f81fccffd5
+        id: rs_be055b43f316e3d0
         content:
         - type: reasoning_text
-          text: 'The user wants me to reply with ''OK'' and explicitly told me not
-            to call any tool.
+          text: 'The user is asking me to "Reply with only OK. Do not call any tool."
 
-            I will just reply ''OK'' as requested.
+            According to the system prompt, if I do not call any tool, I should reply
+            with "OK".
 
-            No function calls needed.
+            Therefore, I will simply output "OK".
 
             '
         summary: []
       - type: message
-        id: msg_a55267f32ebc71fc
+        id: msg_af8b07ad41244b22
         role: assistant
         status: completed
         content:
@@ -2327,9 +2114,9 @@ turns:
           annotations: []
           logprobs: []
       usage:
-        input_tokens: 2036
-        output_tokens: 42
-        total_tokens: 2078
+        input_tokens: 2042
+        output_tokens: 55
+        total_tokens: 2097
         input_tokens_details:
           cached_tokens: 1072
         output_tokens_details:
@@ -2396,7 +2183,7 @@ turns:
         mode: auto
         tools:
         - type: web_search_preview
-      completed_at: 1796383523
+      completed_at: 1796987706
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -2488,7 +2275,7 @@ turns:
     body:
       error:
         message: 'tool error: invalid tool config: Tool choice ''image_generation''
-          not found in ''tools'' parameter.'
+          is not supported: the gateway provides no image generation tool.'
         type: invalid_request_error
         code: invalid_request_error
 - filename: t15
@@ -2567,8 +2354,8 @@ turns:
         message: MCP tool_choice is not supported; use `auto`, `required`, or a function
           `tool_choice` instead
         type: invalid_request_error
-        code: unsupported_value
         param: tool_choice
+        code: unsupported_value
 - filename: t16
   request:
     method: POST
@@ -2646,8 +2433,8 @@ turns:
         message: MCP tool_choice is not supported; use `auto`, `required`, or a function
           `tool_choice` instead
         type: invalid_request_error
-        code: unsupported_value
         param: tool_choice
+        code: unsupported_value
 - filename: t17
   request:
     method: POST
@@ -2720,10 +2507,10 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'tool error: invalid tool config: file_search tool_choice requires
-          a declared file_search tool'
+        message: Tool choice 'file_search' not found in 'tools' parameter.
         type: invalid_request_error
-        code: invalid_request_error
+        param: tool_choice
+        code: null
 - filename: t18
   request:
     method: POST
@@ -2795,14 +2582,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a240cd-55cf-7723-94eb-5e4d60248714
+      id: resp_01a264d0-6df4-7021-9a97-b6b500fbb4fc
       object: response
-      created_at: 1796383529
+      created_at: 1796987712
       model: Qwen/Qwen3.6-35B-A3B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a240cd-5920-7021-9810-42df7929169c
+        id: mcpl_01a264d0-7188-7f81-a2b5-888cb3124db1
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -2826,52 +2613,10 @@ turns:
               query:
                 description: a query or topic about Microsoft/Azure products, services,
                   platforms, developer tools, frameworks, or APIs
-                type: string
+                type:
+                - string
+                - 'null'
                 default: null
-          annotations:
-            read_only: true
-        - name: microsoft_code_sample_search
-          description: 'Search for code snippets and examples in official Microsoft
-            Learn documentation. This tool retrieves relevant code samples from Microsoft
-            documentation pages providing developers with practical implementation
-            examples and best practices for Microsoft/Azure products and services
-            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
-            code snippets to empower coding capabilities.
-
-
-            ## When to Use This Tool
-
-            - When you are going to provide sample Microsoft/Azure related code snippets
-            in your answers.
-
-            - When you are **generating any Microsoft/Azure related code**.
-
-
-            ## Usage Pattern
-
-            Input a descriptive query, or SDK/class/method name to retrieve related
-            code samples. The optional parameter `language` can help to filter results.
-
-
-            Eligible values for `language` parameter include: csharp javascript typescript
-            python powershell azurecli al sql java kusto cpp go rust ruby php'
-          input_schema:
-            type: object
-            properties:
-              query:
-                description: a descriptive query, SDK name, method name or code snippet
-                  related to Microsoft/Azure products, services, platforms, developer
-                  tools, frameworks, APIs or SDKs
-                type: string
-              language:
-                description: 'Optional parameter specifying the programming language
-                  of code snippets to retrieve. Can significantly improve search quality
-                  if provided. Eligible values: csharp javascript typescript python
-                  powershell azurecli al sql java kusto cpp go rust ruby php'
-                type: string
-                default: null
-            required:
-            - query
           annotations:
             read_only: true
         - name: microsoft_docs_fetch
@@ -2922,17 +2667,65 @@ turns:
             - url
           annotations:
             read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
       - type: reasoning
-        id: rs_ba4cf2f54fecdff7
+        id: rs_a4cd2e7bf7cb8a51
         content:
         - type: reasoning_text
-          text: 'The user wants to hear the name of the band. The name of the band
-            is "The Beatles".
+          text: 'The user wants a response only containing "OK" and explicitly instructed
+            me not to call any tool.
+
+            I should just reply with "OK".
 
             '
         summary: []
       - type: message
-        id: msg_ae21115bd909b814
+        id: msg_bbb1ebf8d4a4501b
         role: assistant
         status: completed
         content:
@@ -2944,9 +2737,9 @@ turns:
           annotations: []
           logprobs: []
       usage:
-        input_tokens: 2036
-        output_tokens: 26
-        total_tokens: 2062
+        input_tokens: 2042
+        output_tokens: 34
+        total_tokens: 2076
         input_tokens_details:
           cached_tokens: 1072
         output_tokens_details:
@@ -3013,7 +2806,7 @@ turns:
         mode: auto
         tools:
         - type: made_up_tool
-      completed_at: 1796383529
+      completed_at: 1796987712
       truncation: disabled
       parallel_tool_calls: false
       text:

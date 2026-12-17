@@ -210,6 +210,17 @@ pub enum UpstreamTool {
 }
 
 impl<T: ?Sized, C> RequestPayload<T, C> {
+    /// Whether generation has an explicit stop string or token ID.
+    pub(crate) fn has_stop_conditions(&self) -> bool {
+        matches!(self.extra.get("stop"), Some(Value::String(stop)) if !stop.is_empty())
+            || ["stop", "stop_token_ids"].iter().any(|key| {
+                self.extra
+                    .get(*key)
+                    .and_then(Value::as_array)
+                    .is_some_and(|stops| !stops.is_empty())
+            })
+    }
+
     /// The validated `max_tool_calls` limit; `None` means no limit.
     ///
     /// # Errors
@@ -1659,13 +1670,23 @@ mod tests {
              generation tool."
         );
         for entry in ["shell", "code_interpreter"] {
-            // The API's wording, after the gateway's prefix for a tool configuration error.
+            // The API's wording and error object, which gives an `allowed_tools` entry no code.
             let error = request(entry)
                 .to_upstream_request(false, &HashMap::default())
                 .unwrap_err();
             assert_eq!(
                 error.to_string(),
-                format!("invalid tool config: Tool choice '{entry}' not found in 'tools' parameter."),
+                format!("Tool choice '{entry}' not found in 'tools' parameter."),
+                "{entry}"
+            );
+            assert!(
+                matches!(
+                    error,
+                    crate::tool::UpstreamRequestError::Tool(crate::tool::ToolError::ToolChoiceNotFound {
+                        selector: crate::tool::ToolChoiceSelector::AllowedToolsEntry,
+                        ..
+                    })
+                ),
                 "{entry}"
             );
         }

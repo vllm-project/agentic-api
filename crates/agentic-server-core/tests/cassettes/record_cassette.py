@@ -1095,8 +1095,41 @@ def _record_allowed_tools_selectors(client: httpx.Client, proxy_url: str, model:
         })
 
 
+# The function and namespace every declared `function-selectors` turn offers: a function and a one-member namespace.
+FUNCTION_SELECTOR_DECLARATIONS = [ALLOWED_TOOLS_DECLARATIONS[0], ALLOWED_TOOLS_DECLARATIONS[2]]
+# (declared tools or None for no `tools`, the `tool_choice` sent), one turn each.
+FUNCTION_SELECTOR_TURNS: list[tuple[list[dict] | None, dict]] = [
+    (None, {"type": "function", "name": "not_declared"}),
+    (None, {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "namespace": "other", "name": "lookup_customer"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "namespace": "crm", "name": "not_declared"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "namespace": "crm", "name": "lookup_customer"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "name": "lookup_customer"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "name": "not_declared"}),
+]
+
+
+def _record_function_selectors(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record one turn per `function` selector the provider must resolve against the declared tools.
+
+    t1 a single selector and t2 an `allowed_tools` entry with no `tools`; with a function and a `crm` namespace
+    declared, t3 a namespace member under another namespace, t4 an undeclared member of `crm`, t5 a declared member of
+    `crm`, t6 a member named without its namespace, and t7 an undeclared function. A rejected turn keeps the provider's
+    error; an accepted one may call the forced tool.
+    """
+    for tools, choice in FUNCTION_SELECTOR_TURNS:
+        body = {
+            "model": model, "store": False, "stream": stream, "input": "Reply with only OK.",
+            "max_output_tokens": 256, "tool_choice": choice,
+        }
+        if tools is not None:
+            body["tools"] = tools
+        _observed_turn(client, proxy_url, body)
+
+
 TOOL_CHOICE_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
     "allowed-tools-selectors": (_record_allowed_tools_selectors, len(ALLOWED_TOOLS_ENTRIES)),
+    "function-selectors": (_record_function_selectors, len(FUNCTION_SELECTOR_TURNS)),
 }
 
 
