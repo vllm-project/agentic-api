@@ -6,8 +6,8 @@ use crate::startup::{environment_value, parse_env_nonzero_usize};
 use agentic_core::config::{
     BACKGROUND_MAX_CONCURRENT_ENV, BACKGROUND_MAX_QUEUED_ENV, BACKGROUND_TIMEOUT_SECONDS_ENV, BackgroundConfig,
     DEFAULT_MAX_RETAINED_RESPONSE_BYTES, DEFAULT_MAX_STREAM_EVENT_BYTES, DEFAULT_MAX_UPSTREAM_JSON_BYTES,
-    DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, MAX_RETAINED_RESPONSE_BYTES_ENV, MAX_STREAM_EVENT_BYTES_ENV,
-    MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, ResponsesConfig,
+    DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, IDEMPOTENCY_KEY_TTL_SECONDS_ENV, MAX_RETAINED_RESPONSE_BYTES_ENV,
+    MAX_STREAM_EVENT_BYTES_ENV, MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, ResponsesConfig,
 };
 use agentic_core::error::Error;
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -32,6 +32,16 @@ fn resolve_background_config(
     };
     config.validate()?;
     Ok(config)
+}
+
+/// Resolves the idempotency record lifetime as environment variable > configuration file; unset keeps records off.
+fn resolve_idempotency_key_ttl(
+    file: &ResponsesFileConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Option<Duration>, Error> {
+    Ok(env_parsed::<NonZeroU64>(&env, IDEMPOTENCY_KEY_TTL_SECONDS_ENV)?
+        .or(file.idempotency_key_ttl_seconds)
+        .map(|seconds| Duration::from_secs(seconds.get())))
 }
 
 pub(crate) fn resolve_responses_config(file: &ResponsesFileConfig) -> Result<ResponsesConfig, Error> {
@@ -62,6 +72,7 @@ pub(crate) fn resolve_responses_config(file: &ResponsesFileConfig) -> Result<Res
         max_upstream_sse_line_bytes,
         max_stream_event_bytes,
         background: resolve_background_config(file, environment_value)?,
+        idempotency_key_ttl: resolve_idempotency_key_ttl(file, environment_value)?,
     };
     responses_config.validate()?;
     Ok(responses_config)
@@ -83,6 +94,8 @@ pub(crate) fn generated_responses_file_config() -> ResponsesFileConfig {
         background_max_queued: environment_value(BACKGROUND_MAX_QUEUED_ENV)
             .and_then(|value| value.parse::<usize>().ok()),
         background_timeout_seconds: environment_value(BACKGROUND_TIMEOUT_SECONDS_ENV)
+            .and_then(|value| value.parse::<NonZeroU64>().ok()),
+        idempotency_key_ttl_seconds: environment_value(IDEMPOTENCY_KEY_TTL_SECONDS_ENV)
             .and_then(|value| value.parse::<NonZeroU64>().ok()),
     }
 }
@@ -212,5 +225,32 @@ mod tests {
         ] {
             assert!(toml::from_str::<ResponsesFileConfig>(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn idempotency_records_are_off_until_a_lifetime_is_set() {
+        assert_eq!(
+            resolve_idempotency_key_ttl(&ResponsesFileConfig::default(), no_env).unwrap(),
+            None
+        );
+        let file: ResponsesFileConfig = toml::from_str("idempotency_key_ttl_seconds = 60").unwrap();
+        assert_eq!(
+            resolve_idempotency_key_ttl(&file, no_env).unwrap(),
+            Some(Duration::from_secs(60))
+        );
+        assert!(
+            toml::to_string(&file)
+                .unwrap()
+                .contains("idempotency_key_ttl_seconds = 60")
+        );
+        let env = |name: &str| (name == IDEMPOTENCY_KEY_TTL_SECONDS_ENV).then(|| "5".to_owned());
+        assert_eq!(
+            resolve_idempotency_key_ttl(&file, env).unwrap(),
+            Some(Duration::from_secs(5))
+        );
+        let zero = |name: &str| (name == IDEMPOTENCY_KEY_TTL_SECONDS_ENV).then(|| "0".to_owned());
+        let error = resolve_idempotency_key_ttl(&file, zero).unwrap_err();
+        assert!(error.to_string().contains(IDEMPOTENCY_KEY_TTL_SECONDS_ENV), "{error}");
+        assert!(toml::from_str::<ResponsesFileConfig>("idempotency_key_ttl_seconds = 0").is_err());
     }
 }

@@ -3,6 +3,7 @@
 pub mod background;
 pub mod conversation;
 pub mod errors;
+pub mod idempotency_key;
 pub mod item;
 pub mod message_thread;
 pub mod response;

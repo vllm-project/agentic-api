@@ -1,30 +1,46 @@
 use axum::extract::{Path, RawQuery, Request, State};
-use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use either::Either;
 use tracing::debug;
 
 use std::sync::Arc;
 
-use agentic_core::executor::{BackgroundError, ExecuteRequest, compact_response as execute_compaction};
+use agentic_core::executor::{
+    BackgroundError, ExecuteRequest, IdempotencyClaim, compact_response as execute_compaction,
+};
 use agentic_core::proxy::{ProxyAuth, upstream_request_headers};
 use agentic_core::types::io::DeletedResponse;
 use agentic_core::types::request_response::{CompactRequest, RequestPayload};
 
-use super::super::common::{executor_error_response, read_json, sse_response};
+use super::super::common::{executor_error_response, extract_json, read_bytes, read_json, sse_response};
+use super::idempotency::{self, Admission, complete_at_end};
 use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
 
-async fn execute_responses(state: &AppState, parts: Parts, payload: RequestPayload) -> Response {
-    let headers = upstream_request_headers(&parts.headers, &state.proxy_state.config, ProxyAuth::OpenAiBearer);
+async fn execute_responses(
+    state: &AppState,
+    headers: reqwest::header::HeaderMap,
+    payload: RequestPayload,
+    claim: Option<IdempotencyClaim>,
+) -> Response {
     match ExecuteRequest::new(payload, Arc::clone(&state.exec_ctx))
         .with_upstream_headers(headers)
         .run_http()
         .await
     {
-        Ok(Either::Left(response_payload)) => axum::Json(response_payload).into_response(),
-        Ok(Either::Right(stream)) => sse_response(stream),
-        Err(e) => executor_error_response(e),
+        Ok(Either::Left(response_payload)) => {
+            if let Some(claim) = claim {
+                claim.complete(Some(response_payload.id.clone())).await;
+            }
+            axum::Json(response_payload).into_response()
+        }
+        Ok(Either::Right(stream)) => sse_response(complete_at_end(stream, claim)),
+        Err(e) => {
+            if let Some(claim) = claim {
+                claim.release().await;
+            }
+            executor_error_response(e)
+        }
     }
 }
 
@@ -39,14 +55,22 @@ async fn execute_responses(state: &AppState, parts: Parts, payload: RequestPaylo
                 (() = "text/event-stream"),
             )),
         (status = 400, description = "Invalid request", body = crate::openapi::ApiErrorResponse),
+        (status = 409, description = "This `Idempotency-Key` was used with a different request body, its request is in progress (with `Retry-After`), or it finished as a stream, which is not replayed", body = crate::openapi::ApiErrorResponse),
         (status = 502, description = "Upstream error", body = crate::openapi::ApiErrorResponse),
+    ),
+    params(
+        ("Idempotency-Key" = Option<String>, Header, description = "When the deployment keeps idempotency records, a retry of a `store: true` request with the same key and body returns the stored response instead of running it again"),
     ),
     security(("bearer_auth" = [])),
     tag = "responses",
 ))]
 pub async fn responses(State(state): State<AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
-    let payload: RequestPayload = match read_json(body, state.max_request_body_size).await {
+    let bytes = match read_bytes(body, state.max_request_body_size).await {
+        Ok(bytes) => bytes,
+        Err(response) => return response,
+    };
+    let payload: RequestPayload = match extract_json(&bytes) {
         Ok(payload) => payload,
         Err(response) => return response,
     };
@@ -64,7 +88,13 @@ pub async fn responses(State(state): State<AppState>, req: Request) -> Response 
         "executing HTTP responses request"
     );
 
-    execute_responses(&state, parts, payload).await
+    let mut headers = upstream_request_headers(&parts.headers, &state.proxy_state.config, ProxyAuth::OpenAiBearer);
+    let admission = idempotency::admit(&state, &parts, &mut headers, &bytes, &payload).await;
+    drop(bytes);
+    match admission {
+        Admission::Run(claim) => execute_responses(&state, headers, payload, claim).await,
+        Admission::Respond(response) => response,
+    }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(

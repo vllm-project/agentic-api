@@ -24,6 +24,17 @@ impl IncludeQuery {
         )
     }
 
+    /// The expansions a create request named in its `include` member; unknown values select nothing.
+    pub(super) fn from_request(include: Option<&[String]>) -> Self {
+        Self(
+            include
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|value| value.parse().ok())
+                .collect(),
+        )
+    }
+
     pub(super) fn response<T: ApplyInclude + Serialize>(self, mut payload: T) -> Response {
         payload.apply_include(&self.0);
         axum::Json(payload).into_response()

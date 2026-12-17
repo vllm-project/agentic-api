@@ -4,6 +4,7 @@ pub(crate) mod conversation_items;
 pub(crate) mod conversations;
 pub(crate) mod embeddings;
 pub(crate) mod file_search;
+mod idempotency;
 pub(crate) mod items;
 pub(crate) mod messages;
 pub(crate) mod models;

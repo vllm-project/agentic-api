@@ -1429,3 +1429,84 @@ async fn retrieval_uses_oidc_instead_of_the_configured_upstream_key() {
     drop(gateway);
     exec.storage_pool().unwrap().close().await;
 }
+
+#[tokio::test]
+async fn idempotency_key_replays_for_a_refreshed_token_but_not_for_another_subject() {
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let upstream_calls = std::sync::Arc::clone(&calls);
+    let upstream = Router::new().route(
+        "/v1/responses",
+        post(move || {
+            let index = upstream_calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                Json(json!({
+                    "id": format!("resp_upstream_{index}"), "object": "response", "created_at": 1,
+                    "model": "test-model", "status": "completed",
+                    "output": [{"type": "message", "id": format!("msg_{index}"), "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": "answer", "annotations": []}]}],
+                    "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+                }))
+            }
+        }),
+    );
+    let upstream = spawn_router(upstream).await;
+    let (issuer, private_key, _public_jwk, _jwks_requests, _provider) = spawn_oidc_provider().await;
+    let database = tempfile::tempdir().unwrap();
+    let mut config = test_config(&format!("http://{}", upstream.address));
+    config.db_url = Some(format!("sqlite://{}", database.path().join("idempotency.db").display()));
+    config.responses.idempotency_key_ttl = Some(std::time::Duration::from_secs(3600));
+    let mut state = test_state(&config).await;
+    state.exec_ctx = std::sync::Arc::new(
+        agentic_core::executor::ExecutionContext::from_config(&config)
+            .await
+            .unwrap(),
+    );
+    let gateway = spawn_router(build_router_with_auth(
+        state,
+        &ServerConfig {
+            cors_allowed_origins: Vec::new(),
+            #[cfg(feature = "openapi")]
+            enable_openapi_docs: false,
+            rate_limit: None,
+        },
+        Some(discover_test_authenticator(&issuer).await),
+    ))
+    .await;
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some("test-key".to_owned());
+    let token = |subject: &str, lifetime: u64| {
+        custom_identity_token(
+            &header,
+            &json!({"iss": issuer, "sub": subject, "aud": TEST_AUDIENCE,
+                "exp": jsonwebtoken::get_current_timestamp() + lifetime}),
+            &private_key,
+        )
+    };
+    let client = reqwest::Client::new();
+    let create = |bearer: String| {
+        client
+            .post(format!("http://{}/v1/responses", gateway.address))
+            .bearer_auth(bearer)
+            .header("Idempotency-Key", "k1")
+            .json(&json!({"model": "test-model", "input": "hi"}))
+            .send()
+    };
+
+    let first = create(token("alice", 300)).await.unwrap();
+    assert_eq!(first.status(), reqwest::StatusCode::OK);
+    let first: Value = first.json().await.unwrap();
+    let refreshed = create(token("alice", 600)).await.unwrap();
+    let status = refreshed.status();
+    let refreshed: Value = refreshed.json().await.unwrap();
+    assert_eq!(status, reqwest::StatusCode::OK, "{refreshed}");
+    assert_eq!(
+        refreshed["id"], first["id"],
+        "a refreshed token replays the original response"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let other: Value = create(token("bob", 300)).await.unwrap().json().await.unwrap();
+    assert_ne!(other["id"], first["id"], "another subject's key is its own");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}

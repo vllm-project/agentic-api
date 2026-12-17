@@ -2,8 +2,8 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 63;
-pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 21;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 70;
+pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 24;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
 pub(super) async fn postgres_required_schema_column_count<'e, E>(executor: E) -> DbResult<i64>
@@ -75,7 +75,14 @@ where
                  ('message_threads', 'state', 'text', 'NO'), \
                  ('message_threads', 'lease_token', 'text', 'YES'), \
                  ('message_threads', 'lease_until', 'bigint', 'NO'), \
-                 ('message_threads', 'expires_at', 'bigint', 'NO') \
+                 ('message_threads', 'expires_at', 'bigint', 'NO'), \
+                 ('idempotency_keys', 'key_hash', 'text', 'NO'), \
+                 ('idempotency_keys', 'request_hash', 'text', 'NO'), \
+                 ('idempotency_keys', 'state', 'text', 'NO'), \
+                 ('idempotency_keys', 'lease_token', 'text', 'YES'), \
+                 ('idempotency_keys', 'lease_until', 'bigint', 'NO'), \
+                 ('idempotency_keys', 'response_id', 'text', 'YES'), \
+                 ('idempotency_keys', 'expires_at', 'bigint', 'NO') \
          ) \
          SELECT COUNT(*) \
          FROM required \
@@ -110,6 +117,9 @@ where
                  ('message_threads', 'c', 'CHECK ((state = ANY (ARRAY[''ready''::text, ''in_flight''::text, ''consumed''::text])))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''consumed''::text) AND (checkpoint IS NULL)) OR ((state <> ''consumed''::text) AND (checkpoint IS NOT NULL))))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''in_flight''::text) AND (lease_token IS NOT NULL)) OR ((state <> ''in_flight''::text) AND (lease_token IS NULL))))'), \
+                 ('idempotency_keys', 'p', 'PRIMARY KEY (key_hash)'), \
+                 ('idempotency_keys', 'c', 'CHECK ((state = ANY (ARRAY[''in_flight''::text, ''completed''::text])))'), \
+                 ('idempotency_keys', 'c', 'CHECK ((((state = ''in_flight''::text) AND (lease_token IS NOT NULL)) OR ((state <> ''in_flight''::text) AND (lease_token IS NULL))))'), \
                  ('conversations', 'p', 'PRIMARY KEY (id)'), \
                  ('items', 'p', 'PRIMARY KEY (id)'), \
                  ('responses', 'p', 'PRIMARY KEY (id)'), \

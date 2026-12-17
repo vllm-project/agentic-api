@@ -11,6 +11,10 @@
       "limit": 648,
       "reason": "The gateway-executed web_fetch settings join the shared tool runtime configuration beside the web-search provider and code-interpreter limits, and the web_search provider enum now also selects SearXNG and Serply."
     },
+    "crates/agentic-server-core/src/executor/error.rs": {
+      "limit": 505,
+      "reason": "Idempotency-Key rejections join the error envelope as one delegating variant beside BackgroundError, so their status, type, and code stay on the single ExecutorError mapping (#658)."
+    },
     "crates/agentic-server-core/src/tool/registry.rs": {
       "limit": 567,
       "reason": "The web_fetch executor binds through the existing registry validation and executor registration flow, like the code interpreter; async client tools record their marker on the shared catalog entry."

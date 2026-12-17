@@ -217,7 +217,7 @@ impl From<&ExecutorError> for FailureCategory {
             | ExecutorError::UnsupportedParameter(_) => Self::InvalidRequest,
             ExecutorError::PayloadTooLarge(_) => Self::PayloadTooLarge,
             ExecutorError::ResourceLimitExceeded { .. } => Self::ResourceLimit,
-            ExecutorError::Conflict(_) => Self::Conflict,
+            ExecutorError::Conflict(_) | ExecutorError::Idempotency(_) => Self::Conflict,
             ExecutorError::CompactionFailed { .. } => Self::Compaction,
             ExecutorError::Tool(_) | ExecutorError::McpListToolsFailed(_) => Self::Tool,
             ExecutorError::StreamProducerPanicked => Self::Panic,

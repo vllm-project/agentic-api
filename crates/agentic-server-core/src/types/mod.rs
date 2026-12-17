@@ -46,6 +46,8 @@ pub use tools::{
 pub mod agent_commands;
 pub mod agent_tree;
 
+pub mod idempotency;
+
 pub mod injection;
 
 pub mod session_id;

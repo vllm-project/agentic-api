@@ -300,6 +300,10 @@ the older pods reject `background: true`, answer `POST /v1/responses/{response_i
 continue from a running background response as if it had no history; finish the rollout before clients rely on
 background mode.
 
+The idempotency migration (`0015_idempotency_keys.sql`) only creates a new table, so it also permits a rolling update.
+Until every pod runs the new release, older pods forward `Idempotency-Key` upstream and do not record it; enable
+`idempotency_key_ttl_seconds` only after the rollout finishes.
+
 Background jobs run in the pod that admitted them. Stopping a pod stops its jobs: the bounded drain records each
 running or queued background response `failed`, so a rolling update or scale-down fails in-flight background
 responses and clients must retry them. A pod that exits without draining leaves rows that another pod fails once their
@@ -308,7 +312,7 @@ must agree to within a few seconds. See [background mode](../api/index.md#backgr
 
 For a supervisor-managed schema:
 
-1. apply all missing repository migrations in order through `0014_background_responses.sql`, including
+1. apply all missing repository migrations in order through `0015_idempotency_keys.sql`, including
    `0013_file_search_purpose.sql`, in a release job before updating the Deployment;
 2. verify the target schema and any required compatibility upgrades;
 3. set `AGENTIC_API_SCHEMA_READY=1` in the gateway ConfigMap; and

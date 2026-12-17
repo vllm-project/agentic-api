@@ -309,6 +309,14 @@ jobs:
       - name: Verify Messages thread persistence and concurrent gateway instances
         run: cargo test -p agentic-server-core --test messages_thread_storage_test
 
+      - name: Verify Idempotency-Key records and concurrent gateway instances
+        run: cargo test -p agentic-server-core --test idempotency_storage_test
+
+      - name: Verify Idempotency-Key HTTP replay, conflicts, and release on PostgreSQL
+        env:
+          AGENTIC_BACKGROUND_TEST_POSTGRES_URL: ${{ env.TEST_POSTGRES_URL }}
+        run: cargo test -p agentic-server --test idempotency_test
+
       - name: Verify Messages HTTP thread continuations and gateway restart
         run: cargo test -p agentic-server --test messages_threads_test --test messages_threads_cassette_test
 
