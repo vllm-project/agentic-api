@@ -142,6 +142,8 @@ fn keep_offered_tool_choice(request: &mut UpstreamRequest<'_>) {
         AllowedTool::Function { name } => offered
             .iter()
             .any(|UpstreamTool::Function(function)| function.name == name.as_str()),
+        // Lowering already turned custom, built-in and MCP entries into function entries. An unknown entry type is
+        // forwarded as sent, as on the first round; the gateway does not know which tool it names.
         AllowedTool::Custom { .. }
         | AllowedTool::BuiltIn(_)
         | AllowedTool::Mcp { .. }

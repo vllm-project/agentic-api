@@ -1126,7 +1126,9 @@ separate `UpstreamRequest`, lowering tool declarations and selectors into the fo
 the model understands and omitting gateway-managed state fields. It does not replace
 `enriched_request.tools` with those lowered schemas. `upstream.rs` can then filter
 withheld tools or append agent guidance to the temporary upstream request without
-changing the retained public declarations or canonical history.
+changing the retained public declarations or canonical history. When it withholds
+tools, it also narrows an `allowed_tools` selector to the functions still sent: `none`
+when the list allowed only withheld tools, and no selector when no tools are left.
 
 `AgentPipeline` owns ingestion and delivery across inference rounds. Request settings
 remain on `RequestContext`; the pipeline has no separate `tool_choice` field.

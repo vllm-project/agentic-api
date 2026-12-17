@@ -561,11 +561,12 @@ OpenAI reference recordings under `crates/agentic-server-core/tests/cassettes/ma
   requests and on WebSocket requests.
 - A call over the limit is not executed. The model receives
   `{"error":"UserError: Reached tool call limit of N"}` as its tool call output, and later
-  rounds of the response no longer offer gateway-executed built-in tools. One
-  refused call stays in the output: the first refused `web_search_call` ends at
-  `searching` or `code_interpreter_call` at `interpreting`, without a completed
-  event. Refused MCP calls and every other refused call are omitted. The response
-  still completes normally.
+  rounds of the response no longer offer gateway-executed built-in tools. An `allowed_tools`
+  `tool_choice` then names only the tools still offered, and runs as `none` when it allowed
+  only built-in tools. One refused call stays in the output: the first refused
+  `web_search_call` ends at `searching` or `code_interpreter_call` at `interpreting`,
+  without a completed event. Refused MCP calls and every other refused call are
+  omitted. The response still completes normally.
 - Every response echoes `max_tool_calls` (`null` when unset). The value applies
   to one response and is not inherited through `previous_response_id`.
 - The gateway enforces the limit and does not forward it upstream. Multi-agent

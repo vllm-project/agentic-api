@@ -579,7 +579,7 @@ async fn a_failed_call_spends_the_budget_shared_across_tool_kinds() {
 async fn allowed_tools_after_a_refusal_names_only_the_tools_still_offered() {
     let web_search = json!({"type": "web_search"});
     let get_weather = json!({"type": "function", "name": "get_weather", "parameters": {"type": "object"}});
-    for (tools, allowed, follow_up) in [
+    for (case, stream) in [
         (
             json!([web_search, get_weather]),
             json!([{"type": "web_search"}]),
@@ -591,30 +591,49 @@ async fn allowed_tools_after_a_refusal_names_only_the_tools_still_offered() {
             json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "get_weather"}]}),
         ),
         (json!([web_search]), json!([{"type": "web_search"}]), Value::Null),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|case| [false, true].map(|stream| (case.clone(), stream)))
+    {
+        let (tools, allowed, follow_up) = case;
         let (search_url, searches) = spawn_counting_search().await;
-        let llm = support::MockServer::start_deque(vec![
-            calls_response(&[("web_search", "a"), ("web_search", "b")]),
-            support::text_response("done"),
-        ])
-        .await;
+        let responses = if stream {
+            vec![calls_sse_response(&["a", "b"]), text_sse_response("done")]
+        } else {
+            vec![
+                calls_response(&[("web_search", "a"), ("web_search", "b")]),
+                support::text_response("done"),
+            ]
+        };
+        let llm = support::MockServer::start_deque(responses).await;
         let exec_ctx = execution_context(llm.url(), &search_url).await;
-        let mut payload = request(Some(1), false, None);
+        let mut payload = request(Some(1), stream, None);
         payload.tools = Some(serde_json::from_value(tools.clone()).unwrap());
         payload.tool_choice = Some(
             serde_json::from_value(json!({"type": "allowed_tools", "mode": "required", "tools": allowed})).unwrap(),
         );
 
-        let response = run_blocking(&exec_ctx, payload).await;
+        let status = if stream {
+            let Either::Right(events) = ExecuteRequest::new(payload, Arc::clone(&exec_ctx)).run().await.unwrap() else {
+                panic!("expected a streaming response");
+            };
+            let chunks: Vec<String> = events.collect().await;
+            support::streamed_sse_events(&chunks)
+                .into_iter()
+                .find(|event| event["type"] == "response.completed")
+                .map(|event| event["response"]["status"].clone())
+        } else {
+            Some(json!(run_blocking(&exec_ctx, payload).await.status))
+        };
 
-        assert_eq!(response.status, "completed", "{allowed}");
+        assert_eq!(status, Some(json!("completed")), "{allowed} stream={stream}");
         assert_eq!(
             searches.load(Ordering::SeqCst),
             1,
             "the second search is refused: {allowed}"
         );
         let bodies = llm.request_bodies().await;
-        assert_eq!(bodies.len(), 2, "{allowed}");
+        assert_eq!(bodies.len(), 2, "{allowed} stream={stream}");
         let offered: Vec<_> = bodies[1]["tools"]
             .as_array()
             .map(|tools| tools.iter().map(|tool| tool["name"].clone()).collect())
@@ -623,7 +642,7 @@ async fn allowed_tools_after_a_refusal_names_only_the_tools_still_offered() {
         assert_eq!(
             bodies[1].get("tool_choice").cloned().unwrap_or(Value::Null),
             follow_up,
-            "{allowed}: the final round's selector names only offered tools"
+            "{allowed} stream={stream}: the final round's selector names only offered tools"
         );
     }
 }
