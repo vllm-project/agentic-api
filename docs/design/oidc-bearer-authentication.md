@@ -58,6 +58,18 @@ principal. Tenant and persisted-state authorization remain follow-up work under
 For WebSockets, authentication occurs during the HTTP upgrade. The validated expiration is retained with the
 principal, and the gateway rejects new `response.create` messages after the token expires (including clock skew).
 
+## Stored response ownership
+
+Stored responses are owned by the tenant derived from the verified principal as an opaque issuer/subject digest;
+requests authenticated with the shared API key, or with authentication disabled, use `default_tenant`. Rows written
+before migration `0015_response_tenant_scoping.sql` record no owner and are assigned to `default_tenant`. An OIDC
+principal therefore receives not-found for its pre-upgrade responses until an operator reassigns them with
+`agentic-server reassign-tenant --issuer <issuer> --subject <subject> --response-id <id>...`, which moves the selected
+responses, their `previous_response_id` chain, and their history items in one transaction and refuses conversation
+turns, active background responses, and rows owned by another tenant. See the
+[Kubernetes migration policy](../deploying/kubernetes.md#choose-a-migration-policy) and
+[ARCHITECTURE.md](https://github.com/vllm-project/agentic-api/blob/main/ARCHITECTURE.md#enforcing-storage-ownership).
+
 ## Credential separation
 
 The verified identity token is consumed at the gateway and is never forwarded to the inference service. OpenAI-style

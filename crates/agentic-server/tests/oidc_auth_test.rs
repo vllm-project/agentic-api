@@ -1399,7 +1399,17 @@ struct StoredOidcGateway {
     expected: Value,
 }
 
+#[derive(Clone, Copy)]
+enum StoredResponseOwner {
+    Principal,
+    DefaultTenant,
+}
+
 async fn gateway_with_a_stored_response() -> StoredOidcGateway {
+    gateway_with_stored_response(StoredResponseOwner::Principal).await
+}
+
+async fn gateway_with_stored_response(owner: StoredResponseOwner) -> StoredOidcGateway {
     let (issuer, private_key, _public_jwk, _jwks_requests, _provider) = spawn_oidc_provider().await;
     let authenticator = discover_test_authenticator(&issuer).await;
     let mut config = test_config("http://127.0.0.1:9");
@@ -1416,7 +1426,10 @@ async fn gateway_with_a_stored_response() -> StoredOidcGateway {
     let payload: agentic_core::types::request_response::ResponsePayload = serde_json::from_value(snapshot).unwrap();
     let expected = serde_json::to_value(&payload).unwrap();
     let store = agentic_core::storage::ResponseStore::new(std::sync::Arc::new(exec.storage_pool().unwrap().clone()));
-    let tenant = agentic_core::types::tenant::principal_tenant_id(&issuer, "github-user-123");
+    let tenant = match owner {
+        StoredResponseOwner::Principal => agentic_core::types::tenant::principal_tenant_id(&issuer, "github-user-123"),
+        StoredResponseOwner::DefaultTenant => agentic_core::types::tenant::DEFAULT_TENANT_ID.to_owned(),
+    };
     store
         .persist(
             &tenant,
@@ -1481,6 +1494,52 @@ async fn retrieval_uses_oidc_instead_of_the_configured_upstream_key() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.json::<Value>().await.unwrap(), fixture.expected);
     // Another authenticated principal does not own the stored response and cannot see it exists.
+    let response = client
+        .get(&url)
+        .bearer_auth(other_principal_token(&fixture.issuer, &fixture.private_key))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn pre_upgrade_response_is_recovered_by_operator_reassignment() {
+    let fixture = gateway_with_stored_response(StoredResponseOwner::DefaultTenant).await;
+    let client = reqwest::Client::new();
+    let url = format!("http://{}/v1/responses/resp_private", fixture.gateway.address);
+    let owner = fixture.owner_token();
+    let continuation = |id: &str| {
+        client
+            .post(format!("http://{}/v1/responses", fixture.gateway.address))
+            .bearer_auth(&owner)
+            .json(&json!({"model": "test-model", "input": "continue", "previous_response_id": id}))
+    };
+
+    // Migration 0015 assigns rows written before tenant scoping to the default tenant, so the OIDC principal
+    // receives not-found and cannot continue its own pre-upgrade response.
+    let response = client.get(&url).bearer_auth(&owner).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = continuation("resp_private").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let tenant = agentic_core::types::tenant::principal_tenant_id(&fixture.issuer, "github-user-123");
+    let store =
+        agentic_core::storage::ResponseStore::new(std::sync::Arc::new(fixture.exec.storage_pool().unwrap().clone()));
+    let moved = store
+        .reassign_legacy_responses(&tenant, &["resp_private".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(moved, vec!["resp_private".to_owned()]);
+
+    let response = client.get(&url).bearer_auth(&owner).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Value>().await.unwrap(), fixture.expected);
+    // Continuation now reaches the (unreachable) upstream instead of failing storage lookup.
+    let response = continuation("resp_private").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    // Reassignment does not expose the response to another principal.
     let response = client
         .get(&url)
         .bearer_auth(other_principal_token(&fixture.issuer, &fixture.private_key))
