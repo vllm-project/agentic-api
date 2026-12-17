@@ -11,7 +11,6 @@ use super::{
     CustomToolCallOutputMessage, FunctionToolResultMessage, InputContent, InputItem, InputMessage, InputMessageContent,
     ResponsesInput, ToolCallOutput, ToolOutputContent, allows_empty_message,
 };
-use crate::types::io::computer::ScreenshotWindow;
 use crate::types::io::{ComputerItemError, InOutItem, OutputItem};
 
 impl ResponsesInput {
@@ -74,106 +73,6 @@ impl fmt::Display for InputValidationError {
                  'file_id' or 'image_url'."
             ),
             MessageContentError::ComputerActions { .. } => write!(f, "{}", self.source),
-        }
-    }
-}
-
-/// One `file_id` reference in the request input and where it appears.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FileReference {
-    /// The client's `file_id`.
-    pub(crate) file_id: String,
-    /// The wire part type that carries the reference: `input_file` or `input_image`.
-    pub(crate) part: &'static str,
-    /// The request position: `input[i].content[p]` or `input[i].output[p]`.
-    pub(crate) location: String,
-}
-
-/// Every `file_id` reference in `input`, in request order, with its position.
-///
-/// Carried compaction windows are expanded so a restored window's retained messages are
-/// included. The executor resolves each reference before building the model-facing request;
-/// split execution rejects input that has any.
-pub(crate) fn file_references(input: &ResponsesInput) -> Vec<FileReference> {
-    collect_file_references(input, false)
-}
-
-/// [`file_references`] without the screenshots the model is no longer sent (see [`ScreenshotWindow`]).
-pub(crate) fn model_file_references(input: &ResponsesInput) -> Vec<FileReference> {
-    collect_file_references(input, true)
-}
-
-fn collect_file_references(input: &ResponsesInput, windowed: bool) -> Vec<FileReference> {
-    let items = expand_carried_windows(input.input_items());
-    let mut window = if windowed {
-        ScreenshotWindow::over(items.iter().map(AsRef::as_ref))
-    } else {
-        ScreenshotWindow::default()
-    };
-    let mut references = Vec::new();
-    for (item_index, item) in items.iter().enumerate() {
-        if window.outdated(item) {
-            continue;
-        }
-        match item.as_ref() {
-            InputItem::Message(message) => collect_message_references(message, item_index, &mut references),
-            InputItem::FunctionCallOutput(output) => {
-                collect_tool_output_references(&output.output, item_index, &mut references);
-            }
-            InputItem::CustomToolCallOutput(output) => {
-                collect_tool_output_references(&output.output, item_index, &mut references);
-            }
-            InputItem::ComputerCallOutput(output) => {
-                if let Some(file_id) = output.output.image().file_id.as_deref() {
-                    references.push(FileReference {
-                        file_id: file_id.to_owned(),
-                        part: "computer_screenshot",
-                        location: format!("input[{item_index}].output"),
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    references
-}
-
-fn collect_message_references(message: &InputMessage, item_index: usize, references: &mut Vec<FileReference>) {
-    let InputMessageContent::Parts(parts) = &message.content else {
-        return;
-    };
-    for (part_index, part) in parts.iter().enumerate() {
-        let reference = match part {
-            InputContent::InputFile(file) => file.file_id.as_deref().map(|file_id| (file_id, "input_file")),
-            InputContent::InputImage(image) => image.file_id.as_deref().map(|file_id| (file_id, "input_image")),
-            _ => None,
-        };
-        if let Some((file_id, part)) = reference {
-            references.push(FileReference {
-                file_id: file_id.to_owned(),
-                part,
-                location: content_location(item_index, part_index),
-            });
-        }
-    }
-}
-
-fn collect_tool_output_references(output: &ToolCallOutput, item_index: usize, references: &mut Vec<FileReference>) {
-    let ToolCallOutput::Content(parts) = output else {
-        return;
-    };
-    for (part_index, part) in parts.iter().enumerate() {
-        let reference = match part {
-            ToolOutputContent::InputFile(file) => file.file_id.as_deref().map(|file_id| (file_id, "input_file")),
-            ToolOutputContent::InputImage(image) => image.file_id.as_deref().map(|file_id| (file_id, "input_image")),
-            ToolOutputContent::InputText(_) => None,
-        };
-        if let Some((file_id, part)) = reference {
-            references.push(FileReference {
-                file_id: file_id.to_owned(),
-                part,
-                location: output_location(item_index, part_index),
-            });
         }
     }
 }
@@ -277,11 +176,11 @@ impl InputValidationError {
     }
 }
 
-fn content_location(item_index: usize, part_index: usize) -> String {
+pub(super) fn content_location(item_index: usize, part_index: usize) -> String {
     format!("input[{item_index}].content[{part_index}]")
 }
 
-fn output_location(item_index: usize, part_index: usize) -> String {
+pub(super) fn output_location(item_index: usize, part_index: usize) -> String {
     format!("input[{item_index}].output[{part_index}]")
 }
 

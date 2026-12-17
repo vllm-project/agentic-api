@@ -288,3 +288,50 @@ fn assert_sends_the_latest_three(request: &RequestPayload, file_ids: &[&str]) {
         assert_eq!(latest[0]["image_url"], "data:image/png;base64,cG5n");
     }
 }
+
+#[test]
+fn an_outdated_computer_output_keeps_its_other_attachments() {
+    // Four of this response's own computer outputs; the oldest also attaches a file, which the model is still sent.
+    let mut input = Vec::new();
+    for index in 0..4 {
+        input.push(
+            json!({"type": "function_call", "call_id": format!("call_{index}"), "name": COMPUTER_FUNCTION_NAME,
+            "arguments": "{}"}),
+        );
+        let mut parts = vec![json!({"type": "input_image", "image_url": "data:image/png;base64,AA=="})];
+        if index == 0 {
+            parts = vec![
+                json!({"type": "input_image", "file_id": "file-shot"}),
+                json!({"type": "input_file", "file_id": "file-notes"}),
+            ];
+        }
+        input.push(json!({"type": "function_call_output", "call_id": format!("call_{index}"), "output": parts}));
+    }
+    let request: RequestPayload = serde_json::from_value(json!({"model": "test-model", "input": input})).unwrap();
+
+    let resolved: Vec<String> = model_file_references(&request.input)
+        .into_iter()
+        .map(|reference| reference.file_id)
+        .collect();
+    assert_eq!(
+        resolved,
+        ["file-notes"],
+        "the outdated image is not read, its attachment is"
+    );
+
+    let notes = FileObject {
+        id: "file-notes".to_owned(),
+        object: "file".to_owned(),
+        bytes: 5,
+        created_at: 0,
+        filename: "notes.txt".to_owned(),
+        purpose: "assistants".to_owned(),
+        status: "processed".to_owned(),
+    };
+    let files = ResolvedFiles::from([("file-notes".to_owned(), (notes, b"hello".to_vec()))]);
+    let model = serde_json::to_value(request.input.normalized_model_input(&[], &files).unwrap()).unwrap();
+    let oldest = model[1]["output"].to_string();
+    assert!(oldest.contains(SCREENSHOT_NOT_RETAINED), "{oldest}");
+    assert!(!oldest.contains("input_image"), "{oldest}");
+    assert!(oldest.contains("hello"), "the attachment is inlined: {oldest}");
+}
