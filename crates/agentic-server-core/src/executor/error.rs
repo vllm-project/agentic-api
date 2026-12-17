@@ -4,7 +4,7 @@ use thiserror::Error;
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
 use crate::executor::modes::idempotency::IdempotencyError;
-use crate::tool::{ToolError, UpstreamRequestError};
+use crate::tool::{ToolChoiceSelector, ToolError, UpstreamRequestError};
 use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
 use crate::types::io::ClientItemError;
@@ -250,7 +250,8 @@ impl ExecutorError {
                 ToolError::Config(_)
                 | ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. },
+                | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. },
             )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
@@ -304,7 +305,8 @@ impl ExecutorError {
                 ToolError::Config(_)
                 | ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. },
+                | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. },
             )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
@@ -364,6 +366,7 @@ impl ExecutorError {
             Self::UnsupportedValue { code, .. } => code.unwrap_or("unsupported_value"),
             Self::UnsupportedParameter(error) => error.code(),
             Self::Tool(ToolError::UnknownParameter { .. }) => "unknown_parameter",
+            Self::Tool(ToolError::ToolChoiceNotFound { .. }) => "validation_error",
             Self::McpListToolsFailed(_) => "http_error",
             other => other.error_type(),
         }
@@ -382,6 +385,7 @@ impl ExecutorError {
                 _ => None,
             },
             Self::Tool(ToolError::UnknownParameter { param }) => Some(param),
+            Self::Tool(ToolError::ToolChoiceNotFound { .. }) => Some("tool_choice"),
             Self::UnsupportedValue { param, .. } => param.as_deref(),
             Self::Storage(StorageError::ItemAlreadyInConversation) => Some("items"),
             Self::Storage(StorageError::ItemConflict) => Some("item"),
@@ -417,7 +421,8 @@ impl ExecutorError {
             Self::Tool(
                 error @ (ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }),
+                | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. }),
             ) => error.to_string(),
             other => other.to_string(),
         }
@@ -430,6 +435,11 @@ impl ExecutorError {
             Self::Tool(
                 ToolError::MissingOutput { .. }
                     | ToolError::UnknownCallOutput { .. }
+                    // The Responses API gives only a function selector a code.
+                    | ToolError::ToolChoiceNotFound {
+                        selector: ToolChoiceSelector::HostedTool | ToolChoiceSelector::AllowedToolsEntry,
+                        ..
+                    }
                     | ToolError::FileSearch(
                         FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. }
                     )

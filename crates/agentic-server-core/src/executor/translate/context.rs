@@ -31,6 +31,9 @@ pub(in crate::executor) struct TranslationContext {
     response_tools: Option<Vec<ResponsesTool>>,
     response_tool_choice: Option<ToolChoice>,
     response_fields: StandardResponseFields,
+    /// Only a gateway-owned generation can present a missing stopped-message lifecycle. A buffered
+    /// stream supplied for persistence has already been delivered to its client.
+    pub(in crate::executor) has_stop_conditions: bool,
 }
 
 /// The changes that turn a model function call into its public form.
@@ -128,6 +131,7 @@ impl TranslationContext {
 
     pub(in crate::executor) fn with_request_fields(mut self, request: &RequestPayload) -> Self {
         self.response_fields.apply_request(request);
+        self.has_stop_conditions = request.has_stop_conditions();
         self
     }
 

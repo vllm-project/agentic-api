@@ -1,8 +1,10 @@
 use super::*;
 use crate::executor::relay::RelayLimits;
+use crate::executor::response_budget::{RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedSize};
 use crate::executor::upstream::tests::request_context;
 use crate::executor::upstream::{UpstreamBody, decode_upstream};
 use crate::tool::ToolType;
+use crate::types::io::OutputItem;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,6 +19,71 @@ fn search_context() -> TranslationContext {
         HashSet::from(["hidden".to_owned()]),
         true,
     )
+}
+
+#[tokio::test]
+async fn only_a_sampled_empty_stop_completion_materializes_a_message() {
+    for (settings, status, output_tokens, expected_items) in [
+        (json!({"stop":["END"]}), "completed", 1, 1),
+        (json!({"stop_token_ids":[7]}), "completed", 1, 1),
+        (json!({}), "completed", 1, 0),
+        (json!({"stop":null, "stop_token_ids":[]}), "completed", 1, 0),
+        (json!({"stop":"END"}), "completed", 0, 0),
+        (json!({"stop":"END"}), "incomplete", 1, 0),
+        (json!({"stop":"END"}), "failed", 1, 0),
+    ] {
+        let mut ctx = request_context();
+        ctx.enriched_request.extra = serde_json::from_value(settings.clone()).unwrap();
+        ctx.original_request.extra.clone_from(&ctx.enriched_request.extra);
+        let context = TranslationContext::default().with_request_fields(&ctx.original_request);
+        let mut agent = AgentPipeline::new(ctx, None, StreamRelay::detached(), None);
+        let mut terminal = json!({"id":"upstream","status":status,"output":[],
+            "usage":{"input_tokens":2,"output_tokens":output_tokens,"total_tokens":2+output_tokens,
+                     "input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}});
+        if status == "failed" {
+            terminal["error"] = json!({"code":"server_error","message":"failed"});
+        } else if status == "incomplete" {
+            terminal["incomplete_details"] = json!({"reason":"max_output_tokens"});
+        }
+        let events = [
+            json!({"type":"response.created","response":{"id":"upstream","status":"in_progress"}}),
+            json!({"type":"response.in_progress","response":{"id":"upstream","status":"in_progress"}}),
+            json!({"type":format!("response.{status}"),"response":terminal}),
+        ];
+        let budget = ExecutorResponseBudget::with_limit(4096);
+        let result = agent
+            .run_with_stream_body(
+                futures::stream::iter(events.iter().map(|event| Ok(line(event)))),
+                Validation::Strict,
+                context,
+                &ToolRegistry::default(),
+                0,
+                Some(budget.clone()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result.output.len(),
+            expected_items,
+            "{settings} {status} {output_tokens}"
+        );
+        if expected_items == 1 {
+            let [OutputItem::Message(message)] = result.output.as_slice() else {
+                panic!("expected a single assistant message")
+            };
+            assert_eq!(message.role, "assistant");
+            assert!(message.content.is_empty());
+            assert_eq!(
+                budget.used(),
+                RETAINED_CONTAINER_OVERHEAD_BYTES + "upstream".len() + result.output[0].retained_bytes()
+            );
+            // Split execution persists the stream its caller already delivered.
+            let (ctx, _) = agent.into_parts();
+            let wire = events.iter().map(line).collect::<Vec<_>>().join("\n");
+            let (replayed, _) = decode_upstream(ctx, UpstreamBody::Sse(&wire)).await.unwrap();
+            assert!(replayed.output.is_empty());
+        }
+    }
 }
 
 #[tokio::test]

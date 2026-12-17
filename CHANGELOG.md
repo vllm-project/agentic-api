@@ -19,8 +19,9 @@ All notable changes to Agentic API are documented here.
 - `POST /v1/responses` honours an `Idempotency-Key` header when `idempotency_key_ttl_seconds` (or
   `AGENTIC_IDEMPOTENCY_KEY_TTL_SECONDS`) is set (#658). A retry of a `store: true` request with the same key and body
   returns the stored response without running inference; another body, a duplicate while the first request runs,
-  and a retry of a streamed request return `409`. Keys belong to the OIDC principal, or else to the forwarded credential, and are
-  not forwarded upstream. Records are off by default and expire after the configured lifetime.
+  and a retry of a streamed request return `409`. Keys belong to the OIDC principal, or else to the forwarded
+  credential, and are not forwarded upstream. Records are off by default and expire after the configured lifetime.
+- Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
 
 ### Changed
 

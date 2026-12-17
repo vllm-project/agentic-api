@@ -14,8 +14,14 @@
 # The prompt asks for no tool call, so an accepted shape completes with a short message and a
 # rejected one keeps the provider's error. Every turn is kept as evidence.
 #
+# The `function-selectors` items scenario then records, in its own cassette, the `function`
+# selectors resolved against the declared tools: a single selector and an `allowed_tools` entry
+# with no `tools`, and with a function and a namespace declared, namespace members under another
+# namespace, undeclared, declared, and named without their namespace, and an undeclared function.
+#
 # ALLOWED_TOOLS_RECORD_SET=openai (default) records the OpenAI reference; =gateway records the
 # gateway at GATEWAY_URL (it must allow learn.microsoft.com for MCP); =all records both.
+# SELECTOR_SCENARIOS lists the scenarios to record (default: both).
 #
 # Usage from the repository root (OPENAI_API_KEY in the environment):
 #   bash crates/agentic-server-core/tests/cassettes/record_allowed_tools_cassettes.sh
@@ -25,19 +31,21 @@ set -euo pipefail
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPTS_DIR
 readonly BASE_DIR="${SCRIPTS_DIR}/tool_choice"
-readonly TURNS=18
+# Each scenario recorded, with its turn count.
+readonly -A SCENARIO_TURNS=([allowed-tools-selectors]=18 [function-selectors]=7)
 
 record_selectors() {
-  local endpoint_flag="$1"
-  local endpoint="$2"
-  local model="$3"
-  local output="$4"
+  local scenario="$1"
+  local endpoint_flag="$2"
+  local endpoint="$3"
+  local model="$4"
+  local output="$5"
 
-  echo "Recording allowed_tools selectors against ${endpoint} with ${model}"
+  echo "Recording ${scenario} against ${endpoint} with ${model}"
   python "${SCRIPTS_DIR}/record_cassette.py" \
     --mode items \
-    --items-scenario allowed-tools-selectors \
-    --turns "${TURNS}" \
+    --items-scenario "${scenario}" \
+    --turns "${SCENARIO_TURNS[${scenario}]}" \
     --no-stream \
     --model "${model}" \
     "${endpoint_flag}" "${endpoint}" \
@@ -50,6 +58,8 @@ main() {
   local openai_model="${OPENAI_MODEL:-gpt-5.6}"
   local gateway_url="${GATEWAY_URL:-http://localhost:9000}"
   local gateway_model="${MODEL:-Qwen/Qwen3.6-35B-A3B-FP8}"
+  local -a scenarios
+  read -r -a scenarios <<< "${SELECTOR_SCENARIOS:-allowed-tools-selectors function-selectors}"
 
   mkdir -p "${BASE_DIR}"
   if [[ "${record_set}" == "openai" || "${record_set}" == "all" ]]; then
@@ -57,12 +67,16 @@ main() {
       echo "ERROR: OPENAI_API_KEY must be set for ALLOWED_TOOLS_RECORD_SET=${record_set}" >&2
       exit 1
     fi
-    record_selectors --openai https://api.openai.com "${openai_model}" \
-      "${BASE_DIR}/allowed-tools-selectors-openai-reference-${openai_model//[\/: ]/-}-nonstreaming.yaml"
+    for scenario in "${scenarios[@]}"; do
+      record_selectors "${scenario}" --openai https://api.openai.com "${openai_model}" \
+        "${BASE_DIR}/${scenario}-openai-reference-${openai_model//[\/: ]/-}-nonstreaming.yaml"
+    done
   fi
   if [[ "${record_set}" == "gateway" || "${record_set}" == "all" ]]; then
-    record_selectors --gateway "${gateway_url}" "${gateway_model}" \
-      "${BASE_DIR}/allowed-tools-selectors-gateway-${gateway_model//[\/: ]/-}-nonstreaming.yaml"
+    for scenario in "${scenarios[@]}"; do
+      record_selectors "${scenario}" --gateway "${gateway_url}" "${gateway_model}" \
+        "${BASE_DIR}/${scenario}-gateway-${gateway_model//[\/: ]/-}-nonstreaming.yaml"
+    done
   fi
 }
 
