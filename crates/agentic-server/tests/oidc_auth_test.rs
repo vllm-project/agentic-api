@@ -1493,7 +1493,9 @@ async fn idempotency_key_replays_for_a_refreshed_token_but_not_for_another_subje
             .send()
     };
 
-    let first: Value = create(token("alice", 300)).await.unwrap().json().await.unwrap();
+    let first = create(token("alice", 300)).await.unwrap();
+    assert_eq!(first.status(), reqwest::StatusCode::OK);
+    let first: Value = first.json().await.unwrap();
     let refreshed = create(token("alice", 600)).await.unwrap();
     let status = refreshed.status();
     let refreshed: Value = refreshed.json().await.unwrap();

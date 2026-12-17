@@ -109,7 +109,7 @@ pub(super) async fn admit(
 /// A verified principal owns its keys; without one, the credential forwarded upstream does.
 fn key_scope(tenant: SessionTenant<'_>, forwarded: &reqwest::header::HeaderMap, key: &str) -> IdempotencyScope {
     let credential = match tenant {
-        // A refreshed token names the same principal, so it must not start a new key.
+        // OIDC removes the caller's credential, so the forwarded one is the gateway's own key.
         SessionTenant::Principal { .. } => None,
         SessionTenant::Default => forwarded
             .get(reqwest::header::AUTHORIZATION)
@@ -178,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn principal_keys_survive_token_refresh_and_default_keys_follow_the_credential() {
+    fn principal_keys_ignore_the_forwarded_credential_and_default_keys_follow_it() {
         let alice = SessionTenant::Principal {
             issuer: "https://issuer.example",
             subject: "alice",
