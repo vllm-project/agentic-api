@@ -42,7 +42,7 @@ pub use pool::{
     DbPool, DbResult, DbTransaction, create_pool, create_pool_with_configs, create_pool_with_schema,
     create_pool_with_schema_and_configs,
 };
-pub use response::ResponseStore;
+pub use response::{ResponseStore, reassign_legacy_responses};
 pub use schema::{PoolWithSchema, SchemaManager};
 pub use types::{
     BackgroundStatus, ConversationData, ConversationSnapshot, FinishedTurn, ItemKind, QueuedTurn, ResponseCheckpoint,

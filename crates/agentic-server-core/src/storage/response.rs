@@ -14,6 +14,8 @@ use crate::types::io::InOutItem;
 use crate::types::request_response::ResponsePayload;
 
 mod background;
+mod recovery;
+pub use recovery::reassign_legacy_responses;
 
 /// One response turn to store: its row, the history it extends, and the claim that queues a background turn.
 struct ResponseWrite<'a> {
