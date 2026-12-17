@@ -120,7 +120,7 @@ inference rounds, persistence after the last round) is attributed to it.
 | `agentic.queue.wait` | WebSocket only: seconds between admission and dispatch, or discard while queued |
 | `agentic.execution.outcome` | `completed` \| `incomplete` \| `failed` \| `cancelled` |
 | `agentic.delivery.outcome` | `delivered` \| `disconnected` \| `not_started` |
-| `error.type` | On `failed` only, a bounded category derived from the error's *kind*, never its message: `storage`, `persistence`, `conversation_locked`, `upstream_status`, `upstream_transport`, `upstream_error`, `network`, `parse`, `stream`, `not_found`, `invalid_request`, `payload_too_large`, `resource_limit`, `round_budget`, `conflict`, `compaction`, `tool`, or `panic` |
+| `error.type` | On `failed` only, a bounded category derived from the error's *kind*, never its message: `storage`, `persistence`, `conversation_locked`, `upstream_status`, `upstream_transport`, `upstream_circuit_open`, `upstream_error`, `network`, `parse`, `stream`, `not_found`, `invalid_request`, `payload_too_large`, `resource_limit`, `round_budget`, `conflict`, `compaction`, `tool`, or `panic` |
 
 Execution and delivery are recorded separately because they answer different
 questions:
@@ -217,7 +217,9 @@ the caller's outbound trace headers with that execution span's context
 without changing the request or response bytes.
 
 Proxy outcomes describe **transport**, not model execution: a non-success
-HTTP status is `failed` with `error.type=upstream_status`; successfully
+HTTP status is `failed` with `error.type=upstream_status`, except a request
+the open [circuit breaker](#upstream-circuit-breaker) refuses, which is
+`upstream_circuit_open`; successfully
 forwarding the body is `completed`/`delivered`. Streaming completion is
 detected at EOF or when the declared content length is exhausted. An early
 drop is `cancelled`/`disconnected`; a body read failure is
@@ -339,6 +341,22 @@ data.
 
 Each `response.create` is its own execution, so N requests on one connection
 record N executions and one connection.
+
+#### Upstream circuit breaker
+
+Recorded only when the [upstream circuit breaker](../guides/configuration.md#upstream-circuit-breaking) is enabled.
+
+| Instrument | Type | Unit | Attributes |
+| --- | --- | --- | --- |
+| `agentic.upstream.circuit.state` | up-down counter | `{circuit}` | `agentic.circuit.state`: `closed`, `open`, or `half_open`. The current state holds `1`. |
+| `agentic.upstream.circuit.transitions` | counter | `{transition}` | `agentic.circuit.state`: the state entered |
+
+A circuit leaves `open` on the first request after the open interval, so with no
+traffic the state stays `open` until a request arrives. A request the breaker
+rejects fails with `error.type` `upstream_circuit_open` rather than
+`upstream_status`. These instruments
+use the global meter provider, not an `ExecutorMetrics` an embedding application
+sets on its context.
 
 #### Histogram boundaries
 

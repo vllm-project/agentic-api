@@ -108,6 +108,30 @@ The limit is kept in each process's memory: with N replicas, a caller can send u
 gateway tracks up to 100,000 callers. When that many are tracked, it forgets idle callers at most once a second, and new
 callers share one bucket until a sweep frees room.
 
+## Upstream circuit open
+
+When the opt-in [upstream circuit breaker](../guides/configuration.md#upstream-circuit-breaking) is open, an inference
+request is answered at once without contacting the upstream. A request that has not streamed anything yet receives
+`503 Service Unavailable` with `retry-after` (whole seconds) and `retry-after-ms`, both rounded up. On `/v1/responses`:
+
+```json
+{"error": {"message": "the upstream circuit is open and the request was not sent; retry after 30 seconds", "type": "upstream_error", "code": "upstream_circuit_open"}}
+```
+
+The request was never sent. A call that did reach for the upstream and failed keeps its own answer: the upstream's
+status, including its own `503`, or `502`/`504` with code `upstream_error` on `/v1/responses` and `llm_unavailable`/
+`llm_timeout` on the forwarded routes. Only the code tells a rejected request from a failed one. The forwarded OpenAI
+routes, such as `/v1/chat/completions`, use `"type": "api_error"` with the same code, as their other gateway errors
+do. `/v1/messages` answers in the Anthropic format, where the message says the circuit is open:
+
+```json
+{"type": "error", "error": {"type": "api_error", "message": "the upstream circuit is open and the request was not sent; retry after 30 seconds"}}
+```
+
+A response that has already streamed an event, for example a later round or an MCP tool listing, reports the same
+error in its failure event. So does a WebSocket `response.create`, and a background job stores it in its failed
+response. None of these carry headers, so the wait is in the message.
+
 ## Chat Completions and Embeddings
 
 ### `POST /v1/chat/completions` · `POST /v1/completions` · `POST /v1/embeddings`

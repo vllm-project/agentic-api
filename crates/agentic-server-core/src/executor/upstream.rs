@@ -159,6 +159,7 @@ pub(super) async fn fetch_blocking_payload(
         upstream_json,
         &exec_ctx.responses_url(),
         &exec_ctx.client,
+        exec_ctx.upstream_breaker(),
         auth,
         exec_ctx.responses_config.max_upstream_json_bytes,
     )
@@ -226,6 +227,7 @@ pub(super) async fn fetch_stream_payload(
     let lines = async_stream::try_stream! {
         let resp = send_request(
             &exec_ctx.client,
+            exec_ctx.upstream_breaker(),
             &exec_ctx.responses_url(),
             upstream_json,
             auth.as_deref(),

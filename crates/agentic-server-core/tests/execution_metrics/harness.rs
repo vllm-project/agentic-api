@@ -104,6 +104,7 @@ const KEY_VALUES: &[(&str, &[&str])] = &[
             "conversation_locked",
             "upstream_status",
             "upstream_transport",
+            "upstream_circuit_open",
             "network",
             "parse",
             "stream",

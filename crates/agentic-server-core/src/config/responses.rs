@@ -1,6 +1,6 @@
 //! Responses resource limits and operator-configured upstream capabilities.
 
-use super::BackgroundConfig;
+use super::{BackgroundConfig, UpstreamBreakerConfig};
 use crate::error::Error;
 
 pub const DEFAULT_MAX_RETAINED_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -24,6 +24,7 @@ pub struct ResponsesConfig {
     pub max_upstream_sse_line_bytes: usize,
     pub max_stream_event_bytes: usize,
     pub background: BackgroundConfig,
+    pub upstream_breaker: UpstreamBreakerConfig,
 }
 
 impl Default for ResponsesConfig {
@@ -35,6 +36,7 @@ impl Default for ResponsesConfig {
             max_upstream_sse_line_bytes: DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES,
             max_stream_event_bytes: DEFAULT_MAX_STREAM_EVENT_BYTES,
             background: BackgroundConfig::default(),
+            upstream_breaker: UpstreamBreakerConfig::default(),
         }
     }
 }
@@ -49,7 +51,8 @@ impl ResponsesConfig {
     ///
     /// # Errors
     /// Returns [`Error::Config`] when streaming delivery, upstream line, or JSON limits
-    /// cannot admit the retained response plus wire headroom, or the background limits are invalid.
+    /// cannot admit the retained response plus wire headroom, or the upstream breaker or background
+    /// limits are invalid.
     pub fn validate(&self) -> Result<(), Error> {
         let headroom = MIN_WIRE_HEADROOM_BYTES.max(self.max_retained_bytes / 4);
         let required = self.max_retained_bytes.saturating_add(headroom);
@@ -71,6 +74,7 @@ impl ResponsesConfig {
                 self.max_upstream_json_bytes, self.max_retained_bytes, required
             )));
         }
+        self.upstream_breaker.validate()?;
         self.background.validate()
     }
 }
