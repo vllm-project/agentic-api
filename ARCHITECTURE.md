@@ -2156,6 +2156,19 @@ lists the history without the snapshot's output. Only the retrieval reads decode
 carries the parent's full response. A response stored without a snapshot, such as a `store: false` session checkpoint, remains
 usable for continuation, but GET retrieval reports a conflict rather than fabricating status, usage, or output.
 
+Stored responses are tenant-scoped. Every `ResponseStore` read and write takes the caller's tenant, and
+`responses.tenant_id` records the owner; `get`, `delete`, child extension, rehydration, input-item listing, background
+cancel, and background recovery all filter on it, so another tenant sees the same not-found as for a missing response.
+`types/tenant.rs` derives the tenant from the verified OIDC principal as an opaque digest; requests authenticated with the
+shared API key, or with authentication disabled, belong to `default_tenant`, and a client never chooses its tenant. A
+conversation turn's response inherits the conversation's tenant, and split execution carries the tenant in the signed
+`SplitContext`. Public item-ID lookups and response history items are tenant-scoped to the response's owner.
+Migration `0015_response_tenant_scoping.sql` assigns rows written before scoping to `default_tenant` because those rows
+record no owner: API-key deployments keep access, while an OIDC principal receives not-found for its pre-upgrade
+responses until an operator runs `agentic-server reassign-tenant --issuer <issuer> --subject <subject> --response-id
+<id>...`. That command reassigns the selected responses, their full `previous_response_id` chain, and their history items
+in one transaction; it refuses conversation turns, active background responses, and rows owned by another tenant.
+
 #### Enforcing storage ownership
 
 Raw row models are not part of the public crate API; store pool accessors are private; `ResponseStore::get` returns `ResponseData`, so HTTP handlers and

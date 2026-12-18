@@ -9,11 +9,13 @@ use futures::future::LocalBoxFuture;
 use crate::auth::OidcConfig;
 use crate::telemetry::{self, DEFAULT_SHUTDOWN_TIMEOUT, TelemetryConfig, TelemetryError, TelemetryGuard};
 use agentic_core::config::{
-    Config, DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, PostgresConfig, ToolRuntimeConfig, ensure_agentic_api_home,
-    normalize_base_url,
+    Config, DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, PostgresConfig, ToolRuntimeConfig, default_database_url,
+    ensure_agentic_api_home, normalize_base_url,
 };
 use agentic_core::error::Error;
+use agentic_core::storage::{create_pool_with_schema_and_configs, reassign_legacy_responses};
 use agentic_core::types::file_search::FileSearchConfig;
+use agentic_core::types::tenant::principal_tenant_id;
 use agentic_core::utils::{parse_comma_list, trim_non_empty};
 use tracing::warn;
 
@@ -132,6 +134,20 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Reassign legacy default-tenant responses to an OIDC principal's tenant
+    ReassignTenant {
+        /// OIDC issuer of the principal that owns the responses
+        #[arg(long)]
+        issuer: String,
+
+        /// OIDC subject of the principal that owns the responses
+        #[arg(long)]
+        subject: String,
+
+        /// Response ID to reassign; repeat the flag for multiple responses
+        #[arg(long = "response-id", required = true)]
+        response_ids: Vec<String>,
+    },
     /// Spawn vLLM and run the gateway in the foreground
     Serve {
         /// Model name or path
@@ -326,6 +342,11 @@ async fn run(
         return run_direct(config, gateway, agentic_home, model).await;
     }
     match command {
+        Some(Commands::ReassignTenant {
+            issuer,
+            subject,
+            response_ids,
+        }) => reassign_tenant(&common, &file_config, &issuer, &subject, &response_ids).await,
         None => {
             if model.is_some() {
                 return Err(Error::Config("--model requires agentic-server-native".to_owned()).into());
@@ -371,6 +392,30 @@ async fn run(
     }
 }
 
+async fn reassign_tenant(
+    common: &CommonArgs,
+    file_config: &FileConfig,
+    issuer: &str,
+    subject: &str,
+    response_ids: &[String],
+) -> Result<(), server::ServerError> {
+    let db_url = match common.db_url.clone().or_else(|| file_config.database_url.clone()) {
+        Some(url) => url,
+        None => default_database_url()?,
+    };
+    let (postgres, sqlite) = database_configs_from_env(&db_url)?;
+    let pool = create_pool_with_schema_and_configs(Some(&db_url), sqlite, postgres)
+        .await
+        .map_err(|error| Error::Config(format!("failed to open database for tenant reassignment: {error}")))?;
+    let tenant_id = principal_tenant_id(issuer, subject);
+    let moved = reassign_legacy_responses(pool.as_ref(), &tenant_id, response_ids).await?;
+    pool.close().await;
+    for id in &moved {
+        println!("reassigned {id} to tenant {tenant_id}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::{NonZeroU64, NonZeroUsize};
@@ -385,7 +430,7 @@ mod tests {
         parse_env_optional_duration_value, parse_env_temp_store_value, parse_env_u32_value, parse_env_u64_value,
     };
     use super::server_settings::resolve_max_request_body_size_value;
-    use super::{Cli, Commands, oidc_config_from_values};
+    use super::{Cli, Commands, oidc_config_from_values, reassign_tenant};
     use crate::app::DEFAULT_MAX_REQUEST_BODY_SIZE;
     use agentic_core::config::{
         DEFAULT_POSTGRES_ACQUIRE_TIMEOUT_SECONDS, DEFAULT_POSTGRES_IDLE_TIMEOUT_SECONDS,
@@ -393,6 +438,8 @@ mod tests {
         DEFAULT_POSTGRES_MIGRATION_TIMEOUT_SECONDS, DEFAULT_POSTGRES_STATEMENT_TIMEOUT_SECONDS,
         DEFAULT_SQLITE_MAX_CONNECTIONS, SqliteTempStore,
     };
+    use agentic_core::storage::{ResponseMetadata, ResponseStore, create_pool_with_schema};
+    use agentic_core::types::tenant::principal_tenant_id;
 
     #[tokio::test]
     async fn native_startup_ignores_a_saved_http_url_and_passes_the_model_override() {
@@ -420,6 +467,107 @@ mod tests {
         super::run(cli, home.path().to_owned(), Some(file), Some(native))
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn reassign_tenant_requires_issuer_subject_and_response_ids() {
+        let cli = Cli::try_parse_from([
+            "agentic-server",
+            "--db-url",
+            "sqlite://test.db",
+            "reassign-tenant",
+            "--issuer",
+            "https://issuer.example",
+            "--subject",
+            "user-a",
+            "--response-id",
+            "resp_a",
+            "--response-id",
+            "resp_b",
+        ])
+        .expect("valid reassign-tenant CLI");
+        assert_eq!(cli.common.db_url.as_deref(), Some("sqlite://test.db"));
+        let Some(Commands::ReassignTenant {
+            issuer,
+            subject,
+            response_ids,
+        }) = cli.command
+        else {
+            panic!("expected reassign-tenant command");
+        };
+        assert_eq!(issuer, "https://issuer.example");
+        assert_eq!(subject, "user-a");
+        assert_eq!(response_ids, vec!["resp_a", "resp_b"]);
+        assert!(
+            Cli::try_parse_from([
+                "agentic-server",
+                "reassign-tenant",
+                "--issuer",
+                "https://issuer.example",
+                "--subject",
+                "user-a",
+            ])
+            .is_err(),
+            "at least one response ID is required"
+        );
+    }
+
+    #[tokio::test]
+    async fn reassign_tenant_command_moves_legacy_sqlite_responses() {
+        let home = tempfile::tempdir().unwrap();
+        let db_url = format!("sqlite://{}", home.path().join("legacy.db").display());
+        let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
+        let store = ResponseStore::new(std::sync::Arc::clone(&pool));
+        store
+            .persist(
+                "default_tenant",
+                "resp_legacy",
+                None,
+                Vec::new(),
+                None,
+                &ResponseMetadata::default(),
+            )
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let cli = Cli::try_parse_from([
+            "agentic-server",
+            "--db-url",
+            &db_url,
+            "reassign-tenant",
+            "--issuer",
+            "https://issuer.example",
+            "--subject",
+            "user-a",
+            "--response-id",
+            "resp_legacy",
+        ])
+        .expect("valid reassign-tenant CLI");
+        let Some(Commands::ReassignTenant {
+            issuer,
+            subject,
+            response_ids,
+        }) = cli.command
+        else {
+            panic!("expected reassign-tenant command");
+        };
+        reassign_tenant(&cli.common, &FileConfig::default(), &issuer, &subject, &response_ids)
+            .await
+            .unwrap();
+
+        let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
+        let store = ResponseStore::new(std::sync::Arc::clone(&pool));
+        let tenant = principal_tenant_id("https://issuer.example", "user-a");
+        assert!(store.get(&tenant, "resp_legacy").await.is_ok());
+        assert!(
+            store
+                .get("default_tenant", "resp_legacy")
+                .await
+                .unwrap_err()
+                .is_not_found()
+        );
+        pool.close().await;
     }
 
     #[test]

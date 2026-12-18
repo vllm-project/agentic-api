@@ -40,7 +40,7 @@ pub use pool::{
     DbPool, DbResult, DbTransaction, create_pool, create_pool_with_configs, create_pool_with_schema,
     create_pool_with_schema_and_configs,
 };
-pub use response::ResponseStore;
+pub use response::{ResponseStore, reassign_legacy_responses};
 pub use schema::{PoolWithSchema, SchemaManager};
 pub use types::{
     BackgroundStatus, ConversationData, ConversationSnapshot, FinishedTurn, ItemKind, QueuedTurn, ResponseCheckpoint,
@@ -62,3 +62,6 @@ mod postgres_storage_integration;
 #[cfg(test)]
 #[path = "tests/response_deletion_storage_test.rs"]
 mod response_deletion_storage_test;
+#[cfg(test)]
+#[path = "tests/response_tenant_isolation_storage_test.rs"]
+mod response_tenant_isolation_storage_test;

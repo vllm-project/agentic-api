@@ -171,9 +171,14 @@ async fn standalone_compaction_replays_openai_summary() {
     let turn = &recording.turns[0];
     let fixture = TestFixture::new(&[turn]).await;
 
-    let compacted = compact_response(compact_request(&basic_source_input()), &fixture.exec_ctx, None)
-        .await
-        .expect("compact recorded history");
+    let compacted = compact_response(
+        compact_request(&basic_source_input()),
+        &fixture.exec_ctx,
+        None,
+        "default_tenant",
+    )
+    .await
+    .expect("compact recorded history");
 
     assert_eq!(compacted.object, "response.compaction");
     assert_eq!(
@@ -204,9 +209,14 @@ async fn repeated_compaction_drops_tool_pair_and_replaces_prior_checkpoint() {
     let turn = &recording.turns[0];
     let fixture = TestFixture::new(&[turn]).await;
 
-    let compacted = compact_response(compact_request(&tool_prior_source_input()), &fixture.exec_ctx, None)
-        .await
-        .expect("compact recorded tool history");
+    let compacted = compact_response(
+        compact_request(&tool_prior_source_input()),
+        &fixture.exec_ctx,
+        None,
+        "default_tenant",
+    )
+    .await
+    .expect("compact recorded tool history");
 
     assert_eq!(
         compacted
@@ -248,9 +258,14 @@ async fn compacted_window_round_trips_with_recorded_followup() {
     ])
     .await;
 
-    let compacted = compact_response(compact_request(&basic_source_input()), &fixture.exec_ctx, None)
-        .await
-        .expect("compact recorded history");
+    let compacted = compact_response(
+        compact_request(&basic_source_input()),
+        &fixture.exec_ctx,
+        None,
+        "default_tenant",
+    )
+    .await
+    .expect("compact recorded history");
     let mut input = compacted.output;
     input.push(
         serde_json::from_value(json!({
@@ -371,7 +386,7 @@ async fn tool_search_standalone_compaction_lowers_summary_history_and_preserves_
         "previous_response_id": second.id
     }))
     .expect("valid stored compaction request");
-    let compacted = compact_response(compact_request, &fixture.exec_ctx, None)
+    let compacted = compact_response(compact_request, &fixture.exec_ctx, None, "default_tenant")
         .await
         .expect("standalone tool-search compaction");
 

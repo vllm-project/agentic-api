@@ -78,6 +78,7 @@ impl SteeringTarget {
                 })?;
                 let mut builder =
                     agentic_core::executor::ExecuteRequest::new(payload.clone(), Arc::clone(&execution_context))
+                        .with_tenant(&self.tenant)
                         .with_upstream_headers(upstream_headers.clone())
                         .with_session(&self.session, Some(pin))?
                         .with_max_stream_event_bytes(max_event_bytes);

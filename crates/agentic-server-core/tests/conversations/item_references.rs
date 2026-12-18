@@ -13,7 +13,14 @@ async fn repeated_response_history_public_id_is_refused_across_conversation_batc
     let responses = ResponseStore::new(store.pool_arc());
     let original = message_with_id("msg_history", "stored content");
     responses
-        .persist("resp_history", None, vec![original], None, &ResponseMetadata::default())
+        .persist(
+            "default_tenant",
+            "resp_history",
+            None,
+            vec![original],
+            None,
+            &ResponseMetadata::default(),
+        )
         .await
         .unwrap();
     let target = store
@@ -28,7 +35,15 @@ async fn repeated_response_history_public_id_is_refused_across_conversation_batc
         .unwrap_err();
     assert!(matches!(error, StorageError::ItemConflict));
     assert!(store.rehydrate(&target.conversation_id).await.unwrap().items.is_empty());
-    assert_eq!(responses.rehydrate("resp_history").await.unwrap().1.len(), 1);
+    assert_eq!(
+        responses
+            .rehydrate("default_tenant", "resp_history")
+            .await
+            .unwrap()
+            .1
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -39,6 +54,7 @@ async fn response_history_public_ids_are_reused_in_order() {
     let second = message_with_id("msg_second", "second content");
     responses
         .persist(
+            "default_tenant",
             "resp_two_items",
             None,
             vec![first.clone(), second.clone()],
@@ -84,7 +100,7 @@ async fn response_history_public_ids_are_reused_in_order() {
         vec![second.clone()]
     );
     assert_eq!(
-        responses.rehydrate("resp_two_items").await.unwrap().1,
+        responses.rehydrate("default_tenant", "resp_two_items").await.unwrap().1,
         vec![first, second]
     );
 }
@@ -158,7 +174,7 @@ async fn reused_item_preserves_content_and_response_snapshot() {
         store.rehydrate(&source.conversation_id).await.unwrap().items,
         vec![message_with_id("msg_original", "original content")]
     );
-    let snapshot = response_rows(&store, "resp_references").await;
+    let snapshot = response_rows(&store, "tenant", "resp_references").await;
     assert_eq!(snapshot.len(), before.items.len());
     assert!(
         snapshot

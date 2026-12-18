@@ -54,6 +54,7 @@ pub(crate) async fn verify_persistence_writable(pool: &DbPool) -> DbResult<()> {
                 tenant_id: None,
             }],
             Some(&conversation_id),
+            crate::types::tenant::DEFAULT_TENANT_ID,
         )
         .await
         .map_err(|error| match error {
@@ -62,12 +63,15 @@ pub(crate) async fn verify_persistence_writable(pool: &DbPool) -> DbResult<()> {
         })?;
         crate::storage::models::response::create_in_tx(
             &mut transaction,
-            &response_id,
-            Some(&conversation_id),
-            None,
-            Some(&format!("[\"{item_id}\"]")),
-            None,
-            Some("{}"),
+            crate::storage::models::response::NewResponse {
+                id: &response_id,
+                tenant_id: crate::types::tenant::DEFAULT_TENANT_ID,
+                conversation_id: Some(&conversation_id),
+                previous_response_id: None,
+                history_item_ids: Some(&format!("[\"{item_id}\"]")),
+                snapshot: None,
+                metadata: Some("{}"),
+            },
         )
         .await?;
         crate::storage::models::conversation::set_latest_response_in_tx(

@@ -55,6 +55,8 @@ pub enum ServerError {
     Telemetry(#[from] TelemetryError),
     #[error("native inference startup failed: {0}")]
     Native(#[source] Box<dyn StdError + Send + Sync>),
+    #[error(transparent)]
+    Storage(#[from] agentic_core::storage::StorageError),
 }
 
 impl From<OidcAuthError> for ServerError {

@@ -105,6 +105,7 @@ fn upstream_request_value(payload: RequestPayload, stream: bool) -> Value {
         enriched_request: payload,
         new_input_items: Vec::new(),
         response_id: "resp_test".to_string(),
+        tenant_id: agentic_core::types::tenant::DEFAULT_TENANT_ID.to_owned(),
         conversation_id: None,
         checkpoint: None,
         continuation: None,
