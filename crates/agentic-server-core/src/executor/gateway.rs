@@ -1763,8 +1763,8 @@ mod tests {
             )],
         );
         let discovered_output = OutputItem::McpListTools(list_tools.clone());
-        let public_output =
-            super::public_output_items(&[discovered_output], &ToolRegistry::default(), &[]).expect("public output");
+        let public_output = super::public_output_items(&[discovered_output], false, &ToolRegistry::default(), &[])
+            .expect("public output");
         let plans = super::mcp_list_tools_event_plans(&public_output, 0);
         let (sender, mut receiver) = mpsc::channel(32);
         let mut relay = StreamRelay::client(sender, RelayLimits::default());

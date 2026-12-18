@@ -70,6 +70,32 @@ fn malformed_model_arguments_are_not_restored() {
 }
 
 #[test]
+fn only_arguments_that_stop_early_are_a_cut_off_call() {
+    for (arguments, cut_off) in [
+        ("", true),
+        ("{}", true),
+        (r#"{"actions": "#, true),
+        (r#"{"actions": [{"type": "type", "text": "pen"#, true),
+        (r#"{"actions": [{"type": "wait"}]"#, true),
+        (r#"{"actions": [{"type": "wait"}]}"#, false),
+        (r#"{"actions": []}"#, false),
+        (r#"{"actions": [{"type": "zoom"}]}"#, false),
+        (r#"{"action": {"type": "wait"}}"#, false),
+        ("[]", false),
+        ("not json", false),
+    ] {
+        let item = ComputerHandler::cut_off_item(&model_call(arguments));
+        assert_eq!(
+            item.map(|item| serde_json::to_value(item).unwrap()),
+            cut_off.then(
+                || json!({"type": "computer_call", "id": "cu_0123", "call_id": "call_1", "status": "incomplete"})
+            ),
+            "{arguments}"
+        );
+    }
+}
+
+#[test]
 fn normalized_schema_names_every_documented_action() {
     let [tool] = ComputerHandler
         .normalize(&ComputerToolParam::default())

@@ -59,6 +59,11 @@ fn sse(events: &[Value]) -> String {
 
 /// The model's call, streamed with argument deltas as a function-calling upstream sends it.
 fn function_call_stream(arguments: &str) -> String {
+    function_call_stream_ending(arguments, "completed")
+}
+
+/// [`function_call_stream`] whose `response.completed` carries `status`, as vLLM ends a cut-off stream.
+fn function_call_stream_ending(arguments: &str, status: &str) -> String {
     let (head, tail) = arguments.split_at(arguments.len() / 2);
     let added = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "computer",
         "arguments": "", "status": "in_progress"});
@@ -73,7 +78,7 @@ fn function_call_stream(arguments: &str) -> String {
         json!({"type": "response.function_call_arguments.done", "output_index": 0, "item_id": "fc_1",
             "arguments": arguments}),
         json!({"type": "response.output_item.done", "output_index": 0, "item": done}),
-        json!({"type": "response.completed", "response": {"id": "resp_upstream", "status": "completed",
+        json!({"type": "response.completed", "response": {"id": "resp_upstream", "status": status,
             "output": [done]}}),
     ])
 }
@@ -525,32 +530,71 @@ fn first_call_id(response: &ResponsePayload) -> &str {
     }
 }
 
-/// A turn an upstream with a native computer tool ends before the call's actions: in one response, or in a stream that
-/// ends with or without the call's `response.output_item.done`.
-fn cut_off_responses() -> [(&'static str, support::MockResponse); 3] {
-    let call = |status: &str| json!({"type": "computer_call", "id": "cu_1", "call_id": "call_1", "status": status});
+/// A turn the upstream ends before the call's actions are complete, from an upstream with a native computer tool and
+/// from one that calls the `computer` function: in one response, or in a stream that ends with or without the call's
+/// `response.output_item.done`. vLLM marks the cut-off function call `completed`, gives it the arguments `{}` in a
+/// response and the partial text in a stream, and ends that stream with `response.completed` (probed for #676).
+fn cut_off_responses() -> [(&'static str, support::MockResponse); 6] {
+    let native = |status: &str| json!({"type": "computer_call", "id": "cu_1", "call_id": "call_1", "status": status});
+    let function = |arguments: &str, status: &str| {
+        json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "computer", "arguments": arguments,
+            "status": status})
+    };
+    let partial = r#"{"actions": [{"type": "type", "text": "pen"#;
     let ended = |output: Value| {
         json!({"id": "resp_upstream", "object": "response", "model": "test-model", "status": "incomplete",
             "incomplete_details": {"reason": "max_output_tokens"}, "output": output})
     };
-    let stream = |done: Option<Value>, output: Value| {
+    let blocking = |call: Value| support::MockResponse::Json(ended(json!([call])).to_string());
+    let stream = |added: Value, rest: Vec<Value>, terminal: &str, output: Value| {
         let mut events = vec![
             json!({"type": "response.created", "response": {"id": "resp_upstream", "status": "in_progress"}}),
             json!({"type": "response.in_progress", "response": {"id": "resp_upstream", "status": "in_progress"}}),
-            json!({"type": "response.output_item.added", "output_index": 0, "item": call("in_progress")}),
+            json!({"type": "response.output_item.added", "output_index": 0, "item": added}),
         ];
-        events.extend(done);
-        events.push(json!({"type": "response.incomplete", "response": ended(output)}));
+        events.extend(rest);
+        events.push(json!({"type": terminal, "response": ended(output)}));
         support::MockResponse::Sse(sse(&events))
     };
-    let done = json!({"type": "response.output_item.done", "output_index": 0, "item": call("incomplete")});
+    let done = |item: Value| json!({"type": "response.output_item.done", "output_index": 0, "item": item});
+    let delta = json!({"type": "response.function_call_arguments.delta", "output_index": 0, "item_id": "fc_1",
+        "delta": partial});
+    let arguments_done = json!({"type": "response.function_call_arguments.done", "output_index": 0,
+        "item_id": "fc_1", "arguments": partial});
     [
+        ("native, blocking", blocking(native("incomplete"))),
         (
-            "blocking",
-            support::MockResponse::Json(ended(json!([call("incomplete")])).to_string()),
+            "native, stream",
+            stream(
+                native("in_progress"),
+                vec![done(native("incomplete"))],
+                "response.incomplete",
+                json!([native("incomplete")]),
+            ),
         ),
-        ("stream", stream(Some(done), json!([call("incomplete")]))),
-        ("stream without done", stream(None, json!([]))),
+        (
+            "native, stream without done",
+            stream(native("in_progress"), Vec::new(), "response.incomplete", json!([])),
+        ),
+        ("function, blocking", blocking(function("{}", "completed"))),
+        (
+            "function, stream",
+            stream(
+                function("", "in_progress"),
+                vec![delta.clone(), arguments_done, done(function(partial, "completed"))],
+                "response.completed",
+                json!([function("{}", "completed")]),
+            ),
+        ),
+        (
+            "function, stream without done",
+            stream(
+                function("", "in_progress"),
+                vec![delta],
+                "response.incomplete",
+                json!([]),
+            ),
+        ),
     ]
 }
 
@@ -568,7 +612,7 @@ async fn a_computer_call_cut_off_before_its_actions_does_not_block_the_next_turn
             } else {
                 None
             };
-            let mut first = request(case != "blocking");
+            let mut first = request(!case.ends_with("blocking"));
             first.conversation.clone_from(&conversation);
             let first: ResponsePayload = match ExecuteRequest::new(first, fixture.exec_ctx.clone())
                 .run()
@@ -579,11 +623,26 @@ async fn a_computer_call_cut_off_before_its_actions_does_not_block_the_next_turn
                 Either::Right(stream) => {
                     let events = support::streamed_sse_events(&stream.collect::<Vec<_>>().await);
                     let last = events.iter().find(|event| event["type"] == "response.incomplete");
-                    serde_json::from_value(last.expect("an incomplete response")["response"].clone()).unwrap()
+                    let response =
+                        &last.unwrap_or_else(|| panic!("{case}: no incomplete response: {events:?}"))["response"];
+                    let done = events.iter().find(|event| event["type"] == "response.output_item.done");
+                    assert_eq!(
+                        done.map(|done| &done["item"]),
+                        (!case.ends_with("without done")).then(|| &response["output"][0]),
+                        "{case}: the stream and the response agree"
+                    );
+                    assert!(
+                        !events.iter().any(|event| event["type"]
+                            .as_str()
+                            .is_some_and(|kind| kind.starts_with("response.function_call"))),
+                        "{case}: {events:?}"
+                    );
+                    serde_json::from_value(response.clone()).unwrap()
                 }
             };
             assert!(
-                matches!(&first.output[..], [OutputItem::ComputerCall(call)] if call.actions.is_none()),
+                matches!(&first.output[..], [OutputItem::ComputerCall(call)] if call.actions.is_none()
+                    && call.status != Some(ComputerCallStatus::Completed)),
                 "{case}: the client sees the cut-off call: {:?}",
                 first.output
             );
@@ -618,4 +677,102 @@ async fn a_computer_call_cut_off_before_its_actions_does_not_block_the_next_turn
             assert!(!bodies[1].to_string().contains("call_1"), "{case}: {}", bodies[1]);
         }
     }
+}
+
+#[tokio::test]
+async fn invalid_actions_are_an_error_unless_the_response_was_cut_off_inside_them() {
+    for (status, arguments) in [
+        // A finished batch is wrong however the response ended.
+        ("incomplete", r#"{"actions":[{"type":"zoom"}]}"#),
+        // A finished response has no cut-off call.
+        ("completed", "{}"),
+        ("completed", r#"{"actions": [{"type": "type", "text": "pen"#),
+    ] {
+        let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "computer",
+            "arguments": arguments, "status": "completed"});
+        let body = json!({"id": "resp_upstream", "object": "response", "model": "test-model", "status": status,
+            "output": [call]});
+        let fixture = support::TestFixture::new_with_responses(vec![
+            support::MockResponse::Json(body.to_string()),
+            support::MockResponse::Sse(function_call_stream_ending(arguments, status)),
+        ])
+        .await;
+
+        let error = rejection(request(false), fixture.exec_ctx.clone()).await;
+        assert!(
+            error.to_string().contains("invalid action arguments"),
+            "{status} {arguments}: {error}"
+        );
+        let Either::Right(stream) = ExecuteRequest::new(request(true), fixture.exec_ctx.clone())
+            .run()
+            .await
+            .unwrap()
+        else {
+            panic!("a streamed response");
+        };
+        let events = support::streamed_sse_events(&stream.collect::<Vec<_>>().await);
+        assert_eq!(
+            events.last().unwrap()["type"],
+            "error",
+            "{status} {arguments}: {events:?}"
+        );
+        assert!(
+            !events.iter().any(|event| event["item"]["status"] == "completed"),
+            "no finished call was shown: {events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_the_last_call_of_a_cut_off_response_may_lack_its_actions() {
+    let call = |index: u8, arguments: String| {
+        json!({"type": "function_call", "id": format!("fc_{index}"), "call_id": format!("call_{index}"),
+            "name": "computer", "arguments": arguments, "status": "completed"})
+    };
+    let batch = json!({"actions": actions()}).to_string();
+    let response = |output: Value| {
+        let body = json!({"id": "resp_upstream", "object": "response", "model": "test-model", "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"}, "output": output});
+        support::MockResponse::Json(body.to_string())
+    };
+    let calls = [call(1, "{}".to_owned()), call(2, batch.clone())];
+    let mut streamed = vec![
+        json!({"type": "response.created", "response": {"id": "resp_upstream", "status": "in_progress"}}),
+        json!({"type": "response.in_progress", "response": {"id": "resp_upstream", "status": "in_progress"}}),
+    ];
+    for (index, call) in calls.iter().enumerate() {
+        for kind in ["response.output_item.added", "response.output_item.done"] {
+            streamed.push(json!({"type": kind, "output_index": index, "item": call}));
+        }
+    }
+    streamed.push(
+        json!({"type": "response.incomplete", "response": {"id": "resp_upstream", "status": "incomplete",
+        "incomplete_details": {"reason": "max_output_tokens"}, "output": calls}}),
+    );
+    let fixture = support::TestFixture::new_with_responses(vec![
+        response(json!(calls)),
+        support::MockResponse::Sse(sse(&streamed)),
+        response(json!([call(1, batch), call(2, "{}".to_owned())])),
+    ])
+    .await;
+
+    let error = rejection(request(false), fixture.exec_ctx.clone()).await;
+    assert!(error.to_string().contains("invalid action arguments"), "{error}");
+    let Either::Right(stream) = ExecuteRequest::new(request(true), fixture.exec_ctx.clone())
+        .run()
+        .await
+        .unwrap()
+    else {
+        panic!("a streamed response");
+    };
+    let events = support::streamed_sse_events(&stream.collect::<Vec<_>>().await);
+    assert_eq!(events.last().unwrap()["type"], "error", "{events:?}");
+    let (answer, _) = run(request(false), fixture.exec_ctx.clone()).await;
+    assert_eq!(
+        serde_json::to_value(&answer.output).unwrap(),
+        json!([
+            {"type": "computer_call", "id": "cu_1", "call_id": "call_1", "status": "completed", "actions": actions()},
+            {"type": "computer_call", "id": "cu_2", "call_id": "call_2", "status": "incomplete"}
+        ])
+    );
 }

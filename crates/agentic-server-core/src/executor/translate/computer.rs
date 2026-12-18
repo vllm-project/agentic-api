@@ -2,7 +2,8 @@
 //!
 //! The reference stream for a `computer_call` has no argument deltas: `response.output_item.added` carries the call
 //! without `actions`, and `response.output_item.done` carries the complete batch (recorded in
-//! `tests/cassettes/computer`). The model's argument deltas are therefore buffered, not forwarded.
+//! `tests/cassettes/computer`), or none when the call was cut off. The model's argument deltas are therefore buffered,
+//! not forwarded.
 
 use std::collections::HashMap;
 
@@ -69,9 +70,14 @@ fn added_frame(call: &AccumulatedFunctionCall<'_>) -> ExecutorResult<EventFrame>
 }
 
 fn done_frame(call: &AccumulatedFunctionCall<'_>) -> ExecutorResult<EventFrame> {
-    let item = ComputerHandler::output_item(call.item).ok_or_else(|| {
-        ExecutorError::StreamError("computer function call contains invalid action arguments".to_owned())
-    })?;
+    // The upstream has not yet said whether the token limit ended the response. Arguments that stop early are shown as
+    // a cut-off call, which asks the client for nothing. Unless the response then ends early on this call, restoring
+    // its output fails and the stream ends in an error.
+    let item = ComputerHandler::output_item(call.item)
+        .or_else(|| ComputerHandler::cut_off_item(call.item))
+        .ok_or_else(|| {
+            ExecutorError::StreamError("computer function call contains invalid action arguments".to_owned())
+        })?;
     let item = serde_json::to_value(item).map_err(ExecutorError::JsonError)?;
     synthetic_event_at(
         SSEEventType::OutputItemDone,

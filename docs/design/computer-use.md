@@ -13,7 +13,8 @@ The shapes follow the `OpenAI` reference recordings in `tests/cassettes/computer
   single `screenshot` action. Pointer actions may carry `keys`, which the provider sends as an explicit `null` on
   clicks; it is kept as sent. A call cut off by `max_output_tokens` has `status: incomplete` and no `actions`. Such a
   call stays in the stored response, but a continuation leaves it out: it asks for nothing, so the next turn needs no
-  output for it.
+  output for it. When the upstream cuts a response off inside its last item, a `computer` function call, the call is
+  restored this way. vLLM reports its arguments as partial text in a stream and as `{}` in a blocking response.
 - The gateway never adds `pending_safety_checks`. A provider that reports them has them preserved, and a client's
   `acknowledged_safety_checks` on the output is preserved.
 - The nine actions are `click`, `double_click`, `drag`, `keypress`, `move`, `screenshot`, `scroll`, `type`, and
@@ -31,11 +32,12 @@ clicks, which a browser client would perform as shift-clicks.
 The function is strict because vLLM constrains a forced `computer` choice only for a strict function: without it, Qwen3.6
 answered a forced choice with invented argument shapes. Under `tool_choice: auto` vLLM does not constrain the arguments,
 and Qwen3.6 usually writes a point as `"x": [x, y]` with no `y`; restoration splits that one form into `x` and `y`. Any
-other argument shape that is not a valid action batch fails the response.
+other argument shape that is not a valid action batch fails the response, except in a call cut off as described
+above.
 
 The model's call is restored to a typed `computer_call` at the one public output point, for blocking
-responses, the final streamed response, and stored history; a model call whose arguments are not a valid action batch
-fails the response instead of reaching the client as a `function_call`.
+responses, the final streamed response, and stored history; a finished model call whose arguments are not a valid
+action batch fails the response instead of reaching the client as a `function_call`.
 
 Stored `computer_call` and `computer_call_output` items stay in history in their public shape. At the model-facing
 lowering point a call becomes a `computer` function call, and an output becomes a `function_call_output` whose one
@@ -46,8 +48,9 @@ store before inference, as message images are; history keeps the reference.
 
 The provider streams a computer call as `response.output_item.added` with the call's `id`, `call_id`, and
 `status: in_progress` but no `actions`, followed by `response.output_item.done` with the complete batch; there are no
-delta events. The gateway buffers the model's argument deltas and emits the same two events over SSE and WebSocket.
-A native upstream `computer_call` is assembled through the same ingestion path and passed through.
+delta events. The gateway buffers the model's argument deltas and emits the same two events over SSE and WebSocket; the
+second has no `actions` when the call was cut off. A native upstream `computer_call` is assembled through the same
+ingestion path and passed through.
 
 ## Listings
 
@@ -94,8 +97,11 @@ Playwright client operated real Wikipedia pages through the gateway:
 
 ## Known gaps and not included
 
-- A model call whose arguments are not a valid action batch fails a blocking response with 422 and a stream with a
-  `server_error` event, as an invalid shell call does; the turn is lost rather than retried.
+- A finished model call whose arguments are not a valid action batch fails a blocking response with 422 and a stream
+  with an `error` event, as an invalid shell call does; the turn is lost rather than retried. When the arguments stop
+  early in a call that is not the last item of an incomplete response, the stream shows the call as cut off before
+  that `error`. So does a stream whose call is cut off while a steering request is pending: the gateway stops reading
+  before the upstream reports the cut.
 - A `computer_use_preview` declaration is ignored like any unknown tool type, where the provider rejects it with 400.
 - On a `previous_response_id` continuation, an output whose `call_id` matches no call is rejected with the gateway's
   existing wording (`No tool call found for function call output with call_id ...`); the provider instead reports the
@@ -108,8 +114,9 @@ Playwright client operated real Wikipedia pages through the gateway:
 - An action type outside the nine, or an action missing a required field, fails request parsing with a generic message
   and no `param`; the provider names the field.
 - When the upstream ends a turn with `response.failed`, the terminal event's `response.output` carries the
-  model-facing `function_call` named `computer`, as it does for shell; a call cut off mid-arguments ends a stream with
-  an `error` event, but a blocking response returns `incomplete` with no output, also as for shell.
+  model-facing `function_call` named `computer`, as it does for shell.
+- When an upstream marks a cut-off function call itself `incomplete`, a blocking response returns `incomplete` without
+  the call, as for every function tool; a stream returns the `computer_call`.
 - The gateway accepts no `item_reference` input for any item type, and the vLLM upstream does not honour an
   `allowed_tools` selector even when it names the lowered `computer` function (Qwen3.6 answers with raw tool-call
   text); `tool_choice: required` and a forced `computer` choice are honoured. Those two legs are `OpenAI`-only

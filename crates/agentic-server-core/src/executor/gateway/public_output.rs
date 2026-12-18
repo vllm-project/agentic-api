@@ -23,8 +23,10 @@ impl GatewayPublicOutputSource for OutputItem {
     }
 }
 
+/// The public form of a round's output items. `cut_off` is whether the last one may be unfinished.
 pub(in crate::executor) fn public_output_items(
     output_items: &[OutputItem],
+    cut_off: bool,
     registry: &ToolRegistry,
     gateway_results: &[GatewayCallResult],
 ) -> ExecutorResult<Vec<OutputItem>> {
@@ -49,9 +51,17 @@ pub(in crate::executor) fn public_output_items(
                     })?
                 }
                 OutputItem::FunctionCall(call) if registry.is_client_computer_name(&call.name) => {
-                    ComputerHandler::output_item(call).ok_or_else(|| {
-                        ExecutorError::ParseError("computer function call contains invalid action arguments".to_owned())
-                    })?
+                    ComputerHandler::output_item(call)
+                        .or_else(|| {
+                            (cut_off && item_index + 1 == output_items.len())
+                                .then(|| ComputerHandler::cut_off_item(call))
+                                .flatten()
+                        })
+                        .ok_or_else(|| {
+                            ExecutorError::ParseError(
+                                "computer function call contains invalid action arguments".to_owned(),
+                            )
+                        })?
                 }
                 OutputItem::FunctionCall(call) if registry.is_gateway_owned_name(&call.name) => {
                     let result = gateway_results.iter().find(|result| result.item_index == item_index);

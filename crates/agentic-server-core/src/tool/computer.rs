@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::types::io::{
-    ComputerAction, ComputerCall, FunctionTool, FunctionToolCall, FunctionToolType, OutputItem, ToolChoice,
+    ComputerAction, ComputerCall, ComputerCallStatus, FunctionTool, FunctionToolCall, FunctionToolType, OutputItem,
+    ToolChoice,
 };
 use crate::types::tools::ComputerToolParam;
 use crate::types::tools::names::COMPUTER_FUNCTION_NAME;
@@ -69,15 +70,36 @@ impl ComputerHandler {
     #[must_use]
     pub(crate) fn output_item(call: &FunctionToolCall) -> Option<OutputItem> {
         let ComputerArguments { actions } = ComputerArguments::parse(&call.arguments)?;
-        Some(OutputItem::ComputerCall(ComputerCall {
+        Some(Self::public_call(call, Some(actions), call.status.into()))
+    }
+
+    /// The public `computer_call`, incomplete and without actions, for a model call whose arguments stop before its
+    /// action batch ends; `None` for any other arguments. The call's own status does not say: vLLM marks
+    /// a call cut off by the token limit `completed`.
+    #[must_use]
+    pub(crate) fn cut_off_item(call: &FunctionToolCall) -> Option<OutputItem> {
+        let cut_off = match deserialize_from_str::<Value>(&call.arguments) {
+            // vLLM's blocking response reports a partial batch as `{}`.
+            Ok(arguments) => arguments.as_object().is_some_and(Map::is_empty),
+            Err(error) => error.is_eof(),
+        };
+        cut_off.then(|| Self::public_call(call, None, ComputerCallStatus::Incomplete))
+    }
+
+    fn public_call(
+        call: &FunctionToolCall,
+        actions: Option<Vec<ComputerAction>>,
+        status: ComputerCallStatus,
+    ) -> OutputItem {
+        OutputItem::ComputerCall(ComputerCall {
             agent: call.agent.clone(),
             id: Some(public_item_id(&call.id)),
             call_id: call.call_id.clone(),
-            actions: Some(actions),
+            actions,
             pending_safety_checks: None,
-            status: Some(call.status.into()),
+            status: Some(status),
             extra: HashMap::new(),
-        }))
+        })
     }
 }
 
