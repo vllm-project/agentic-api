@@ -55,6 +55,9 @@ impl MessagesStreamAccumulator {
                 Ok(Some(IngestedEvent::Block(event, kind)))
             }
             MessagesEvent::Delta(wire) => {
+                if self.blocks.values().any(|block| !block.closed) {
+                    return Err("invalid message_delta ordering in upstream Messages stream");
+                }
                 self.observe_usage(wire.get("usage"));
                 self.final_message_delta = Some(wire);
                 Ok(None)
@@ -80,6 +83,9 @@ impl MessagesStreamAccumulator {
     fn ingest_block(&mut self, event: &BlockEvent) -> Result<RoundBlockKind, &'static str> {
         const INVALID_TRANSITION: &str = "invalid content block transition in upstream Messages stream";
         if event.phase == BlockPhase::Start {
+            if self.final_message_delta.is_some() {
+                return Err("invalid message_delta ordering in upstream Messages stream");
+            }
             if self.blocks.contains_key(&event.index) {
                 return Err(INVALID_TRANSITION);
             }
