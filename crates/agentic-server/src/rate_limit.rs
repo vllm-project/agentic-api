@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use tokio::time::Instant;
@@ -131,13 +131,12 @@ fn caller_network(ip: IpAddr) -> IpAddr {
 /// The outcome of charging one request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Decision {
-    Allowed,
+    /// The request was admitted. `remaining` requests fit in the bucket right
+    /// now, and the full burst is available again after `reset`.
+    Allowed { remaining: u32, reset: Duration },
     /// The next request is allowed after `retry_after`; the bucket is full
     /// again after `reset`.
-    Limited {
-        retry_after: Duration,
-        reset: Duration,
-    },
+    Limited { retry_after: Duration, reset: Duration },
 }
 
 /// Per-caller request buckets for one process.
@@ -190,8 +189,22 @@ impl RateLimiter {
                 reset: arrival - now,
             };
         }
-        state.arrivals.insert(key, arrival + self.interval);
-        Decision::Allowed
+        let next = arrival + self.interval;
+        state.arrivals.insert(key, next);
+        // The bucket is full when the next request needs no wait; each interval
+        // of slack below that point is one more request the caller may send now.
+        let full_at = now + self.tolerance;
+        let remaining = if next > full_at {
+            0
+        } else {
+            u32::try_from((full_at - next).as_nanos() / self.interval.as_nanos() + 1)
+                .unwrap_or(u32::MAX)
+                .min(self.config.burst().get())
+        };
+        Decision::Allowed {
+            remaining,
+            reset: next - now,
+        }
     }
 
     /// `key` itself, unless it is new and the map is full.
@@ -255,15 +268,27 @@ pub(crate) async fn enforce_rate_limit(
         .map(|ConnectInfo(peer)| *peer);
     let key = RateLimitKey::for_caller(request.extensions().get::<AuthenticatedPrincipal>(), peer);
     match limiter.check(key.clone()) {
-        Decision::Allowed => {
+        Decision::Allowed { remaining, reset } => {
+            let limit = limiter.config.requests_per_minute();
             request.extensions_mut().insert(RateLimitCharge { limiter, key });
-            next.run(request).await
+            let mut response = next.run(request).await;
+            insert_budget_headers(response.headers_mut(), limit, remaining, reset);
+            response
         }
         Decision::Limited { retry_after, reset } => {
             let format = ErrorFormat::for_path(request.uri().path());
             rate_limited_response(format, limiter.config, retry_after, reset)
         }
     }
+}
+
+/// Report the caller's remaining budget on an admitted response, so clients can
+/// pace themselves before a `429`.
+fn insert_budget_headers(headers: &mut HeaderMap, limit: NonZeroU32, remaining: u32, reset: Duration) {
+    headers.insert(LIMIT_REQUESTS, HeaderValue::from(limit.get()));
+    headers.insert(REMAINING_REQUESTS, HeaderValue::from(remaining));
+    let reset = HeaderValue::try_from(reset_duration(reset)).expect("a formatted duration is a valid header value");
+    headers.insert(RESET_REQUESTS, reset);
 }
 
 /// The client-facing message for a limited request.
@@ -350,6 +375,47 @@ mod tests {
         }
     }
 
+    fn is_allowed(decision: Decision) -> bool {
+        matches!(decision, Decision::Allowed { .. })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn allowed_decisions_report_the_remaining_budget_and_reset() {
+        let limiter = RateLimiter::new(config(60, 3));
+        assert_eq!(
+            limiter.check(key("a")),
+            Decision::Allowed {
+                remaining: 2,
+                reset: Duration::from_secs(1)
+            }
+        );
+        assert_eq!(
+            limiter.check(key("a")),
+            Decision::Allowed {
+                remaining: 1,
+                reset: Duration::from_secs(2)
+            }
+        );
+        assert_eq!(
+            limiter.check(key("a")),
+            Decision::Allowed {
+                remaining: 0,
+                reset: Duration::from_secs(3)
+            }
+        );
+        assert!(matches!(limiter.check(key("a")), Decision::Limited { .. }));
+
+        // A single-request burst never reports a remaining request.
+        let steady = RateLimiter::new(config(60, 1));
+        assert_eq!(
+            steady.check(key("b")),
+            Decision::Allowed {
+                remaining: 0,
+                reset: Duration::from_secs(1)
+            }
+        );
+    }
+
     #[test]
     fn burst_defaults_to_the_rate_and_is_bounded_by_an_hour() {
         let rate = NonZeroU32::new(60).unwrap();
@@ -365,7 +431,7 @@ mod tests {
     async fn a_burst_is_allowed_then_one_request_per_interval() {
         let limiter = RateLimiter::new(config(60, 3));
         for _ in 0..3 {
-            assert_eq!(limiter.check(key("a")), Decision::Allowed);
+            assert!(is_allowed(limiter.check(key("a"))));
         }
         assert_eq!(
             limiter.check(key("a")),
@@ -383,7 +449,7 @@ mod tests {
             }
         );
         tokio::time::advance(Duration::from_millis(600)).await;
-        assert_eq!(limiter.check(key("a")), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("a"))));
         assert!(matches!(limiter.check(key("a")), Decision::Limited { .. }));
     }
 
@@ -391,7 +457,7 @@ mod tests {
     async fn the_steady_rate_is_always_allowed() {
         let limiter = RateLimiter::new(config(60, 1));
         for _ in 0..10 {
-            assert_eq!(limiter.check(key("a")), Decision::Allowed);
+            assert!(is_allowed(limiter.check(key("a"))));
             tokio::time::advance(Duration::from_secs(1)).await;
         }
     }
@@ -399,26 +465,26 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn callers_have_independent_buckets() {
         let limiter = RateLimiter::new(config(60, 1));
-        assert_eq!(limiter.check(key("a")), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("a"))));
         assert!(matches!(limiter.check(key("a")), Decision::Limited { .. }));
-        assert_eq!(limiter.check(key("b")), Decision::Allowed);
-        assert_eq!(limiter.check(RateLimitKey::Anonymous), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("b"))));
+        assert!(is_allowed(limiter.check(RateLimitKey::Anonymous)));
     }
 
     #[tokio::test(start_paused = true)]
     async fn idle_callers_are_pruned_before_new_callers_overflow() {
         let limiter = RateLimiter::with_max_keys(config(60, 1), 2);
-        assert_eq!(limiter.check(key("a")), Decision::Allowed);
-        assert_eq!(limiter.check(key("b")), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("a"))));
+        assert!(is_allowed(limiter.check(key("b"))));
         // Both are active: a third caller is charged to the shared overflow bucket.
-        assert_eq!(limiter.check(key("c")), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("c"))));
         assert!(
             matches!(limiter.check(key("d")), Decision::Limited { .. }),
             "c used the overflow bucket"
         );
         // Once a and b are idle, they are forgotten and c gets its own bucket.
         tokio::time::advance(Duration::from_secs(1)).await;
-        assert_eq!(limiter.check(key("c")), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("c"))));
         assert!(!limiter.state.lock().unwrap().arrivals.contains_key(&key("a")));
     }
 
@@ -426,12 +492,11 @@ mod tests {
     async fn a_full_map_is_swept_at_most_once_per_interval() {
         // 100 ms per request, so callers go idle long before the next sweep is due.
         let limiter = RateLimiter::with_max_keys(config(600, 1), 2);
-        assert_eq!(limiter.check(key("a")), Decision::Allowed);
-        assert_eq!(limiter.check(key("b")), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("a"))));
+        assert!(is_allowed(limiter.check(key("b"))));
         // Every tracked caller is active, so this sweep frees nothing.
-        assert_eq!(
-            limiter.check(key("new-0")),
-            Decision::Allowed,
+        assert!(
+            is_allowed(limiter.check(key("new-0"))),
             "charged to the overflow bucket"
         );
 
@@ -439,7 +504,7 @@ mod tests {
         // shares the overflow bucket without scanning the map.
         tokio::time::advance(Duration::from_millis(200)).await;
         let allowed = (1..=1000)
-            .filter(|index| limiter.check(key(&format!("new-{index}"))) == Decision::Allowed)
+            .filter(|index| is_allowed(limiter.check(key(&format!("new-{index}")))))
             .count();
         assert_eq!(allowed, 1, "new callers between sweeps share one bucket");
         {
@@ -449,7 +514,7 @@ mod tests {
         }
 
         tokio::time::advance(SWEEP_INTERVAL).await;
-        assert_eq!(limiter.check(key("late")), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("late"))));
         let state = limiter.state.lock().unwrap();
         assert!(
             !state.arrivals.contains_key(&key("a")),
@@ -464,10 +529,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn repeated_rejected_requests_at_capacity_do_not_rescan() {
         let limiter = RateLimiter::with_max_keys(config(600, 1), 2);
-        assert_eq!(limiter.check(key("a")), Decision::Allowed);
-        assert_eq!(limiter.check(key("b")), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("a"))));
+        assert!(is_allowed(limiter.check(key("b"))));
         // The untracked caller's first request sweeps once and uses the overflow bucket.
-        assert_eq!(limiter.check(key("untracked")), Decision::Allowed);
+        assert!(is_allowed(limiter.check(key("untracked"))));
 
         // a and b are idle now. The same untracked caller keeps sending, and
         // the overflow bucket rejects all but one of its requests.
