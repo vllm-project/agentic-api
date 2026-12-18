@@ -191,6 +191,14 @@ impl AgentPipeline {
         input.ingest(round)
     }
 
+    fn flush_pending(&mut self) -> ExecutorResult<Option<Translation>> {
+        let round = self
+            .round
+            .as_mut()
+            .expect("body runner starts a round before flushing pending frames");
+        round.flush_pending()
+    }
+
     fn finish(&mut self) -> ExecutorResult<ResponsePayload> {
         let round = self
             .round
@@ -280,6 +288,9 @@ impl AgentPipeline {
             }
             let translation = self.push(line)?;
             self.relay.accept(translation, &self.request, registry).await?;
+        }
+        if let Some(flushed) = self.flush_pending()? {
+            self.relay.accept(flushed, &self.request, registry).await?;
         }
         // Frames still deferred stay with the relay until the engine releases them
         // around this round's gateway-executed calls.

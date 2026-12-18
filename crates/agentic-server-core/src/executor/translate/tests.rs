@@ -2081,3 +2081,482 @@ fn buffered_translation_preserves_each_source_events_attribution() {
     assert!(done.get("agent").is_none());
     assert!(done["item"].get("agent").is_none());
 }
+
+fn call_lifecycle_events(index: u32, id: &str, call_id: &str, name: &str, arguments: &str) -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({
+            "type": "response.output_item.added",
+            "output_index": index,
+            "item": {
+                "id": id, "type": "function_call", "call_id": call_id,
+                "name": name, "arguments": "", "status": "in_progress"
+            }
+        }),
+        serde_json::json!({
+            "type": "response.function_call_arguments.delta",
+            "output_index": index, "item_id": id, "call_id": call_id, "delta": arguments
+        }),
+        serde_json::json!({
+            "type": "response.function_call_arguments.done",
+            "output_index": index, "item_id": id, "call_id": call_id, "name": name, "arguments": arguments
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done",
+            "output_index": index,
+            "item": {
+                "id": id, "type": "function_call", "call_id": call_id,
+                "name": name, "arguments": arguments, "status": "completed"
+            }
+        }),
+    ]
+}
+
+fn message_lifecycle_events(index: u32, id: &str, text: &str) -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({
+            "type": "response.output_item.added",
+            "output_index": index,
+            "item": {"id": id, "type": "message", "role": "assistant", "status": "in_progress", "content": []}
+        }),
+        serde_json::json!({
+            "type": "response.output_text.delta",
+            "output_index": index, "item_id": id, "content_index": 0, "delta": text
+        }),
+        serde_json::json!({
+            "type": "response.output_text.done",
+            "output_index": index, "item_id": id, "content_index": 0, "text": text
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done",
+            "output_index": index,
+            "item": {
+                "id": id, "type": "message", "role": "assistant", "status": "completed",
+                "content": [{"type": "output_text", "text": text, "annotations": []}]
+            }
+        }),
+    ]
+}
+
+#[test]
+fn single_client_call_suppresses_excess_calls_and_shifts_later_indexes() {
+    for (name, kind, arguments, public_type) in [
+        ("lookup", ToolType::Function, "{}", "function_call"),
+        ("lookup", ToolType::CodexNamespace, "{}", "function_call"),
+        ("raw_echo", ToolType::Custom, r#"{"input":"hello"}"#, "custom_tool_call"),
+        ("shell", ToolType::Shell, r#"{"commands":["pwd"]}"#, "shell_call"),
+        (
+            "tool_search",
+            ToolType::ToolSearch,
+            r#"{"query":"weather"}"#,
+            "tool_search_call",
+        ),
+    ] {
+        let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+        let context =
+            test_context(HashMap::from([(name.to_owned(), kind)])).with_client_call_policy(ClientCallPolicy::Single);
+        let mut translator = TranslationDispatcher::new(context);
+
+        let mut events = call_lifecycle_events(0, "fc_first", "call_first", name, arguments);
+        events.extend(call_lifecycle_events(1, "fc_second", "call_second", name, arguments));
+        events.extend(message_lifecycle_events(2, "msg_after", "done"));
+        events.push(serde_json::json!({
+            "type": "response.completed",
+            "response": {"id": "resp_1", "status": "completed", "output": []}
+        }));
+
+        let frames: Vec<_> = events
+            .iter()
+            .flat_map(|event| translate(&mut accumulator, &mut translator, event).frames)
+            .collect();
+        let outcome = translator.finish().expect("finish single-call round");
+        let mut payload = accumulator.finalize("test", None);
+        outcome.normalize_response_payload(&mut payload).unwrap();
+
+        assert!(
+            !frames
+                .iter()
+                .any(|frame| serde_json::to_string(&frame.wire).unwrap().contains("call_second")),
+            "{name}: dropped second call must emit no stream frames"
+        );
+        let added_items: Vec<(u64, String)> = frames
+            .iter()
+            .filter(|frame| frame.event_type == SSEEventType::OutputItemAdded)
+            .map(|frame| {
+                (
+                    frame.wire.output_index.expect("output_index"),
+                    frame.wire.rest["item"]["type"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            added_items,
+            vec![(0, public_type.to_owned()), (1, "message".to_owned())],
+            "{name}: message output_index must shift contiguously to 1"
+        );
+        assert!(
+            frames
+                .iter()
+                .filter(|frame| frame.wire.rest.get("item_id").and_then(Value::as_str) == Some("msg_after"))
+                .all(|frame| frame.wire.output_index == Some(1)),
+            "{name}: all message delta/done frames must shift to output_index 1"
+        );
+        assert_eq!(payload.output.len(), 2, "{name}: payload keeps first call + message");
+        assert!(matches!(payload.output[1], OutputItem::Message(_)));
+    }
+}
+
+#[test]
+fn single_client_call_suppresses_native_custom_shell_and_tool_search_calls() {
+    let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+    let context = TranslationContext::default().with_client_call_policy(ClientCallPolicy::Single);
+    let mut translator = TranslationDispatcher::new(context);
+
+    let mut events = call_lifecycle_events(0, "fc_first", "call_first", "lookup", "{}");
+    events.extend([
+        serde_json::json!({
+            "type": "response.output_item.added", "output_index": 1,
+            "item": {"id": "ctc_drop", "type": "custom_tool_call", "call_id": "call_custom_drop", "name": "patch", "input": "", "status": "in_progress"}
+        }),
+        serde_json::json!({
+            "type": "response.custom_tool_call_input.delta", "output_index": 1, "item_id": "ctc_drop", "delta": "hi"
+        }),
+        serde_json::json!({
+            "type": "response.custom_tool_call_input.done", "output_index": 1, "item_id": "ctc_drop", "input": "hi"
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done", "output_index": 1,
+            "item": {"id": "ctc_drop", "type": "custom_tool_call", "call_id": "call_custom_drop", "name": "patch", "input": "hi", "status": "completed"}
+        }),
+        serde_json::json!({
+            "type": "response.output_item.added", "output_index": 2,
+            "item": {"id": "sh_drop", "type": "shell_call", "call_id": "call_shell_drop", "action": {"commands": []}, "status": "in_progress"}
+        }),
+        serde_json::json!({
+            "type": "response.shell_call_command.added", "output_index": 2, "item_id": "sh_drop", "command_index": 0, "command": "pwd"
+        }),
+        serde_json::json!({
+            "type": "response.shell_call_command.done", "output_index": 2, "item_id": "sh_drop", "command_index": 0, "command": "pwd"
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done", "output_index": 2,
+            "item": {"id": "sh_drop", "type": "shell_call", "call_id": "call_shell_drop", "action": {"commands": ["pwd"]}, "status": "completed"}
+        }),
+        serde_json::json!({
+            "type": "response.output_item.added", "output_index": 3,
+            "item": {"id": "tsc_drop", "type": "tool_search_call", "call_id": "call_search_drop", "execution": "client", "arguments": {}, "status": "in_progress"}
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done", "output_index": 3,
+            "item": {"id": "tsc_drop", "type": "tool_search_call", "call_id": "call_search_drop", "execution": "client", "arguments": ["weather"], "status": "completed"}
+        }),
+    ]);
+    events.extend(message_lifecycle_events(4, "msg_tail", "only first kept"));
+    events.push(serde_json::json!({
+        "type": "response.completed",
+        "response": {"id": "resp_native", "status": "completed", "output": []}
+    }));
+
+    let frames: Vec<_> = events
+        .iter()
+        .flat_map(|event| translate(&mut accumulator, &mut translator, event).frames)
+        .collect();
+    let outcome = translator.finish().expect("finish native suppression round");
+    let mut payload = accumulator.finalize("test", None);
+    outcome.normalize_response_payload(&mut payload).unwrap();
+
+    for dropped in ["call_custom_drop", "call_shell_drop", "call_search_drop"] {
+        assert!(
+            !frames
+                .iter()
+                .any(|frame| serde_json::to_string(&frame.wire).unwrap().contains(dropped)),
+            "dropped native call {dropped} leaked into stream"
+        );
+    }
+    let added: Vec<(u64, &str)> = frames
+        .iter()
+        .filter(|frame| frame.event_type == SSEEventType::OutputItemAdded)
+        .map(|frame| {
+            (
+                frame.wire.output_index.expect("output_index"),
+                frame.wire.rest["item"]["type"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(added, vec![(0, "function_call"), (1, "message")]);
+    assert_eq!(payload.output.len(), 2);
+}
+
+#[test]
+fn single_client_call_defers_later_frames_behind_unnamed_call_and_resolves_in_order() {
+    for (first_name, expect_second_kept) in [("client_first", false), ("web_search", true)] {
+        let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+        let context = TranslationContext::new(
+            HashMap::from([("web_search".to_owned(), ToolType::WebSearch)]),
+            HashSet::new(),
+            false,
+        )
+        .with_gateway_owned_names(HashSet::from(["web_search".to_owned()]))
+        .with_client_call_policy(ClientCallPolicy::Single);
+        let mut translator = TranslationDispatcher::new(context);
+
+        // Item 0 arrives unnamed; items 1 (client call) and 2 (message) arrive before item 0 resolves.
+        let mut events = vec![serde_json::json!({
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {"id": "fc_0", "type": "function_call", "call_id": "call_0", "arguments": "", "status": "in_progress"}
+        })];
+        events.extend(call_lifecycle_events(1, "fc_1", "call_1", "client_second", "{}"));
+        events.extend(message_lifecycle_events(2, "msg_2", "tail"));
+        events.push(serde_json::json!({
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {"id": "fc_0", "type": "function_call", "call_id": "call_0", "name": first_name, "arguments": "{}", "status": "completed"}
+        }));
+
+        let mut frames = Vec::new();
+        for (step, event) in events.iter().enumerate() {
+            let translated = translate(&mut accumulator, &mut translator, event);
+            if step < events.len() - 1 {
+                assert!(
+                    translated.frames.is_empty(),
+                    "{first_name}: frames after unnamed index 0 must wait until index 0 resolves"
+                );
+            }
+            frames.extend(translated.frames);
+        }
+        let added: Vec<(u64, &str)> = frames
+            .iter()
+            .filter(|frame| frame.event_type == SSEEventType::OutputItemAdded)
+            .map(|frame| {
+                (
+                    frame.wire.output_index.expect("output_index"),
+                    frame.wire.rest["item"]["id"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        if expect_second_kept {
+            assert_eq!(added, vec![(1, "fc_1"), (2, "msg_2")]);
+            assert_eq!(translator.defer_from_output_index(), Some(0));
+        } else {
+            assert_eq!(added, vec![(0, "fc_0"), (1, "msg_2")]);
+            assert_eq!(translator.defer_from_output_index(), None);
+        }
+    }
+}
+
+#[test]
+fn single_client_call_shifts_gateway_defer_window_after_dropped_client_call() {
+    let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+    let context = TranslationContext::new(
+        HashMap::from([("web_search".to_owned(), ToolType::WebSearch)]),
+        HashSet::new(),
+        false,
+    )
+    .with_gateway_owned_names(HashSet::from(["web_search".to_owned()]))
+    .with_client_call_policy(ClientCallPolicy::Single);
+    let mut translator = TranslationDispatcher::new(context);
+
+    for event in call_lifecycle_events(0, "fc_keep", "call_keep", "get_weather", "{}") {
+        translate(&mut accumulator, &mut translator, &event);
+    }
+    for event in call_lifecycle_events(1, "fc_drop", "call_drop", "get_timezone", "{}") {
+        assert!(translate(&mut accumulator, &mut translator, &event).frames.is_empty());
+    }
+    let gateway_added = serde_json::json!({
+        "type": "response.output_item.added",
+        "output_index": 2,
+        "item": {"id": "fc_ws", "type": "function_call", "call_id": "call_ws", "name": "web_search", "arguments": "", "status": "in_progress"}
+    });
+    let gateway_translation = translate(&mut accumulator, &mut translator, &gateway_added);
+    assert!(gateway_translation.frames.is_empty());
+    // Upstream gateway call at index 2 becomes public index 1 after index 1 was dropped.
+    assert_eq!(gateway_translation.defer_from_output_index, Some(1));
+
+    let msg_added = message_lifecycle_events(3, "msg_tail", "after")[0].clone();
+    let msg_translation = translate(&mut accumulator, &mut translator, &msg_added);
+    assert_eq!(msg_translation.defer_from_output_index, Some(1));
+    assert_eq!(msg_translation.frames[0].wire.output_index, Some(2));
+}
+
+#[test]
+fn single_client_call_interleaved_index_1_before_0_uses_canonical_index_order() {
+    let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+    let context = test_context(HashMap::from([
+        ("get_weather".to_owned(), ToolType::Function),
+        ("get_time".to_owned(), ToolType::Function),
+    ]))
+    .with_client_call_policy(ClientCallPolicy::Single);
+    let mut translator = TranslationDispatcher::new(context);
+
+    let call_1 = call_lifecycle_events(1, "fc_1", "call_1", "get_time", r#"{"city":"Tokyo"}"#);
+    let call_0 = call_lifecycle_events(0, "fc_0", "call_0", "get_weather", r#"{"city":"Paris"}"#);
+    let msg_2 = message_lifecycle_events(2, "msg_2", "tail");
+
+    // Index 1 arrives first; its frames must wait behind unseen index 0.
+    let t_added_1 = translate(&mut accumulator, &mut translator, &call_1[0]);
+    assert!(t_added_1.frames.is_empty());
+    assert_eq!(t_added_1.defer_from_output_index, Some(0));
+    let t_delta_1 = translate(&mut accumulator, &mut translator, &call_1[1]);
+    assert!(t_delta_1.frames.is_empty());
+    assert_eq!(t_delta_1.defer_from_output_index, Some(0));
+
+    // Once index 0 arrives, index 0 is admitted at output_index 0 and deferred index 1 is dropped.
+    let mut frames = Vec::new();
+    let t_added_0 = translate(&mut accumulator, &mut translator, &call_0[0]);
+    assert_eq!(t_added_0.defer_from_output_index, None);
+    frames.extend(t_added_0.frames);
+    for event in [
+        &call_0[1], &call_1[2], &call_1[3], &msg_2[0], &msg_2[1], &call_0[2], &call_0[3], &msg_2[2], &msg_2[3],
+    ] {
+        frames.extend(translate(&mut accumulator, &mut translator, event).frames);
+    }
+    let completed = serde_json::json!({
+        "type": "response.completed",
+        "response": {"id": "resp_interleaved", "status": "completed", "output": []}
+    });
+    frames.extend(translate(&mut accumulator, &mut translator, &completed).frames);
+
+    assert!(
+        !frames
+            .iter()
+            .any(|frame| serde_json::to_string(&frame.wire).unwrap().contains("call_1")),
+        "dropped index-1 call must never leak into streamed frames"
+    );
+    let added: Vec<(u64, &str)> = frames
+        .iter()
+        .filter(|frame| frame.event_type == SSEEventType::OutputItemAdded)
+        .map(|frame| {
+            (
+                frame.wire.output_index.expect("output_index"),
+                frame.wire.rest["item"]["id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let done: Vec<(u64, &str)> = frames
+        .iter()
+        .filter(|frame| frame.event_type == SSEEventType::OutputItemDone)
+        .map(|frame| {
+            (
+                frame.wire.output_index.expect("output_index"),
+                frame.wire.rest["item"]["id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(added, vec![(0, "fc_0"), (1, "msg_2")]);
+    assert_eq!(done, vec![(0, "fc_0"), (1, "msg_2")]);
+
+    let outcome = translator.finish().expect("finish round");
+    let mut payload = accumulator.finalize("test", None);
+    outcome.normalize_response_payload(&mut payload).unwrap();
+    assert_eq!(payload.output.len(), 2);
+    assert!(matches!(&payload.output[0], OutputItem::FunctionCall(call) if call.call_id == "call_0"));
+    assert!(matches!(&payload.output[1], OutputItem::Message(_)));
+}
+
+#[test]
+fn single_client_call_out_of_order_native_call_and_lenient_eof_gap_agree_with_payload() {
+    // 1. Native custom_tool_call at index 1 arriving before named function_call at index 0: index 0 wins.
+    let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+    let context = TranslationContext::default().with_client_call_policy(ClientCallPolicy::Single);
+    let mut translator = TranslationDispatcher::new(context);
+    let native_events = [
+        serde_json::json!({
+            "type": "response.output_item.added", "output_index": 1,
+            "item": {"id": "ctc_1", "type": "custom_tool_call", "call_id": "call_native_1", "name": "patch", "input": "", "status": "in_progress"}
+        }),
+        serde_json::json!({
+            "type": "response.output_item.done", "output_index": 1,
+            "item": {"id": "ctc_1", "type": "custom_tool_call", "call_id": "call_native_1", "name": "patch", "input": "hi", "status": "completed"}
+        }),
+    ];
+    let mut frames = Vec::new();
+    for event in &native_events {
+        assert!(translate(&mut accumulator, &mut translator, event).frames.is_empty());
+    }
+    for event in call_lifecycle_events(0, "fc_0", "call_fn_0", "lookup", "{}") {
+        frames.extend(translate(&mut accumulator, &mut translator, &event).frames);
+    }
+    assert!(
+        !frames
+            .iter()
+            .any(|frame| serde_json::to_string(&frame.wire).unwrap().contains("call_native_1"))
+    );
+    let outcome = translator.finish().expect("finish native out-of-order round");
+    accumulator.finish_stream().unwrap();
+    let mut payload = accumulator.finalize("test", None);
+    outcome.normalize_response_payload(&mut payload).unwrap();
+    assert!(matches!(payload.output.as_slice(), [OutputItem::FunctionCall(call)] if call.call_id == "call_fn_0"));
+
+    // 2. Lenient EOF with permanent gap at index 0 (only indexes 1 and 2 arrive, no response.completed):
+    // flush_pending drains in canonical output_index order so index 1 is kept and index 2 is dropped.
+    let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+    let context = TranslationContext::default().with_client_call_policy(ClientCallPolicy::Single);
+    let mut translator = TranslationDispatcher::new(context);
+    for event in call_lifecycle_events(2, "fc_2", "call_2", "second", "{}")
+        .into_iter()
+        .chain(call_lifecycle_events(1, "fc_1", "call_1", "first", "{}"))
+    {
+        assert!(translate(&mut accumulator, &mut translator, &event).frames.is_empty());
+    }
+    let flushed = translator
+        .flush_pending()
+        .expect("flush pending")
+        .expect("deferred frames present");
+    assert_eq!(flushed.defer_from_output_index, None);
+    assert!(
+        !flushed
+            .frames
+            .iter()
+            .any(|frame| serde_json::to_string(&frame.wire).unwrap().contains("call_2"))
+    );
+    assert!(flushed.frames.iter().any(
+        |frame| frame.event_type == SSEEventType::OutputItemDone && frame.wire.rest["item"]["call_id"] == "call_1"
+    ));
+    let outcome = translator.finish().expect("finish gap round");
+    accumulator.finish_stream().unwrap();
+    let mut payload = accumulator.finalize("test", None);
+    outcome.normalize_response_payload(&mut payload).unwrap();
+    assert!(matches!(payload.output.as_slice(), [OutputItem::FunctionCall(call)] if call.call_id == "call_1"));
+}
+
+#[test]
+fn single_client_call_out_of_order_client_before_gateway_preserves_defer_window_and_order() {
+    let mut accumulator = ResponseAccumulator::with_validation(Validation::Lenient);
+    let context = TranslationContext::new(
+        HashMap::from([("web_search".to_owned(), ToolType::WebSearch)]),
+        HashSet::new(),
+        false,
+    )
+    .with_gateway_owned_names(HashSet::from(["web_search".to_owned()]))
+    .with_client_call_policy(ClientCallPolicy::Single);
+    let mut translator = TranslationDispatcher::new(context);
+
+    // Client calls at indexes 2 and 1 arrive before gateway call at index 0.
+    for event in call_lifecycle_events(2, "fc_2", "call_drop", "get_time", "{}")
+        .into_iter()
+        .chain(call_lifecycle_events(1, "fc_1", "call_keep", "get_weather", "{}"))
+    {
+        assert!(translate(&mut accumulator, &mut translator, &event).frames.is_empty());
+    }
+    let gateway_events = call_lifecycle_events(0, "fc_ws", "call_ws", "web_search", r#"{"queries":["paris"]}"#);
+    let first = translate(&mut accumulator, &mut translator, &gateway_events[0]);
+    assert_eq!(first.defer_from_output_index, Some(0));
+    assert!(
+        !first
+            .frames
+            .iter()
+            .any(|frame| serde_json::to_string(&frame.wire).unwrap().contains("call_drop"))
+    );
+    let added: Vec<(u64, &str)> = first
+        .frames
+        .iter()
+        .filter(|frame| frame.event_type == SSEEventType::OutputItemAdded)
+        .map(|frame| {
+            (
+                frame.wire.output_index.expect("output_index"),
+                frame.wire.rest["item"]["call_id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(added, vec![(1, "call_keep")]);
+}

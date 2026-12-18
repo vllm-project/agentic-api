@@ -8137,6 +8137,205 @@ mod duplex_replay {
         obligations
     }
 
+    /// The pre-#673 gateway capture for `client-tools-steer` recorded Qwen3.6 emitting two client
+    /// `function_call`s (`get_weather` and `get_timezone`) in Turn 4 under `parallel_tool_calls: false`.
+    /// Replay the captured turns through the live WebSocket handler to prove Turns 1-3 match the
+    /// recording, Turn 4 enforces the single-client-call contract (suppressing the second call's
+    /// stream frames, `response.completed` item, and `response.steer.pending` obligation), the
+    /// recorded dual-output Turn 5 is rejected for the dropped call, and answering only the kept
+    /// call completes the session.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Sequential WebSocket replay of the pre-#673 dual-call gateway session"
+    )]
+    async fn replay_pre_single_call_gateway_client_tools(session: &Session) {
+        let (fixtures, mut gates) = steering_inference(session);
+        let mock = MockResponsesServer::start_with_responses(fixtures).await;
+        let search = MockYouSearchServer::start().await;
+        let fixture = storage_backed_state_with_web_search(&mock.url, Some(&search.url)).await;
+        let (gateway_url, _gateway) = spawn_gateway(fixture.state.clone()).await;
+        let mut ws = connect_responses_ws(&gateway_url).await;
+        let mut ids = HashMap::<String, String>::new();
+        let mut steer_ids = HashMap::<String, String>::new();
+        let mut received = VecDeque::<Value>::new();
+        let mut turn4_seen_frames = Vec::<Value>::new();
+        let mut dropped_call_id: Option<String> = None;
+        let mut kept_call_id: Option<String> = None;
+        let mut turn4_actual_id: Option<String> = None;
+        let mut turn_number = 0usize;
+
+        for (_ordinal, direction, mut event) in messages(session) {
+            if matches!(direction, Direction::Client) {
+                if event["type"] == "response.create" {
+                    turn_number += 1;
+                    if let Some(dropped) = dropped_call_id.as_deref() {
+                        // Recorded Turn 5 answers both Turn 4 calls; the gateway must reject the
+                        // dropped second call's output, then accept a continuation with only the
+                        // kept first call's output.
+                        event["previous_response_id"] = json!(turn4_actual_id.as_deref().unwrap());
+                        send_json(&mut ws, event.clone()).await;
+                        let err = recv_json(&mut ws).await;
+                        assert_eq!(err["type"], "error", "dual output for dropped call must fail: {err}");
+                        assert!(
+                            err.to_string().contains(dropped),
+                            "error must identify dropped call_id {dropped}: {err}"
+                        );
+
+                        let kept = kept_call_id.as_deref().unwrap();
+                        event["input"] = json!(
+                            event["input"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .filter(|item| item["call_id"].as_str() == Some(kept))
+                                .cloned()
+                                .collect::<Vec<_>>()
+                        );
+                        send_json(&mut ws, event).await;
+                        // Release any remaining steering gate for the final recorded turn so the
+                        // phased mock upstream completes after our single-call continuation.
+                        for (_, (_, release)) in gates.drain() {
+                            let _ = release.send(());
+                        }
+                        let completed = loop {
+                            let frame = recv_json(&mut ws).await;
+                            if frame["type"] == "response.completed" {
+                                break frame;
+                            }
+                            assert_ne!(frame["type"], "error", "single-call continuation failed: {frame}");
+                        };
+                        assert_eq!(completed["response"]["status"], "completed");
+                        break;
+                    }
+                }
+                for key in ["response_id", "previous_response_id"] {
+                    if let Some(actual) = event[key].as_str().and_then(|id| ids.get(id)) {
+                        event[key] = json!(actual);
+                    }
+                }
+                send_json(&mut ws, event).await;
+            } else if steering_milestone(&event) {
+                let recorded_client_calls: Vec<&str> = if event["type"] == "response.completed" {
+                    event["response"]["output"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|item| item["type"] == "function_call")
+                        .filter_map(|item| item["call_id"].as_str())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if turn_number == 4
+                    && event["type"] == "response.output_item.done"
+                    && event["item"]["type"] == "function_call"
+                    && kept_call_id.is_some()
+                {
+                    // Second function_call in Turn 4 is suppressed under `parallel_tool_calls: false`.
+                    continue;
+                }
+                if turn_number == 4
+                    && event["type"] == "response.output_item.done"
+                    && event["item"]["type"] == "function_call"
+                {
+                    kept_call_id = event["item"]["call_id"].as_str().map(str::to_owned);
+                }
+                if turn_number == 4 && event["type"] == "response.completed" {
+                    assert_eq!(
+                        recorded_client_calls.len(),
+                        2,
+                        "expected pre-#673 dual function_call turn"
+                    );
+                    let kept = recorded_client_calls[0].to_owned();
+                    let dropped = recorded_client_calls[1].to_owned();
+                    let completed = loop {
+                        if let Some(pos) = received.iter().position(|f| f["type"] == "response.completed") {
+                            break received.remove(pos).unwrap();
+                        }
+                        let frame = recv_json(&mut ws).await;
+                        release_steering_gate(&frame, &ids, &mut gates);
+                        turn4_seen_frames.push(frame.clone());
+                        if steering_milestone(&frame) {
+                            received.push_back(frame);
+                        }
+                    };
+                    let actual_id = completed["response"]["id"].as_str().unwrap().to_owned();
+                    ids.insert(event["response"]["id"].as_str().unwrap().to_owned(), actual_id.clone());
+                    let output = completed["response"]["output"].as_array().unwrap();
+                    let call_ids: Vec<&str> = output
+                        .iter()
+                        .filter(|item| item["type"] == "function_call")
+                        .filter_map(|item| item["call_id"].as_str())
+                        .collect();
+                    assert_eq!(
+                        call_ids,
+                        vec![kept.as_str()],
+                        "Turn 4 response.completed must drop second client call"
+                    );
+                    assert!(
+                        !turn4_seen_frames
+                            .iter()
+                            .any(|frame| frame.to_string().contains(&dropped)),
+                        "Turn 4 stream must emit no frames for dropped call {dropped}"
+                    );
+                    kept_call_id = Some(kept);
+                    dropped_call_id = Some(dropped);
+                    turn4_actual_id = Some(actual_id);
+                    continue;
+                }
+                if turn_number == 4 && event["type"] == "response.steer.pending" {
+                    let pending = loop {
+                        if let Some(pos) = received.iter().position(|f| f["type"] == "response.steer.pending") {
+                            break received.remove(pos).unwrap();
+                        }
+                        let frame = recv_json(&mut ws).await;
+                        release_steering_gate(&frame, &ids, &mut gates);
+                        if steering_milestone(&frame) {
+                            received.push_back(frame);
+                        }
+                    };
+                    let required: Vec<&str> = pending["required_input"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|item| item["call_id"].as_str())
+                        .collect();
+                    assert_eq!(
+                        required,
+                        vec![kept_call_id.as_deref().unwrap()],
+                        "Turn 4 steer.pending must only require the kept first call"
+                    );
+                    continue;
+                }
+                let actual = loop {
+                    if let Some(index) = received
+                        .iter()
+                        .position(|actual| same_steering_milestone(&event, actual, &ids))
+                    {
+                        break received.remove(index).unwrap();
+                    }
+                    let actual = recv_json(&mut ws).await;
+                    assert_ne!(
+                        actual["type"], "error",
+                        "unexpected error on turn {turn_number} while awaiting {}: {actual}",
+                        event["type"]
+                    );
+                    release_steering_gate(&actual, &ids, &mut gates);
+                    if turn_number == 4 {
+                        turn4_seen_frames.push(actual.clone());
+                    }
+                    if steering_milestone(&actual) {
+                        received.push_back(actual);
+                    }
+                };
+                compare_steering(&event, &actual, &mut ids, &mut steer_ids);
+            }
+        }
+        assert!(dropped_call_id.is_some(), "must observe Turn 4 single-call enforcement");
+        ws.close(None).await.unwrap();
+        recv_close_or_end(&mut ws).await;
+    }
+
     #[tokio::test]
     async fn client_tools_captures_compare_obligations_and_drive_real_handlers() {
         let reference = steering_capture("openai-reference", "client-tools-steer");
@@ -8167,16 +8366,18 @@ mod duplex_replay {
             assert_client_tool_steering(&reference.sessions[0]),
             assert_client_tool_steering(&gateway.sessions[0])
         );
-        // Models group the two discovered function calls differently. Compare
-        // their obligations, then preserve each provider's exact client graph.
-        for capture in [&reference, &gateway] {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(30),
-                replay_steering_sessions(&[&capture.sessions[0]]),
-            )
-            .await
-            .expect("client tools capture replay timed out");
-        }
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            replay_steering_sessions(&[&reference.sessions[0]]),
+        )
+        .await
+        .expect("openai reference client tools capture replay timed out");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            replay_pre_single_call_gateway_client_tools(&gateway.sessions[0]),
+        )
+        .await
+        .expect("gateway client tools single-call enforcement replay timed out");
     }
 }
 
@@ -8519,4 +8720,134 @@ async fn websocket_upstream_requests_strip_cookie_and_preserve_auth() {
         received[1].get(header::AUTHORIZATION).unwrap(),
         "Bearer placeholder-server-key"
     );
+}
+
+fn two_client_calls_with_message_sse() -> String {
+    let events = [
+        json!({"type": "response.created", "response": {"id": "resp_up_1", "status": "in_progress"}}),
+        json!({"type": "response.in_progress", "response": {"id": "resp_up_1", "status": "in_progress"}}),
+        json!({
+            "type": "response.output_item.added", "output_index": 0,
+            "item": {"id": "fc_1", "type": "function_call", "call_id": "call_keep", "name": "get_weather", "arguments": "", "status": "in_progress"}
+        }),
+        json!({
+            "type": "response.function_call_arguments.delta", "output_index": 0, "item_id": "fc_1", "call_id": "call_keep", "delta": r#"{"city":"Paris"}"#
+        }),
+        json!({
+            "type": "response.function_call_arguments.done", "output_index": 0, "item_id": "fc_1", "call_id": "call_keep", "name": "get_weather", "arguments": r#"{"city":"Paris"}"#
+        }),
+        json!({
+            "type": "response.output_item.done", "output_index": 0,
+            "item": {"id": "fc_1", "type": "function_call", "call_id": "call_keep", "name": "get_weather", "arguments": r#"{"city":"Paris"}"#, "status": "completed"}
+        }),
+        json!({
+            "type": "response.output_item.added", "output_index": 1,
+            "item": {"id": "fc_2", "type": "function_call", "call_id": "call_drop", "name": "get_time", "arguments": "", "status": "in_progress"}
+        }),
+        json!({
+            "type": "response.function_call_arguments.delta", "output_index": 1, "item_id": "fc_2", "call_id": "call_drop", "delta": r#"{"city":"Paris"}"#
+        }),
+        json!({
+            "type": "response.function_call_arguments.done", "output_index": 1, "item_id": "fc_2", "call_id": "call_drop", "name": "get_time", "arguments": r#"{"city":"Paris"}"#
+        }),
+        json!({
+            "type": "response.output_item.done", "output_index": 1,
+            "item": {"id": "fc_2", "type": "function_call", "call_id": "call_drop", "name": "get_time", "arguments": r#"{"city":"Paris"}"#, "status": "completed"}
+        }),
+        json!({
+            "type": "response.output_item.added", "output_index": 2,
+            "item": {"id": "msg_tail", "type": "message", "role": "assistant", "status": "in_progress", "content": []}
+        }),
+        json!({
+            "type": "response.output_text.delta", "output_index": 2, "item_id": "msg_tail", "content_index": 0, "delta": "checking"
+        }),
+        json!({
+            "type": "response.output_text.done", "output_index": 2, "item_id": "msg_tail", "content_index": 0, "text": "checking"
+        }),
+        json!({
+            "type": "response.output_item.done", "output_index": 2,
+            "item": {
+                "id": "msg_tail", "type": "message", "role": "assistant", "status": "completed",
+                "content": [{"type": "output_text", "text": "checking", "annotations": []}]
+            }
+        }),
+        json!({
+            "type": "response.completed",
+            "response": {"id": "resp_up_1", "status": "completed", "output": []}
+        }),
+    ];
+    let mut body = String::new();
+    for event in &events {
+        use std::fmt::Write as _;
+        writeln!(body, "data: {event}\n").unwrap();
+    }
+    body.push_str("data: [DONE]\n\n");
+    body
+}
+
+#[tokio::test]
+async fn websocket_parallel_tool_calls_false_enforces_single_client_call_and_contiguous_indexes() {
+    let mock = MockResponsesServer::start(vec![
+        two_client_calls_with_message_sse(),
+        sse_response("resp_up_2", "msg_done", "Paris is 21C."),
+    ])
+    .await;
+    let fixture = storage_backed_state(&mock.url).await;
+    let (gateway_url, _gateway) = spawn_gateway(fixture.state.clone()).await;
+    let mut ws = connect_responses_ws(&gateway_url).await;
+
+    let tools = json!([
+        {"type": "function", "name": "get_weather", "parameters": {"type": "object"}},
+        {"type": "function", "name": "get_time", "parameters": {"type": "object"}}
+    ]);
+    send_json(
+        &mut ws,
+        json!({
+            "type": "response.create",
+            "model": "test-model",
+            "store": true,
+            "parallel_tool_calls": false,
+            "input": "check weather and time",
+            "tools": tools
+        }),
+    )
+    .await;
+    let first_events = recv_until_completed(&mut ws).await;
+    assert!(
+        !first_events.iter().any(|event| event.to_string().contains("call_drop")),
+        "dropped second client call must emit no WebSocket frames"
+    );
+    let added_indexes: Vec<(u64, &str)> = first_events
+        .iter()
+        .filter(|event| event["type"] == "response.output_item.added")
+        .map(|event| {
+            (
+                event["output_index"].as_u64().expect("output_index"),
+                event["item"]["type"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(added_indexes, vec![(0, "function_call"), (1, "message")]);
+    let completed = first_events.last().expect("response.completed");
+    let response_id = completed["response"]["id"].as_str().unwrap().to_owned();
+    let output = completed["response"]["output"].as_array().unwrap();
+    assert_eq!(output.len(), 2);
+    assert_eq!(output[0]["call_id"], "call_keep");
+    assert_eq!(output[1]["type"], "message");
+
+    // Continuation answering ONLY the kept first call succeeds over WebSocket.
+    send_json(
+        &mut ws,
+        json!({
+            "type": "response.create",
+            "model": "test-model",
+            "store": true,
+            "previous_response_id": response_id,
+            "input": [{"type": "function_call_output", "call_id": "call_keep", "output": "21C"}]
+        }),
+    )
+    .await;
+    let second_events = recv_until_completed(&mut ws).await;
+    let final_completed = second_events.last().expect("final response.completed");
+    assert_eq!(final_completed["response"]["status"], "completed");
 }

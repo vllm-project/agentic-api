@@ -143,12 +143,12 @@ impl RequestPayload {
     ) -> Result<UpstreamRequest<'_>, UpstreamRequestError> {
         self.validate_modeled_extensions()?;
         self.input.validate()?;
-        // This is only the upstream model-generation preference: it controls
-        // whether the model may emit parallel calls, not how the gateway
-        // schedules calls after inference. Forward an explicit client value;
-        // preserve this gateway's existing default of `false` when omitted.
-        // `GatewayScheduler` independently applies its bounded fan-out and each
-        // handler's same-tool parallel-safety policy to whatever calls appear.
+        // Forward an explicit client value and preserve this gateway's default
+        // of `false` when omitted. When false, `executor/translate` enforces at
+        // most one client-executed tool call per round even if the upstream
+        // model emits several together. `GatewayScheduler` independently
+        // applies its bounded fan-out and same-tool parallel-safety policy to
+        // gateway-executed built-in calls.
         let parallel_tool_calls = Some(self.parallel_tool_calls.unwrap_or(false));
 
         let declarations = self.tool_declarations();

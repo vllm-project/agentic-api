@@ -363,11 +363,9 @@ async fn a_synchronous_call_still_ends_the_response() {
     ])
     .await;
     let tools = json!([weather_tool(true), {"type": "function", "name": "get_local_time"}]);
-    let (first, _) = run(
-        request(false, json!("Weather and time."), tools.clone(), None),
-        fixture.exec_ctx.clone(),
-    )
-    .await;
+    let mut initial = request(false, json!("Weather and time."), tools.clone(), None);
+    initial.parallel_tool_calls = Some(true);
+    let (first, _) = run(initial, fixture.exec_ctx.clone()).await;
     assert_eq!(fixture.request_bodies().await.len(), 1, "no continuation round");
     let marks: Vec<bool> = first
         .output

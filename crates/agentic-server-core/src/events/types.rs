@@ -435,6 +435,7 @@ impl EventFrame {
             | EventPayload::ReasoningTextDone { output_index, .. }
             | EventPayload::ReasoningSummaryTextDelta { output_index, .. }
             | EventPayload::ReasoningSummaryTextDone { output_index, .. } => *output_index = Some(index),
+            EventPayload::ShellCallCommand { output_index, .. } => *output_index = index,
             EventPayload::Raw(value) => {
                 if let Some(object) = value.as_object_mut() {
                     object.insert("output_index".to_owned(), Value::from(index));

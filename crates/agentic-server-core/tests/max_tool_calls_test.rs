@@ -334,7 +334,9 @@ async fn client_function_calls_are_not_counted() {
     .await;
     let exec_ctx = execution_context(llm.url(), &search_url).await;
 
-    let response = run_blocking(&exec_ctx, request(Some(1), false, None)).await;
+    let mut payload = request(Some(1), false, None);
+    payload.parallel_tool_calls = Some(true);
+    let response = run_blocking(&exec_ctx, payload).await;
 
     assert_eq!(searches.load(Ordering::SeqCst), 1);
     let output = serde_json::to_value(&response.output).unwrap();

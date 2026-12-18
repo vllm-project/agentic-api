@@ -1,7 +1,9 @@
+use super::client_limit::{ClientCallLimit, is_native_client_call};
+use super::pending::{OwnedFunctionCall, UnnamedCallBuffer};
 use super::tool_search::ToolSearchStreamState;
 use super::{
-    CallExecution, HasTranslator, MAX_PENDING_FUNCTION_BYTES, ToolEvent, ToolTranslator, Translation,
-    TranslationContext, TranslationOutcome, resolved_output_index,
+    CallExecution, HasTranslator, ToolEvent, ToolTranslator, Translation, TranslationContext, TranslationOutcome,
+    resolved_output_index,
 };
 use crate::events::{EventFrame, EventPayload, SSEEventType, SSEItemType};
 use crate::executor::accumulator::AccumulatedFunctionCall;
@@ -10,7 +12,6 @@ use crate::tool::{
     CodexNamespaceHandler, CustomHandler, FunctionHandler, ShellHandler, ToolSearchHandler, ToolType, tool_search,
 };
 use crate::types::io::{OutputMessage, ReasoningOutput};
-use crate::utils::common::serialize_to_string;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -21,18 +22,12 @@ enum StreamTerminalState {
     Aborted,
 }
 
-#[derive(Debug, Default)]
-struct PendingFunctionCall {
-    output_index: u32,
-    internal_item_id: Option<String>,
-    frames: Vec<EventFrame>,
-    bytes: usize,
-}
-
 #[derive(Debug)]
 enum ActiveCall {
     // A client-owned call's translator; an async call's translator marks its items.
     Client(Box<dyn ToolTranslator>),
+    // Excess client call suppressed under `parallel_tool_calls: false`.
+    DroppedClient,
     // Gateway execution produces this call's public lifecycle.
     Gateway,
 }
@@ -42,8 +37,8 @@ enum ActiveCall {
 pub(in crate::executor) struct TranslationDispatcher {
     context: TranslationContext,
     active: HashMap<u32, ActiveCall>,
-    pending_unnamed: HashMap<u32, PendingFunctionCall>,
-    pending_bytes: usize,
+    pending: UnnamedCallBuffer,
+    client_limit: ClientCallLimit,
     first_gateway_output_index: Option<u32>,
     tool_search: ToolSearchStreamState,
     terminal: StreamTerminalState,
@@ -51,11 +46,12 @@ pub(in crate::executor) struct TranslationDispatcher {
 
 impl TranslationDispatcher {
     pub(in crate::executor) fn new(context: TranslationContext) -> Self {
+        let client_limit = ClientCallLimit::new(context.client_call_policy());
         Self {
             context,
             active: HashMap::new(),
-            pending_unnamed: HashMap::new(),
-            pending_bytes: 0,
+            pending: UnnamedCallBuffer::default(),
+            client_limit,
             first_gateway_output_index: None,
             tool_search: ToolSearchStreamState::default(),
             terminal: StreamTerminalState::Open,
@@ -75,7 +71,66 @@ impl TranslationDispatcher {
             SSEEventType::ResponseFailed | SSEEventType::ResponseIncomplete => StreamTerminalState::Aborted,
             _ => self.terminal,
         };
-        let mut translated = match &frame.payload {
+
+        if let Some(index) = frame.output_index()
+            && self.client_limit.should_defer(index)
+        {
+            self.pending.defer_out_of_order(index, frame, call, item_type)?;
+            return Ok(Translation {
+                frames: Vec::new(),
+                defer_from_output_index: self.defer_from_output_index(),
+            });
+        }
+
+        let is_terminal = matches!(
+            frame.event_type,
+            SSEEventType::ResponseCompleted | SSEEventType::ResponseFailed | SSEEventType::ResponseIncomplete
+        );
+        let mut frames = Vec::new();
+        if is_terminal {
+            self.drain_all_deferred(&mut frames)?;
+        }
+        frames.extend(self.translate_single(frame, call, item_type)?);
+        while let Some(deferred) = self.pending.pop_ready(self.client_limit.next_unclassified()) {
+            let borrowed = deferred.call.as_ref().map(OwnedFunctionCall::as_borrowed);
+            frames.extend(self.translate_single(deferred.frame, borrowed, deferred.item_type)?);
+        }
+
+        Ok(Translation {
+            frames,
+            defer_from_output_index: self.defer_from_output_index(),
+        })
+    }
+
+    /// Drains any out-of-order frames still buffered when a lenient stream ends or cuts before
+    /// an earlier `output_index` ever arrived.
+    pub(in crate::executor) fn flush_pending(&mut self) -> ExecutorResult<Option<Translation>> {
+        if !self.pending.has_deferred() {
+            return Ok(None);
+        }
+        let mut frames = Vec::new();
+        self.drain_all_deferred(&mut frames)?;
+        Ok(Some(Translation {
+            frames,
+            defer_from_output_index: self.defer_from_output_index(),
+        }))
+    }
+
+    fn drain_all_deferred(&mut self, frames: &mut Vec<EventFrame>) -> ExecutorResult<()> {
+        while let Some(deferred) = self.pending.pop_all() {
+            let borrowed = deferred.call.as_ref().map(OwnedFunctionCall::as_borrowed);
+            frames.extend(self.translate_single(deferred.frame, borrowed, deferred.item_type)?);
+        }
+        Ok(())
+    }
+
+    fn translate_single(
+        &mut self,
+        frame: EventFrame,
+        call: Option<AccumulatedFunctionCall<'_>>,
+        item_type: Option<SSEItemType>,
+    ) -> ExecutorResult<Vec<EventFrame>> {
+        let mut frames = match &frame.payload {
             EventPayload::OutputItemAdded {
                 item_id,
                 item_type: SSEItemType::FunctionCall,
@@ -88,7 +143,7 @@ impl TranslationDispatcher {
                 resolved_output_index(*output_index)?,
                 Some(frame.clone()),
                 call,
-            ),
+            )?,
             EventPayload::OutputItemAdded {
                 item_id,
                 item_type: SSEItemType::FunctionCall,
@@ -97,11 +152,20 @@ impl TranslationDispatcher {
                 ..
             } => {
                 let item_id = item_id.clone();
-                self.buffer_unnamed(&item_id, resolved_output_index(*output_index)?, frame, call)
+                self.pending
+                    .buffer_unnamed(&item_id, resolved_output_index(*output_index)?, frame, call)?;
+                Vec::new()
+            }
+            EventPayload::OutputItemAdded {
+                item_type: added_type,
+                output_index,
+                ..
+            } if is_native_client_call(*added_type, frame.wire.rest.get("item")) => {
+                self.admit_native_client_call(resolved_output_index(*output_index)?, frame)
             }
             EventPayload::FunctionCallArgsDelta {
                 item_id, output_index, ..
-            } => self.translate_delta(item_id, resolved_output_index(*output_index)?, frame.clone(), call),
+            } => self.translate_delta(item_id, resolved_output_index(*output_index)?, frame.clone(), call)?,
             EventPayload::FunctionCallArgsDone {
                 item_id,
                 name,
@@ -113,7 +177,7 @@ impl TranslationDispatcher {
                 resolved_output_index(*output_index)?,
                 frame.clone(),
                 call,
-            ),
+            )?,
             EventPayload::OutputItemDone {
                 item_id,
                 item_type: SSEItemType::FunctionCall,
@@ -127,14 +191,35 @@ impl TranslationDispatcher {
                     resolved_output_index(*output_index)?,
                     frame.clone(),
                     call,
-                )
+                )?
             }
-            _ => Ok(Translation {
-                frames: vec![frame],
-                defer_from_output_index: None,
-            }),
-        }?;
-        for frame in &mut translated.frames {
+            EventPayload::OutputItemDone {
+                item_type: done_type,
+                output_index,
+                item,
+                ..
+            } if is_native_client_call(*done_type, Some(item)) => {
+                self.finish_native_client_call(resolved_output_index(*output_index)?, frame)
+            }
+            _ if frame
+                .output_index()
+                .is_some_and(|index| matches!(self.active.get(&index), Some(ActiveCall::DroppedClient))) =>
+            {
+                Vec::new()
+            }
+            _ => {
+                if matches!(
+                    frame.payload,
+                    EventPayload::OutputItemAdded { .. } | EventPayload::OutputItemDone { .. }
+                ) && let Some(index) = frame.output_index()
+                {
+                    self.client_limit.mark_classified(index);
+                }
+                vec![frame]
+            }
+        };
+        self.client_limit.shift_frames(&mut frames);
+        for frame in &mut frames {
             if let Some(Value::String(id)) = frame.wire.rest.get_mut("item_id") {
                 match item_type {
                     Some(SSEItemType::Message) => OutputMessage::normalize_public_id(id),
@@ -144,8 +229,30 @@ impl TranslationDispatcher {
             }
             self.context.restore_stream_event_wire(&mut frame.wire)?;
         }
-        translated.defer_from_output_index = self.defer_from_output_index();
-        Ok(translated)
+        Ok(frames)
+    }
+
+    fn admit_native_client_call(&mut self, output_index: u32, frame: EventFrame) -> Vec<EventFrame> {
+        self.client_limit.mark_classified(output_index);
+        if self.client_limit.admit(output_index) {
+            vec![frame]
+        } else {
+            self.active.insert(output_index, ActiveCall::DroppedClient);
+            self.client_limit.mark_dropped(output_index);
+            Vec::new()
+        }
+    }
+
+    fn finish_native_client_call(&mut self, output_index: u32, frame: EventFrame) -> Vec<EventFrame> {
+        self.client_limit.mark_classified(output_index);
+        if matches!(self.active.remove(&output_index), Some(ActiveCall::DroppedClient))
+            || !self.client_limit.admit(output_index)
+        {
+            self.client_limit.mark_dropped(output_index);
+            Vec::new()
+        } else {
+            vec![frame]
+        }
     }
 
     /// Tool-search and withheld-function rules for a complete JSON body, before it is folded.
@@ -200,9 +307,15 @@ impl TranslationDispatcher {
         output_index: u32,
         original: Option<EventFrame>,
         call: Option<AccumulatedFunctionCall<'_>>,
-    ) -> ExecutorResult<Translation> {
+    ) -> ExecutorResult<Vec<EventFrame>> {
+        self.client_limit.mark_classified(output_index);
         if !self.context.is_client_call(name) {
             return Ok(self.start_gateway_call(name, output_index));
+        }
+        if !self.client_limit.admit(output_index) {
+            self.active.insert(output_index, ActiveCall::DroppedClient);
+            self.client_limit.mark_dropped(output_index);
+            return Ok(Vec::new());
         }
         let execution = if self.context.is_async_tool(name) {
             CallExecution::Async
@@ -239,22 +352,19 @@ impl TranslationDispatcher {
             self.tool_search.start_synthetic(output_index, &call.item.call_id)?;
         }
         self.active.insert(output_index, ActiveCall::Client(translator));
-        Ok(Translation {
-            frames,
-            defer_from_output_index: None,
-        })
+        Ok(frames)
     }
 
     /// A call the gateway executes: it enters no client delivery. The coordinator produces encrypted public
     /// collaboration items, so a plaintext collaboration call does not hold back the client output after it.
-    fn start_gateway_call(&mut self, name: &str, output_index: u32) -> Translation {
+    fn start_gateway_call(&mut self, name: &str, output_index: u32) -> Vec<EventFrame> {
         self.active.insert(output_index, ActiveCall::Gateway);
         if !self.context.is_collaboration(name)
             && self.first_gateway_output_index.is_none_or(|first| output_index < first)
         {
             self.first_gateway_output_index = Some(output_index);
         }
-        Translation::default()
+        Vec::new()
     }
 
     fn translate_delta(
@@ -263,18 +373,17 @@ impl TranslationDispatcher {
         output_index: u32,
         original: EventFrame,
         call: Option<AccumulatedFunctionCall<'_>>,
-    ) -> ExecutorResult<Translation> {
-        let frames = match self.active.get_mut(&output_index) {
+    ) -> ExecutorResult<Vec<EventFrame>> {
+        match self.active.get_mut(&output_index) {
             Some(ActiveCall::Client(client)) => {
-                Self::translate_tool_event(client.as_mut(), ToolEvent::Delta(original), call)?
+                Self::translate_tool_event(client.as_mut(), ToolEvent::Delta(original), call)
             }
-            Some(ActiveCall::Gateway) => Vec::new(),
-            None => return self.buffer_unnamed(item_id, output_index, original, call),
-        };
-        Ok(Translation {
-            frames,
-            defer_from_output_index: None,
-        })
+            Some(ActiveCall::Gateway | ActiveCall::DroppedClient) => Ok(Vec::new()),
+            None => {
+                self.pending.buffer_unnamed(item_id, output_index, original, call)?;
+                Ok(Vec::new())
+            }
+        }
     }
 
     fn finish_arguments(
@@ -284,18 +393,18 @@ impl TranslationDispatcher {
         output_index: u32,
         original: EventFrame,
         call: Option<AccumulatedFunctionCall<'_>>,
-    ) -> ExecutorResult<Translation> {
-        let mut translated = self.resolve_pending(item_id, name, output_index, call)?;
+    ) -> ExecutorResult<Vec<EventFrame>> {
+        let mut frames = self.resolve_pending(item_id, name, output_index, call)?;
         match self.active.get_mut(&output_index) {
-            Some(ActiveCall::Client(client)) => translated.frames.extend(Self::translate_tool_event(
+            Some(ActiveCall::Client(client)) => frames.extend(Self::translate_tool_event(
                 client.as_mut(),
                 ToolEvent::ArgumentsDone(original),
                 call,
             )?),
-            Some(ActiveCall::Gateway) => {}
-            None => translated.frames.push(original),
+            Some(ActiveCall::Gateway | ActiveCall::DroppedClient) => {}
+            None => frames.push(original),
         }
-        Ok(translated)
+        Ok(frames)
     }
 
     fn finish_call(
@@ -305,11 +414,11 @@ impl TranslationDispatcher {
         output_index: u32,
         original: EventFrame,
         call: Option<AccumulatedFunctionCall<'_>>,
-    ) -> ExecutorResult<Translation> {
-        let mut translated = self.resolve_pending(item_id, name, output_index, call)?;
+    ) -> ExecutorResult<Vec<EventFrame>> {
+        let mut frames = self.resolve_pending(item_id, name, output_index, call)?;
         match self.active.remove(&output_index) {
             Some(ActiveCall::Client(mut client)) => {
-                translated.frames.extend(Self::translate_tool_event(
+                frames.extend(Self::translate_tool_event(
                     client.as_mut(),
                     ToolEvent::Done(original),
                     call,
@@ -318,10 +427,10 @@ impl TranslationDispatcher {
                     self.active.insert(output_index, ActiveCall::Client(client));
                 }
             }
-            Some(ActiveCall::Gateway) => {}
-            None => translated.frames.push(original),
+            Some(ActiveCall::Gateway | ActiveCall::DroppedClient) => {}
+            None => frames.push(original),
         }
-        Ok(translated)
+        Ok(frames)
     }
 
     fn resolve_pending(
@@ -330,12 +439,12 @@ impl TranslationDispatcher {
         name: &str,
         output_index: u32,
         call: Option<AccumulatedFunctionCall<'_>>,
-    ) -> ExecutorResult<Translation> {
+    ) -> ExecutorResult<Vec<EventFrame>> {
         if self.active.contains_key(&output_index) {
-            return Ok(Translation::default());
+            return Ok(Vec::new());
         }
 
-        let pending = self.take_pending(output_index);
+        let pending = self.pending.take_unnamed(output_index);
         let original_added = pending.iter().find(|frame| {
             matches!(
                 frame.payload,
@@ -345,84 +454,43 @@ impl TranslationDispatcher {
                 }
             )
         });
-        let mut translated = self.start_call(item_id, name, output_index, original_added.cloned(), call)?;
+        let mut frames = self.start_call(item_id, name, output_index, original_added.cloned(), call)?;
 
         for frame in pending {
             if let EventPayload::FunctionCallArgsDelta { output_index, .. } = &frame.payload {
-                let delta =
-                    self.translate_delta(item_id, resolved_output_index(*output_index)?, frame.clone(), call)?;
-                translated.frames.extend(delta.frames);
+                frames.extend(self.translate_delta(
+                    item_id,
+                    resolved_output_index(*output_index)?,
+                    frame.clone(),
+                    call,
+                )?);
             }
         }
-        Ok(translated)
+        Ok(frames)
     }
 
     fn unfinished_tool_search_item_ids(&self) -> std::collections::HashSet<String> {
         let active = self.active.values().filter_map(|active| match active {
             ActiveCall::Client(client) => client.unfinished_tool_search_item_id().map(str::to_owned),
-            ActiveCall::Gateway => None,
+            ActiveCall::Gateway | ActiveCall::DroppedClient => None,
         });
         let pending = self
             .context
             .tool_search_is_active()
-            .then(|| {
-                self.pending_unnamed
-                    .values()
-                    .filter_map(|pending| pending.internal_item_id.clone())
-            })
+            .then(|| self.pending.unfinished_item_ids())
             .into_iter()
             .flatten();
         active.chain(pending).collect()
     }
 
     pub(in crate::executor) fn defer_from_output_index(&self) -> Option<u32> {
+        let out_of_order_boundary = (self.client_limit.is_enabled() && self.pending.has_deferred())
+            .then_some(self.client_limit.next_unclassified());
         self.first_gateway_output_index
             .into_iter()
-            .chain(self.pending_unnamed.values().map(|pending| pending.output_index))
+            .chain(self.pending.min_unnamed_index())
+            .chain(out_of_order_boundary)
             .min()
-    }
-
-    fn buffer_unnamed(
-        &mut self,
-        item_id: &str,
-        output_index: u32,
-        frame: EventFrame,
-        call: Option<AccumulatedFunctionCall<'_>>,
-    ) -> ExecutorResult<Translation> {
-        let bytes = serialize_to_string(&frame.wire)
-            .map_err(ExecutorError::JsonError)?
-            .len();
-        if self.pending_bytes.saturating_add(bytes) > MAX_PENDING_FUNCTION_BYTES {
-            return Err(ExecutorError::StreamError(format!(
-                "unnamed function-call SSE exceeded {MAX_PENDING_FUNCTION_BYTES} buffered bytes"
-            )));
-        }
-        let pending = self
-            .pending_unnamed
-            .entry(output_index)
-            .or_insert_with(|| PendingFunctionCall {
-                output_index,
-                ..PendingFunctionCall::default()
-            });
-        if let Some(internal_item_id) = call
-            .map(|call| call.item.id.as_str())
-            .filter(|item_id| !item_id.is_empty())
-        {
-            pending.internal_item_id = Some(internal_item_id.to_owned());
-        } else if pending.internal_item_id.is_none() && !item_id.is_empty() {
-            pending.internal_item_id = Some(item_id.to_owned());
-        }
-        pending.frames.push(frame);
-        pending.bytes = pending.bytes.saturating_add(bytes);
-        self.pending_bytes = self.pending_bytes.saturating_add(bytes);
-        Ok(Translation::default())
-    }
-
-    fn take_pending(&mut self, output_index: u32) -> Vec<EventFrame> {
-        let Some(pending) = self.pending_unnamed.remove(&output_index) else {
-            return Vec::new();
-        };
-        self.pending_bytes = self.pending_bytes.saturating_sub(pending.bytes);
-        pending.frames
+            .map(|index| self.client_limit.shifted_index(index))
     }
 }
