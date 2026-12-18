@@ -76,6 +76,7 @@ async fn spawn_gateway(authenticator: OidcAuthenticator, upstream_url: &str) -> 
             #[cfg(feature = "openapi")]
             enable_openapi_docs: false,
             rate_limit: None,
+            sse_keep_alive: None,
         },
         Some(authenticator),
     );
@@ -95,6 +96,7 @@ async fn spawn_rate_limited_gateway(
             #[cfg(feature = "openapi")]
             enable_openapi_docs: false,
             rate_limit: Some(rate_limit),
+            sse_keep_alive: None,
         },
         Some(authenticator),
     );
