@@ -455,6 +455,9 @@ pub(super) async fn prepare(
     // a compaction turn runs no agent, so it is checked here.
     if ctx.original_request.input.has_compaction_trigger() || !ctx.enriched_request.multi_agent_enabled() {
         ctx.validate_function_tool_choice(McpDiscoveryState::PreDiscovery)?;
+    } else {
+        // An MCP server label needs no agent's tools, so it is checked before any MCP listing here too.
+        ctx.enriched_request.validate_mcp_tool_choice_servers()?;
     }
     // Resolve file-search resources before a streaming response can report success.
     for tool in ctx.enriched_request.tools.iter().flatten() {

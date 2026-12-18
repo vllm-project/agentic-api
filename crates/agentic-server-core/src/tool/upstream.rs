@@ -11,7 +11,7 @@ use super::async_execution::lower_async_calls;
 use super::computer::ComputerHandler;
 use super::file_search::FileSearchHandler;
 use super::{
-    CodexNamespaceHandler, CustomHandler, FunctionHandler, McpDiscoveryState, NamespaceMap, SelectedNames,
+    CodexNamespaceHandler, CustomHandler, FunctionHandler, McpDiscoveryState, McpHandler, NamespaceMap, SelectedNames,
     ToolDeclaration, ToolError, responses_declarations, validate_allowed_built_in_tools,
     validate_web_search_tool_choice,
 };
@@ -39,18 +39,21 @@ impl RequestPayload {
         self.tools.as_deref().map(responses_declarations)
     }
 
-    /// Validates the `function` selectors in `tool_choice` — a single [`ToolChoice::Function`] or
-    /// [`AllowedTool::Function`] entries — against the functions the model is offered: declared functions, Codex
-    /// namespace members, discovered MCP tools a server exposes, and with `multi_agent` on the collaboration tools.
-    /// `discovery` says whether MCP discovery has filled in the declared servers' tools; `names` which names to check.
+    /// Validates the selectors in `tool_choice` that reach the upstream as functions. `function` selectors — a single
+    /// [`ToolChoice::Function`] or [`AllowedTool::Function`] entries — must name a function the model is offered:
+    /// a declared function, a Codex namespace member, a discovered MCP tool a server exposes, or with `multi_agent` on
+    /// a collaboration tool. `mcp` selectors are checked by [`McpHandler::validate_tool_choice`].
+    /// `discovery` says whether MCP discovery has filled in the declared servers' tools; `names` which function names
+    /// to check.
     ///
-    /// Lowering does not run this check: the executor runs it before a request's first event and again after
+    /// Lowering does not run the function check: the executor runs it before a request's first event and again after
     /// discovery. For a selector inherited from a stored turn it checks only discovered MCP tool names, since the
-    /// version that stored the selector accepted its other names.
+    /// version that stored the selector accepted its other names. An `mcp` selector is checked in full either way.
     ///
     /// # Errors
     ///
-    /// Returns [`ToolError::ToolChoiceNotFound`] when a `function` selector names a function the model is not offered.
+    /// Returns [`ToolError::ToolChoiceNotFound`] when a `function` selector names a function the model is not offered,
+    /// or the error [`McpHandler::validate_tool_choice`] returns for an `mcp` selector.
     pub(crate) fn validate_function_tool_choice(
         &self,
         discovery: McpDiscoveryState,
@@ -74,10 +77,17 @@ impl RequestPayload {
             | ToolChoice::Custom { .. }
             | ToolChoice::Mcp { .. } => false,
         };
-        if !has_function_selector {
+        let has_mcp_selector = McpHandler::selects_mcp(choice);
+        if !has_function_selector && !has_mcp_selector {
             return Ok(());
         }
         let declarations = self.tool_declarations();
+        if has_mcp_selector {
+            McpHandler::validate_tool_choice(declarations.as_deref(), choice, discovery)?;
+        }
+        if !has_function_selector {
+            return Ok(());
+        }
         let namespace_map = CodexNamespaceHandler.build_namespace_map(declarations.as_deref())?;
         let resolved = CodexNamespaceHandler.resolve_tool_choice(namespace_map.as_ref(), Some(choice));
         FunctionHandler::validate_tool_choice(
@@ -88,6 +98,23 @@ impl RequestPayload {
             self.multi_agent_enabled(),
             names,
         )
+    }
+
+    /// Checks only that each `mcp` selector or `allowed_tools` entry in `tool_choice` names a declared server, the part
+    /// of [`Self::validate_function_tool_choice`] that needs no discovered or loaded tools.
+    ///
+    /// # Errors
+    ///
+    /// [`ToolError::ToolChoiceNotFound`] for an undeclared server.
+    pub(crate) fn validate_mcp_tool_choice_servers(&self) -> Result<(), ToolError> {
+        match self.tool_choice.as_ref() {
+            Some(choice) if McpHandler::selects_mcp(choice) => McpHandler::validate_tool_choice(
+                self.tool_declarations().as_deref(),
+                choice,
+                McpDiscoveryState::PreDiscovery,
+            ),
+            _ => Ok(()),
+        }
     }
 
     /// Construct an `UpstreamRequest` suitable for forwarding to vLLM.
@@ -140,7 +167,9 @@ impl RequestPayload {
         validate_web_search_tool_choice(declarations.as_deref(), &tool_choice)?;
         validate_allowed_built_in_tools(declarations.as_deref(), &tool_choice)?;
         // Lowered only after validation: a custom selector must still name a declared custom tool.
-        let tool_choice = lower_tool_choice(tool_choice);
+        let tool_choice = lower_tool_choice(
+            McpHandler::lower_tool_choice(declarations.as_deref(), &tool_choice)?.unwrap_or(tool_choice),
+        );
         Ok(UpstreamRequest {
             store: (!self.store).then_some(false),
             model: &self.model,
@@ -250,7 +279,7 @@ impl RequestPayload {
 
 /// The choice as the upstream receives it: the shell, computer, file search, web search and custom selectors, and the
 /// custom and built-in entries of an `allowed_tools` selector, become function selectors matching the function tools
-/// the declarations are lowered to.
+/// the declarations are lowered to. MCP selectors were lowered before, by [`McpHandler::lower_tool_choice`].
 fn lower_tool_choice(choice: ToolChoice) -> ToolChoice {
     let function = |tool: BuiltInTool| ToolChoice::Function {
         namespace: None,
@@ -266,7 +295,6 @@ fn lower_tool_choice(choice: ToolChoice) -> ToolChoice {
             mode,
             tools: tools.into_iter().map(lower_allowed_tool).collect(),
         },
-        // An MCP selector never reaches inference: admission rejects it.
         choice @ (ToolChoice::Auto
         | ToolChoice::None
         | ToolChoice::Required

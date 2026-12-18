@@ -1082,16 +1082,26 @@ be declared in one request, so those turns declare one each. Every turn, accepte
 gateway (vLLM upstream, a build without the code interpreter, MCP host `learn.microsoft.com` allowed). It matches the
 reference except where the gateway differs on purpose or by its build: rejected entries carry the gateway's error
 envelope; `code_interpreter` is refused because the build has none; `image_generation` is undeclared (the gateway has
-no image tool); `mcp` entries are rejected like a single MCP `tool_choice`; an undeclared `file_search` keeps the
-gateway's message; an unknown type is forwarded (the Responses API rejects it).
+no image tool); an undeclared `file_search` keeps the gateway's message; an unknown type is forwarded (the Responses
+API rejects it).
 
 The same script records `tool_choice/function-selectors-<provider>-nonstreaming.yaml` (`SELECTOR_SCENARIOS` picks
-the scenarios; both by default): seven `function` selectors resolved against the declared tools. With no `tools`, the
+the scenarios; all by default): seven `function` selectors resolved against the declared tools. With no `tools`, the
 Responses API rejects a single selector and an `allowed_tools` function entry with `Tool choice 'function' not found
 in 'tools' parameter.`; with tools, an undeclared function and a namespace member named without its namespace get
 `Tool choice '<name>' not found in 'tools' parameter.`. The reference rejects any `tool_choice.namespace` as an unknown
 parameter. The gateway matches the reference on the other turns and reads `namespace` to force a Codex namespace
 member: a declared member is forced, and a mismatched namespace or member reuses the undeclared-tool message.
+
+`tool_choice/mcp-tool-choice-<provider>-nonstreaming.yaml` records eight `mcp` selectors against the Microsoft Learn
+MCP server: a single selector naming `microsoft_docs_search` and one naming only the server, an undeclared server, an
+unknown tool name and a tool removed by the server's `allowed_tools`, and `allowed_tools` entries in `required` mode
+naming a tool, in `auto` mode naming an unknown tool, and naming an undeclared server. The gateway recording matches
+the reference's status on every turn, its error object on the four rejected ones, and the echoed selector on the
+accepted ones (the reference writes an omitted `name` as `null`); both make the forced call on `t1`. vLLM does not
+force a call for the `allowed_tools` selector in `required` mode that `t2` and `t6` lower to, so those complete without
+one upstream. `gateway_mcp_selector_recording_matches_the_reference` checks the recordings, and
+`mcp_selectors_naming_an_undeclared_server_are_rejected_with_the_reference_error` replays the undeclared-server turns.
 
 ```bash
 OPENAI_API_KEY=sk-... \

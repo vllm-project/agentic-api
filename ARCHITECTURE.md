@@ -1110,8 +1110,10 @@ all persisted data comes from the enriched copy. Use the field-specific rules be
 `original_request` retains the client input and request policy, but it is not an
 immutable wire capture. The deliberate selector exception is
 `RequestContext::relax_tool_choice()`: it replaces the enriched selector with
-`"auto"` and moves the previous resolved selector into the original request if that
-field was absent. This transition does not clone the selector. After this step,
+`"auto"`, or an `allowed_tools` selector with the same tools in `auto` mode (the
+Responses API keeps that restriction for every round of a response), and moves the
+previous resolved selector into the original request if that field was absent. Only
+an `allowed_tools` list is cloned. After this step,
 `original_request.tool_choice.is_some()` no longer proves that the client explicitly
 supplied the field. Make inheritance and omission decisions during rehydration,
 before this mutation. Persistence may also
@@ -1124,7 +1126,9 @@ separate `UpstreamRequest`, lowering tool declarations and selectors into the fo
 the model understands and omitting gateway-managed state fields. It does not replace
 `enriched_request.tools` with those lowered schemas. `upstream.rs` can then filter
 withheld tools or append agent guidance to the temporary upstream request without
-changing the retained public declarations or canonical history.
+changing the retained public declarations or canonical history. When it withholds
+tools, it also narrows an `allowed_tools` selector to the functions still sent: `none`
+when the list allowed only withheld tools, and no selector when no tools are left.
 
 `AgentPipeline` owns ingestion and delivery across inference rounds. Request settings
 remain on `RequestContext`; the pipeline has no separate `tool_choice` field.

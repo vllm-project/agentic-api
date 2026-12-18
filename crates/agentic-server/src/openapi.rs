@@ -899,7 +899,12 @@ mod tests {
             serde_json::json!({"type": "function", "name": "get_weather"}),
             serde_json::json!({"type": "function", "name": "f", "namespace": "ns"}),
             serde_json::json!({"type": "custom", "name": "apply_patch"}),
+            serde_json::json!({"type": "mcp", "server_label": "docs"}),
+            serde_json::json!({"type": "mcp", "server_label": "docs", "name": "search"}),
             serde_json::json!({"type": "allowed_tools", "mode": "required", "tools": [{"type": "function", "name": "f"}]}),
+            serde_json::json!({
+                "type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "docs"}]
+            }),
             serde_json::json!({"function": {"name": "legacy_fn"}}),
         ];
         for fixture in &tool_choices {

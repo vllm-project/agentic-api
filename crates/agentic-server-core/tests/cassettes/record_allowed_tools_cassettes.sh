@@ -19,9 +19,14 @@
 # with no `tools`, and with a function and a namespace declared, namespace members under another
 # namespace, undeclared, declared, and named without their namespace, and an undeclared function.
 #
+# The `mcp-tool-choice` items scenario records, in its own cassette, `mcp` selectors against the
+# Microsoft Learn MCP server: a single selector with and without a tool name, an undeclared server,
+# an unknown and a filtered-out tool name, and `allowed_tools` entries in `required` mode, in `auto`
+# mode naming an unknown tool, and naming an undeclared server.
+#
 # ALLOWED_TOOLS_RECORD_SET=openai (default) records the OpenAI reference; =gateway records the
 # gateway at GATEWAY_URL (it must allow learn.microsoft.com for MCP); =all records both.
-# SELECTOR_SCENARIOS lists the scenarios to record (default: both).
+# SELECTOR_SCENARIOS lists the scenarios to record (default: all three).
 #
 # Usage from the repository root (OPENAI_API_KEY in the environment):
 #   bash crates/agentic-server-core/tests/cassettes/record_allowed_tools_cassettes.sh
@@ -32,7 +37,7 @@ SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPTS_DIR
 readonly BASE_DIR="${SCRIPTS_DIR}/tool_choice"
 # Each scenario recorded, with its turn count.
-readonly -A SCENARIO_TURNS=([allowed-tools-selectors]=18 [function-selectors]=7)
+readonly -A SCENARIO_TURNS=([allowed-tools-selectors]=18 [function-selectors]=7 [mcp-tool-choice]=8)
 
 record_selectors() {
   local scenario="$1"
@@ -59,7 +64,7 @@ main() {
   local gateway_url="${GATEWAY_URL:-http://localhost:9000}"
   local gateway_model="${MODEL:-Qwen/Qwen3.6-35B-A3B-FP8}"
   local -a scenarios
-  read -r -a scenarios <<< "${SELECTOR_SCENARIOS:-allowed-tools-selectors function-selectors}"
+  read -r -a scenarios <<< "${SELECTOR_SCENARIOS:-allowed-tools-selectors function-selectors mcp-tool-choice}"
 
   mkdir -p "${BASE_DIR}"
   if [[ "${record_set}" == "openai" || "${record_set}" == "all" ]]; then

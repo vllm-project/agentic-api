@@ -1129,9 +1129,91 @@ def _record_function_selectors(client: httpx.Client, proxy_url: str, model: str,
         _observed_turn(client, proxy_url, body)
 
 
+MCP_TOOL_CHOICE_MCP = {**MCP_APPROVAL_SERVER, "require_approval": "never"}
+MCP_TOOL_CHOICE_FILTERED_MCP = {**MCP_TOOL_CHOICE_MCP, "allowed_tools": ["microsoft_docs_fetch"]}
+MCP_TOOL_CHOICE_WEATHER = ALLOWED_TOOLS_DECLARATIONS[0]
+
+# One unstored turn per MCP `tool_choice` and `allowed_tools` MCP case: forced named call,
+# forced server-only call, undeclared server, unknown tool name, filtered-out tool name,
+# `allowed_tools` required named call, `allowed_tools` auto unknown tool name, and
+# `allowed_tools` undeclared server.
+MCP_TOOL_CHOICE_CASES: list[tuple[str, list[dict[str, Any]], dict[str, Any], int]] = [
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+        1024,
+    ),
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {"type": "mcp", "server_label": "microsoft_learn"},
+        1024,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {"type": "mcp", "server_label": "no_such_server"},
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "no_such_tool"},
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_FILTERED_MCP],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+        64,
+    ),
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {
+            "type": "allowed_tools",
+            "mode": "required",
+            "tools": [{"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"}],
+        },
+        1024,
+    ),
+    (
+        "Reply with only OK. Do not call any tool.",
+        [MCP_TOOL_CHOICE_MCP],
+        {
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": [{"type": "mcp", "server_label": "microsoft_learn", "name": "no_such_tool"}],
+        },
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": [{"type": "mcp", "server_label": "no_such_server"}],
+        },
+        64,
+    ),
+]
+
+
+def _record_mcp_tool_choice(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record single MCP `tool_choice` and `allowed_tools` MCP cases (accepted calls and 400 errors)."""
+    for prompt, tools, tool_choice, max_output_tokens in MCP_TOOL_CHOICE_CASES:
+        _observed_turn(client, proxy_url, {
+            "model": model, "store": False, "stream": stream, "input": prompt,
+            "tools": tools, "max_output_tokens": max_output_tokens, "tool_choice": tool_choice,
+        })
+
+
 TOOL_CHOICE_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
     "allowed-tools-selectors": (_record_allowed_tools_selectors, len(ALLOWED_TOOLS_ENTRIES)),
     "function-selectors": (_record_function_selectors, len(FUNCTION_SELECTOR_TURNS)),
+    "mcp-tool-choice": (_record_mcp_tool_choice, len(MCP_TOOL_CHOICE_CASES)),
 }
 
 

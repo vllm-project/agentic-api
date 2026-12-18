@@ -1,337 +1,333 @@
 turns:
 - filename: t1
   request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
     body:
-      input: What is the current weather in Paris? Use a tool.
-      max_output_tokens: 16384
       model: Qwen/Qwen3.6-35B-A3B-FP8
-      store: true
+      input: What is the current weather in Paris? Use a tool.
       stream: false
-      tool_choice: auto
+      store: true
+      max_output_tokens: 16384
       tools:
-      - execution: server
-        type: tool_search
-      - defer_loading: true
-        description: Get the current weather for a city
+      - type: tool_search
+        execution: server
+      - type: function
         name: get_weather
+        description: Get the current weather for a city
         parameters:
-          additionalProperties: false
+          type: object
           properties:
             city:
               type: string
           required:
           - city
-          type: object
+          additionalProperties: false
         strict: true
-        type: function
+        defer_loading: true
+      tool_choice: auto
     headers:
       accept: '*/*'
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/responses
-    query_params: {}
+      content-type: application/json
   response:
+    status_code: 200
+    headers:
+      content-type: application/json
     body:
-      background: false
-      completed_at: 1792494981
-      created_at: 1792494981
-      error: null
-      frequency_penalty: 0.0
-      id: resp_01a15906-b7f1-7a12-849b-cfba98395d8f
-      incomplete_details: null
-      instructions: null
-      max_output_tokens: 16384
-      max_tool_calls: null
-      metadata: {}
-      model: Qwen/Qwen3.6-35B-A3B-FP8
+      id: resp_01a26e96-ca6c-72a0-84f4-5b946348c35d
       object: response
+      created_at: 1797151712
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
       output:
-      - content:
-        - text: "The user wants to know the current weather in Paris and explicitly\
-            \ requested to use a tool.\nI need to find a tool related to weather.\n\
-            The `tool_search` description mentions a tool called `get_weather` with\
-            \ the description \"Get the current weather for a city\".\nI should use\
-            \ `tool_search` to load this tool, specifying the path `mcp_get_weather`\
-            \ or similar, but the description says \"A namespace or MCP server path\
-            \ loads all of its tools. `query` is optional...\". The description also\
-            \ lists \"Available catalog entry: get_weather — Get the current weather\
-            \ for a city.\"\nI will call `tool_search` with `paths=[\"get_weather\"\
-            ]`. Then I can use the loaded tool to get the weather for Paris.\nWait,\
-            \ the `tool_search` description says: \"Load deferred tools before calling\
-            \ them. Pass `paths` with the names of catalog entries to load: a function,\
-            \ a namespace, or an MCP server (`mcp_<server_label>`).\"\nAnd it lists\
-            \ \"get_weather\" as an available catalog entry.\nSo I will call `tool_search(paths=[\"\
-            get_weather\"])`.\nAfter loading, I will call `get_weather(city=\"Paris\"\
-            )`.\nLet's do it. \nActually, the prompt says \"Use a tool.\" so I just\
-            \ need to call `tool_search` first to load `get_weather`.\nWait, the description\
-            \ says \"Available catalog entry: get_weather — Get the current weather\
-            \ for a city.\"\nI'll call `tool_search` with `paths=[\"get_weather\"\
-            ]`.\nThen I will call the `get_weather` tool.\nLet's proceed. \nActually,\
-            \ I can just call `tool_search` with `paths=[\"get_weather\"]`.\nWait,\
-            \ the tool name is `tool_search`. Its parameters are `paths` and `query`.\n\
-            I will call `tool_search(paths=[\"get_weather\"])`.\nThen I'll use the\
-            \ result to call `get_weather(city=\"Paris\")`.\nLet's execute. \nWait,\
-            \ the prompt says \"Use a tool.\" so I should just call `tool_search`\
-            \ to load it, and then immediately call it if possible, or I can just\
-            \ call `tool_search` and then in the next turn call the weather tool.\
-            \ But I can do it in one go if I know the tool signature. The signature\
-            \ for `get_weather` isn't fully shown, but it's standard. I'll assume\
-            \ `city` parameter.\nActually, I'll just call `tool_search(paths=[\"get_weather\"\
-            ])` first.\nWait, the system prompt says: \"You have access to the following\
-            \ tools: tool_search\". I should call `tool_search` to load `get_weather`.\n\
-            Let's do it. \n`tool_search(paths=[\"get_weather\"])`\nAfter that, I will\
-            \ call `get_weather(city=\"Paris\")`.\nI will make the `tool_search` call\
-            \ now. \nWait, I can just call `tool_search` with `paths=[\"get_weather\"\
-            ]`.\nLet's generate the tool call. \nActually, I can just call `tool_search(paths=[\"\
-            get_weather\"])`.\nThen I will call `get_weather(city=\"Paris\")`.\nI'll\
-            \ do it in one step if possible, but usually I need to wait for the tool\
-            \ definition. I'll just call `tool_search` first.\nWait, the instructions\
-            \ say: \"Load deferred tools before calling them.\"\nSo I will call `tool_search(paths=[\"\
-            get_weather\"])`.\nThen I will use the loaded tool.\nLet's do it. \nActually,\
-            \ I'll just call `tool_search(paths=[\"get_weather\"])`.\nDone. \nWait,\
-            \ let's look at the exact description: \"Available catalog entry: get_weather\
-            \ — Get the current weather for a city.\"\nI'll call `tool_search(paths=[\"\
-            get_weather\"])`.\nProceed. \n[Self-Correction/Refinement]\nI should check\
-            \ if I can just call `tool_search` with `paths=[\"mcp_get_weather\"]`\
-            \ or just `\"get_weather\"`. The description says \"A namespace or MCP\
-            \ server path loads all of its tools. `query` is optional...\". And \"\
-            Available catalog entry: get_weather\". So `paths=[\"get_weather\"]` is\
-            \ correct.\nI will make the call. \nActually, I can just call `tool_search(paths=[\"\
-            get_weather\"])`.\nLet's generate it. \nWait, I can also just call `get_weather`\
-            \ directly if it's already loaded? No, it's deferred.\nSo `tool_search(paths=[\"\
-            get_weather\"])`.\nI will do that.\nThen I will call `get_weather(city=\"\
-            Paris\")`.\nI'll output the tool call for `tool_search` first.\nActually,\
-            \ I can just call `tool_search(paths=[\"get_weather\"])`.\nDone. \nWait,\
-            \ the prompt says \"Use a tool.\" so I'll call `tool_search`.\nLet's generate.\
-            \ \n`tool_search(paths=[\"get_weather\"])`\nDone. \n[Final Check]\nThe\
-            \ user wants current weather in Paris.\nI will use `tool_search` to load\
-            \ `get_weather`.\nParameters: `paths: [\"get_weather\"]`.\nProceed. \n\
-            Wait, maybe I should just call `tool_search(paths=[\"get_weather\"])`\
-            \ and then `get_weather(city=\"Paris\")` in the same turn if the system\
-            \ allows multiple tool calls? I'll stick to calling `tool_search` first.\n\
-            Actually, I can just call `tool_search(paths=[\"get_weather\"])`.\nLet's\
-            \ do it. \nWait, the system prompt says: \"You have access to the following\
-            \ tools: tool_search\".\nI will call `tool_search(paths=[\"get_weather\"\
-            ])`.\nThen I will use the result to answer.\nActually, I can just call\
-            \ `tool_search(paths=[\"get_weather\"])`.\nDone. \nLet's generate the\
-            \ response. \n`{\"paths\": [\"get_weather\"]}`\nWait, I should format\
-            \ it as a tool call.\n`tool_search(paths=[\"get_weather\"])`\nProceeds.\
-            \ \n[Self-Correction/Note during thought]\nI realize I can just call `tool_search`\
-            \ with `paths=[\"get_weather\"]`.\nI will generate the tool call now.\n"
-          type: reasoning_text
-        id: rs_bd68f15464e0908c
+      - type: reasoning
+        id: rs_a2d10bce0331877a
+        content:
+        - type: reasoning_text
+          text: "The user wants to know the current weather in Paris.\nI need to use\
+            \ a tool to get this information.\nThe available tool is `get_weather`.\n\
+            I should call `get_weather` with the city \"Paris\".\nThe description\
+            \ says `get_weather` is for \"Get the current weather for a city.\"\n\
+            The function `tool_search` is used to load tools. I need to load `get_weather`\
+            \ first, or check if it's already available.\nLooking at the description:\
+            \ \"Available catalog entry: get_weather — Get the current weather for\
+            \ a city.\"\nI will use `tool_search` to load `get_weather`.\nActually,\
+            \ the prompt says \"Use a tool.\" and the available tool is `get_weather`.\n\
+            Wait, `tool_search` is the mechanism to load tools.\nI will call `tool_search`\
+            \ with `paths=[\"get_weather\"]`.\nThen I will call `get_weather` with\
+            \ `city=\"Paris\"`.\nLet's check the parameters for `tool_search`: `paths`\
+            \ (required), `query` (optional).\nI will set `paths=[\"get_weather\"\
+            ]`.\nAfter loading, I can call the tool.\nWait, the instructions say \"\
+            Load deferred tools before calling them.\"\nSo I will call `tool_search`\
+            \ first.\nLet's do that.\nActually, I can just call `tool_search` with\
+            \ `paths=[\"get_weather\"]`.\nThen I will call `get_weather`.\nWait, the\
+            \ system prompt says: \"Load deferred tools before calling them. Pass\
+            \ `paths` with the names of catalog entries to load...\"\nSo I will call\
+            \ `tool_search(paths=[\"get_weather\"])`.\nAfter that, I'll call `get_weather(city=\"\
+            Paris\")`.\nLet's proceed. \nWait, I should check if `get_weather` expects\
+            \ a city parameter. The description says \"Get the current weather for\
+            \ a city.\" but doesn't list parameters. I'll assume it takes `city` or\
+            \ `location`. I'll use `city=\"Paris\"`.\nLet's make the call. \nActually,\
+            \ the system prompt says `tool_search` is available. I will call it.\n\
+            Wait, sometimes the tool is already available, but the instructions explicitly\
+            \ say \"Load deferred tools before calling them.\" So I must call `tool_search`.\n\
+            I will call `tool_search(paths=[\"get_weather\"])`.\nThen I will call\
+            \ `get_weather(city=\"Paris\")`.\nLet's do it. \nOne minor point: `tool_search`\
+            \ takes `paths` as an array of strings.\nI'll call it now. \nWait, the\
+            \ prompt says `paths`: \"Names of the catalog entries to load.\"\nI will\
+            \ use `paths=[\"get_weather\"]`.\nReady. \nProceeding. \n`tool_search(paths=[\"\
+            get_weather\"])`\nThen `get_weather(city=\"Paris\")`\nLet's generate the\
+            \ tool calls. \nWait, is there any chance `get_weather` takes `location`\
+            \ instead of `city`? I'll stick with `city` as it's standard. If it fails,\
+            \ I can adjust. But usually, these prompts are standardized. I'll use\
+            \ `city=\"Paris\"`.\nActually, I'll just call `tool_search` first.\nThen\
+            \ I'll call `get_weather`.\nDone. \nProceeding. \n[Self-Correction/Refinement\
+            \ during thought]\nI should check the exact parameter name for `get_weather`.\
+            \ It's not given in the prompt, but standard is `city` or `location`.\
+            \ I'll use `city`.\nI will call `tool_search` now.\nWait, the prompt says\
+            \ \"Available catalog entry: get_weather\". It doesn't give parameters.\
+            \ I will assume `city`.\nLet's call `tool_search`.\nActually, I can just\
+            \ call `tool_search(paths=[\"get_weather\"])`.\nThen `get_weather(city=\"\
+            Paris\")`.\nI'll generate the tool calls. \nWait, the system prompt says\
+            \ \"Load deferred tools before calling them.\" So I must use `tool_search`.\n\
+            I will do exactly that.\nLet's output. \n`tool_search` call: `{\"paths\"\
+            : [\"get_weather\"]}`\n`get_weather` call: `{\"city\": \"Paris\"}`\nProceed.\
+            \ \n[Output Generation]\nI will generate the tool call for `tool_search`.\n\
+            Wait, sometimes the model can just call `get_weather` directly if it's\
+            \ loaded, but the instructions say \"Load deferred tools before calling\
+            \ them.\" So I will follow that.\nI will call `tool_search` with `paths=[\"\
+            get_weather\"]`.\nThen I will wait for the response to call `get_weather`.\n\
+            Actually, I can just output the `tool_search` call now.\nLet's do it.\
+            \ \n`tool_search(paths=[\"get_weather\"])`\nThen in the next turn, I'll\
+            \ call `get_weather`.\nWait, the instructions say \"Use a tool.\" I can\
+            \ just call `tool_search` and then `get_weather` in one go? No, `tool_search`\
+            \ loads the tool, so I need to call it first.\nI'll call `tool_search`.\n\
+            Done. \nProceeding. \n`tool_search(paths=[\"get_weather\"])`\nWait, let's\
+            \ look at the function definition again. `tool_search` takes `paths` and\
+            \ `query`.\nI will call `tool_search(paths=[\"get_weather\"])`.\nThen\
+            \ I will call `get_weather(city=\"Paris\")`.\nI'll generate the first\
+            \ call.\nActually, I can just call `tool_search` now.\nLet's do it.\n"
         summary: []
-        type: reasoning
-      - arguments:
-          paths:
-          - get_weather
+      - type: tool_search_call
+        id: tsc_89eceaf731c1ea21
         call_id: null
         execution: server
-        id: tsc_93bad8c5ba45c668
+        arguments:
+          paths:
+          - get_weather
         status: completed
-        type: tool_search_call
-      - call_id: null
+      - type: tool_search_output
+        id: tso_89eceaf731c1ea21
+        call_id: null
         execution: server
-        id: tso_93bad8c5ba45c668
         status: completed
         tools:
-        - defer_loading: true
-          description: Get the current weather for a city
+        - type: function
           name: get_weather
+          description: Get the current weather for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        type: tool_search_output
-      - content:
-        - text: 'The `get_weather` tool has been successfully loaded. Now I can call
+          defer_loading: true
+      - type: reasoning
+        id: rs_b257c6db59e75def
+        content:
+        - type: reasoning_text
+          text: 'The tool `get_weather` has been successfully loaded. Now I can call
             it with the city "Paris" to get the current weather.
 
+            The parameters for `get_weather` are: `city` (string, required).
+
+            I will call `get_weather(city="Paris")`.
+
             '
-          type: reasoning_text
-        id: rs_a2122517f274bf20
         summary: []
-        type: reasoning
-      - arguments: '{"city": "Paris"}'
-        call_id: chatcmpl-tool-9ec4251bd401977c
-        id: fc_96d441da8e944876
+      - type: function_call
+        id: fc_9395e6a9e3b10cd3
+        call_id: chatcmpl-tool-af007d4244a1a35f
         name: get_weather
         namespace: get_weather
+        arguments: '{"city": "Paris"}'
         status: completed
-        type: function_call
-      parallel_tool_calls: false
-      presence_penalty: 0.0
+      usage:
+        input_tokens: 2308
+        output_tokens: 1279
+        total_tokens: 3587
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
       previous_response_id: null
-      prompt_cache_key: null
-      prompt_cache_options: null
-      reasoning: null
-      safety_identifier: null
+      instructions: null
+      max_tool_calls: null
       service_tier: auto
-      status: completed
-      store: true
-      temperature: 1.0
+      tools:
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: function
+        name: get_weather
+        description: Get the current weather for a city
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+        defer_loading: true
+      tool_choice: auto
+      completed_at: 1797151712
+      truncation: disabled
+      parallel_tool_calls: false
       text:
         format:
           type: text
-      tool_choice: auto
-      tools:
-      - description: null
-        parameters: null
-        type: tool_search
-      - defer_loading: true
-        description: Get the current weather for a city
-        name: get_weather
-        parameters:
-          additionalProperties: false
-          properties:
-            city:
-              type: string
-          required:
-          - city
-          type: object
-        strict: true
-        type: function
-      top_logprobs: 0
       top_p: 1.0
-      truncation: disabled
-      usage:
-        input_tokens: 2436
-        input_tokens_details:
-          cached_tokens: 0
-        output_tokens: 1377
-        output_tokens_details:
-          reasoning_tokens: 0
-        total_tokens: 3813
-    headers:
-      content-type: application/json
-    status_code: 200
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 16384
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
 - filename: t2
   request:
-    body:
-      input: What is the current weather in Paris? Use a tool.
-      max_output_tokens: 16384
-      model: Qwen/Qwen3.6-35B-A3B-FP8
-      store: true
-      stream: false
-      tool_choice: auto
-      tools:
-      - type: tool_search
-      - description: Get the current weather for a city
-        name: get_weather
-        parameters:
-          additionalProperties: false
-          properties:
-            city:
-              type: string
-          required:
-          - city
-          type: object
-        strict: true
-        type: function
-    headers:
-      accept: '*/*'
-      content-type: application/json
-      user-agent: python-httpx/0.28.1
     method: POST
     path: /v1/responses
     query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      input: What is the current weather in Paris? Use a tool.
+      stream: false
+      store: true
+      max_output_tokens: 16384
+      tools:
+      - type: tool_search
+      - type: function
+        name: get_weather
+        description: Get the current weather for a city
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      tool_choice: auto
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
   response:
+    status_code: 400
+    headers:
+      content-type: application/json
     body:
       error:
-        code: invalid_request_error
         message: 'tool error: invalid tool config: Invalid Value: ''tools.tool_search''.
           tools.tool_search requires at least one deferred tool.'
         type: invalid_request_error
-    headers:
-      content-type: application/json
-    status_code: 400
+        code: invalid_request_error
 - filename: t3
   request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
     body:
-      input: What is the current weather in Paris? Use a tool.
-      max_output_tokens: 16384
       model: Qwen/Qwen3.6-35B-A3B-FP8
-      store: true
+      input: What is the current weather in Paris? Use a tool.
       stream: false
-      tool_choice: auto
+      store: true
+      max_output_tokens: 16384
       tools:
-      - allowed_tools:
-        - search_tiktoken_documentation
-        defer_loading: true
-        require_approval: never
-        server_description: Documentation and code search for the openai/tiktoken
-          tokenizer repository.
+      - type: mcp
         server_label: gitmcp_tiktoken
         server_url: https://gitmcp.io/openai/tiktoken
-        type: mcp
-      - defer_loading: true
-        description: Get the current weather for a city
+        server_description: Documentation and code search for the openai/tiktoken
+          tokenizer repository.
+        allowed_tools:
+        - search_tiktoken_documentation
+        require_approval: never
+        defer_loading: true
+      - type: function
         name: get_weather
+        description: Get the current weather for a city
         parameters:
-          additionalProperties: false
+          type: object
           properties:
             city:
               type: string
           required:
           - city
-          type: object
+          additionalProperties: false
         strict: true
-        type: function
+        defer_loading: true
+      tool_choice: auto
     headers:
       accept: '*/*'
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/responses
-    query_params: {}
+      content-type: application/json
   response:
+    status_code: 400
+    headers:
+      content-type: application/json
     body:
       error:
-        code: invalid_request_error
         message: 'tool error: invalid tool config: defer_loading requires a tool_search
           declaration or replayed tool-search history'
         type: invalid_request_error
-    headers:
-      content-type: application/json
-    status_code: 400
+        code: invalid_request_error
 - filename: t4
   request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
     body:
-      input: What is the current weather in Paris? Use a tool.
-      max_output_tokens: 16384
       model: Qwen/Qwen3.6-35B-A3B-FP8
-      store: true
+      input: What is the current weather in Paris? Use a tool.
       stream: false
-      tool_choice:
-        name: get_weather
-        type: function
+      store: true
+      max_output_tokens: 16384
       tools:
       - type: tool_search
-      - defer_loading: true
-        description: Get the current weather for a city
+      - type: function
         name: get_weather
+        description: Get the current weather for a city
         parameters:
-          additionalProperties: false
+          type: object
           properties:
             city:
               type: string
           required:
           - city
-          type: object
-        strict: true
-        type: function
-      - defer_loading: true
-        description: Get the exchange rate between two currencies
-        name: get_exchange_rate
-        parameters:
           additionalProperties: false
+        strict: true
+        defer_loading: true
+      - type: function
+        name: get_exchange_rate
+        description: Get the exchange rate between two currencies
+        parameters:
+          type: object
           properties:
             base:
               type: string
@@ -340,113 +336,113 @@ turns:
           required:
           - base
           - quote
-          type: object
+          additionalProperties: false
         strict: true
-        type: function
-      - description: Travel location tools
+        defer_loading: true
+      - type: namespace
         name: travel
+        description: Travel location tools
         tools:
-        - defer_loading: true
-          description: Get the IANA time zone for a city
+        - type: function
           name: get_timezone
+          description: Get the IANA time zone for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        - defer_loading: true
-          description: Get latitude and longitude for a city
+          defer_loading: true
+        - type: function
           name: get_coordinates
+          description: Get latitude and longitude for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
-          strict: true
-          type: function
-        - defer_loading: true
-          description: Calculate the distance between two cities
-          name: calculate_distance
-          parameters:
             additionalProperties: false
+          strict: true
+          defer_loading: true
+        - type: function
+          name: calculate_distance
+          description: Calculate the distance between two cities
+          parameters:
+            type: object
             properties:
-              destination:
-                type: string
               origin:
+                type: string
+              destination:
                 type: string
             required:
             - origin
             - destination
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        type: namespace
-      - allowed_tools:
-        - search_tiktoken_documentation
-        defer_loading: true
-        require_approval: never
-        server_description: Documentation and code search for the openai/tiktoken
-          tokenizer repository.
+          defer_loading: true
+      - type: mcp
         server_label: gitmcp_tiktoken
         server_url: https://gitmcp.io/openai/tiktoken
-        type: mcp
+        server_description: Documentation and code search for the openai/tiktoken
+          tokenizer repository.
+        allowed_tools:
+        - search_tiktoken_documentation
+        require_approval: never
+        defer_loading: true
+      tool_choice:
+        type: function
+        name: get_weather
     headers:
       accept: '*/*'
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/responses
-    query_params: {}
+      content-type: application/json
   response:
+    status_code: 400
+    headers:
+      content-type: application/json
     body:
       error:
-        code: invalid_request_error
         message: 'tool error: invalid tool config: tool_choice targets a function
           before its definition is loaded'
         type: invalid_request_error
-    headers:
-      content-type: application/json
-    status_code: 400
+        code: invalid_request_error
 - filename: t5
   request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
     body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
       input: Use the tiktoken documentation tool to find which encoding gpt-4o uses.
         Answer in one sentence.
-      max_output_tokens: 16384
-      model: Qwen/Qwen3.6-35B-A3B-FP8
-      store: true
       stream: false
-      tool_choice:
-        server_label: gitmcp_tiktoken
-        type: mcp
+      store: true
+      max_output_tokens: 16384
       tools:
       - type: tool_search
-      - defer_loading: true
-        description: Get the current weather for a city
+      - type: function
         name: get_weather
+        description: Get the current weather for a city
         parameters:
-          additionalProperties: false
+          type: object
           properties:
             city:
               type: string
           required:
           - city
-          type: object
-        strict: true
-        type: function
-      - defer_loading: true
-        description: Get the exchange rate between two currencies
-        name: get_exchange_rate
-        parameters:
           additionalProperties: false
+        strict: true
+        defer_loading: true
+      - type: function
+        name: get_exchange_rate
+        description: Get the exchange rate between two currencies
+        parameters:
+          type: object
           properties:
             base:
               type: string
@@ -455,111 +451,112 @@ turns:
           required:
           - base
           - quote
-          type: object
+          additionalProperties: false
         strict: true
-        type: function
-      - description: Travel location tools
+        defer_loading: true
+      - type: namespace
         name: travel
+        description: Travel location tools
         tools:
-        - defer_loading: true
-          description: Get the IANA time zone for a city
+        - type: function
           name: get_timezone
+          description: Get the IANA time zone for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        - defer_loading: true
-          description: Get latitude and longitude for a city
+          defer_loading: true
+        - type: function
           name: get_coordinates
+          description: Get latitude and longitude for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
-          strict: true
-          type: function
-        - defer_loading: true
-          description: Calculate the distance between two cities
-          name: calculate_distance
-          parameters:
             additionalProperties: false
+          strict: true
+          defer_loading: true
+        - type: function
+          name: calculate_distance
+          description: Calculate the distance between two cities
+          parameters:
+            type: object
             properties:
-              destination:
-                type: string
               origin:
+                type: string
+              destination:
                 type: string
             required:
             - origin
             - destination
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        type: namespace
-      - allowed_tools:
-        - search_tiktoken_documentation
-        defer_loading: true
-        require_approval: never
-        server_description: Documentation and code search for the openai/tiktoken
-          tokenizer repository.
+          defer_loading: true
+      - type: mcp
         server_label: gitmcp_tiktoken
         server_url: https://gitmcp.io/openai/tiktoken
+        server_description: Documentation and code search for the openai/tiktoken
+          tokenizer repository.
+        allowed_tools:
+        - search_tiktoken_documentation
+        require_approval: never
+        defer_loading: true
+      tool_choice:
         type: mcp
+        server_label: gitmcp_tiktoken
     headers:
       accept: '*/*'
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/responses
-    query_params: {}
+      content-type: application/json
   response:
+    status_code: 400
+    headers:
+      content-type: application/json
     body:
       error:
-        code: unsupported_value
-        message: MCP tool_choice is not supported; use `auto`, `required`, or a function
-          `tool_choice` instead
-        param: tool_choice
+        message: 'tool error: invalid tool config: tool_choice targets a function
+          before its definition is loaded'
         type: invalid_request_error
-    headers:
-      content-type: application/json
-    status_code: 400
+        code: invalid_request_error
 - filename: t6
   request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
     body:
-      input: What is the current weather in Paris? Use a tool.
-      max_output_tokens: 16384
       model: Qwen/Qwen3.6-35B-A3B-FP8
-      store: true
+      input: What is the current weather in Paris? Use a tool.
       stream: false
-      tool_choice: required
+      store: true
+      max_output_tokens: 16384
       tools:
       - type: tool_search
-      - defer_loading: true
-        description: Get the current weather for a city
+      - type: function
         name: get_weather
+        description: Get the current weather for a city
         parameters:
-          additionalProperties: false
+          type: object
           properties:
             city:
               type: string
           required:
           - city
-          type: object
-        strict: true
-        type: function
-      - defer_loading: true
-        description: Get the exchange rate between two currencies
-        name: get_exchange_rate
-        parameters:
           additionalProperties: false
+        strict: true
+        defer_loading: true
+      - type: function
+        name: get_exchange_rate
+        description: Get the exchange rate between two currencies
+        parameters:
+          type: object
           properties:
             base:
               type: string
@@ -568,213 +565,225 @@ turns:
           required:
           - base
           - quote
-          type: object
+          additionalProperties: false
         strict: true
-        type: function
-      - description: Travel location tools
+        defer_loading: true
+      - type: namespace
         name: travel
+        description: Travel location tools
         tools:
-        - defer_loading: true
-          description: Get the IANA time zone for a city
+        - type: function
           name: get_timezone
+          description: Get the IANA time zone for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        - defer_loading: true
-          description: Get latitude and longitude for a city
+          defer_loading: true
+        - type: function
           name: get_coordinates
+          description: Get latitude and longitude for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
-          strict: true
-          type: function
-        - defer_loading: true
-          description: Calculate the distance between two cities
-          name: calculate_distance
-          parameters:
             additionalProperties: false
+          strict: true
+          defer_loading: true
+        - type: function
+          name: calculate_distance
+          description: Calculate the distance between two cities
+          parameters:
+            type: object
             properties:
-              destination:
-                type: string
               origin:
+                type: string
+              destination:
                 type: string
             required:
             - origin
             - destination
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        type: namespace
-      - allowed_tools:
-        - search_tiktoken_documentation
-        defer_loading: true
-        require_approval: never
-        server_description: Documentation and code search for the openai/tiktoken
-          tokenizer repository.
+          defer_loading: true
+      - type: mcp
         server_label: gitmcp_tiktoken
         server_url: https://gitmcp.io/openai/tiktoken
-        type: mcp
+        server_description: Documentation and code search for the openai/tiktoken
+          tokenizer repository.
+        allowed_tools:
+        - search_tiktoken_documentation
+        require_approval: never
+        defer_loading: true
+      tool_choice: required
     headers:
       accept: '*/*'
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/responses
-    query_params: {}
+      content-type: application/json
   response:
+    status_code: 200
+    headers:
+      content-type: application/json
     body:
-      background: false
-      completed_at: 1792494994
-      created_at: 1792494994
-      error: null
-      frequency_penalty: 0.0
-      id: resp_01a15906-f42b-72d2-abdc-bb9178edafc7
-      incomplete_details: null
-      instructions: null
-      max_output_tokens: 16384
-      max_tool_calls: null
-      metadata: {}
-      model: Qwen/Qwen3.6-35B-A3B-FP8
+      id: resp_01a26e97-0676-7671-b1d6-ea83e61c5856
       object: response
+      created_at: 1797151726
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
       output:
-      - id: mcpl_01a15906-fd34-70f2-ae2c-a4188c8a9c5b
+      - type: mcp_list_tools
+        id: mcpl_01a26e97-0ae7-75a0-8a7b-28017f107edf
         server_label: gitmcp_tiktoken
         tools:
-        - annotations:
-            read_only: false
+        - name: search_tiktoken_documentation
           description: 'Semantically search within the fetched documentation from
             GitHub repository: openai/tiktoken. Useful for specific queries.'
           input_schema:
-            $schema: http://json-schema.org/draft-07/schema#
-            additionalProperties: false
+            type: object
             properties:
               query:
-                description: The search query to find relevant documentation
                 type: string
+                description: The search query to find relevant documentation
             required:
             - query
-            type: object
-          name: search_tiktoken_documentation
-        type: mcp_list_tools
-      - content:
-        - text: 'The user wants to know the current weather in Paris and explicitly
-            asks to use a tool.
-
-            I need to look for a tool related to weather.
-
-            From the tool descriptions, I see `get_weather` described as "Get the
-            current weather for a city".
-
-            I will call the `get_weather` tool with the argument `city="Paris"`.
-
-            This matches the user''s request perfectly.
-
-
-            Plan:
-
-            1. Call `get_weather` with `city="Paris"`.
-
-            2. Report the result to the user.
-
-            '
-          type: reasoning_text
-        id: rs_a2a69c84b8bed167
+            additionalProperties: false
+            $schema: http://json-schema.org/draft-07/schema#
+          annotations:
+            read_only: false
+      - type: reasoning
+        id: rs_a7d84ae9188a2c91
+        content:
+        - type: reasoning_text
+          text: "The user wants to know the current weather in Paris.\nI should look\
+            \ for a tool that can retrieve weather information.\nFrom the available\
+            \ tools, I see `get_weather`.\nI need to call `get_weather` with the parameter\
+            \ \"Paris\".\nThe `paths` parameter in `tool_search` is required, and\
+            \ I need to load the `get_weather` tool. The description says `get_weather`\
+            \ is a tool. I will use the `tool_search` to load it. Wait, looking at\
+            \ the allowed callers or function descriptions, it seems `tool_search`\
+            \ is the meta-tool to load other tools.\nLet's check the `tool_search`\
+            \ parameters: `paths` (required) - Names of the catalog entries to load.\
+            \ `query` (optional).\nI will call `tool_search` with `paths=[\"get_weather\"\
+            ]`. Then I will use the loaded tool.\nActually, the prompt says \"Use\
+            \ a tool.\" and provides `tool_search`. I will use `tool_search` to find/load\
+            \ `get_weather`.\nWait, the `tool_search` description says: \"Load deferred\
+            \ tools before calling them. Pass `paths` with the names of catalog entries\
+            \ to load: a function, a namespace, or an MCP server (`mcp_<server_label>`).\"\
+            \nSo I will call `tool_search` with `paths: [\"get_weather\"]`.\nThen\
+            \ I will call the `get_weather` tool.\nLet's do it. \nWait, is `get_weather`\
+            \ directly callable after `tool_search`? Yes.\nI'll call `tool_search`\
+            \ first.\nActually, the system might expect me to just call the tool directly\
+            \ if it's available, but the prompt gives me `tool_search` to load tools.\
+            \ I will use `tool_search` to load `get_weather`.\nParameters for `tool_search`:\
+            \ `paths=[\"get_weather\"]`.\nLet's proceed. \nWait, looking at the `tool_search`\
+            \ definition, it's the only tool provided to the model to load others.\n\
+            I will call `tool_search(paths=[\"get_weather\"])`.\nAfter it returns,\
+            \ I will call `get_weather(city=\"Paris\")`.\nLet's make the call. \n\
+            Actually, I can just call `tool_search` now.\nWait, the prompt says \"\
+            Use a tool.\" and gives `tool_search`.\nI will execute `tool_search` with\
+            \ `paths=[\"get_weather\"]`.\nLet's do it. \nBut wait, maybe `get_weather`\
+            \ is already listed in the allowed_callers or description? The description\
+            \ says \"Available catalog entries: get_weather — Get the current weather\
+            \ for a city; ...\".\nSo I will load it.\nProceed. \n`tool_search(paths=[\"\
+            get_weather\"])`\nWait, sometimes the model is supposed to just call the\
+            \ tool if it knows it, but here `tool_search` is the gateway.\nI will\
+            \ call `tool_search`.\nLet's generate the tool call. \nWait, I should\
+            \ check if `get_weather` takes a city parameter. The description says\
+            \ \"Get the current weather for a city\". So likely `city=\"Paris\"`.\n\
+            I'll call `tool_search` first.\nActually, I can combine steps if I know\
+            \ the tool signature, but I'll stick to calling `tool_search` first.\n\
+            Wait, the prompt format usually expects me to call the tool directly if\
+            \ it's in the list, but here `tool_search` is explicitly provided to load\
+            \ tools.\nI will call `tool_search(paths=[\"get_weather\"])`.\nLet's do\
+            \ it. \nWait, I'll just call `tool_search` now.\n"
         summary: []
-        type: reasoning
-      - arguments:
-          paths:
-          - get_weather
-          query: get_weather
+      - type: tool_search_call
+        id: tsc_b50bc00c4663213a
         call_id: null
         execution: server
-        id: tsc_8807166a49050e76
+        arguments:
+          paths:
+          - get_weather
         status: completed
-        type: tool_search_call
-      - call_id: null
+      - type: tool_search_output
+        id: tso_b50bc00c4663213a
+        call_id: null
         execution: server
-        id: tso_8807166a49050e76
         status: completed
         tools:
-        - defer_loading: true
-          description: Get the current weather for a city
+        - type: function
           name: get_weather
+          description: Get the current weather for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        type: tool_search_output
-      - content:
-        - text: 'The tool `get_weather` has been located and loaded. It requires a
-            `city` parameter. The user asked for the weather in Paris, so I will call
-            the tool with `city="Paris"`.
+          defer_loading: true
+      - type: reasoning
+        id: rs_8bb7a01583f33239
+        content:
+        - type: reasoning_text
+          text: 'The `get_weather` tool has been successfully loaded. Now I can call
+            it with the city "Paris" to get the current weather information.
 
             '
-          type: reasoning_text
-        id: rs_900c812fb3140595
         summary: []
-        type: reasoning
-      - arguments: '{"city": "Paris"}'
-        call_id: chatcmpl-tool-815d992e604e3649
-        id: fc_afef90766411d146
+      - type: function_call
+        id: fc_bd912ee9a7a330cb
+        call_id: chatcmpl-tool-bab8ce2a909393b8
         name: get_weather
         namespace: get_weather
+        arguments: '{"city": "Paris"}'
         status: completed
-        type: function_call
-      parallel_tool_calls: false
-      presence_penalty: 0.0
+      usage:
+        input_tokens: 1980
+        output_tokens: 837
+        total_tokens: 2817
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
       previous_response_id: null
-      prompt_cache_key: null
-      prompt_cache_options: null
-      reasoning: null
-      safety_identifier: null
+      instructions: null
+      max_tool_calls: null
       service_tier: auto
-      status: completed
-      store: true
-      temperature: 1.0
-      text:
-        format:
-          type: text
-      tool_choice: required
       tools:
-      - description: null
+      - type: tool_search
+        description: null
         parameters: null
-        type: tool_search
-      - defer_loading: true
-        description: Get the current weather for a city
+      - type: function
         name: get_weather
+        description: Get the current weather for a city
         parameters:
-          additionalProperties: false
+          type: object
           properties:
             city:
               type: string
           required:
           - city
-          type: object
-        strict: true
-        type: function
-      - defer_loading: true
-        description: Get the exchange rate between two currencies
-        name: get_exchange_rate
-        parameters:
           additionalProperties: false
+        strict: true
+        defer_loading: true
+      - type: function
+        name: get_exchange_rate
+        description: Get the exchange rate between two currencies
+        parameters:
+          type: object
           properties:
             base:
               type: string
@@ -783,75 +792,81 @@ turns:
           required:
           - base
           - quote
-          type: object
+          additionalProperties: false
         strict: true
-        type: function
-      - description: Travel location tools
+        defer_loading: true
+      - type: namespace
         name: travel
+        description: Travel location tools
         tools:
-        - defer_loading: true
-          description: Get the IANA time zone for a city
+        - type: function
           name: get_timezone
+          description: Get the IANA time zone for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        - defer_loading: true
-          description: Get latitude and longitude for a city
+          defer_loading: true
+        - type: function
           name: get_coordinates
+          description: Get latitude and longitude for a city
           parameters:
-            additionalProperties: false
+            type: object
             properties:
               city:
                 type: string
             required:
             - city
-            type: object
-          strict: true
-          type: function
-        - defer_loading: true
-          description: Calculate the distance between two cities
-          name: calculate_distance
-          parameters:
             additionalProperties: false
+          strict: true
+          defer_loading: true
+        - type: function
+          name: calculate_distance
+          description: Calculate the distance between two cities
+          parameters:
+            type: object
             properties:
-              destination:
-                type: string
               origin:
+                type: string
+              destination:
                 type: string
             required:
             - origin
             - destination
-            type: object
+            additionalProperties: false
           strict: true
-          type: function
-        type: namespace
-      - allowed_tools:
-        - search_tiktoken_documentation
-        defer_loading: true
-        require_approval: never
-        server_description: Documentation and code search for the openai/tiktoken
-          tokenizer repository.
+          defer_loading: true
+      - type: mcp
         server_label: gitmcp_tiktoken
         server_url: https://gitmcp.io/openai/tiktoken
-        type: mcp
-      top_logprobs: 0
-      top_p: 1.0
+        allowed_tools:
+        - search_tiktoken_documentation
+        require_approval: never
+        defer_loading: true
+        server_description: Documentation and code search for the openai/tiktoken
+          tokenizer repository.
+      tool_choice: required
+      completed_at: 1797151726
       truncation: disabled
-      usage:
-        input_tokens: 1354
-        input_tokens_details:
-          cached_tokens: 0
-        output_tokens: 224
-        output_tokens_details:
-          reasoning_tokens: 0
-        total_tokens: 1578
-    headers:
-      content-type: application/json
-    status_code: 200
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 16384
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null

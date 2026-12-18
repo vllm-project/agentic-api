@@ -2,7 +2,7 @@
   "version": 1,
   "baseline": {
     "crates/agentic-server-core/src/tool/registry.rs": 515,
-    "crates/agentic-server-core/src/tool/tool_search.rs": 1016,
+    "crates/agentic-server-core/src/tool/tool_search.rs": 1015,
     "crates/agentic-server-core/src/types/io/output.rs": 1015,
     "crates/agentic-server/src/auth.rs": 714
   },
@@ -16,7 +16,7 @@
       "reason": "The web_fetch executor binds through the existing registry validation and executor registration flow, like the code interpreter; async client tools record their marker on the shared catalog entry."
     },
     "crates/agentic-server-core/src/tool/tool_search.rs": {
-      "limit": 1021,
+      "limit": 1020,
       "reason": "Its exhaustive ResponsesTool matches name the client-executed computer declaration, which tool search neither searches nor defers, as they name shell."
     },
     "crates/agentic-server-core/src/types/io/output.rs": {

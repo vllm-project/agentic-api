@@ -248,8 +248,21 @@ request fails: HTTP 424 with `type: "external_connector_error"`, `code: "http_er
 for a stream, the failed `mcp_list_tools` lifecycle, an `error` event, and `response.failed`. A continuation whose
 history already holds a successful listing for that server keeps going, since the Responses API does not list it
 again. An `allowed_tools` filter that matches none of the server's tools is not a failure: the listing is empty.
-A `tool_choice` of type `mcp`, or an `allowed_tools` entry of type `mcp`, is not supported (see
-[Unsupported request parameters](#unsupported-request-parameters)).
+A `tool_choice` of type `mcp` forces a tool from a declared server: `{"type": "mcp", "server_label": "docs", "name":
+"search"}` forces that tool, and without `name` the model must call one of the server's tools. An `allowed_tools` entry
+of type `mcp` allows the server's tools, or only the named one. The upstream receives the functions the server's tools
+are offered as; the response echoes the selector as sent. After a tool runs, later rounds of the response use `auto` for
+a single selector, while an `allowed_tools` selector keeps limiting the model to its tools in `auto` mode, as the
+Responses API does for every `allowed_tools` selector. As in the Responses API, a server not declared in `tools` returns
+`400` with `MCP server '<label>' not found in 'tools' parameter.` before any MCP listing, and a single selector naming a
+tool the server does not offer (unknown, or removed by the server's `allowed_tools`) returns `Tool choice '<name>' MCP
+tool not found for MCP server '<label>'`; both carry `param: "tool_choice"` and no code. An `allowed_tools` entry naming
+no offered tool allows nothing; when no entry allows anything, `mode: "auto"` runs as `tool_choice: "none"` and `mode:
+"required"` returns `400`. On a deferred server, only the tools a search has loaded are offered: a single selector that
+would pick an unloaded tool returns `400` (`tool_choice targets a function before its definition is loaded`), where the
+Responses API returns `500`. vLLM accepts an `allowed_tools` selector in `required` mode without forcing a call, so a
+selector without `name` on a server with several tools, or an `allowed_tools` entry in `required` mode, may complete
+without one.
 `execution: "client"` keeps client-executed search unchanged. Operator-configured `[mcp_servers]` entries may set
 `defer_loading` and `description` as defaults; with `defer_loading = true`, a request that uses the server must declare
 hosted tool search or set `defer_loading: false`, and the defaults appear in the response's `tools` echo.
@@ -465,8 +478,7 @@ The code is `unsupported_value`, except disabled cache options use
 standalone compaction uses the model and fields in its own request.
 
 WebSocket typed admission rejections preserve the transient parent for retry, including
-model-policy limits and unsupported gateway parameters (`background`, `prompt`, or
-MCP `tool_choice`). Decode
+model-policy limits and unsupported gateway parameters (`background` or `prompt`). Decode
 errors follow the existing checkpoint cleanup rules instead: an unknown effort or
 tier, or a malformed `top_logprobs`, can evict the matching parent. Correcting such
 a request may therefore require resending history. An upstream rejection after
@@ -527,7 +539,7 @@ and [#330](https://github.com/vllm-project/agentic-api/issues/330).
 | `truncation` | Forwarded unchanged; an omitted value is reported as `disabled` in the response. | Non-string values. |
 | `parallel_tool_calls` | Forwarded; an omitted value is sent as `false`, matching the gateway default. | Non-boolean values. |
 | `include` | Forwarded unchanged; `file_search_call.results` also decides whether retained passages are returned. | Non-string entries. |
-| `tool_choice` | String variants and object selectors are normalized and forwarded; an MCP selector is rejected. | Unknown variants, undeclared tool names, MCP selectors; capability and WebSocket tests. |
+| `tool_choice` | String variants and object selectors are normalized and forwarded; an MCP selector is forwarded as the server's discovered functions. | Unknown variants, undeclared tool names and MCP servers; capability and WebSocket tests. |
 | Unmodeled provider extensions | `top_k`, `min_p`, `seed`, `stop`, `user`, `stream_options`, and other unknown members travel through `extra` and are forwarded unchanged. | The upstream decides whether to honor them; effective-parameter reporting is [#434](https://github.com/vllm-project/agentic-api/issues/434). |
 | Sampling, logprobs, reasoning effort | Known typed values forwarded subject to explicit model limits; top-logprobs omission/null preserved. | Type/enum errors and configured limits; capability and WebSocket retry tests. |
 | Cache-read/write usage | Upstream-reported reads and writes accumulate across inference rounds; missing writes remain omitted, explicit zero retained. | No inferred writes or billing; [#421](https://github.com/vllm-project/agentic-api/pull/421). |
@@ -539,8 +551,8 @@ Qualify cache behavior and supported parameters against the deployed model.
 
 `max_tool_calls` limits the built-in tool calls one response may dispatch: web
 search, MCP calls, and code interpreter share one limit across every inference
-round. Listing MCP tools and client-executed function, custom, and shell calls do
-not count. A dispatched call counts even when it fails. The behavior matches the
+round. Listing MCP tools and client-executed function, custom, shell, and
+computer calls do not count. A dispatched call counts even when it fails. The behavior matches the
 OpenAI reference recordings under `crates/agentic-server-core/tests/cassettes/max_tool_calls`.
 
 - The value must be an integer from 1 to 9223372036854775807. Other values return
@@ -549,11 +561,12 @@ OpenAI reference recordings under `crates/agentic-server-core/tests/cassettes/ma
   requests and on WebSocket requests.
 - A call over the limit is not executed. The model receives
   `{"error":"UserError: Reached tool call limit of N"}` as its tool call output, and later
-  rounds of the response no longer offer gateway-executed built-in tools. One
-  refused call stays in the output: the first refused `web_search_call` ends at
-  `searching` or `code_interpreter_call` at `interpreting`, without a completed
-  event. Refused MCP calls and every other refused call are omitted. The response
-  still completes normally.
+  rounds of the response no longer offer gateway-executed built-in tools. An `allowed_tools`
+  `tool_choice` then names only the tools still offered, and runs as `none` when it allowed
+  only gateway-executed built-in tools. One refused call stays in the output: the first refused
+  `web_search_call` ends at `searching` or `code_interpreter_call` at `interpreting`,
+  without a completed event. Refused MCP calls and every other refused call are
+  omitted. The response still completes normally.
 - Every response echoes `max_tool_calls` (`null` when unset). The value applies
   to one response and is not inherited through `previous_response_id`.
 - The gateway enforces the limit and does not forward it upstream. Multi-agent
@@ -662,10 +675,10 @@ every path when it is not `null`, with `code: "unsupported_parameter"`.
 before history lookup or inference. It is not forwarded to the upstream;
 omission and `null` are accepted.
 
-| Path | `background` | `prompt` | `tool_choice` of type `mcp` |
-| --- | --- | --- | --- |
-| HTTP `POST /v1/responses` | `true` runs in [background mode](#background-mode); absent, `null`, or `false` runs in the foreground; any other value returns `code: "invalid_type"`, `param: "background"` | Absent or `null` accepted; any other value returns `code: "unsupported_parameter"`, `param: "prompt"` | `code: "unsupported_value"`, `param: "tool_choice"` |
-| WebSocket and split-execution hydration | Absent, `null`, or `false` accepted; `true` returns `code: "unsupported_value"`, and any other value returns `code: "invalid_type"`, both with `param: "background"` | Same as HTTP | Same as HTTP |
+| Path | `background` | `prompt` |
+| --- | --- | --- |
+| HTTP `POST /v1/responses` | `true` runs in [background mode](#background-mode); absent, `null`, or `false` runs in the foreground; any other value returns `code: "invalid_type"`, `param: "background"` | Absent or `null` accepted; any other value returns `code: "unsupported_parameter"`, `param: "prompt"` |
+| WebSocket and split-execution hydration | Absent, `null`, or `false` accepted; `true` returns `code: "unsupported_value"`, and any other value returns `code: "invalid_type"`, both with `param: "background"` | Same as HTTP |
 
 vLLM Agentic API also rejects the vLLM extensions `previous_input_messages`
 and `enable_response_messages` on these paths. It builds the item history from
