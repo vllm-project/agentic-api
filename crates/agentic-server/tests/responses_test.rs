@@ -1727,32 +1727,44 @@ async fn test_non_boolean_background_is_rejected_for_both_store_values() {
     llm.abort();
 }
 
+/// An `mcp` selector naming a server the request does not declare fails as the Responses API fails it, before any
+/// upstream call, whether stored or not and whether streamed or not.
 #[tokio::test]
-async fn test_mcp_tool_choice_is_rejected_on_direct_and_typed_routes() {
+async fn test_mcp_tool_choice_naming_an_undeclared_server_is_rejected_before_upstream() {
     let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
     let fixture = storage_backed_state(&llm_url).await;
     let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
     let client = reqwest::Client::new();
-    for store in [false, true] {
-        let response = client
-            .post(format!("{gateway_url}/v1/responses"))
-            .json(&serde_json::json!({"model": "test", "input": "hi", "store": store,
-                "tool_choice": {"type": "mcp", "server_label": "docs"}}))
-            .send()
-            .await
-            .expect("response request");
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "store={store}");
-        let body: serde_json::Value = response.json().await.expect("error body");
-        assert_eq!(
-            body["error"],
-            serde_json::json!({"message": "MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead",
-                "type": "invalid_request_error", "code": "unsupported_value", "param": "tool_choice"}),
-            "store={store}"
-        );
+    for choice in [
+        serde_json::json!({"type": "mcp", "server_label": "docs"}),
+        serde_json::json!({
+            "type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "docs"}]
+        }),
+    ] {
+        for (store, stream) in [(false, false), (true, false), (false, true), (true, true)] {
+            let response = client
+                .post(format!("{gateway_url}/v1/responses"))
+                .json(
+                    &serde_json::json!({"model": "test", "input": "hi", "store": store, "stream": stream,
+                    "tool_choice": choice}),
+                )
+                .send()
+                .await
+                .expect("response request");
+            let case = format!("{choice} store={store} stream={stream}");
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{case}");
+            let body: serde_json::Value = response.json().await.expect("error body");
+            assert_eq!(
+                body["error"],
+                serde_json::json!({"message": "MCP server 'docs' not found in 'tools' parameter.",
+                    "type": "invalid_request_error", "code": null, "param": "tool_choice"}),
+                "{case}"
+            );
+        }
     }
     assert!(
         requests.lock().await.is_empty(),
-        "an MCP tool_choice never reaches the upstream"
+        "an undeclared MCP server never reaches the upstream"
     );
     gateway.abort();
     llm.abort();

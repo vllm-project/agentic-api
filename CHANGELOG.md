@@ -15,6 +15,11 @@ All notable changes to Agentic API are documented here.
 ### Added
 
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+- `tool_choice` of type `mcp`, with or without `name`, and `allowed_tools` entries of type `mcp` are supported on
+  Responses. The upstream receives the functions the server's discovered tools are offered as, and the response
+  echoes the selector as sent. An undeclared server, or a single selector naming a tool the server does not offer,
+  returns the Responses API's `400`. An `allowed_tools` selector in `auto` mode whose entries allow nothing runs as
+  `none`.
 
 ### Changed
 
@@ -23,7 +28,10 @@ All notable changes to Agentic API are documented here.
   `ImageGeneration`, or `Other(UnknownAllowedTool)` for a type the gateway does not know, kept as sent. It is
   `#[non_exhaustive]`. The built-in tools (`types::tools::BuiltInTool`) carry their wire type and model-visible name
   in one definition, which the built-in tool name constants and the selectable entry types derive from.
-  `ToolChoice::is_supported` is no longer `const`: it also rejects an `allowed_tools` selector with an `mcp` entry.
+  `ToolChoice::is_supported` is removed, as are `UnsupportedParameterError::McpToolChoice` and
+  `types::request_response::TOOL_CHOICE_PARAM`: an MCP selector is no longer rejected at admission. A request that
+  names a server or tool it does not offer fails with `ToolError::ToolChoiceNotFound`, whose `ToolChoiceSelector` is
+  `McpServer` or `McpTool`.
 - `agentic_core`: the request's upstream lowering is defined in the tool layer (#550).
   `RequestPayload::to_upstream_request` and `tool_declarations` keep their names and signatures;
   `UpstreamRequestError` moves from `types::request_response` to `tool::UpstreamRequestError` (`tool::upstream`).
@@ -35,12 +43,15 @@ All notable changes to Agentic API are documented here.
 
 ### Fixed
 
+- An `allowed_tools` `tool_choice` keeps limiting the model after a gateway tool runs: later rounds of the response
+  send the same tools in `auto` mode, where they used to send `auto` and offer every declared tool. The Responses API
+  keeps the restriction for the whole response.
 - `tool_choice` with `allowed_tools` reads the entries the Responses API reads (#616): `shell`, `code_interpreter`,
   `web_search`, `web_search_preview` and `file_search` without `name` select the declared built-in tool and reach
   the model as its function selector. A missing `name`, a `name` on a built-in entry, and `namespace` or
   `tool_search` entries fail with the API's first sentence; an undeclared shell or code interpreter fails with the
-  API's "not found in 'tools' parameter" sentence. `mcp` and `image_generation` entries are parsed and then rejected:
-  the gateway supports neither an MCP selector nor image generation. Unknown entry types are still forwarded as sent,
+  API's "not found in 'tools' parameter" sentence. `image_generation` entries are parsed and then rejected: the
+  gateway has no image generation tool. Unknown entry types are still forwarded as sent,
   where the Responses API rejects them.
 
 ## [0.11.0] - 2026-12-04

@@ -337,31 +337,6 @@ async fn validation_matches_the_reference_where_the_gateway_can() {
         message.contains("deferred MCP servers require hosted tool_search"),
         "{message}"
     );
-
-    // The Responses API fails a deferred MCP tool_choice with a 500. The gateway does not support an MCP
-    // tool_choice at all, deferred or not, and says so with a typed 400 naming the parameter.
-    for deferred in [true, false] {
-        let mut server = json!({"type": "mcp", "server_label": "docs", "server_url": "http://127.0.0.1:9/mcp",
-            "require_approval": "never"});
-        if deferred {
-            server["defer_loading"] = json!(true);
-        }
-        let payload: RequestPayload = serde_json::from_value(json!({"model": "test", "input": "x",
-            "tools": [{"type": "tool_search"}, server, deferred_weather()],
-            "tool_choice": {"type": "mcp", "server_label": "docs", "name": "search"}}))
-        .expect("an MCP tool_choice parses");
-        let Err(error) = Box::pin(ExecuteRequest::new(payload, Arc::clone(&context)).run()).await else {
-            panic!("an MCP tool_choice is rejected")
-        };
-        assert_eq!(error.http_status().as_u16(), 400);
-        let body: Value = serde_json::from_slice(&error.into_response_body()).expect("error body");
-        assert_eq!(
-            body,
-            json!({"error": {"message": "MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead",
-                "type": "invalid_request_error", "code": "unsupported_value", "param": "tool_choice"}}),
-            "deferred={deferred}"
-        );
-    }
 }
 
 #[tokio::test]
@@ -596,6 +571,52 @@ async fn stateless_hosted_mcp_search_preserves_loads_and_discovery_across_turns(
             }
         }
     }
+}
+
+/// The Responses API fails an MCP `tool_choice` on a deferred server with a 500. The gateway rejects a selector that
+/// must pick a tool search has not loaded, as it does a deferred function, before any upstream call; an
+/// `allowed_tools` entry in `auto` mode picks no unloaded tool, so the request runs with `tool_choice: "none"`.
+#[tokio::test]
+async fn mcp_tool_choice_on_a_deferred_server_offers_only_loaded_tools() {
+    let (mcp_url, _, _) = spawn_mcp().await;
+    let (llm_url, requests) = spawn_llm(vec![upstream("up_1", json!([message("done")]))]).await;
+    let context = context(llm_url).await;
+    let tools = json!([{"type": "tool_search"}, deferred_mcp(&mcp_url, None)]);
+    let not_loaded = "tool_choice targets a function before its definition is loaded";
+    for (choice, expected) in [
+        (
+            json!({"type": "mcp", "server_label": "stub", "name": "echo"}),
+            not_loaded,
+        ),
+        (json!({"type": "mcp", "server_label": "stub"}), not_loaded),
+        (
+            json!({"type": "allowed_tools", "mode": "required", "tools": [{"type": "mcp", "server_label": "stub"}]}),
+            "tool_choice allowed_tools names no tool the model is offered",
+        ),
+    ] {
+        let mut payload = request(&json!("hi"), &tools);
+        payload.tool_choice = Some(serde_json::from_value(choice.clone()).expect("tool_choice parses"));
+        let Err(error) = Box::pin(ExecuteRequest::new(payload, Arc::clone(&context)).run()).await else {
+            panic!("{choice} is rejected")
+        };
+        assert_eq!(error.http_status().as_u16(), 400, "{choice}");
+        assert!(error.to_string().ends_with(expected), "{choice}: {error}");
+    }
+    assert!(
+        requests.lock().await.is_empty(),
+        "a rejected selector never reaches the upstream"
+    );
+
+    let mut payload = request(&json!("hi"), &tools);
+    payload.tool_choice = Some(
+        serde_json::from_value(
+            json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "stub"}]}),
+        )
+        .expect("tool_choice parses"),
+    );
+    let response = run(payload, context).await;
+    assert_eq!(output(&response).last().expect("an item")["type"], "message");
+    assert_eq!(requests.lock().await[0]["tool_choice"], "none");
 }
 
 #[tokio::test]

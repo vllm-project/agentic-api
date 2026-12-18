@@ -47,8 +47,8 @@ pub enum ToolChoice {
         mode: AllowedToolsMode,
         tools: Vec<AllowedTool>,
     },
-    /// Forces a tool from one MCP server. Parsed so admission can reject it
-    /// with a typed `tool_choice` error; the gateway does not execute it.
+    /// Forces a tool from one declared MCP server: the named tool, or any tool the server offers when `name` is
+    /// omitted. The upstream receives the function(s) the server's discovered tools are offered as.
     Mcp {
         server_label: String,
         name: Option<NonEmptyToolName>,
@@ -112,7 +112,7 @@ impl utoipa::PartialSchema for ToolChoice {
             .item(
                 ObjectBuilder::new()
                     .description(Some(
-                        "Accepted for parsing but not supported: rejected with 400 unsupported_value.",
+                        "Forces a tool from a declared MCP server: the named tool, or any of its tools without `name`.",
                     ))
                     .property("type", str_type().enum_values(Some(["mcp"])))
                     .required("type")
@@ -334,26 +334,6 @@ impl ToolChoice {
     }
 }
 
-impl ToolChoice {
-    /// Whether the gateway can honor this selector; an MCP selector, alone or as an `allowed_tools` entry, is parsed
-    /// only to be rejected.
-    #[must_use]
-    pub fn is_supported(&self) -> bool {
-        match self {
-            Self::Mcp { .. } => false,
-            Self::AllowedTools { tools, .. } => !tools.iter().any(|tool| matches!(tool, AllowedTool::Mcp { .. })),
-            Self::Auto
-            | Self::None
-            | Self::Required
-            | Self::Shell
-            | Self::FileSearch
-            | Self::WebSearch
-            | Self::Function { .. }
-            | Self::Custom { .. } => true,
-        }
-    }
-}
-
 /// Returns the effective tool list, preferring `request_tools` when explicitly
 /// set by the caller, otherwise falling back to the stored configuration.
 #[inline]
@@ -425,7 +405,6 @@ mod tests {
         let public = serde_json::json!({"type":"web_search"});
         let choice: ToolChoice = serde_json::from_value(public.clone()).unwrap();
         assert_eq!(serde_json::to_value(&choice).unwrap(), public);
-        assert!(choice.is_supported());
     }
 
     #[test]
@@ -462,21 +441,19 @@ mod tests {
     }
 
     #[test]
-    fn mcp_tool_choice_round_trips_and_is_unsupported() {
+    fn mcp_tool_choice_round_trips() {
         for wire in [
             serde_json::json!({"type": "mcp", "server_label": "docs"}),
             serde_json::json!({"type": "mcp", "server_label": "docs", "name": "search"}),
         ] {
             let choice: ToolChoice = serde_json::from_value(wire.clone()).expect("MCP tool_choice parses");
             assert_eq!(serde_json::to_value(&choice).expect("serialize"), wire);
-            assert!(!choice.is_supported());
         }
         assert!(serde_json::from_value::<ToolChoice>(serde_json::json!({"type": "mcp"})).is_err());
         assert!(
             serde_json::from_value::<ToolChoice>(serde_json::json!({"type": "mcp", "server_label": "docs", "name": 1}))
                 .is_err()
         );
-        assert!(ToolChoice::Required.is_supported());
     }
 
     #[test]

@@ -3,7 +3,7 @@ use thiserror::Error;
 
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
-use crate::tool::{ToolChoiceSelector, ToolError, UpstreamRequestError};
+use crate::tool::{ToolError, UpstreamRequestError};
 use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
 use crate::types::io::ClientItemError;
@@ -428,11 +428,6 @@ impl ExecutorError {
             Self::Tool(
                 ToolError::MissingOutput { .. }
                     | ToolError::UnknownCallOutput { .. }
-                    // The Responses API gives only a function selector a code.
-                    | ToolError::ToolChoiceNotFound {
-                        selector: ToolChoiceSelector::HostedTool | ToolChoiceSelector::AllowedToolsEntry,
-                        ..
-                    }
                     | ToolError::FileSearch(
                         FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. }
                     )
@@ -445,6 +440,11 @@ impl ExecutorError {
                 | Self::FileSearch(FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. })
                 | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
         );
+        let null_code = null_code
+            || matches!(
+                visible,
+                Self::Tool(ToolError::ToolChoiceNotFound { selector, .. }) if !selector.has_error_code()
+            );
         let null_param = matches!(
             visible,
             Self::Storage(StorageError::ResponseNotFound { .. } | StorageError::ConversationNotFound { .. })

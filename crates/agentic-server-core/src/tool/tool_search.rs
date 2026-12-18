@@ -25,6 +25,7 @@ use crate::utils::common::{deserialize_from_str, deserialize_from_value};
 
 pub(crate) use super::catalog::mcp_namespace_name;
 use super::catalog::{McpLoads, NamespaceMemberRecords, PriorCalls, ToolCatalog, tool_identity};
+use super::handler::NOT_LOADED_MESSAGE;
 use super::{ToolError, ToolHandler, ToolType, model_visible_namespace_member_name};
 pub(crate) use crate::types::io::output::tool_search_call::public_tool_search_item_id as public_item_id;
 
@@ -520,9 +521,7 @@ fn validate_effective_tool_choice(
         _ => false,
     };
     if targets_withheld {
-        return Err(ToolError::Config(
-            "tool_choice targets a function before its definition is loaded".to_owned(),
-        ));
+        return Err(ToolError::Config(NOT_LOADED_MESSAGE.to_owned()));
     }
     Ok(())
 }
