@@ -287,13 +287,15 @@ fn from_conversation(
 }
 
 /// Makes the continued `history` followed by this request's own items the turn's model input, once no synchronous call
-/// in them is left unanswered. `window` keeps what the turn continues: a session keeps the window after the latest
+/// in them is left unanswered. A stored computer call without actions is left out, since it asks for nothing; one this
+/// request sends is refused. `window` keeps what the turn continues: a session keeps the window after the latest
 /// compaction, which this request's items can move.
 fn set_model_input(
     ctx: &mut RequestContext,
     mut history: Vec<InputItem>,
     window: fn(Vec<InputItem>) -> Vec<InputItem>,
 ) -> ExecutorResult<()> {
+    history.retain(|item| !matches!(item, InputItem::ComputerCall(call) if call.lacks_actions()));
     history.extend(InOutItem::into_input_items(ctx.new_input_items.clone()));
     let items = window(history);
     CallLedger::scan(&items)?.require_answered()?;

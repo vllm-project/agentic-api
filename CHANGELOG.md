@@ -42,6 +42,9 @@ All notable changes to Agentic API are documented here.
   API's "not found in 'tools' parameter" sentence. `mcp` and `image_generation` entries are parsed and then rejected:
   the gateway supports neither an MCP selector nor image generation. Unknown entry types are still forwarded as sent,
   where the Responses API rejects them.
+- A call to a namespaced client function whose bare name matches a built-in or custom tool on the same request, such as
+  `inventory.web_search` beside `web_search`, is returned to the client as its `function_call`. The gateway no longer
+  runs it as the built-in tool or rewrites it as a `shell_call` or `custom_tool_call` (#676).
 
 ## [0.11.0] - 2026-12-04
 

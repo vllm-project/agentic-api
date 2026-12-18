@@ -128,6 +128,8 @@ impl CallLedger {
                     ledger.add_call(&call.call_id, ClientCallKind::Shell, false, None, false)?;
                 }
                 InputItem::ShellCallOutput(output) => ledger.resolve_call(&output.call_id, ClientCallKind::Shell)?,
+                // Nothing to run, so nothing to answer.
+                InputItem::ComputerCall(call) if call.lacks_actions() => {}
                 InputItem::ComputerCall(call) => {
                     ledger.add_call(&call.call_id, ClientCallKind::Computer, false, None, false)?;
                 }
@@ -846,5 +848,18 @@ mod tests {
             [true, true, false, true, false, false, true],
             "only the last output of the answered call is kept"
         );
+    }
+
+    #[test]
+    fn a_computer_call_without_actions_awaits_no_output() {
+        for (actions, awaits) in [(None, false), (Some(serde_json::json!([{"type": "screenshot"}])), true)] {
+            let mut call = serde_json::json!({"type": "computer_call", "id": "cu_1", "call_id": "call_1"});
+            call.as_object_mut()
+                .unwrap()
+                .extend(actions.map(|actions| ("actions".to_owned(), actions)));
+            let ledger = CallLedger::scan(&[serde_json::from_value(call).unwrap()]).unwrap();
+            assert_eq!(ledger.awaits_output(), awaits);
+            assert_eq!(ledger.pending().count(), usize::from(awaits));
+        }
     }
 }

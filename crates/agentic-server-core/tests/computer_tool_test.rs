@@ -5,6 +5,8 @@ use std::sync::Arc;
 use agentic_core::executor::request::RequestContext;
 use agentic_core::executor::{ExecuteRequest, ExecutorError, UpstreamBody, decode_upstream};
 use agentic_core::storage::ResponseStore;
+use agentic_core::tool::model_visible_namespace_member_name;
+use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::io::{ComputerCallStatus, InOutItem, InputItem, OutputItem, ResponsesInput};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use either::Either;
@@ -452,4 +454,168 @@ async fn computer_choice_and_screenshots_need_a_declared_computer_tool() {
             "type": "invalid_request_error", "param": "input", "code": null})
     );
     assert!(fixture.request_bodies().await.is_empty(), "rejected before inference");
+}
+
+#[tokio::test]
+async fn a_namespaced_function_sharing_a_client_tools_name_stays_a_function_call() {
+    for (builtin, name, own_arguments) in [
+        (
+            json!({"type": "computer"}),
+            "computer",
+            json!({"actions": [{"type": "screenshot"}]}),
+        ),
+        (
+            json!({"type": "shell", "environment": {"type": "local"}}),
+            "shell",
+            json!({"commands": ["pwd"]}),
+        ),
+        (
+            json!({"type": "custom", "name": "patch"}),
+            "patch",
+            json!({"input": "x"}),
+        ),
+    ] {
+        let tools = json!([builtin, {"type": "namespace", "name": "inventory", "description": "Asset records.",
+            "tools": [{"type": "function", "name": name, "parameters": {"type": "object", "properties": {}}}]}]);
+        // Arguments the built-in tool would refuse, and arguments it would take as its own.
+        for arguments in [json!({"asset_id": "x"}).to_string(), own_arguments.to_string()] {
+            for stream in [false, true] {
+                let model_name = model_visible_namespace_member_name("inventory", name);
+                let response = if stream {
+                    support::MockResponse::Sse(
+                        function_call_stream(&arguments)
+                            .replace(r#""name":"computer""#, &format!(r#""name":"{model_name}""#)),
+                    )
+                } else {
+                    let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": model_name,
+                        "arguments": arguments, "status": "completed"});
+                    support::MockResponse::Json(
+                        json!({"id": "resp_upstream", "object": "response", "model": "test-model",
+                            "status": "completed", "output": [call]})
+                        .to_string(),
+                    )
+                };
+                let fixture = support::TestFixture::new_with_responses(vec![response]).await;
+                let mut request = request(stream);
+                request.tools = serde_json::from_value(tools.clone()).unwrap();
+                let (response, events) = run(request, fixture.exec_ctx.clone()).await;
+                let expected = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
+                    "namespace": "inventory", "name": name, "arguments": arguments, "status": "completed"});
+                assert_eq!(
+                    serde_json::to_value(&response.output).unwrap(),
+                    json!([expected]),
+                    "stream={stream}"
+                );
+                if stream {
+                    let done = events
+                        .iter()
+                        .find(|event| event["type"] == "response.output_item.done")
+                        .expect("the call's done event");
+                    assert_eq!(done["item"], expected, "the stream and the final response agree");
+                }
+            }
+        }
+    }
+}
+
+fn first_call_id(response: &ResponsePayload) -> &str {
+    match &response.output[..] {
+        [OutputItem::ComputerCall(call)] => call.id.as_deref().expect("a public id"),
+        other => panic!("one computer call, not {other:?}"),
+    }
+}
+
+/// A turn an upstream with a native computer tool ends before the call's actions: in one response, or in a stream that
+/// ends with or without the call's `response.output_item.done`.
+fn cut_off_responses() -> [(&'static str, support::MockResponse); 3] {
+    let call = |status: &str| json!({"type": "computer_call", "id": "cu_1", "call_id": "call_1", "status": status});
+    let ended = |output: Value| {
+        json!({"id": "resp_upstream", "object": "response", "model": "test-model", "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"}, "output": output})
+    };
+    let stream = |done: Option<Value>, output: Value| {
+        let mut events = vec![
+            json!({"type": "response.created", "response": {"id": "resp_upstream", "status": "in_progress"}}),
+            json!({"type": "response.in_progress", "response": {"id": "resp_upstream", "status": "in_progress"}}),
+            json!({"type": "response.output_item.added", "output_index": 0, "item": call("in_progress")}),
+        ];
+        events.extend(done);
+        events.push(json!({"type": "response.incomplete", "response": ended(output)}));
+        support::MockResponse::Sse(sse(&events))
+    };
+    let done = json!({"type": "response.output_item.done", "output_index": 0, "item": call("incomplete")});
+    [
+        (
+            "blocking",
+            support::MockResponse::Json(ended(json!([call("incomplete")])).to_string()),
+        ),
+        ("stream", stream(Some(done), json!([call("incomplete")]))),
+        ("stream without done", stream(None, json!([]))),
+    ]
+}
+
+#[tokio::test]
+async fn a_computer_call_cut_off_before_its_actions_does_not_block_the_next_turn() {
+    for in_conversation in [false, true] {
+        for (case, cut_off) in cut_off_responses() {
+            let fixture = support::TestFixture::new_with_responses(vec![cut_off, model_response(false, false)]).await;
+            let conversation = if in_conversation {
+                let handler = &fixture.exec_ctx.conv_handler;
+                let created = handler
+                    .create("default_tenant", &ConversationMetadata::new(), &[])
+                    .await;
+                Some(created.unwrap().id)
+            } else {
+                None
+            };
+            let mut first = request(case != "blocking");
+            first.conversation.clone_from(&conversation);
+            let first: ResponsePayload = match ExecuteRequest::new(first, fixture.exec_ctx.clone())
+                .run()
+                .await
+                .unwrap()
+            {
+                Either::Left(response) => response,
+                Either::Right(stream) => {
+                    let events = support::streamed_sse_events(&stream.collect::<Vec<_>>().await);
+                    let last = events.iter().find(|event| event["type"] == "response.incomplete");
+                    serde_json::from_value(last.expect("an incomplete response")["response"].clone()).unwrap()
+                }
+            };
+            assert!(
+                matches!(&first.output[..], [OutputItem::ComputerCall(call)] if call.actions.is_none()),
+                "{case}: the client sees the cut-off call: {:?}",
+                first.output
+            );
+
+            let continuation = |input: Value| {
+                let mut next = request(false);
+                next.conversation.clone_from(&conversation);
+                next.previous_response_id = conversation.is_none().then(|| first.id.clone());
+                next.input = serde_json::from_value(input).unwrap();
+                next
+            };
+            // The call asked for nothing, so a screenshot has no call to answer.
+            let error = rejection(continuation(json!([screenshot_output()])), fixture.exec_ctx.clone()).await;
+            assert!(error.to_string().contains("No tool call found"), "{case}: {error}");
+            // Reusing the stored call's id stays refused, with or without the history that holds it.
+            let resent = json!([{"type": "computer_call", "id": first_call_id(&first), "call_id": "call_1",
+                "status": "completed", "actions": actions()}, screenshot_output()]);
+            let error = rejection(continuation(resent.clone()), fixture.exec_ctx.clone()).await;
+            assert!(error.to_string().contains("Duplicate item found"), "{case}: {error}");
+            let mut unrelated = request(false);
+            unrelated.input = serde_json::from_value(resent).unwrap();
+            let error = rejection(unrelated, fixture.exec_ctx.clone()).await;
+            assert!(
+                error.to_string().contains("exactly one of `action` or `actions`"),
+                "{case}: {error}"
+            );
+
+            let (answer, _) = run(continuation(json!("Try again")), fixture.exec_ctx.clone()).await;
+            assert!(matches!(answer.output[0], OutputItem::Message(_)), "{case}");
+            let bodies = fixture.request_bodies().await;
+            assert_eq!(bodies.len(), 2, "{case}: the retry reached the upstream");
+            assert!(!bodies[1].to_string().contains("call_1"), "{case}: {}", bodies[1]);
+        }
+    }
 }

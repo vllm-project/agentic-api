@@ -38,6 +38,8 @@ pub(in crate::executor) fn public_output_items(
         })
         .map(|(item_index, item)| {
             Ok(match item {
+                // A namespaced call is the client's own function, even when a built-in tool shares its bare name.
+                OutputItem::FunctionCall(call) if call.namespace.is_some() => item.clone(),
                 OutputItem::FunctionCall(call) if registry.is_client_custom_name(&call.name) => {
                     CustomHandler::output_item(call)
                 }

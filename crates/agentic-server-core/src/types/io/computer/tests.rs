@@ -100,3 +100,23 @@ fn output_keeps_safety_acknowledgements_and_provider_fields() {
     let message: ComputerCallOutputMessage = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(serde_json::to_value(message).unwrap(), wire);
 }
+
+#[test]
+fn only_a_call_without_any_action_asks_for_nothing() {
+    for (fields, lacks_actions) in [
+        (json!({"status": "incomplete"}), true),
+        (json!({"status": "in_progress"}), true),
+        (json!({"status": "incomplete", "action": null}), true),
+        (json!({"status": "completed", "actions": []}), false),
+        (
+            json!({"status": "incomplete", "actions": [{"type": "screenshot"}]}),
+            false,
+        ),
+        (json!({"status": "completed", "action": {"type": "screenshot"}}), false),
+    ] {
+        let mut call = fields.clone();
+        call["call_id"] = json!("call_1");
+        let call: ComputerCall = serde_json::from_value(call).unwrap();
+        assert_eq!(call.lacks_actions(), lacks_actions, "{fields}");
+    }
+}

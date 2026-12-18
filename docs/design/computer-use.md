@@ -11,7 +11,9 @@ The shapes follow the `OpenAI` reference recordings in `tests/cassettes/computer
 
 - A `computer_call` carries `id` (`cu_` prefix), `call_id`, `status`, and `actions`. The first call often holds a
   single `screenshot` action. Pointer actions may carry `keys`, which the provider sends as an explicit `null` on
-  clicks; it is kept as sent. A call cut off by `max_output_tokens` has `status: incomplete` and no `actions`.
+  clicks; it is kept as sent. A call cut off by `max_output_tokens` has `status: incomplete` and no `actions`. Such a
+  call stays in the stored response, but a continuation leaves it out: it asks for nothing, so the next turn needs no
+  output for it.
 - The gateway never adds `pending_safety_checks`. A provider that reports them has them preserved, and a client's
   `acknowledged_safety_checks` on the output is preserved.
 - The nine actions are `click`, `double_click`, `drag`, `keypress`, `move`, `screenshot`, `scroll`, `type`, and

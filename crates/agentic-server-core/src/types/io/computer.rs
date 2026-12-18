@@ -276,6 +276,12 @@ pub enum ComputerItemError {
 }
 
 impl ComputerCall {
+    /// Whether the call asks for nothing, as when the model's turn was cut off before its actions. The status does not
+    /// tell: a stream that ends without the call's `response.output_item.done` leaves it `in_progress`.
+    pub(crate) fn lacks_actions(&self) -> bool {
+        self.actions.is_none() && self.extra.get("action").is_none_or(Value::is_null)
+    }
+
     /// A replayed call carries its batched `actions` and no legacy single `action`; the provider
     /// refuses either missing actions or the legacy field with the same message (recorded).
     ///

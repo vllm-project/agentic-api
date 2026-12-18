@@ -176,7 +176,7 @@ impl GatewayScheduler {
                 let OutputItem::FunctionCall(call) = item else {
                     return None;
                 };
-                let entry = registry.lookup(&call.name)?;
+                let entry = registry.lookup_call(call)?;
                 let ToolOwnership::Gateway(binding) = &entry.ownership else {
                     return None;
                 };
