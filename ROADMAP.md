@@ -297,9 +297,9 @@ independent WebSocket lanes, async calls, and steering have distinct semantics.
   as a canonical public `file_search_call`, with full passages retained independently of client `include`
   ([#619](https://github.com/vllm-project/agentic-api/pull/619)). Missing vector stores fail before inference.
   Older model-facing file-search histories require fresh storage; see the [upgrade guidance](docs/api/file-search.md).
-- **Computer use:** add typed computer calls, ordered actions, screenshots, and
-  explicit execution-location handling through the existing feature issue
-  ([#171](https://github.com/vllm-project/agentic-api/issues/171)).
+- **Computer use:** the client-executed `computer` tool returns typed computer calls with ordered actions and
+  accepts screenshot outputs, recorded against `OpenAI`. Remaining: gateway execution with an operator-configured
+  browser, through the existing feature issue ([#171](https://github.com/vllm-project/agentic-api/issues/171)).
 
 Use reference recordings and matching gateway scenarios to qualify each
 capability. Reuse the cassette recorder workflow; document intentional

@@ -20,6 +20,7 @@ use crate::types::io::InOutItem;
 use crate::types::io::input::{is_search_item, retain_window};
 use crate::types::io::{InputItem, ResponsesInput, resolve_tool_choice, resolve_tools};
 use crate::types::request_response::RequestPayload;
+use crate::types::tools::ResponsesTool;
 use crate::utils::uuid7_str;
 
 /// Step 1 — Build [`RequestContext`] by rehydrating conversation history.
@@ -120,6 +121,7 @@ pub(crate) async fn rehydrate_with_continuation(
             .validate_declarations(ctx.enriched_request.tool_declarations().as_deref())?;
         ctx.enriched_request.input.validate()?;
         validate_multi_agent_request(&ctx.enriched_request)?;
+        validate_computer_output_declared(&ctx)?;
         Ok(ctx)
     })
     .await;
@@ -134,6 +136,28 @@ fn from_responses(ctx: &mut RequestContext) -> ExecutorResult<()> {
         CallLedger::scan(&items)?.require_answered()?;
     }
     ctx.enriched_request.input = ResponsesInput::from(items);
+    Ok(())
+}
+
+/// A screenshot submitted in this request needs a declared computer tool, as `OpenAI` requires (recorded errors leg).
+/// Only the client's new items are checked, so a continuation whose history holds screenshots is unaffected.
+fn validate_computer_output_declared(ctx: &RequestContext) -> ExecutorResult<()> {
+    let submitted = ctx
+        .new_input_items
+        .iter()
+        .any(|item| matches!(item, InOutItem::Input(InputItem::ComputerCallOutput(_))));
+    let declared = ctx
+        .enriched_request
+        .tools
+        .as_ref()
+        .is_some_and(|tools| tools.iter().any(|tool| matches!(tool, ResponsesTool::Computer(_))));
+    if submitted && !declared {
+        return Err(ExecutorError::UnsupportedValue {
+            param: Some("input".into()),
+            code: None,
+            message: "You provided computer_output, but the \"computer\" tool is not enabled.".into(),
+        });
+    }
     Ok(())
 }
 
@@ -167,6 +191,17 @@ fn validate_multi_agent_request(request: &RequestPayload) -> ExecutorResult<()> 
     {
         return Err(ExecutorError::InvalidRequest(
             "reasoning.summary is not supported with multi_agent".into(),
+        ));
+    }
+    // No multi-agent reference recording covers computer use, so the tool and its items stay single-agent.
+    if request
+        .tools
+        .as_ref()
+        .is_some_and(|tools| tools.iter().any(|tool| matches!(tool, ResponsesTool::Computer(_))))
+        || request.input.has_computer_items()
+    {
+        return Err(ExecutorError::InvalidRequest(
+            "the computer tool is not supported with multi_agent".into(),
         ));
     }
     Ok(())
@@ -252,13 +287,15 @@ fn from_conversation(
 }
 
 /// Makes the continued `history` followed by this request's own items the turn's model input, once no synchronous call
-/// in them is left unanswered. `window` keeps what the turn continues: a session keeps the window after the latest
+/// in them is left unanswered. A stored computer call without actions is left out, since it asks for nothing; one this
+/// request sends is refused. `window` keeps what the turn continues: a session keeps the window after the latest
 /// compaction, which this request's items can move.
 fn set_model_input(
     ctx: &mut RequestContext,
     mut history: Vec<InputItem>,
     window: fn(Vec<InputItem>) -> Vec<InputItem>,
 ) -> ExecutorResult<()> {
+    history.retain(|item| !matches!(item, InputItem::ComputerCall(call) if call.lacks_actions()));
     history.extend(InOutItem::into_input_items(ctx.new_input_items.clone()));
     let items = window(history);
     CallLedger::scan(&items)?.require_answered()?;

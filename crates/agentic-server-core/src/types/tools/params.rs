@@ -105,6 +105,9 @@ pub enum ResponsesTool {
     CodeInterpreter(CodeInterpreterToolParam),
     #[serde(rename = "shell")]
     Shell(ShellToolParam),
+    /// The client-executed computer tool: the model returns `computer_call` actions the client runs.
+    #[serde(rename = "computer")]
+    Computer(ComputerToolParam),
     #[serde(rename = "namespace")]
     Namespace(CodexNamespaceToolParam),
     /// A freeform tool declaration. Unlike a function tool, calls carry raw
@@ -367,6 +370,18 @@ pub struct ShellToolParam {
     pub extra: HashMap<String, Value>,
 }
 
+/// Parameters for the client-executed computer built-in tool. `OpenAI` defines no fields; any sent are kept as sent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ComputerToolParam {
+    /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub unsupported_async: Option<bool>,
+    #[serde(default, flatten)]
+    pub extra: HashMap<String, Value>,
+}
+
 /// Environment in which shell calls are executed.
 #[non_exhaustive]
 #[derive(Debug, Clone)]
@@ -463,6 +478,7 @@ impl ResponsesTool {
             | Self::FileSearch(_)
             | Self::CodeInterpreter(_)
             | Self::Shell(_)
+            | Self::Computer(_)
             | Self::Unknown => false,
         }
     }

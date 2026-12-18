@@ -59,6 +59,7 @@ pub(crate) const fn tool_type(kind: ToolType) -> &'static str {
         ToolType::ToolSearch => "hosted_tool_search",
         ToolType::Custom => "custom",
         ToolType::Shell => "shell",
+        ToolType::Computer => "computer",
         ToolType::CodexNamespace => "codex_namespace",
         ToolType::Mcp => "mcp",
         ToolType::WebSearch => "web_search",

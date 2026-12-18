@@ -18,6 +18,7 @@ impl McpHandler {
             | ToolChoice::None
             | ToolChoice::Required
             | ToolChoice::Shell
+            | ToolChoice::Computer
             | ToolChoice::FileSearch
             | ToolChoice::WebSearch
             | ToolChoice::Function { .. }
@@ -53,6 +54,7 @@ impl McpHandler {
                 | ToolChoice::None
                 | ToolChoice::Required
                 | ToolChoice::Shell
+                | ToolChoice::Computer
                 | ToolChoice::FileSearch
                 | ToolChoice::WebSearch
                 | ToolChoice::Function { .. }
@@ -124,6 +126,7 @@ impl McpHandler {
             | ToolChoice::None
             | ToolChoice::Required
             | ToolChoice::Shell
+            | ToolChoice::Computer
             | ToolChoice::FileSearch
             | ToolChoice::WebSearch
             | ToolChoice::Function { .. }

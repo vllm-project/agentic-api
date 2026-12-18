@@ -111,6 +111,7 @@ impl FunctionHandler {
                     | ToolDeclaration::FileSearch(_)
                     | ToolDeclaration::CodeInterpreter(_)
                     | ToolDeclaration::Shell(_)
+                    | ToolDeclaration::Computer(_)
                     | ToolDeclaration::Namespace(_)
                     | ToolDeclaration::Custom(_)
                     | ToolDeclaration::Unsupported => false,
@@ -149,6 +150,7 @@ impl FunctionHandler {
             | ToolChoice::None
             | ToolChoice::Required
             | ToolChoice::Shell
+            | ToolChoice::Computer
             | ToolChoice::FileSearch
             | ToolChoice::WebSearch
             | ToolChoice::Custom { .. }

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::catalog::ToolCatalog;
 use super::code_interpreter::CodeInterpreterHandler;
 use super::codex::insert_namespace_entries;
+use super::computer::insert_computer_entry;
 use super::custom::{CustomHandler, CustomToolMap, insert_custom_entry};
 use super::declaration::ToolDeclaration;
 use super::executors::GatewayExecutors;
@@ -45,6 +46,7 @@ pub enum ToolType {
     ToolSearch,
     Custom,
     Shell,
+    Computer,
     CodexNamespace,
     Mcp,
     /// Internal routing discriminant. Serializes as `"web_search"`.
@@ -65,6 +67,7 @@ impl ToolType {
             Self::ToolSearch => "tool search",
             Self::Custom => "custom tool",
             Self::Shell => "shell tool",
+            Self::Computer => "computer tool",
             Self::CodexNamespace => "Codex namespace tool",
             Self::Mcp => "MCP tool",
             Self::WebSearch => "web search tool",
@@ -82,7 +85,7 @@ impl ToolType {
     pub const fn is_gateway_owned(self) -> bool {
         !matches!(
             self,
-            Self::Function | Self::ToolSearch | Self::Custom | Self::Shell | Self::CodexNamespace
+            Self::Function | Self::ToolSearch | Self::Custom | Self::Shell | Self::Computer | Self::CodexNamespace
         )
     }
 }
@@ -367,6 +370,7 @@ impl ToolRegistry {
                         insert_shell_entry(resolved);
                     })?;
                 }
+                ToolDeclaration::Computer(_) => insert_unique_tool_entries(&mut entries, insert_computer_entry)?,
                 ToolDeclaration::Namespace(p) => {
                     insert_unique_tool_entries(&mut entries, |resolved| insert_namespace_entries(resolved, p))?;
                 }
@@ -474,6 +478,7 @@ impl ToolRegistry {
             ToolType::Function
             | ToolType::Custom
             | ToolType::Shell
+            | ToolType::Computer
             | ToolType::CodexNamespace
             | ToolType::Mcp
             | ToolType::WebSearch
@@ -515,6 +520,13 @@ impl ToolRegistry {
         self.entries
             .get(name)
             .is_some_and(|entry| entry.tool_type == ToolType::Shell && !entry.ownership.is_gateway())
+    }
+
+    #[must_use]
+    pub fn is_client_computer_name(&self, name: &str) -> bool {
+        self.entries
+            .get(name)
+            .is_some_and(|entry| entry.tool_type == ToolType::Computer && !entry.ownership.is_gateway())
     }
 
     /// Returns the subset of `calls` whose names map to client-owned tools

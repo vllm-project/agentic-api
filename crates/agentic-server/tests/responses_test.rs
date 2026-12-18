@@ -1207,7 +1207,7 @@ async fn test_unsupported_input_item_is_rejected_before_upstream() {
                     "stream": stream,
                     "input": [
                         {"role": "user", "content": "hi"},
-                        {"type": "computer_call", "id": "cu_1", "call_id": "call_1", "action": {"type": "click"}}
+                        {"type": "local_shell_call", "id": "lsh_1", "call_id": "call_1", "action": {"type": "exec"}}
                     ]
                 }))
                 .send()

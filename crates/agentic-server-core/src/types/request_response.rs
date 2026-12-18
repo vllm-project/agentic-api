@@ -155,8 +155,8 @@ pub struct UpstreamRequest<'a> {
     /// Skipped when empty so vLLM does not receive an empty array.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<UpstreamTool>>,
-    /// Already lowered by `RequestPayload::to_upstream_request`: shell, file search, web search, custom and MCP
-    /// selectors, and the custom, built-in and MCP entries of `allowed_tools`, arrive as function selectors.
+    /// Already lowered by `RequestPayload::to_upstream_request`: shell, computer, file search, web search, custom
+    /// and MCP selectors, and the custom, built-in and MCP entries of `allowed_tools`, arrive as function selectors.
     #[serde(skip_serializing_if = "is_absent_or_default_tool_choice")]
     pub tool_choice: Option<ToolChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -263,6 +263,10 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
         // The gateway emulates async tools: the model server neither marks nor continues them.
         if self.declares_async_tools() || self.input.has_async_call() {
             return Some("async tools");
+        }
+        // Computer items reach the model only through the gateway's lowering to function calls.
+        if self.input.has_computer_items() {
+            return Some("computer items");
         }
         // Resolved file content comes from the gateway's file store before inference.
         if !file_references(&self.input).is_empty() {
