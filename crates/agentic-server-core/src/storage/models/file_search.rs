@@ -15,6 +15,7 @@ use crate::storage::{
 use crate::types::file_search::{FileObject, FileSearchError, ListOrder, ListParams};
 
 pub(crate) mod blob_cleanup;
+pub(crate) mod pgvector;
 pub(crate) mod sqlite_vec;
 
 /// Stored vector-store embedding metadata.

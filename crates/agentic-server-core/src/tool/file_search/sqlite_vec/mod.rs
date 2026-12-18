@@ -7,22 +7,18 @@ use std::{path::Path, str::FromStr, sync::Arc};
 
 use futures::future::BoxFuture;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use tokio_util::sync::CancellationToken;
 
 use super::provider::{ExactSearchOptions, FileSearchRepository, exact_search};
 use crate::{
     storage::{
         DbPool,
         file_search::{
-            Collection, FilePublicationFailure, FileSearchStorage, PreparedAttachment, SQLITE_VEC_MAX_CORPUS_BYTES,
-            StoredVectorStore, UploadedFile, serialize_chunks_with_limit, validate_capacity_with_limit,
+            Collection, FileSearchStorage, PreparedAttachment, SQLITE_VEC_MAX_CORPUS_BYTES,
+            serialize_chunks_with_limit, validate_capacity_with_limit,
         },
         models::file_search::{insert_store_sqlite, publish_attachment_sqlite, sqlite_vec::SqliteVecIndex},
     },
-    types::file_search::{
-        FileObject, FileSearchError, ListParams, SearchMode, SearchRequest, SearchResult, VectorStoreFileObject,
-        VectorStoreObject,
-    },
+    types::file_search::{FileSearchError, SearchMode, SearchRequest, SearchResult, VectorStoreObject},
 };
 
 const INDEX_IDENTITY: &str = "sqlite-vec:cosine-f32:v1";
@@ -80,34 +76,12 @@ impl SqliteVecRepository {
 }
 
 impl FileSearchRepository for SqliteVecRepository {
+    fn metadata(&self) -> &FileSearchStorage {
+        &self.metadata
+    }
+
     fn index_identity(&self) -> Option<&str> {
         Some(INDEX_IDENTITY)
-    }
-
-    fn upload_file_metadata<'a>(
-        &'a self,
-        file: &'a FileObject,
-        content_type: &'a str,
-        owner_token: &'a str,
-        cancelled: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), FilePublicationFailure>> {
-        Box::pin(self.metadata.upload(file, content_type, owner_token, cancelled))
-    }
-
-    fn file<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<UploadedFile, FileSearchError>> {
-        Box::pin(self.metadata.file(id))
-    }
-
-    fn file_object<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<FileObject, FileSearchError>> {
-        Box::pin(self.metadata.file_object(id))
-    }
-
-    fn store<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<StoredVectorStore, FileSearchError>> {
-        Box::pin(self.metadata.store(id))
-    }
-
-    fn store_object<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<VectorStoreObject, FileSearchError>> {
-        Box::pin(self.metadata.store_object(id))
     }
 
     fn create_store<'a>(
@@ -196,14 +170,6 @@ impl FileSearchRepository for SqliteVecRepository {
         })
     }
 
-    fn attachment<'a>(
-        &'a self,
-        store_id: &'a str,
-        file_id: &'a str,
-    ) -> BoxFuture<'a, Result<Option<VectorStoreFileObject>, FileSearchError>> {
-        Box::pin(self.metadata.attachment(store_id, file_id))
-    }
-
     fn delete<'a>(
         &'a self,
         collection: Collection,
@@ -219,73 +185,6 @@ impl FileSearchRepository for SqliteVecRepository {
             }
             Ok(())
         })
-    }
-
-    fn stage_blob_cleanup<'a>(
-        &'a self,
-        id: &'a str,
-        owner_token: &'a str,
-        lease_expires_at: i64,
-    ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        self.metadata.stage_blob_cleanup(id, owner_token, lease_expires_at)
-    }
-
-    fn refresh_blob_cleanup<'a>(
-        &'a self,
-        id: &'a str,
-        owner_token: &'a str,
-        lease_expires_at: i64,
-    ) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        self.metadata.refresh_blob_cleanup(id, owner_token, lease_expires_at)
-    }
-
-    fn pending_blob_cleanup<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<String>, FileSearchError>> {
-        self.metadata.pending_blob_cleanup(id)
-    }
-
-    fn complete_blob_cleanup<'a>(
-        &'a self,
-        id: &'a str,
-        owner_token: &'a str,
-    ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        self.metadata.complete_blob_cleanup(id, owner_token)
-    }
-
-    fn blob_cleanup_batch(&self, limit: i64, now: i64) -> BoxFuture<'_, Result<Vec<String>, FileSearchError>> {
-        self.metadata.blob_cleanup_batch(limit, now)
-    }
-
-    fn claim_blob_cleanup<'a>(
-        &'a self,
-        id: &'a str,
-        owner_token: &'a str,
-        now: i64,
-        lease_expires_at: i64,
-    ) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        self.metadata.claim_blob_cleanup(id, owner_token, now, lease_expires_at)
-    }
-
-    fn list_files<'a>(&'a self, params: &'a ListParams) -> BoxFuture<'a, Result<Vec<FileObject>, FileSearchError>> {
-        self.metadata.list_files(params)
-    }
-
-    fn list_stores<'a>(
-        &'a self,
-        params: &'a ListParams,
-    ) -> BoxFuture<'a, Result<Vec<VectorStoreObject>, FileSearchError>> {
-        FileSearchRepository::list_stores(&self.metadata, params)
-    }
-
-    fn list_attachments<'a>(
-        &'a self,
-        store_id: &'a str,
-        params: &'a ListParams,
-    ) -> BoxFuture<'a, Result<Vec<VectorStoreFileObject>, FileSearchError>> {
-        self.metadata.list_attachments(store_id, params)
-    }
-
-    fn has_chunks<'a>(&'a self, store_ids: &'a [String]) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        self.metadata.has_chunks(store_ids)
     }
 
     fn search<'a>(
