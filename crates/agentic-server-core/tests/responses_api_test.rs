@@ -280,13 +280,14 @@ async fn replay_turn(
         return;
     }
     if actual["output"].is_array() {
-        // Assert the effective setting even when old pass-through captures omit it.
-        // Retrieval only returns stored responses; POST defaults store to true.
-        assert_eq!(
-            actual["store"],
-            body.get("store").and_then(Value::as_bool).unwrap_or(true),
-            "{location}: store"
-        );
+        // Assert the effective setting even when old pass-through captures omit it. A create defaults store to true;
+        // a retrieval or cancel returns a stored response, or a `store: false` background one while it is kept.
+        let store = if request["path"] == "/v1/responses" {
+            body.get("store").and_then(Value::as_bool).unwrap_or(true)
+        } else {
+            terminal(&reference["response"])["store"].as_bool().unwrap_or(true)
+        };
+        assert_eq!(actual["store"], store, "{location}: store");
     }
     assert_exchange(&terminal(&turn["response"]), &actual, ids, location);
 }

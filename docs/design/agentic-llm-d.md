@@ -26,6 +26,9 @@ flight as the request body, and the derived input items; both are rebuilt when t
 HMAC-signed token carrying an expiry and an audience, so `persist` can prove `hydrate` issued it rather than trusting a
 caller-authored context. Callers treat it as opaque.
 
+When the turn continues a `store: false` background response, `hydrate` also keeps that response stored until the
+context expires, so `persist` still succeeds if the response's retention ends while the model runs.
+
 ## Composition
 
 Neither step reimplements the storage flow. `hydrate` calls `rehydrate` and `upstream_request`; `persist` calls

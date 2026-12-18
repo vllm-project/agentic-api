@@ -33,9 +33,13 @@ pub mod response;
 // Conversation storage operations
 pub mod conversation;
 
+// Keeps temporary responses stored while turns that continue them run
+mod hold;
+
 // Re-export commonly used types for convenience
 pub use backend::DatabaseBackend;
 pub use conversation::ConversationStore;
+pub use hold::ResponseHold;
 pub use pool::{
     DbPool, DbResult, DbTransaction, create_pool, create_pool_with_configs, create_pool_with_schema,
     create_pool_with_schema_and_configs,

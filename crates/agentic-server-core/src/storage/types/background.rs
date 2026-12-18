@@ -2,11 +2,37 @@
 
 use std::fmt;
 use std::str::FromStr;
+use std::time::Duration;
 
 use super::response::ResponseMetadata;
 use crate::storage::models::background::Claim;
 use crate::types::io::InOutItem;
 use crate::types::request_response::ResponsePayload;
+use crate::utils::common::utcnow_millis;
+
+/// How long a background row stays owned by its job, or held by a turn that continues it, without renewal, and how
+/// often it is renewed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LeaseTiming {
+    pub lease: Duration,
+    pub renew_every: Duration,
+}
+
+impl Default for LeaseTiming {
+    fn default() -> Self {
+        Self {
+            lease: Duration::from_secs(30),
+            renew_every: Duration::from_secs(10),
+        }
+    }
+}
+
+impl LeaseTiming {
+    /// The stored expiry of a lease of `period` that starts now.
+    pub(crate) fn deadline(period: Duration) -> i64 {
+        utcnow_millis().saturating_add(i64::try_from(period.as_millis()).unwrap_or(i64::MAX))
+    }
+}
 
 /// A background turn stored before it runs: its response row, the request's items, the `queued` snapshot, the
 /// metadata a continuation needs, and the job that owns it.

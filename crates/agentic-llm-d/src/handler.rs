@@ -22,7 +22,7 @@ use agentic_core::types::error_envelope::OpenAiErrorEnvelope;
 use agentic_core::types::request_response::RequestPayload;
 
 use crate::BackendState;
-use crate::context::{Hydration, ensure_splittable, seal, unseal};
+use crate::context::{Hydration, PARENT_HOLD, ensure_splittable, seal, unseal};
 
 const MAX_HYDRATE_BODY_SIZE: usize = 2 * 1024 * 1024;
 const MAX_PERSIST_BODY_SIZE: usize = 16 * 1024 * 1024;
@@ -101,6 +101,7 @@ async fn build_hydration(
     let stream = ctx.original_request.stream;
     let request = RawValue::from_string(upstream_request(state.exec_ctx.as_ref(), &ctx, stream, None, None).await?)
         .map_err(ExecutorError::JsonError)?;
+    state.exec_ctx.resp_handler.hold_parent_for(&ctx, PARENT_HOLD).await?;
     let context = seal(ctx.into(), state.secrets.signing_key())?;
     if context.len() > MAX_CONTEXT_SIZE {
         return Err(ExecutorError::PayloadTooLarge(

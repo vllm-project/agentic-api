@@ -3,6 +3,7 @@
 mod background;
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use crate::storage::{
     ConversationSnapshot, ResponseCheckpoint, ResponseData, ResponseMetadata, ResponseStore, StorageError,
@@ -145,6 +146,28 @@ impl ResponseHandler {
                 ExecutorError::Storage(error)
             }
         })
+    }
+
+    /// This handler for a turn admitted earlier, such as a split turn that comes back to be stored: it still finds a
+    /// `store: false` background response the turn continues if its retention has ended since.
+    pub(crate) fn for_admitted_turn(&self) -> Self {
+        Self {
+            store: self.store.for_admitted_turn(),
+        }
+    }
+
+    /// Keeps the `store: false` background response `ctx` continues, if it continues one, stored for `period` from now
+    /// at least, for a turn that comes back to be stored once its context is gone.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::ResponseNotFound`] when that response is gone, or a storage error.
+    pub async fn hold_parent_for(&self, ctx: &RequestContext, period: Duration) -> ExecutorResult<()> {
+        if let Some(checkpoint) = ctx.checkpoint.as_ref().filter(|checkpoint| checkpoint.hold.is_some())
+            && let Some(parent) = checkpoint.response_id.as_deref()
+        {
+            self.store.hold_for(parent, period).await?;
+        }
+        Ok(())
     }
 
     /// Takes the history the turn continues and resolves the turn's input against it.

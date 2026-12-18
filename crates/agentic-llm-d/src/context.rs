@@ -89,6 +89,9 @@ pub fn ensure_splittable(request: &RequestPayload) -> ExecutorResult<()> {
 
 /// Only has to outlive one inference call, so generous rather than tuned.
 const CONTEXT_TTL: Duration = Duration::from_secs(600);
+/// How long `hydrate` keeps a continued `store: false` background response for `persist`: until no context can be
+/// opened, counting the minute of leeway `unseal` allows, with a minute to spare.
+pub(crate) const PARENT_HOLD: Duration = Duration::from_secs(CONTEXT_TTL.as_secs() + 120);
 const AUDIENCE: &str = "agentic-llm-d";
 
 #[derive(Serialize, Deserialize)]

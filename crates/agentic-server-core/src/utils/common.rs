@@ -14,6 +14,12 @@ pub fn utcnow_str() -> i64 {
     Utc::now().timestamp()
 }
 
+/// Wall-clock milliseconds since the Unix epoch, the unit of stored lease and retention deadlines.
+#[must_use]
+pub fn utcnow_millis() -> i64 {
+    Utc::now().timestamp_millis()
+}
+
 /// Trim `value`, returning `None` when absent or empty after trimming.
 #[must_use]
 pub fn trim_non_empty(value: Option<&str>) -> Option<String> {

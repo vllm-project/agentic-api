@@ -2,9 +2,11 @@
 
 use std::convert::TryFrom;
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::super::hold::ResponseHold;
 use super::super::models::Response as StorageDbResponse;
 use super::super::models::conversation::LatestTurn;
 use super::errors::StorageError;
@@ -55,6 +57,10 @@ pub struct ResponseCheckpoint {
     /// The history items a session keeps in memory; empty when only storage holds them. Rehydration also passes the
     /// loaded history here, and the turn's model input takes it.
     pub history: Vec<InputItem>,
+    /// Keeps a continued `store: false` background response stored until the turn extending it is; `None` when the
+    /// continued turn stays stored.
+    #[serde(skip)]
+    pub hold: Option<Arc<ResponseHold>>,
 }
 
 impl fmt::Debug for ResponseCheckpoint {
@@ -75,6 +81,7 @@ impl From<ResponseData> for ResponseCheckpoint {
             history_item_ids: response.history_item_ids,
             requires_latest: false,
             history: Vec::new(),
+            hold: None,
         }
     }
 }
@@ -243,6 +250,7 @@ mod tests {
                     .to_string(),
             ),
             created_at: 1_704_067_200,
+            background_retention_ms: None,
         };
 
         let response = ResponseData::try_from(db_row).expect("valid stored response");
@@ -263,6 +271,7 @@ mod tests {
             snapshot: None,
             metadata: None,
             created_at: 1_704_067_200,
+            background_retention_ms: None,
         };
 
         let response = ResponseData::try_from(db_row).expect("legacy optional fields");
@@ -425,6 +434,7 @@ mod tests {
             snapshot: None,
             metadata: Some(r#"{"model":"gpt-3.5","effective_tool_choice":"auto"}"#.to_string()),
             created_at: 1_704_067_200,
+            background_retention_ms: None,
         };
 
         let response = ResponseData::try_from(db_row).expect("valid stored response");

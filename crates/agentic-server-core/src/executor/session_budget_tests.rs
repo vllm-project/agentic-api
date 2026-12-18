@@ -278,6 +278,7 @@ fn aggregate_budget_charges_canonical_durable_fallback_before_inference() {
         durable: true,
         history_item_ids: Vec::new(),
         requires_latest: false,
+        hold: None,
     };
     let expected = serialized_size_up_to(&checkpoint, usize::MAX).unwrap().unwrap();
     let retained = lease.retain_parent(checkpoint).unwrap();
@@ -302,6 +303,7 @@ fn aggregate_budget_charges_a_durable_fallbacks_history_rows() {
         durable: true,
         history_item_ids: (0..rows).map(|row| format!("item_{row:08}")).collect(),
         requires_latest: false,
+        hold: None,
     };
     let without_rows = serialized_size_up_to(&checkpoint(0), usize::MAX).unwrap().unwrap();
     let group = group(100_000);

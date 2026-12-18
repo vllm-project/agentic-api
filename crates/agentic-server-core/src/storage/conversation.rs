@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::convert::TryFrom;
 use std::sync::Arc;
 
+use super::hold::ResponseHold;
 use super::models::background::{self, Claim};
 use super::models::conversation::ConversationHistory;
 use super::models::{conversation, item, response};
@@ -12,7 +13,8 @@ use super::types::conversation::encode_metadata;
 use super::types::item::{decode_public, encode};
 use super::types::response::{decode_turn_metadata, encode_history};
 use super::types::{
-    ConversationData, ConversationSnapshot, QueuedTurn, ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult,
+    ConversationData, ConversationSnapshot, LeaseTiming, QueuedTurn, ResponseCheckpoint, ResponseMetadata,
+    StorageError, StoreResult,
 };
 use crate::types::conversations::ConversationMetadata;
 use crate::types::io::InOutItem;
@@ -81,7 +83,7 @@ impl ConversationStore {
     /// Returns an error if the conversation does not exist, a stored item is invalid or missing its sequence number,
     /// the turn's metadata is missing or invalid, or the database query fails.
     pub async fn rehydrate(&self, conversation_id: &str) -> StoreResult<ConversationSnapshot> {
-        let pool = self.pool()?;
+        let pool = self.pool.as_ref().ok_or(StorageError::NotConfigured)?;
         let Some(ConversationHistory {
             latest_response_id,
             latest_turn,
@@ -107,6 +109,12 @@ impl ConversationStore {
             Some(response_id) => decode_turn_metadata(response_id, latest_turn.as_ref())?,
         };
         let response_id = metadata.is_some().then_some(latest_response_id).flatten();
+        // A turn that requires the latest turn finds no latest turn once that response is deleted.
+        let temporary = latest_turn.is_some_and(|turn| turn.background_retention_ms.is_some());
+        let hold = match response_id.as_deref().filter(|_| temporary) {
+            Some(response_id) => ResponseHold::acquire(pool, response_id, LeaseTiming::default()).await?,
+            None => None,
+        };
 
         Ok(ConversationSnapshot {
             items,
@@ -117,6 +125,7 @@ impl ConversationStore {
                 history_item_ids,
                 requires_latest: false,
                 history: Vec::new(),
+                hold: hold.map(Arc::new),
             },
         })
     }

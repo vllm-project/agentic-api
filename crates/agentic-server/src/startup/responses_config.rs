@@ -4,10 +4,11 @@ use crate::startup::config_file::ResponsesFileConfig;
 use crate::startup::web_fetch_config::env_parsed;
 use crate::startup::{environment_value, parse_env_nonzero_usize};
 use agentic_core::config::{
-    BACKGROUND_MAX_CONCURRENT_ENV, BACKGROUND_MAX_QUEUED_ENV, BACKGROUND_TIMEOUT_SECONDS_ENV, BackgroundConfig,
-    DEFAULT_MAX_RETAINED_RESPONSE_BYTES, DEFAULT_MAX_STREAM_EVENT_BYTES, DEFAULT_MAX_UPSTREAM_JSON_BYTES,
-    DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, MAX_RETAINED_RESPONSE_BYTES_ENV, MAX_STREAM_EVENT_BYTES_ENV,
-    MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, ResponsesConfig,
+    BACKGROUND_MAX_CONCURRENT_ENV, BACKGROUND_MAX_QUEUED_ENV, BACKGROUND_STORE_FALSE_RETENTION_SECONDS_ENV,
+    BACKGROUND_TIMEOUT_SECONDS_ENV, BackgroundConfig, DEFAULT_MAX_RETAINED_RESPONSE_BYTES,
+    DEFAULT_MAX_STREAM_EVENT_BYTES, DEFAULT_MAX_UPSTREAM_JSON_BYTES, DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES,
+    MAX_RETAINED_RESPONSE_BYTES_ENV, MAX_STREAM_EVENT_BYTES_ENV, MAX_UPSTREAM_JSON_BYTES_ENV,
+    MAX_UPSTREAM_SSE_LINE_BYTES_ENV, ResponsesConfig,
 };
 use agentic_core::error::Error;
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -29,6 +30,11 @@ fn resolve_background_config(
         timeout: env_parsed::<NonZeroU64>(&env, BACKGROUND_TIMEOUT_SECONDS_ENV)?
             .or(file.background_timeout_seconds)
             .map_or(defaults.timeout, |seconds| Duration::from_secs(seconds.get())),
+        store_false_retention: env_parsed::<NonZeroU64>(&env, BACKGROUND_STORE_FALSE_RETENTION_SECONDS_ENV)?
+            .or(file.background_store_false_retention_seconds)
+            .map_or(defaults.store_false_retention, |seconds| {
+                Duration::from_secs(seconds.get())
+            }),
     };
     config.validate()?;
     Ok(config)
@@ -83,6 +89,8 @@ pub(crate) fn generated_responses_file_config() -> ResponsesFileConfig {
         background_max_queued: environment_value(BACKGROUND_MAX_QUEUED_ENV)
             .and_then(|value| value.parse::<usize>().ok()),
         background_timeout_seconds: environment_value(BACKGROUND_TIMEOUT_SECONDS_ENV)
+            .and_then(|value| value.parse::<NonZeroU64>().ok()),
+        background_store_false_retention_seconds: environment_value(BACKGROUND_STORE_FALSE_RETENTION_SECONDS_ENV)
             .and_then(|value| value.parse::<NonZeroU64>().ok()),
     }
 }
@@ -161,18 +169,22 @@ mod tests {
             resolve_background_config(&ResponsesFileConfig::default(), no_env).unwrap(),
             BackgroundConfig::default()
         );
-        let file: ResponsesFileConfig =
-            toml::from_str("background_max_concurrent = 2\nbackground_max_queued = 0\nbackground_timeout_seconds = 1")
-                .unwrap();
+        let file: ResponsesFileConfig = toml::from_str(
+            "background_max_concurrent = 2\nbackground_max_queued = 0\nbackground_timeout_seconds = 1\n\
+                 background_store_false_retention_seconds = 4",
+        )
+        .unwrap();
         let from_file = resolve_background_config(&file, no_env).unwrap();
         assert_eq!(from_file.max_concurrent.get(), 2);
         assert_eq!(from_file.max_queued, 0);
         assert_eq!(from_file.timeout, Duration::from_secs(1));
+        assert_eq!(from_file.store_false_retention, Duration::from_secs(4));
         let rendered = toml::to_string(&file).unwrap();
         for key in [
             "background_max_concurrent = 2",
             "background_max_queued = 0",
             "background_timeout_seconds = 1",
+            "background_store_false_retention_seconds = 4",
         ] {
             assert!(rendered.contains(key), "{rendered}");
         }
@@ -181,12 +193,14 @@ mod tests {
             BACKGROUND_MAX_CONCURRENT_ENV => Some("3".to_owned()),
             BACKGROUND_MAX_QUEUED_ENV => Some("5".to_owned()),
             BACKGROUND_TIMEOUT_SECONDS_ENV => Some("7".to_owned()),
+            BACKGROUND_STORE_FALSE_RETENTION_SECONDS_ENV => Some("9".to_owned()),
             _ => None,
         };
         let from_env = resolve_background_config(&file, env).unwrap();
         assert_eq!(from_env.max_concurrent.get(), 3);
         assert_eq!(from_env.max_queued, 5);
         assert_eq!(from_env.timeout, Duration::from_secs(7));
+        assert_eq!(from_env.store_false_retention, Duration::from_secs(9));
     }
 
     #[test]
@@ -195,6 +209,7 @@ mod tests {
             (BACKGROUND_MAX_CONCURRENT_ENV, "0", "1"),
             (BACKGROUND_MAX_QUEUED_ENV, "-1", "0"),
             (BACKGROUND_TIMEOUT_SECONDS_ENV, "0", "1"),
+            (BACKGROUND_STORE_FALSE_RETENTION_SECONDS_ENV, "0", "1"),
         ] {
             let at = |value: &'static str| move |key: &str| (key == name).then(|| value.to_owned());
             let error = resolve_background_config(&ResponsesFileConfig::default(), at(below)).unwrap_err();
@@ -208,6 +223,7 @@ mod tests {
             "background_max_concurrent = 0",
             "background_max_queued = -1",
             "background_timeout_seconds = 0",
+            "background_store_false_retention_seconds = 0",
             "background_unknown = 1",
         ] {
             assert!(toml::from_str::<ResponsesFileConfig>(invalid).is_err(), "{invalid}");

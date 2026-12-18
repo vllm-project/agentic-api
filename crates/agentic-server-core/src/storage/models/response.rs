@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use super::super::pool::{DbResult, DbTransaction};
+use super::super::pool::{DbPool, DbResult, DbTransaction};
 use crate::storage::types::response::encode_history;
-use crate::utils::common::utcnow_str;
+use crate::utils::common::{utcnow_millis, utcnow_str};
 
 /// LLM API response stored in the database.
 ///
@@ -32,6 +32,10 @@ pub struct Response {
 
     /// Creation timestamp as Unix timestamp in seconds.
     pub created_at: i64,
+
+    /// How many milliseconds a `store: false` background response is kept once it finishes; absent for a response
+    /// that stays stored.
+    pub background_retention_ms: Option<i64>,
 }
 
 /// Create a response in a transaction and return it.
@@ -64,11 +68,31 @@ pub async fn create_in_tx(
     .await
 }
 
-/// Get a response by ID through a pool or the caller's transaction.
+/// Get a response by ID through a pool or the caller's transaction. A `store: false` background response past its
+/// retention is missing, as it is once maintenance deletes it.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
 pub async fn get<'e, E>(executor: E, id: &str) -> DbResult<Option<Response>>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Any>,
+{
+    sqlx::query_as::<_, Response>(
+        "SELECT * FROM responses WHERE id = $1 \
+         AND (background_retained_until IS NULL OR background_retained_until > $2)",
+    )
+    .bind(id)
+    .bind(utcnow_millis())
+    .fetch_optional(executor)
+    .await
+}
+
+/// [`get`], also returning a response past its retention until maintenance deletes it, for a turn that continued it
+/// in time.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database query fails.
+pub async fn get_including_past_retention<'e, E>(executor: E, id: &str) -> DbResult<Option<Response>>
 where
     E: sqlx::Executor<'e, Database = sqlx::Any>,
 {
@@ -97,7 +121,7 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: &str) -> DbResult<bool
     while let Some(parent) = parents.pop() {
         let children =
             sqlx::query_as::<_, Response>("SELECT * FROM responses WHERE previous_response_id = $1 ORDER BY id")
-                .bind(parent)
+                .bind(&parent)
                 .fetch_all(&mut **tx)
                 .await?;
         // Children continue by `previous_response_id`, so none is a conversation turn.
@@ -107,14 +131,89 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, id: &str) -> DbResult<bool
                 .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
             ids.retain(|id| !inherited.contains(id));
             let json = encode_history(&ids).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
-            sqlx::query("UPDATE responses SET history_item_ids = $1 WHERE id = $2")
+            let updated = sqlx::query("UPDATE responses SET history_item_ids = $1 WHERE id = $2")
                 .bind(json)
                 .bind(&child.id)
                 .execute(&mut **tx)
                 .await?;
+            if updated.rows_affected() == 0 {
+                // `delete_past_retention_in_tx` deleted the child since it was listed, so `parent` has its children now.
+                parents.push(parent);
+                break;
+            }
             parents.push(child.id);
         }
     }
+    sqlx::query("DELETE FROM responses WHERE id = $1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(true)
+}
+
+/// Keep a `store: false` background response from [`past_retention`] until `until` at least, whether or not its
+/// retention has ended. Returns whether it was still there.
+///
+/// # Errors
+/// Returns an error if the update fails.
+pub async fn hold<'e, E>(executor: E, id: &str, until: i64) -> DbResult<bool>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Any>,
+{
+    let held = sqlx::query(
+        "UPDATE responses SET background_held_until = \
+         CASE WHEN background_held_until > $1 THEN background_held_until ELSE $1 END WHERE id = $2",
+    )
+    .bind(until)
+    .bind(id)
+    .execute(executor)
+    .await?;
+    Ok(held.rows_affected() == 1)
+}
+
+/// Up to `limit` `store: false` background responses whose retention ended at or before `now` and whose [`hold`], if
+/// any, has lapsed, oldest first.
+///
+/// # Errors
+/// Returns an error if the query fails.
+pub async fn past_retention(pool: &DbPool, now: i64, limit: i64) -> DbResult<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT id FROM responses WHERE background_retained_until <= $1 \
+         AND (background_held_until IS NULL OR background_held_until <= $1) \
+         ORDER BY background_retained_until, id LIMIT $2",
+    )
+    .bind(now)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// Delete a response [`past_retention`] listed, unless a turn holds it since. Unlike [`delete_in_tx`], its descendants
+/// keep the context they inherited from it: no client asked to delete it. Its children then continue its parent, so
+/// [`delete_in_tx`] of an earlier response still reaches them. Returns whether it deleted the response.
+///
+/// # Errors
+/// Returns an error if the transaction fails.
+pub async fn delete_past_retention_in_tx(tx: &mut DbTransaction<'_>, id: &str, now: i64) -> DbResult<bool> {
+    // A write first, as in `background::hold_in_tx`. It makes a concurrent `delete_in_tx` that listed this row, or a
+    // `hold` of it, wait, then find it missing.
+    let row = sqlx::query_scalar::<_, Option<String>>(
+        "UPDATE responses SET background_retained_until = background_retained_until \
+         WHERE id = $1 AND background_retained_until <= $2 \
+         AND (background_held_until IS NULL OR background_held_until <= $2) RETURNING previous_response_id",
+    )
+    .bind(id)
+    .bind(now)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(parent) = row else {
+        return Ok(false);
+    };
+    sqlx::query("UPDATE responses SET previous_response_id = $1 WHERE previous_response_id = $2")
+        .bind(parent)
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
     sqlx::query("DELETE FROM responses WHERE id = $1")
         .bind(id)
         .execute(&mut **tx)
@@ -136,6 +235,7 @@ mod tests {
             snapshot: None,
             metadata: None,
             created_at: 1_704_067_200,
+            background_retention_ms: None,
         };
 
         let ids = response.history_item_ids_vec().expect("legacy empty history");
@@ -152,6 +252,7 @@ mod tests {
             snapshot: None,
             metadata: None,
             created_at: 1_704_067_200,
+            background_retention_ms: None,
         };
 
         let ids = response.history_item_ids_vec().expect("valid history references");

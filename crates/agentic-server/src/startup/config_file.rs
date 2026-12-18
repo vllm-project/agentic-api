@@ -222,6 +222,8 @@ pub(crate) struct ResponsesFileConfig {
     pub background_max_queued: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_timeout_seconds: Option<NonZeroU64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_store_false_retention_seconds: Option<NonZeroU64>,
 }
 
 impl ResponsesFileConfig {
@@ -234,6 +236,7 @@ impl ResponsesFileConfig {
             && self.background_max_concurrent.is_none()
             && self.background_max_queued.is_none()
             && self.background_timeout_seconds.is_none()
+            && self.background_store_false_retention_seconds.is_none()
     }
 }
 

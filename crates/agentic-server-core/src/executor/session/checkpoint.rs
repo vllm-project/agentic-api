@@ -150,6 +150,7 @@ impl ResponseContinuation {
             history_item_ids: Vec::new(),
             requires_latest: false,
             history: retain_window(history),
+            hold: None,
         };
         let (max_items, max_bytes) = {
             let state = lock_state(&self.state)?;

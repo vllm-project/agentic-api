@@ -1,7 +1,8 @@
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentic_core::executor::{ConversationHandler, ResponseHandler};
-use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::storage::{ConversationStore, DbPool, ResponseStore, create_pool_with_schema};
 use agentic_core::test_support::TestContext;
 use agentic_llm_d::{BackendSecrets, BackendState, build_router};
 use axum::Router;
@@ -17,6 +18,10 @@ async fn state() -> BackendState {
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
         .await
         .expect("pool");
+    state_over(pool).await
+}
+
+async fn state_over(pool: Arc<DbPool>) -> BackendState {
     BackendState {
         exec_ctx: Arc::new(
             TestContext::new("http://localhost:8000")
@@ -55,6 +60,25 @@ async fn hydrate_context(router: &Router, input: &str) -> String {
         .as_str()
         .expect("sealed context")
         .to_owned()
+}
+
+/// Post `body` to a split-execution endpoint and return its successful response.
+async fn post_ok(router: &Router, step: &str, body: &Value) -> Value {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::post(format!("/v1alpha/responses/{step}"))
+                .header("content-type", "application/json")
+                .header("x-agentic-workload-token", API_TOKEN)
+                .body(Body::from(body.to_string()))
+                .expect("request"),
+        )
+        .await
+        .expect("router response");
+    let status = response.status();
+    let response = response_json(response).await;
+    assert_eq!(status, StatusCode::OK, "{step}: {response}");
+    response
 }
 
 async fn assert_body_too_large(response: axum::response::Response) {
@@ -309,4 +333,63 @@ async fn duplicate_persist_has_a_standard_conflict_envelope() {
             }
         })
     );
+}
+
+#[tokio::test]
+async fn a_split_turn_is_stored_after_the_retention_of_the_response_it_continues_ends() {
+    let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
+        .await
+        .expect("pool");
+    let state = state_over(Arc::clone(&pool)).await;
+    let jobs = state.exec_ctx.background_jobs().clone();
+    let router = build_router(state);
+    let hydrate = async |input: &str, previous: &Value| {
+        let body = json!({"model": "test-model", "input": input, "store": true, "previous_response_id": previous});
+        post_ok(&router, "hydrate", &body).await
+    };
+    let persist = async |hydration: &Value| {
+        let response = json!({
+            "id": "resp_upstream", "object": "response", "created_at": 1_700_000_000, "model": "test-model",
+            "status": "completed", "output": []
+        });
+        post_ok(
+            &router,
+            "persist",
+            &json!({"context": hydration["context"], "response": response}),
+        )
+        .await
+    };
+    let execute = async |sql: &str| {
+        sqlx::query(sql)
+            .execute(pool.as_ref())
+            .await
+            .expect("update the parent");
+    };
+
+    // The parent is kept as a finished `store: false` background response is.
+    let parent = persist(&hydrate("parent", &Value::Null).await).await;
+    execute("UPDATE responses SET background_retention_ms = 600000").await;
+    let before = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_millis();
+    let child = hydrate("child", &parent["id"]).await;
+    let held_until: i64 = sqlx::query_scalar("SELECT background_held_until FROM responses")
+        .fetch_one(pool.as_ref())
+        .await
+        .expect("the hold");
+    let usable = Duration::from_mins(11).as_millis();
+    assert!(
+        u128::try_from(held_until).expect("a time") > before + usable,
+        "the hold outlasts the context and its leeway"
+    );
+
+    // Its retention ends while the model runs, and a gateway that shares the database runs maintenance.
+    execute("UPDATE responses SET background_retained_until = 1").await;
+    assert_eq!(jobs.delete_past_retention().await.expect("maintenance"), 0);
+    let child = persist(&child).await;
+    execute("UPDATE responses SET background_held_until = 0 WHERE background_retention_ms IS NOT NULL").await;
+    assert_eq!(jobs.delete_past_retention().await.expect("maintenance"), 1);
+
+    let next = hydrate("next", &child["id"]).await;
+    let input = next["request"]["input"].to_string();
+    let order: Vec<_> = ["parent", "child", "next"].map(|text| input.find(text)).into();
+    assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{input}");
 }

@@ -3,13 +3,15 @@
 use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
 use std::sync::Arc;
+use std::time::Duration;
 
+use super::hold::{ResponseHold, hold_for};
 use super::models::background::{Claim, claim_in_tx};
 use super::models::{item, response};
 use super::pool::DbPool;
 use super::types::item::{decode_public, encode};
 use super::types::response::{encode_history, snapshot_output_count};
-use super::types::{ResponseCheckpoint, ResponseData, ResponseMetadata, StorageError, StoreResult};
+use super::types::{LeaseTiming, ResponseCheckpoint, ResponseData, ResponseMetadata, StorageError, StoreResult};
 use crate::types::io::InOutItem;
 use crate::types::request_response::ResponsePayload;
 
@@ -19,6 +21,9 @@ mod background;
 #[derive(Clone, Debug)]
 pub struct ResponseStore {
     pool: Option<Arc<DbPool>>,
+    hold_timing: LeaseTiming,
+    /// Whether reads find a response whose retention has ended, until it is deleted.
+    past_retention: bool,
 }
 
 impl ResponseStore {
@@ -27,7 +32,11 @@ impl ResponseStore {
     /// Useful for testing or when response storage is not configured.
     #[must_use]
     pub fn disabled() -> Self {
-        Self { pool: None }
+        Self {
+            pool: None,
+            hold_timing: LeaseTiming::default(),
+            past_retention: false,
+        }
     }
 
     /// Creates a new response store with database pool.
@@ -37,7 +46,11 @@ impl ResponseStore {
     /// * `pool` - Connection pool for database access
     #[must_use]
     pub fn new(pool: Arc<DbPool>) -> Self {
-        Self { pool: Some(pool) }
+        Self {
+            pool: Some(pool),
+            hold_timing: LeaseTiming::default(),
+            past_retention: false,
+        }
     }
 
     /// Returns a reference to the database pool.
@@ -51,11 +64,15 @@ impl ResponseStore {
 
     /// Loads a stored response row or maps absence to [`StorageError::ResponseNotFound`].
     async fn fetch_row(&self, response_id: &str) -> StoreResult<response::Response> {
-        response::get(self.pool()?, response_id)
-            .await?
-            .ok_or_else(|| StorageError::ResponseNotFound {
-                id: response_id.to_owned(),
-            })
+        let pool = self.pool()?;
+        let row = if self.past_retention {
+            response::get_including_past_retention(pool, response_id).await?
+        } else {
+            response::get(pool, response_id).await?
+        };
+        row.ok_or_else(|| StorageError::ResponseNotFound {
+            id: response_id.to_owned(),
+        })
     }
 
     /// Retrieves typed continuation metadata and history references without decoding the response snapshot.
@@ -141,21 +158,65 @@ impl ResponseStore {
         Ok(Some(items))
     }
 
-    /// Loads a response's checkpoint together with its full history.
+    /// Loads a response's checkpoint together with its full history, for a turn that continues it. The checkpoint
+    /// holds a `store: false` background response, so the turn can still be stored if the response's retention ends
+    /// first.
     ///
     /// # Errors
     ///
     /// Returns an error if the response or a history item is missing or invalid, the database query
     /// fails, or the store is disabled.
     pub async fn rehydrate(&self, response_id: &str) -> StoreResult<(ResponseCheckpoint, Vec<InOutItem>)> {
-        let response = self.get(response_id).await?;
+        let row = self.fetch_row(response_id).await?;
+        let hold = match &self.pool {
+            Some(pool) if row.background_retention_ms.is_some() => {
+                let hold = ResponseHold::acquire(pool, &row.id, self.hold_timing).await?;
+                Some(hold.ok_or_else(|| StorageError::ResponseNotFound { id: row.id.clone() })?)
+            }
+            _ => None,
+        };
+        let response = ResponseData::try_from(row)?;
         let items = self
             .history(&response)
             .await?
             .iter()
             .map(InOutItem::try_from)
             .collect::<StoreResult<_>>()?;
-        Ok((response.into(), items))
+        let checkpoint = ResponseCheckpoint {
+            hold: hold.map(Arc::new),
+            ..response.into()
+        };
+        Ok((checkpoint, items))
+    }
+
+    /// This store for a turn admitted earlier: it still finds a response the turn continues if its retention has ended
+    /// since.
+    pub(crate) fn for_admitted_turn(&self) -> Self {
+        Self {
+            past_retention: true,
+            ..self.clone()
+        }
+    }
+
+    /// Keeps the `store: false` background response `response_id` stored for `period` from now at least, for a turn
+    /// this process does not run.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::ResponseNotFound`] when the response is gone; otherwise a database error.
+    pub(crate) async fn hold_for(&self, response_id: &str, period: Duration) -> StoreResult<()> {
+        if hold_for(self.pool()?, response_id, period).await? {
+            return Ok(());
+        }
+        Err(StorageError::ResponseNotFound {
+            id: response_id.to_owned(),
+        })
+    }
+
+    /// This store, with holds short enough for tests to observe their renewal.
+    #[cfg(test)]
+    pub(crate) fn with_hold_timing(mut self, timing: LeaseTiming) -> Self {
+        self.hold_timing = timing;
+        self
     }
 
     /// The history rows of a response, in history order; a missing row is invalid history.
@@ -208,7 +269,8 @@ impl ResponseStore {
         let mut item_ids = parent.map(|parent| parent.history_item_ids.clone()).unwrap_or_default();
         if let Some(parent_id) = previous_response_id {
             // Deleting an ancestor since rehydration removed its rows from the parent's history; do not restore them.
-            let current: HashSet<_> = self.get(parent_id).await?.history_item_ids.into_iter().collect();
+            let current = ResponseData::try_from(self.for_admitted_turn().fetch_row(parent_id).await?)?;
+            let current: HashSet<_> = current.history_item_ids.into_iter().collect();
             item_ids.retain(|id| current.contains(id));
         }
         let new_items = new_items.iter().map(encode).collect::<StoreResult<Vec<_>>>()?;

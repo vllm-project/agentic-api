@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Record flat Responses API cassettes with the existing Python recorder.
-# RESPONSES_RECORD_SET=all|openai|gateway; RESPONSES_SCENARIO=all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|item-id-prefixes|background|background-edges|background-stream.
+# RESPONSES_RECORD_SET=all|openai|gateway; RESPONSES_SCENARIO=all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|item-id-prefixes|background|background-edges|background-stream|background-store-false.
 # RESPONSES_STREAM_MODE=nonstreaming|streaming|both (default: nonstreaming).
 set -euo pipefail
 
@@ -24,8 +24,8 @@ case "$RECORD_SET" in
     *) echo "RESPONSES_RECORD_SET must be all, openai, or gateway" >&2; exit 2 ;;
 esac
 case "$SCENARIO" in
-    all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|item-id-prefixes|background|background-edges|background-stream) ;;
-    *) echo "RESPONSES_SCENARIO must be all, lifecycle, pagination, edge-cases, conversation, replayed-items, tool-items, call-ids, item-id-prefixes, background, background-edges, or background-stream" >&2; exit 2 ;;
+    all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|item-id-prefixes|background|background-edges|background-stream|background-store-false) ;;
+    *) echo "RESPONSES_SCENARIO must be all, lifecycle, pagination, edge-cases, conversation, replayed-items, tool-items, call-ids, item-id-prefixes, background, background-edges, background-stream, or background-store-false" >&2; exit 2 ;;
 esac
 case "$STREAM_MODE" in
     nonstreaming|streaming|both) ;;
@@ -57,6 +57,7 @@ record() {
         background) turns=25; mode=response-background; read_timeout="${HTTP_READ_TIMEOUT:-600}" ;;
         background-edges) turns=33; mode=response-background-edges; read_timeout="${HTTP_READ_TIMEOUT:-600}" ;;
         background-stream) turns=11; mode=response-background-stream ;;
+        background-store-false) turns=20; mode=response-background-store-false ;;
     esac
     local suffix="" stream_flag=--no-stream
     if [[ "$transport" == streaming ]]; then suffix="-stream"; stream_flag=--stream; fi
@@ -96,6 +97,8 @@ elif scenario == "background-edges":
     assert count - 1 <= len(turns) <= count, "a refused interleaved turn has no input page"
 elif scenario == "background-stream":
     assert len(turns) in (count - 5, count), "a refused streamed create has nothing to resume"
+elif scenario == "background-store-false":
+    assert count - 1 <= len(turns) <= count, "a refused continuation has no child to list"
 else:
     assert len(turns) == count
 assert [turn["filename"] for turn in turns] == [f"t{i}" for i in range(1, len(turns) + 1)]
@@ -109,7 +112,7 @@ for turn in turns:
     assert request["headers"].get("authorization", "Bearer ***") == "Bearer ***"
     assert "transport_error" not in response, "upstream transport failed"
     assert isinstance(response["status_code"], int)
-first_path = "/v1/conversations" if scenario == "conversation" else "/v1/responses"
+first_path = "/v1/conversations" if scenario in ("conversation", "background-store-false") else "/v1/responses"
 assert (turns[0]["request"]["method"], turns[0]["request"]["path"]) == ("POST", first_path)
 if scenario == "lifecycle":
     assert sum(turn["request"]["method"] == "DELETE" for turn in turns) == 4
@@ -135,11 +138,15 @@ elif scenario == "replayed-items":
     assert [("conversation" in body, body["store"]) for body in resends] == [
         (True, True), (True, False), (False, True), (False, False)]
     assert all(body["input"][1]["type"] == "function_call" and body["input"][1]["id"] for body in resends)
-elif scenario in ("background-edges", "background-stream"):
+elif scenario in ("background-edges", "background-stream", "background-store-false"):
     cases = [turn["request"]["headers"].get("x-run-id") for turn in turns]
     assert all(cases) and len(set(cases)) == len(cases), "every turn carries its own x-run-id case"
     if scenario == "background-edges":
         assert sum(turn["request"]["method"] == "DELETE" for turn in turns) == 2
+    elif scenario == "background-store-false":
+        assert cases[:2] == ["conversation/create", "conversation/background"], cases
+        assert all(turn["request"]["body"]["store"] is False for turn in turns
+                   if turn["request"]["body"] and turn["request"]["body"].get("background"))
     else:
         assert cases[:6] == ["foreground/create", "foreground/get-stream", "foreground/get-resume",
                              "foreground/get-starting-after", "foreground/get-stream-false", "streamed/create"], cases
@@ -189,7 +196,7 @@ CASSETTE_CHECK
 for provider in openai gateway; do
     if [[ "$RECORD_SET" != all && "$RECORD_SET" != "$provider" ]]; then continue; fi
     if [[ "$provider" == openai ]]; then model="$OPENAI_MODEL"; else model="$GATEWAY_MODEL"; fi
-    for scenario in lifecycle pagination edge-cases conversation replayed-items tool-items call-ids item-id-prefixes background background-edges background-stream; do
+    for scenario in lifecycle pagination edge-cases conversation replayed-items tool-items call-ids item-id-prefixes background background-edges background-stream background-store-false; do
         if [[ "$SCENARIO" != all && "$SCENARIO" != "$scenario" ]]; then continue; fi
         # Source tool scenarios, ID admission probes, and background mode use
         # JSON. Capture them once even when both transports are selected.

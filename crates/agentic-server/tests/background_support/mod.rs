@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
+use axum::response::IntoResponse;
 use axum::routing::post;
 use http::StatusCode;
+use http::header::CONTENT_TYPE;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Semaphore, mpsc};
@@ -139,6 +141,42 @@ fn answer(text: &str) -> Value {
     })
 }
 
+/// [`answer`] as the events of a streamed response.
+fn answer_events(text: &str) -> String {
+    let response = answer(text);
+    let item = &response["output"][0];
+    let part = &item["content"][0];
+    let at = json!({"output_index": 0, "content_index": 0, "item_id": item["id"]});
+    let event = |kind: &str, fields: Value| {
+        let mut event = json!({"type": kind});
+        for value in [&at, &fields] {
+            event
+                .as_object_mut()
+                .expect("event object")
+                .extend(value.as_object().expect("event fields").clone());
+        }
+        format!("data: {event}\n\n")
+    };
+    let started = json!({"id": response["id"], "object": "response", "status": "in_progress", "output": []});
+    let opened = json!({"type": "message", "id": item["id"], "role": "assistant", "status": "in_progress",
+        "content": []});
+    [
+        event("response.created", json!({"response": started})),
+        event("response.in_progress", json!({"response": started})),
+        event("response.output_item.added", json!({"item": opened})),
+        event(
+            "response.content_part.added",
+            json!({"part": {"type": "output_text", "text": "", "annotations": []}}),
+        ),
+        event("response.output_text.delta", json!({"delta": text})),
+        event("response.output_text.done", json!({"text": text})),
+        event("response.content_part.done", json!({"part": part})),
+        event("response.output_item.done", json!({"item": item})),
+        event("response.completed", json!({"response": response})),
+    ]
+    .concat()
+}
+
 fn search_call() -> Value {
     json!({
         "id": "resp_upstream", "object": "response", "created_at": 1, "model": "test-model",
@@ -174,23 +212,29 @@ impl Model {
                         started_tx.clone(),
                     );
                     async move {
+                        let request: Value = serde_json::from_slice(&body).expect("model request is JSON");
+                        let stream = request["stream"] == true;
                         let index = {
                             let mut requests = requests.lock().await;
-                            requests.push(serde_json::from_slice(&body).expect("model request is JSON"));
+                            requests.push(request);
                             requests.len() - 1
                         };
                         let turn = script.lock().await.pop_front().unwrap_or(Turn::Answer("done"));
                         let _ = started_tx.try_send(index);
-                        axum::Json(match turn {
-                            Turn::Answer(text) => answer(text),
-                            Turn::Search => search_call(),
+                        let text = match turn {
+                            Turn::Answer(text) => text,
+                            Turn::Search => return axum::Json(search_call()).into_response(),
                             Turn::Hold(text) => {
                                 let mut probe = DropProbe { dropped, armed: true };
                                 release.acquire().await.expect("release semaphore open").forget();
                                 probe.armed = false;
-                                answer(text)
+                                text
                             }
-                        })
+                        };
+                        if stream {
+                            return ([(CONTENT_TYPE, "text/event-stream")], answer_events(text)).into_response();
+                        }
+                        axum::Json(answer(text)).into_response()
                     }
                 }
             }),
