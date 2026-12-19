@@ -270,7 +270,9 @@ impl ExecuteRequest {
                     .tool_choice
                     .get_or_insert(crate::types::io::ToolChoice::Auto);
             }
-            prepare(self.payload, &self.exec_ctx, self.continuation, false).await
+            prepare(self.payload, &self.exec_ctx, self.continuation, false)
+                .instrument(execution.span().clone())
+                .await
         };
         let (ctx, tools) = match prepared {
             Ok(prepared) => prepared,

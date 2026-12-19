@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::future::Future;
 
 use tokio::task::{AbortHandle, Id, JoinError, JoinSet};
+use tracing::Instrument as _;
 
 use crate::executor::error::ExecutorResult;
 use crate::types::agent::AgentTurnKey;
@@ -123,6 +124,7 @@ impl<T: Send + 'static> RunOwner<T> {
     ///
     /// Creating/forking the agent, deciding whether to resume or start a turn,
     /// and projecting public collaboration items remain coordinator operations.
+    /// The spawned task inherits [`tracing::Span::current()`] at admission.
     /// This owner does not retain an unbounded history of completed activations.
     ///
     /// # Errors
@@ -140,7 +142,7 @@ impl<T: Send + 'static> RunOwner<T> {
         if !owner.agent.is_root() && self.subagents >= self.max_concurrent_subagents {
             return Err(SpawnRejection::SubagentLimit);
         }
-        let abort = self.tasks.spawn(work);
+        let abort = self.tasks.spawn(work.in_current_span());
         let id = abort.id();
         if !owner.agent.is_root() {
             self.subagents += 1;
