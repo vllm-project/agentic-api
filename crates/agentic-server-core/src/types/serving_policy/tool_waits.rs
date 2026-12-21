@@ -56,6 +56,7 @@ impl ToolWaits {
 pub struct ToolRetention {
     waits: ToolWaits,
     parent_waiting: bool,
+    resumed: bool,
 }
 
 impl ServingLifecycleState {
@@ -64,6 +65,7 @@ impl ServingLifecycleState {
         ToolRetention {
             waits: self.tool_waits.clone().unwrap_or_default(),
             parent_waiting: self.parent_waiting,
+            resumed: self.resumed,
         }
     }
 }
@@ -101,6 +103,7 @@ impl ToolRetention {
         let state = ServingLifecycleState {
             observed_tool_wait_ms: Some(timing.median_ms),
             parent_waiting: self.parent_waiting,
+            resumed: self.resumed,
             ..ServingLifecycleState::default()
         };
         let mut decision = state.decision(true);

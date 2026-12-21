@@ -107,6 +107,22 @@ fn per_tool_history_uses_only_matching_returns_and_caps_history() {
 }
 
 #[test]
+fn named_function_decision_preserves_the_resume_event() {
+    let mut state = ServingLifecycleState::default();
+    state.observe(Event::ClientToolsDispatched, 100);
+    state.observe(Event::ToolResultsReceived, 1_100);
+    let resumed = state.tool_retention();
+    let timing = resumed.timing("read");
+    let decision = resumed.decision(timing);
+    assert!(decision.resumed);
+
+    state.observe(Event::ClientToolsDispatched, 1_200);
+    let next = state.tool_retention().decision(timing);
+    assert!(!next.resumed);
+    assert_eq!(next.priority, decision.priority);
+}
+
+#[test]
 fn per_tool_history_ranks_by_median_and_protects_until_twice_p90() {
     let mut waits = ToolWaits::default();
     for ms in [200, 600, 1_000, 4_000, 12_000] {
