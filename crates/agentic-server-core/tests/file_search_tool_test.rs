@@ -507,14 +507,18 @@ async fn file_search_missing_and_deleted_stores_return_http_404_before_inference
 
 #[tokio::test]
 async fn file_search_selectors_normalize_and_release_after_search() {
-    for (public, normalized) in [
+    // After the search, a single selector becomes `auto` and an `allowed_tools` selector keeps its tools in `auto`
+    // mode: either way the follow-up inference is free to answer.
+    for (public, normalized, follow_up) in [
         (
             json!({"type":"file_search"}),
             json!({"type":"function","name":"file_search"}),
+            Value::Null,
         ),
         (
             json!({"type":"allowed_tools","mode":"required","tools":[{"type":"file_search"}]}),
             json!({"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"file_search"}]}),
+            json!({"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"file_search"}]}),
         ),
     ] {
         for streaming in [false, true] {
@@ -534,8 +538,9 @@ async fn file_search_selectors_normalize_and_release_after_search() {
             let requests = llm.request_bodies().await;
             assert_eq!(requests.len(), 2);
             assert_eq!(requests[0]["tool_choice"], normalized);
-            assert!(
-                requests[1].get("tool_choice").is_none(),
+            assert_eq!(
+                requests[1].get("tool_choice").cloned().unwrap_or(Value::Null),
+                follow_up,
                 "follow-up inference must be free to answer"
             );
         }
@@ -559,7 +564,17 @@ async fn file_search_selector_rejects_missing_declaration_before_inference() {
             .err()
             .expect("missing declaration should fail");
         assert_eq!(error.http_status().as_u16(), 400);
-        assert!(error.error_message().contains("requires a declared file_search tool"));
+        // The Responses API's error object for either selector (no code).
+        let envelope: serde_json::Value = serde_json::from_slice(&error.into_response_body()).unwrap();
+        assert_eq!(
+            envelope,
+            json!({"error": {
+                "message": "Tool choice 'file_search' not found in 'tools' parameter.",
+                "type": "invalid_request_error",
+                "param": "tool_choice",
+                "code": null
+            }})
+        );
         assert!(llm.request_bodies().await.is_empty());
     }
 }

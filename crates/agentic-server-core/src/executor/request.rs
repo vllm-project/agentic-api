@@ -22,8 +22,11 @@ use crate::storage::schema::verify_persistence_ready;
 use crate::storage::{
     ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore, create_pool_with_schema_and_configs,
 };
-use crate::tool::{GatewayExecutorRegistration, GatewayExecutors, file_search::FileSearchService};
-use crate::types::io::{InOutItem, ToolChoice};
+use crate::tool::{
+    GatewayExecutorRegistration, GatewayExecutors, McpDiscoveryState, SelectedNames, ToolError,
+    file_search::FileSearchService,
+};
+use crate::types::io::{AllowedToolsMode, InOutItem, ToolChoice};
 use crate::types::model_capabilities::ModelCapabilities;
 use crate::types::request_response::RequestPayload;
 use crate::types::serving_policy::ServingLifecycleState;
@@ -95,10 +98,47 @@ impl RequestContext {
             .or_else(|| self.enriched_request.tool_choice.take())
     }
 
+    /// Which of the selector's function names this request checks: all of them for a selector it sent, and only the
+    /// discovered MCP tool names for one it inherited. A request that continues a turn and sends neither `tools` nor
+    /// `tool_choice` keeps the stored selector; the version that stored it accepted its other names, but only this
+    /// request's discovery says which MCP tools a server offers now. Read before [`Self::relax_tool_choice`] fills in
+    /// the original selector.
+    pub(super) fn checked_tool_choice_names(&self) -> SelectedNames {
+        if self.checkpoint.is_some()
+            && self.original_request.tools.is_none()
+            && self.original_request.tool_choice.is_none()
+        {
+            SelectedNames::Mcp
+        } else {
+            SelectedNames::All
+        }
+    }
+
+    /// Checks the function selectors in `tool_choice` against the functions the model is offered once MCP discovery is
+    /// in `discovery`, covering the names [`Self::checked_tool_choice_names`] gives, and its `mcp` selectors in full.
+    ///
+    /// # Errors
+    ///
+    /// The selector's [`ToolError`] when it names a function, MCP server or MCP tool the model is not offered.
+    pub(crate) fn validate_function_tool_choice(&self, discovery: McpDiscoveryState) -> Result<(), ToolError> {
+        self.enriched_request
+            .validate_function_tool_choice(discovery, self.checked_tool_choice_names())
+    }
+
     /// Allow a follow-up inference to finish after tool execution, retaining the
-    /// submitted or inherited selector on the public request.
+    /// submitted or inherited selector on the public request. A forced selector becomes `auto`; an `allowed_tools`
+    /// selector keeps its tools in `auto` mode, since the Responses API limits every round of the response to them.
     pub(super) fn relax_tool_choice(&mut self) {
-        let tool_choice = self.enriched_request.tool_choice.replace(ToolChoice::Auto);
+        let tool_choice = self.enriched_request.tool_choice.take();
+        let relaxed = if let Some(ToolChoice::AllowedTools { tools, .. }) = &tool_choice {
+            ToolChoice::AllowedTools {
+                mode: AllowedToolsMode::Auto,
+                tools: tools.clone(),
+            }
+        } else {
+            ToolChoice::Auto
+        };
+        self.enriched_request.tool_choice = Some(relaxed);
         if self.original_request.tool_choice.is_none() {
             self.original_request.tool_choice = tool_choice;
         }

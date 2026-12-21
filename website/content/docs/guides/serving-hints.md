@@ -64,6 +64,40 @@ Without an automatic policy, the optional `tool_request_priority`,
 `tool_result_priority` and `default_request_priority` settings remain native
 scheduling defaults. They do not generate retention actions.
 
+## Per-tool history
+
+For native vLLM, set the following options on the served model. Install the
+[local scheduler extension](https://github.com/vllm-project/agentic-api/tree/main/crates/agentic-vllm#per-tool-retention-scheduler)
+and use a private socket shared by the gateway and its engine.
+
+```toml
+[models."my-model"]
+serving_hint_policy = "history_only"
+serving_hints_backend = "vllm_kv_hints"
+```
+
+The gateway starts with a lifecycle hold. When a successful generation emits a
+function call, the adapter reads its name from the existing parser. The gateway
+uses the observed waits for that function in the stored conversation to revise
+the hold. It leaves the function definition, arguments and streaming events
+unchanged. The scheduling priority of a running request stays the same.
+
+- The retention priority uses the lifecycle formula with the median wait for
+  this function, plus ten points capped at 100.
+- TTL is twice the nearest-rank p90 wait, bounded to 1–60 seconds. An unseen
+  function starts with a ten-second wait estimate for both calculations.
+  With no waiting parent, the initial per-tool priority is 60 and TTL is 20 seconds.
+- A single client function call and its matching output supply one observation.
+  This interval includes orchestration and network delays. The gateway retains
+  up to 32 samples for each of 16 recently observed function names. An ambiguous
+  batch provides no per-tool sample. Parallel calls share the highest priority
+  and longest TTL in that generation.
+
+Use stored continuations to carry timing history between requests. The native
+scheduler updates only blocks that still carry the same session's unexpired
+hold. A late or lost update leaves the original lifecycle hold in effect.
+An HTTP inference backend receives only the initial lifecycle hints.
+
 ## Wire format
 
 For a lifecycle score of 80 and expected wait of 2,500 ms, the generated metadata is:

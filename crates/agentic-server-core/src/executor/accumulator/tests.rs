@@ -2885,3 +2885,53 @@ fn file_search_progress_rejects_wrong_identity_and_completion_order() {
     let event = r#"data: {"type":"response.file_search_call.completed","output_index":0,"item_id":"fs_1"}"#;
     assert!(acc.process_line(SseLine::parse(event)).is_err());
 }
+
+#[test]
+fn computer_call_identity_change_and_done_only_recovery_match_other_calls() {
+    // A call that keeps its call_id settles, so steering can cut the stream after it.
+    let mut unchanged = lifecycle_accumulator(true);
+    for event_type in ["response.output_item.added", "response.output_item.done"] {
+        push_lifecycle_event(
+            &mut unchanged,
+            &serde_json::json!({"type":event_type, "output_index":0, "item":{
+            "type":"computer_call", "id":"cu_1", "call_id":"call_1", "actions":[{"type":"screenshot"}],
+            "status":"completed"}}),
+            true,
+        )
+        .unwrap();
+    }
+    assert!(
+        unchanged.finish_for_steering().unwrap(),
+        "an unchanged call_id is a settled call"
+    );
+
+    let mut changed = lifecycle_accumulator(true);
+    for (event_type, call_id) in [
+        ("response.output_item.added", "before"),
+        ("response.output_item.done", "after"),
+    ] {
+        push_lifecycle_event(
+            &mut changed,
+            &serde_json::json!({"type":event_type, "output_index":0, "item":{
+            "type":"computer_call", "id":"cu_1", "call_id":call_id, "actions":[{"type":"screenshot"}],
+            "status":"completed"}}),
+            true,
+        )
+        .unwrap();
+    }
+    assert!(!changed.finish_for_steering().unwrap());
+    assert!(
+        changed.ensure_steering_settled().is_err(),
+        "a changed call_id is not a settled call"
+    );
+
+    let lines = vec![
+        r#"data: {"type":"response.output_item.done","output_index":0,"item":{"type":"computer_call","id":"cu_1","call_id":"call_1","actions":[{"type":"screenshot"}],"status":"completed"}}"#.to_string(),
+        r#"data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":null}}"#.to_string(),
+    ];
+    let done_only = ingest_lenient(lines, "test").expect("valid SSE stream");
+    let [OutputItem::ComputerCall(call)] = done_only.output.as_slice() else {
+        panic!("a done-only computer_call is kept: {:?}", done_only.output);
+    };
+    assert_eq!(call.call_id, "call_1");
+}

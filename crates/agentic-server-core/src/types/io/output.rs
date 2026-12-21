@@ -1,5 +1,6 @@
 mod annotation;
 mod apply_done;
+mod computer_call;
 pub(crate) mod file_search;
 mod history;
 mod text;
@@ -22,6 +23,7 @@ use crate::utils::common::{deserialize_from_value_opt, deserialize_nullable_vec}
 use crate::utils::uuid7_str;
 
 use super::code_interpreter::CodeInterpreterCall;
+use super::computer::ComputerCall;
 #[cfg(test)]
 use super::input::InputFunctionToolCall;
 use super::input::{CompactionItem, InputTextContent, ToolSearchOutputMessage};
@@ -876,6 +878,8 @@ pub enum OutputItem {
     CustomToolCall(CustomToolCall),
     #[serde(rename = "shell_call")]
     ShellCall(ShellCall),
+    #[serde(rename = "computer_call")]
+    ComputerCall(ComputerCall),
     #[serde(rename = "file_search_call")]
     FileSearchCall(FileSearchCall),
     #[serde(rename = "web_search_call")]
@@ -923,6 +927,7 @@ impl utoipa::PartialSchema for OutputItem {
             .item(tagged("tool_search_output", "ToolSearchOutputMessage"))
             .item(tagged("custom_tool_call", "CustomToolCall"))
             .item(tagged("shell_call", "ShellCall"))
+            .item(tagged("computer_call", "ComputerCall"))
             .item(tagged("file_search_call", "FileSearchCall"))
             .item(tagged("web_search_call", "WebSearchCall"))
             .item(tagged("mcp_call", "McpCall"))
@@ -956,6 +961,7 @@ impl OutputItem {
             Self::ToolSearchOutput(item) => item.agent.as_ref(),
             Self::CustomToolCall(item) => item.agent.as_ref(),
             Self::ShellCall(item) => item.agent.as_ref(),
+            Self::ComputerCall(item) => item.agent.as_ref(),
             Self::FileSearchCall(item) => item.agent.as_ref(),
             Self::WebSearchCall(item) => item.agent.as_ref(),
             Self::McpCall(item) => item.agent.as_ref(),
@@ -979,6 +985,7 @@ impl OutputItem {
             Self::ToolSearchOutput(item) => &mut item.agent,
             Self::CustomToolCall(item) => &mut item.agent,
             Self::ShellCall(item) => &mut item.agent,
+            Self::ComputerCall(item) => &mut item.agent,
             Self::FileSearchCall(item) => &mut item.agent,
             Self::WebSearchCall(item) => &mut item.agent,
             Self::McpCall(item) => &mut item.agent,
@@ -999,6 +1006,7 @@ impl OutputItem {
             Self::ToolSearchCall(_)
             | Self::ToolSearchOutput(_)
             | Self::ShellCall(_)
+            | Self::ComputerCall(_)
             | Self::Message(_)
             | Self::CodeInterpreterCall(_)
             | Self::FileSearchCall(_)

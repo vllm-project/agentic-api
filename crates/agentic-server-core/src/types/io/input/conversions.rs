@@ -1,16 +1,19 @@
 use crate::types::event::MessageStatus;
+use crate::types::io::{ComputerAction, ComputerCall};
 use crate::types::io::{
-    InOutItem, McpCall, OutputItem, OutputMessage, OutputMessageContent, ReasoningTextContent, ShellCallOutputMessage,
-    ShellCallStatus,
+    ComputerCallOutputMessage, ComputerCallStatus, ComputerScreenshot, InOutItem, McpCall, OutputItem, OutputMessage,
+    OutputMessageContent, ReasoningTextContent, ShellCallOutputMessage, ShellCallStatus, ToolCallOutput,
+    ToolOutputContent,
 };
 use crate::types::tools::ResponsesTool;
+use crate::types::tools::names::COMPUTER_FUNCTION_NAME;
 use crate::utils::common::stable_name_hash;
 use serde_json::Value;
 
 use super::{
     CustomToolCallOutputMessage, FunctionToolResultMessage, InputContent, InputFunctionToolCall, InputItem,
     InputMessage, InputMessageContent, InputMessageType, InputTextContent, InputValidationError, ResolvedFiles,
-    ResponsesInput,
+    ResponsesInput, allows_empty_message,
 };
 use std::collections::HashMap;
 
@@ -72,6 +75,55 @@ impl From<ShellCallOutputMessage> for FunctionToolResultMessage {
     }
 }
 
+/// The normalized `computer` function's arguments, borrowed from a call.
+#[derive(serde::Serialize)]
+struct ComputerArgumentsRef<'a> {
+    actions: &'a [ComputerAction],
+}
+
+impl From<ComputerCall> for InputFunctionToolCall {
+    fn from(call: ComputerCall) -> Self {
+        Self {
+            agent: call.agent,
+            id: call.id.as_deref().and_then(super::function_call_item_id),
+            call_id: call.call_id,
+            name: COMPUTER_FUNCTION_NAME.to_owned(),
+            namespace: None,
+            // The arguments of the normalized `computer` function; typed actions always serialize.
+            arguments: serde_json::to_string(&ComputerArgumentsRef {
+                actions: call.actions.as_deref().unwrap_or_default(),
+            })
+            .expect("computer actions serialize to JSON"),
+            status: match call.status {
+                Some(ComputerCallStatus::Completed) => Some(MessageStatus::Completed),
+                Some(ComputerCallStatus::InProgress) => Some(MessageStatus::InProgress),
+                Some(ComputerCallStatus::Incomplete) | None => None,
+            },
+            // The computer tool does not accept `async`; its calls always need their screenshot.
+            async_execution: false,
+        }
+    }
+}
+
+impl From<ComputerCallOutputMessage> for FunctionToolResultMessage {
+    /// The screenshot becomes the function output's one image part, which the model reads as the screen.
+    fn from(output: ComputerCallOutputMessage) -> Self {
+        let image = match output.output {
+            ComputerScreenshot::ComputerScreenshot(image) | ComputerScreenshot::InputImage(image) => image,
+        };
+        Self {
+            id: output.id,
+            status: match output.status {
+                Some(ComputerCallStatus::Completed) => Some(MessageStatus::Completed),
+                Some(ComputerCallStatus::InProgress) => Some(MessageStatus::InProgress),
+                Some(ComputerCallStatus::Incomplete) | None => None,
+            },
+            call_id: output.call_id,
+            output: ToolCallOutput::Content(vec![ToolOutputContent::InputImage(image)]),
+        }
+    }
+}
+
 impl From<CustomToolCallOutputMessage> for FunctionToolResultMessage {
     fn from(output: CustomToolCallOutputMessage) -> Self {
         Self {
@@ -108,14 +160,13 @@ impl From<OutputMessageContent> for InputContent {
 
 impl From<OutputMessage> for InputMessage {
     fn from(msg: OutputMessage) -> Self {
-        let parts = msg.content.into_iter().map(InputContent::from).collect();
         Self {
             id: Some(msg.id),
             role: msg.role,
             phase: msg.phase,
             agent: msg.agent,
             status: Some(msg.status),
-            content: InputMessageContent::Parts(parts),
+            content: InputMessageContent::Parts(msg.content.into_iter().map(InputContent::from).collect()),
             kind: InputMessageType::Message,
         }
     }
@@ -263,6 +314,15 @@ impl ResponsesInput {
                 }
                 InputItem::ShellCall(call) => model.push(InputItem::FunctionCall(call.into())),
                 InputItem::ShellCallOutput(output) => model.push(InputItem::FunctionCallOutput(output.into())),
+                InputItem::ComputerCall(call) => model.push(InputItem::FunctionCall(call.into())),
+                InputItem::ComputerCallOutput(mut output) => {
+                    let image = output.output.image_mut();
+                    image.detail.get_or_insert_with(|| "auto".to_owned());
+                    image
+                        .inline_file(files)
+                        .map_err(|reason| InputValidationError::unsupported_file(model.len(), 0, reason))?;
+                    model.push(InputItem::FunctionCallOutput(output.into()));
+                }
                 InputItem::Reasoning(mut reasoning) => {
                     if reasoning.content.iter().all(|content| content.text.is_empty()) {
                         if reasoning.encrypted_content.is_some() {
@@ -298,6 +358,10 @@ impl ResponsesInput {
                                 | InputContent::ReasoningText(_)
                                 | InputContent::Unknown(_) => {}
                             }
+                        }
+                        // Keep the assistant role in the model prompt for both stored and client-replayed turns.
+                        if parts.is_empty() && allows_empty_message(&message.role, message.status) {
+                            message.content = InputMessageContent::Text(String::new());
                         }
                     }
                     model.push(InputItem::Message(message));
@@ -592,5 +656,72 @@ mod tests {
                 "a reasoning summary must never be promoted to reasoning text"
             );
         }
+    }
+
+    #[test]
+    fn computer_items_lower_to_the_computer_function_and_one_image_output() {
+        let input: ResponsesInput = deserialize_from_value(json!([
+            {"type": "message", "role": "user", "content": "search"},
+            {"type": "computer_call", "id": "cu_1", "call_id": "call_1", "status": "completed",
+             "actions": [{"type": "click", "button": "left", "keys": null, "x": 123, "y": 122},
+                         {"type": "type", "text": "penguin"}]},
+            {"type": "computer_call_output", "id": "cuo_1", "call_id": "call_1",
+             "output": {"type": "computer_screenshot", "image_url": "data:image/png;base64,AA==", "detail": "original"}}
+        ]))
+        .unwrap();
+        let model = serialize_to_value(&input.normalized_model_input(&[], &HashMap::default()).unwrap()).unwrap();
+        assert_eq!(model[1]["type"], "function_call");
+        assert_eq!(model[1]["id"], "fc_1");
+        assert_eq!(model[1]["name"], "computer");
+        assert_eq!(
+            serde_json::from_str::<Value>(model[1]["arguments"].as_str().unwrap()).unwrap(),
+            json!({"actions": [{"type": "click", "button": "left", "keys": null, "x": 123, "y": 122},
+                               {"type": "type", "text": "penguin"}]})
+        );
+        assert_eq!(model[2]["type"], "function_call_output");
+        assert_eq!(model[2]["call_id"], "call_1");
+        assert_eq!(
+            model[2]["output"],
+            json!([{"type": "input_image", "image_url": "data:image/png;base64,AA==", "detail": "original"}])
+        );
+    }
+
+    #[test]
+    fn computer_screenshot_file_id_is_resolved_for_the_model_and_kept_in_history() {
+        use crate::types::file_search::FileObject;
+        let input: ResponsesInput = deserialize_from_value(json!([
+            {"type": "computer_call", "call_id": "call_1", "actions": [{"type": "screenshot"}]},
+            {"type": "computer_call_output", "call_id": "call_1",
+             "output": {"type": "computer_screenshot", "file_id": "file-screen"}}
+        ]))
+        .unwrap();
+        let references = super::super::file_references(&input);
+        assert_eq!(references.len(), 1);
+        assert_eq!(references[0].file_id, "file-screen");
+        assert_eq!(references[0].location, "input[1].output");
+        let files = ResolvedFiles::from([(
+            "file-screen".to_owned(),
+            (
+                FileObject {
+                    id: "file-screen".to_owned(),
+                    object: "file".to_owned(),
+                    bytes: 3,
+                    created_at: 0,
+                    filename: "screen.png".to_owned(),
+                    purpose: "vision".to_owned(),
+                    status: "processed".to_owned(),
+                },
+                b"png".to_vec(),
+            ),
+        )]);
+        let model = serialize_to_value(&input.normalized_model_input(&[], &files).unwrap()).unwrap();
+        let image = &model[1]["output"][0];
+        assert_eq!(image["type"], "input_image");
+        assert_eq!(image["image_url"], "data:image/png;base64,cG5n");
+        assert!(image.get("file_id").is_none(), "{image}");
+        assert_eq!(
+            serialize_to_value(&input).unwrap()[1]["output"]["file_id"],
+            "file-screen"
+        );
     }
 }

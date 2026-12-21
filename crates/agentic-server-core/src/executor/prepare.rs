@@ -4,6 +4,7 @@ use crate::executor::error::ExecutorResult;
 use crate::executor::rehydrate::apply_effective_settings;
 use crate::executor::request::RequestContext;
 use crate::tool::{ToolSearchHandler, ToolSearchState};
+use crate::types::request_response::RequestPayload;
 use crate::types::tools::ResponsesTool;
 
 /// Prepare the tool-search projection for a fully rehydrated public request.
@@ -25,6 +26,19 @@ pub(crate) fn prepare_request_tools(
     let state =
         ToolSearchHandler::prepare_request(&mut ctx.enriched_request, &restored_loaded_tools, restore_only_declared)?;
     Ok((ctx, state))
+}
+
+/// The request a generating turn would lower, including the definitions its tool search loaded, for a turn that does
+/// not generate to check its `tool_choice` against. The turn's own request keeps its public tools and input; a
+/// compacted conversation turn has its stored settings applied, as [`prepare_request_tools`] applies them.
+///
+/// # Errors
+/// Returns an error when the public tool-search history or effective tool selection is invalid.
+pub(crate) fn prepared_tool_view(ctx: &mut RequestContext) -> ExecutorResult<RequestPayload> {
+    let restored_loaded_tools = restored_loaded_tools(ctx);
+    let mut view = ctx.enriched_request.clone();
+    ToolSearchHandler::prepare_request(&mut view, &restored_loaded_tools, ctx.original_request.tools.is_some())?;
+    Ok(view)
 }
 
 fn restored_loaded_tools(ctx: &mut RequestContext) -> Vec<ResponsesTool> {

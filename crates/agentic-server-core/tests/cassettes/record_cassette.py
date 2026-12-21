@@ -66,6 +66,8 @@ from httpx import AsyncClient
 from yaml import dump as yaml_dump
 from yaml import safe_load as yaml_load
 
+from computer.scenarios import COMPUTER_SCENARIOS, INPUTS as COMPUTER_INPUTS, Session as ComputerSession
+from computer.scenarios import call_output as computer_call_output
 from multi_turn_steering.fixtures import steering_settings_profile
 from replay_old_cassettes import run_multi_agent_store_false, run_tool_items
 
@@ -1098,8 +1100,123 @@ def _record_allowed_tools_selectors(client: httpx.Client, proxy_url: str, model:
         })
 
 
+# The function and namespace every declared `function-selectors` turn offers: a function and a one-member namespace.
+FUNCTION_SELECTOR_DECLARATIONS = [ALLOWED_TOOLS_DECLARATIONS[0], ALLOWED_TOOLS_DECLARATIONS[2]]
+# (declared tools or None for no `tools`, the `tool_choice` sent), one turn each.
+FUNCTION_SELECTOR_TURNS: list[tuple[list[dict] | None, dict]] = [
+    (None, {"type": "function", "name": "not_declared"}),
+    (None, {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "namespace": "other", "name": "lookup_customer"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "namespace": "crm", "name": "not_declared"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "namespace": "crm", "name": "lookup_customer"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "name": "lookup_customer"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "name": "not_declared"}),
+]
+
+
+def _record_function_selectors(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record one turn per `function` selector the provider must resolve against the declared tools.
+
+    t1 a single selector and t2 an `allowed_tools` entry with no `tools`; with a function and a `crm` namespace
+    declared, t3 a namespace member under another namespace, t4 an undeclared member of `crm`, t5 a declared member of
+    `crm`, t6 a member named without its namespace, and t7 an undeclared function. A rejected turn keeps the provider's
+    error; an accepted one may call the forced tool.
+    """
+    for tools, choice in FUNCTION_SELECTOR_TURNS:
+        body = {
+            "model": model, "store": False, "stream": stream, "input": "Reply with only OK.",
+            "max_output_tokens": 256, "tool_choice": choice,
+        }
+        if tools is not None:
+            body["tools"] = tools
+        _observed_turn(client, proxy_url, body)
+
+
+MCP_TOOL_CHOICE_MCP = {**MCP_APPROVAL_SERVER, "require_approval": "never"}
+MCP_TOOL_CHOICE_FILTERED_MCP = {**MCP_TOOL_CHOICE_MCP, "allowed_tools": ["microsoft_docs_fetch"]}
+MCP_TOOL_CHOICE_WEATHER = ALLOWED_TOOLS_DECLARATIONS[0]
+
+# One unstored turn per MCP `tool_choice` and `allowed_tools` MCP case: forced named call,
+# forced server-only call, undeclared server, unknown tool name, filtered-out tool name,
+# `allowed_tools` required named call, `allowed_tools` auto unknown tool name, and
+# `allowed_tools` undeclared server.
+MCP_TOOL_CHOICE_CASES: list[tuple[str, list[dict[str, Any]], dict[str, Any], int]] = [
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+        1024,
+    ),
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {"type": "mcp", "server_label": "microsoft_learn"},
+        1024,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {"type": "mcp", "server_label": "no_such_server"},
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "no_such_tool"},
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_FILTERED_MCP],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+        64,
+    ),
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {
+            "type": "allowed_tools",
+            "mode": "required",
+            "tools": [{"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"}],
+        },
+        1024,
+    ),
+    (
+        "Reply with only OK. Do not call any tool.",
+        [MCP_TOOL_CHOICE_MCP],
+        {
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": [{"type": "mcp", "server_label": "microsoft_learn", "name": "no_such_tool"}],
+        },
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": [{"type": "mcp", "server_label": "no_such_server"}],
+        },
+        64,
+    ),
+]
+
+
+def _record_mcp_tool_choice(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record single MCP `tool_choice` and `allowed_tools` MCP cases (accepted calls and 400 errors)."""
+    for prompt, tools, tool_choice, max_output_tokens in MCP_TOOL_CHOICE_CASES:
+        _observed_turn(client, proxy_url, {
+            "model": model, "store": False, "stream": stream, "input": prompt,
+            "tools": tools, "max_output_tokens": max_output_tokens, "tool_choice": tool_choice,
+        })
+
+
 TOOL_CHOICE_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
     "allowed-tools-selectors": (_record_allowed_tools_selectors, len(ALLOWED_TOOLS_ENTRIES)),
+    "function-selectors": (_record_function_selectors, len(FUNCTION_SELECTOR_TURNS)),
+    "mcp-tool-choice": (_record_mcp_tool_choice, len(MCP_TOOL_CHOICE_CASES)),
 }
 
 
@@ -1576,6 +1693,23 @@ def run_items(
         return
     if scenario in TOOL_CHOICE_SCENARIOS:
         TOOL_CHOICE_SCENARIOS[scenario][0](client, proxy_url, model, stream)
+        return
+    if scenario in COMPUTER_SCENARIOS:
+        limits = {} if max_output_tokens is None else {"max_output_tokens": max_output_tokens}
+
+        def upload(name: str) -> str:
+            path = COMPUTER_INPUTS / name
+            uploaded = _files_upload(client, proxy_url, name, path.read_bytes(), "image/png", "vision")
+            if not isinstance(uploaded.get("id"), str):
+                raise RuntimeError(f"screenshot upload returned no file id: {uploaded}")
+            return uploaded["id"]
+
+        COMPUTER_SCENARIOS[scenario](ComputerSession(
+            turn=lambda body: _observed_turn(client, proxy_url, {**body, **limits}),
+            request=lambda method, path, **kw: _item_request(client, proxy_url, method, path, expected_status=None,
+                                                             **kw),
+            upload=upload, model=model, stream=stream,
+        ))
         return
     if scenario in ("stale-compaction", "competing-tool-outputs", "overlapping-multi-agent"):
         if not stream:
@@ -3198,7 +3332,7 @@ def _extract_tool_calls(response_data: dict | None) -> list[dict]:
     return [
         item
         for item in output
-        if item.get("type") in {"function_call", "custom_tool_call", "shell_call"}
+        if item.get("type") in {"function_call", "custom_tool_call", "shell_call", "computer_call"}
         or (item.get("type") == "tool_search_call" and item.get("execution") != "server")
     ]
 
@@ -3253,6 +3387,9 @@ def _build_tool_output_input(
             Shell calls use the key/function `shell`. Its value (or return value
             from `shell(action=...)`) is an object containing the structured
             `output` array and optional `max_output_length`, not a JSON string.
+            Computer calls use the function `computer(actions=...)`, which
+            returns the `computer_screenshot` output object; any reported
+            `pending_safety_checks` are acknowledged.
         user_prompt: the next user message (None for tool-output-only turns).
         tool_search_tools: tools returned for public or synthetic tool search.
 
@@ -3268,6 +3405,12 @@ def _build_tool_output_input(
             )
 
         call_type = call.get("type")
+        if call_type == "computer_call":
+            fn = getattr(tool_outputs, "computer", None) if isinstance(tool_outputs, types.ModuleType) else None
+            if fn is None:
+                raise click.UsageError("computer calls need a --tool-outputs Python module defining computer(actions=...)")
+            input_items.append(computer_call_output(call, fn(actions=call.get("actions", []))))
+            continue
         if call_type == "shell_call":
             if isinstance(tool_outputs, types.ModuleType):
                 fn = getattr(tool_outputs, "shell", None)
@@ -3874,7 +4017,7 @@ def run_responses(
 )
 @click.option(
     "--items-scenario",
-    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
+    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, *COMPUTER_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
     default="continuation",
     help="Fixed Conversation Items or Responses API scenario (for --mode items).",
 )
@@ -4173,6 +4316,8 @@ def main(
                           COMPACTION_SCENARIOS[items_scenario][1] if items_scenario in COMPACTION_SCENARIOS else
                           MCP_SCENARIOS[items_scenario][1] if items_scenario in MCP_SCENARIOS else
                           TOOL_CHOICE_SCENARIOS[items_scenario][1] if items_scenario in TOOL_CHOICE_SCENARIOS else
+                          # The computer loop's length depends on the model: no fixed step count.
+                          turns if items_scenario in COMPUTER_SCENARIOS else
                           9 if items_scenario == "competing-tool-outputs" else
                           7 if items_scenario == "overlapping-multi-agent" else 5)
         if turns != expected_turns:

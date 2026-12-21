@@ -689,6 +689,7 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_custom_tool_cassettes.sh` | Matching two-turn custom-tool flows (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_async_tool_cassettes.py` | Async function/custom tool scenarios and probes; each scenario declares its modes | OpenAI reference and gateway (vLLM: unrecorded sampling) |
 | `record_shell_cassettes.sh` | Four two-turn local-shell scenarios (streaming + non-streaming) | gateway and OpenAI reference |
+| `record_computer_cassettes.sh` | Computer-use task loop (JSON, SSE, WebSocket), `tool_choice`, replay, `file_id` screenshot and rejections | gateway and OpenAI reference |
 | `record_mcp_cassettes.sh` | Native MCP counter tool discovery and calls (streaming + non-streaming); with `MCP_RECORD_CASE=approval`, one turn per `require_approval` form against Microsoft Learn MCP (`mcp-approval` items scenario) | gateway and OpenAI reference |
 | `record_web_search_cassettes.sh` | Matching web-search calls (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_max_tool_calls_cassettes.sh` | `max_tool_calls` validation, per-tool exhaustion, call counting, and WebSocket scenarios | gateway and OpenAI reference |
@@ -1089,8 +1090,26 @@ be declared in one request, so those turns declare one each. Every turn, accepte
 gateway (vLLM upstream, a build without the code interpreter, MCP host `learn.microsoft.com` allowed). It matches the
 reference except where the gateway differs on purpose or by its build: rejected entries carry the gateway's error
 envelope; `code_interpreter` is refused because the build has none; `image_generation` is undeclared (the gateway has
-no image tool); `mcp` entries are rejected like a single MCP `tool_choice`; an undeclared `file_search` keeps the
-gateway's message; an undeclared function entry and an unknown type are forwarded (the Responses API rejects both).
+no image tool); an undeclared `file_search` keeps the gateway's message; an unknown type is forwarded (the Responses
+API rejects it).
+
+The same script records `tool_choice/function-selectors-<provider>-nonstreaming.yaml` (`SELECTOR_SCENARIOS` picks
+the scenarios; all by default): seven `function` selectors resolved against the declared tools. With no `tools`, the
+Responses API rejects a single selector and an `allowed_tools` function entry with `Tool choice 'function' not found
+in 'tools' parameter.`; with tools, an undeclared function and a namespace member named without its namespace get
+`Tool choice '<name>' not found in 'tools' parameter.`. The reference rejects any `tool_choice.namespace` as an unknown
+parameter. The gateway matches the reference on the other turns and reads `namespace` to force a Codex namespace
+member: a declared member is forced, and a mismatched namespace or member reuses the undeclared-tool message.
+
+`tool_choice/mcp-tool-choice-<provider>-nonstreaming.yaml` records eight `mcp` selectors against the Microsoft Learn
+MCP server: a single selector naming `microsoft_docs_search` and one naming only the server, an undeclared server, an
+unknown tool name and a tool removed by the server's `allowed_tools`, and `allowed_tools` entries in `required` mode
+naming a tool, in `auto` mode naming an unknown tool, and naming an undeclared server. The gateway recording matches
+the reference's status on every turn, its error object on the four rejected ones, and the echoed selector on the
+accepted ones (the reference writes an omitted `name` as `null`); both make the forced call on `t1`. vLLM does not
+force a call for the `allowed_tools` selector in `required` mode that `t2` and `t6` lower to, so those complete without
+one upstream. `gateway_mcp_selector_recording_matches_the_reference` checks the recordings, and
+`mcp_selectors_naming_an_undeclared_server_are_rejected_with_the_reference_error` replays the undeclared-server turns.
 
 ```bash
 OPENAI_API_KEY=sk-... \
@@ -1331,6 +1350,42 @@ findings. `record_async_tool_cassettes.py` records an OpenAI reference set (`gpt
 contract, and a gateway set that replays the same scenarios through the gateway for a step-by-step comparison. Each
 scenario records only the modes that answer a distinct question. With `--provider vllm --sample N` it measures, without
 recording, how a model server continues around a pending call with and without the gateway's hints.
+
+### Computer use (gateway and OpenAI)
+
+Use `record_computer_cassettes.sh` from this directory. It records the scripted legs in `computer/scenarios.py`
+against `OpenAI` (`COMPUTER_RECORD_SET=openai`, the default, model `gpt-6.2-sol`) and the gateway
+(`COMPUTER_RECORD_SET=gateway` with `GATEWAY_URL` and `GATEWAY_MODEL`). Every leg uses the declaration
+`{"type":"computer"}`:
+
+- `loop`: the task to a final answer, one `computer_call_output` per round chained by `previous_response_id`, then
+  `input_items` with and without `include[]=computer_call_output.output.image_url` and a retrieval (JSON and SSE),
+  and the same loop over WebSocket (`websocket`). The last allowed round sends `tool_choice: none`, so a model that
+  has not finished still ends with a message.
+- `tool-choice`: `tool_choice: {"type":"computer"}` (JSON and SSE).
+- `allowed-tools`: an `allowed_tools` selector with mode `required` and a computer entry (JSON and SSE).
+- `replay`: a `store: false` replay of a forced call and its output.
+- `item-reference`: a stored forced call sent back by `item_reference`, followed by its output.
+- `file-id`: a screenshot uploaded to the Files API (`purpose: vision`) and returned by `file_id`.
+- `errors`: an output for an unknown `call_id`, a non-screenshot output, an empty screenshot, an output without the
+  tool declared, replayed calls with an unknown action, the legacy `action`, and empty `actions`, and
+  `computer_use_preview`.
+
+No browser runs. The client's screenshots are fixed 1024x768 renders of `computer/inputs/catalog.html`
+(`computer/inputs/render.sh`), chosen by a simulated three-state screen (filters closed, open, searched) from the
+model's actual actions; the `computer(actions=...)` callback serves the WebSocket leg through `--tool-outputs`. Requests
+and responses are captured live.
+
+The gateway legs were recorded against Qwen3.6 (`Qwen/Qwen3.6-35B-A3B-FP8`, `MAX_OUTPUT_TOKENS=16384`, and `32768` for
+`replay`) with `COMPUTER_SKIP_LEGS="allowed-tools item-reference"`: the gateway accepts no `item_reference` input, and
+the vLLM upstream does not honour an `allowed_tools` selector even when the gateway lowers its entry to the `computer`
+function, so Qwen3.6 answers it with raw tool-call text. Those two
+legs are `OpenAI`-only evidence. Qwen3.6 sometimes writes off-schema `computer` arguments under `tool_choice: auto`
+(which the gateway rejects with a typed failure) or reasons past the output budget, so a gateway leg was recorded again
+until every turn completed; a capture whose turn ended `incomplete`, `failed`, or in an error event was discarded.
+A capture was also discarded when Qwen3.6 answered without operating the screen, or when its final text was raw
+tool-call markup rather than an answer. Every loop capture must contain computer calls and submitted screenshots
+(`computer_recordings_test.rs`).
 
 ### Shell (gateway and OpenAI)
 

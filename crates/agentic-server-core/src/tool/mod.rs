@@ -7,6 +7,7 @@ pub mod async_execution;
 pub(crate) mod catalog;
 pub mod code_interpreter;
 pub mod codex;
+pub mod computer;
 pub mod custom;
 pub mod declaration;
 pub(crate) mod domain_policy;
@@ -27,11 +28,15 @@ pub mod web_search;
 
 pub use code_interpreter::CodeInterpreterHandler;
 pub use codex::{CodexNamespaceHandler, NamespaceMap, model_visible_namespace_member_name};
+pub use computer::ComputerHandler;
 pub use custom::CustomHandler;
 pub use declaration::{ToolDeclaration, record_discovered_mcp_tools, registry_tools, responses_declarations};
 pub use executors::{GatewayExecutorRegistration, GatewayExecutors};
 pub use function::FunctionHandler;
-pub use handler::{GatewayExecutor, GatewayToolEventPlan, ToolError, ToolHandler, ToolOutput, ToolOutputStatus};
+pub(crate) use function::{McpDiscoveryState, SelectedNames};
+pub use handler::{
+    GatewayExecutor, GatewayToolEventPlan, ToolChoiceSelector, ToolError, ToolHandler, ToolOutput, ToolOutputStatus,
+};
 pub use mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpError, McpHandler, McpOperation, McpServerEntry};
 pub use ownership::{GatewayBinding, ToolOwnership};
 pub use registry::{GatewayDispatchResult, ToolEntry, ToolRegistry, ToolType};
@@ -61,6 +66,7 @@ pub(crate) fn validate_allowed_built_in_tools(
         let declared = match tool {
             AllowedTool::BuiltIn(selector) => match selector.tool() {
                 BuiltInTool::Shell => has_declared(|tool| matches!(tool, ToolDeclaration::Shell(_))),
+                BuiltInTool::Computer => has_declared(|tool| matches!(tool, ToolDeclaration::Computer(_))),
                 BuiltInTool::CodeInterpreter => {
                     has_declared(|tool| matches!(tool, ToolDeclaration::CodeInterpreter(_)))
                 }
@@ -82,10 +88,10 @@ pub(crate) fn validate_allowed_built_in_tools(
             }
         };
         if !declared {
-            return Err(ToolError::Config(format!(
-                "Tool choice '{}' not found in 'tools' parameter.",
-                tool.wire_type()
-            )));
+            return Err(ToolError::ToolChoiceNotFound {
+                name: tool.wire_type().to_owned(),
+                selector: ToolChoiceSelector::AllowedToolsEntry,
+            });
         }
     }
     Ok(())

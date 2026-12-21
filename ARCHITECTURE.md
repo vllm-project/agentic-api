@@ -846,6 +846,10 @@ ResponsesInput::model_input()          ← final upstream-visibility filter
   rebuilding continuation input from persisted history. Already stored `InputItem`s
   pass through unchanged.
 
+A completed assistant message can have no content parts when generation stops immediately.
+Both client-submitted and stored history retain its ID and empty content array.
+`ResponsesInput::normalized_model_input` converts that array to empty text so the model receives the assistant turn.
+
 Every output item keeps its public type: messages, reasoning, function, custom and shell
 calls, `file_search_call`, `web_search_call`, `mcp_call`, `code_interpreter_call`, tool-search calls and
 outputs (client and hosted), compaction items, and MCP list metadata. History stores
@@ -1131,8 +1135,10 @@ all persisted data comes from the enriched copy. Use the field-specific rules be
 `original_request` retains the client input and request policy, but it is not an
 immutable wire capture. The deliberate selector exception is
 `RequestContext::relax_tool_choice()`: it replaces the enriched selector with
-`"auto"` and moves the previous resolved selector into the original request if that
-field was absent. This transition does not clone the selector. After this step,
+`"auto"`, or an `allowed_tools` selector with the same tools in `auto` mode (the
+Responses API keeps that restriction for every round of a response), and moves the
+previous resolved selector into the original request if that field was absent. Only
+an `allowed_tools` list is cloned. After this step,
 `original_request.tool_choice.is_some()` no longer proves that the client explicitly
 supplied the field. Make inheritance and omission decisions during rehydration,
 before this mutation. Persistence may also
@@ -1145,7 +1151,9 @@ separate `UpstreamRequest`, lowering tool declarations and selectors into the fo
 the model understands and omitting gateway-managed state fields. It does not replace
 `enriched_request.tools` with those lowered schemas. `upstream.rs` can then filter
 withheld tools or append agent guidance to the temporary upstream request without
-changing the retained public declarations or canonical history.
+changing the retained public declarations or canonical history. When it withholds
+tools, it also narrows an `allowed_tools` selector to the functions still sent: `none`
+when the list allowed only withheld tools, and no selector when no tools are left.
 
 `AgentPipeline` owns ingestion and delivery across inference rounds. Request settings
 remain on `RequestContext`; the pipeline has no separate `tool_choice` field.
@@ -1499,8 +1507,10 @@ Only received usage is retained; a cut round may lack terminal usage accounting.
 The pipeline's HTTP/SSE streaming entry is `RoundIngestion::push(ClassifiedSseLine)`.
 It normalizes the data using the accumulator's fixed validation policy, then calls
 `RoundIngestion::push_frame(EventFrame)`. Already normalized events enter at that
-same method. Both paths use `ResponseAccumulator::process_event_frame` for validation
-and assembly, followed by the existing tool translator. `GatewayStreamAccumulator`
+same method. Each frame goes through `ResponseAccumulator::process_event_frame` for validation
+and assembly, then through the tool translator. When a sampled stop completes before an item
+opens, ingestion supplies the missing message events and matching terminal snapshot. The message
+goes through the usual output-index slots under either validation policy. `GatewayStreamAccumulator`
 continues to own client sequence numbers and output offsets. Native adapters should
 produce the existing `EventFrame`/`EventPayload`/`SSEEventType` representations; a second
 inference-event enum or output-item assembler is unnecessary. `ExecutionContext::with_direct_inference`

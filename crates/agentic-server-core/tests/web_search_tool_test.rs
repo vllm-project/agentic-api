@@ -3227,3 +3227,87 @@ async fn input_pages_return_stored_items_without_changing_model_history() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_namespaced_client_function_named_web_search_is_not_run_by_the_gateway() {
+    let (you_url, mut captured_you, _you_handle) = spawn_mock_you().await;
+    let call = serde_json::json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
+        "name": model_visible_namespace_member_name("inventory", "web_search"),
+        "arguments": "{\"query\":\"asset x\"}", "status": "completed"});
+    let llm = support::MockServer::start_deque(vec![support::MockResponse::Json(
+        serde_json::json!({"id": "resp_upstream", "object": "response", "model": "test-model", "status": "completed",
+            "output": [call]})
+        .to_string(),
+    )])
+    .await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let payload = serde_json::from_value(serde_json::json!({
+        "model": "test-model", "input": "Find asset x", "stream": false,
+        "tools": [{"type": "web_search_preview"}, {"type": "namespace", "name": "inventory",
+            "description": "Asset records.", "tools": [{"type": "function", "name": "web_search",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}]}]
+    }))
+    .expect("request with a built-in and a namespaced web_search");
+
+    let Either::Left(response) = ExecuteRequest::new(payload, exec_ctx).run().await.unwrap() else {
+        panic!("expected a blocking response");
+    };
+    assert_eq!(
+        serde_json::to_value(&response.output).unwrap(),
+        serde_json::json!([{"type": "function_call", "id": "fc_1", "call_id": "call_1", "namespace": "inventory",
+            "name": "web_search", "arguments": "{\"query\":\"asset x\"}", "status": "completed"}]),
+        "the client gets its own call back"
+    );
+    assert!(
+        captured_you.try_recv().is_err(),
+        "the search backend never sees the client's arguments"
+    );
+}
+
+#[tokio::test]
+async fn allowed_tools_with_computer_keep_limiting_the_round_after_a_gateway_tool() {
+    let (you_url, _captured_you, _you_handle) = spawn_mock_you().await;
+    let call = |name: &str, arguments: serde_json::Value| {
+        let item = serde_json::json!({"type": "function_call", "id": format!("fc_{name}"),
+            "call_id": format!("call_{name}"), "name": name, "arguments": arguments.to_string(),
+            "status": "completed"});
+        support::MockResponse::Json(
+            serde_json::json!({"id": "resp_upstream", "object": "response", "model": "test-model",
+                "status": "completed", "output": [item]})
+            .to_string(),
+        )
+    };
+    let llm = support::MockServer::start_deque(vec![
+        call("web_search", serde_json::json!({"query": "filters"})),
+        call("computer", serde_json::json!({"actions": [{"type": "screenshot"}]})),
+    ])
+    .await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let choice = serde_json::json!({"type": "allowed_tools", "mode": "required",
+        "tools": [{"type": "web_search"}, {"type": "computer"}]});
+    let payload = serde_json::from_value(serde_json::json!({
+        "model": "test-model", "input": "Open the filters", "stream": false, "tool_choice": choice,
+        "tools": [{"type": "web_search"}, {"type": "computer"},
+            {"type": "function", "name": "lookup", "parameters": {"type": "object", "properties": {}}}]
+    }))
+    .expect("request allowing two of its three tools");
+
+    let Either::Left(response) = ExecuteRequest::new(payload, exec_ctx).run().await.unwrap() else {
+        panic!("expected a blocking response");
+    };
+    let response = serde_json::to_value(&response).unwrap();
+    assert_eq!(response["tool_choice"], choice, "echoed as sent");
+    assert_eq!(response["output"][1]["type"], "computer_call", "{response}");
+    let bodies = llm.request_bodies().await;
+    let allowed = |mode: &str| {
+        serde_json::json!({"type": "allowed_tools", "mode": mode, "tools": [
+            {"type": "function", "name": "web_search"}, {"type": "function", "name": "computer"}]})
+    };
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies[0]["tool_choice"], allowed("required"));
+    assert_eq!(
+        bodies[1]["tool_choice"],
+        allowed("auto"),
+        "round 2 still excludes lookup"
+    );
+}

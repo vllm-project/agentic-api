@@ -292,7 +292,8 @@ impl<'a> AgentTurn<'a> {
         let gateway_results = self
             .execute_round_output(&current_output, output_offset, response_budget)
             .await?;
-        payload.output = public_output_items(&current_output, &self.registry, &gateway_results)?;
+        let cut_off = upstream_cut_off(&payload);
+        payload.output = public_output_items(&current_output, cut_off, &self.registry, &gateway_results)?;
         payload.output.splice(0..0, compaction);
         if self.tool_call_budget.has_refused() {
             self.pipeline.withhold_builtin_tools();
@@ -321,23 +322,8 @@ impl<'a> AgentTurn<'a> {
         };
         let request = &mut self.pipeline.request;
         request.observe_serving_lifecycle(event);
-        if event == ServingLifecycleEvent::ClientToolsDispatched
-            && let Some(waits) = request
-                .serving_lifecycle
-                .as_mut()
-                .and_then(|state| state.tool_waits.as_mut())
-        {
-            let mut calls = current_output.iter().filter_map(|item| match item {
-                OutputItem::FunctionCall(call) => Some(call),
-                _ => None,
-            });
-            if let Some(call) = calls.next()
-                && calls.next().is_none()
-            {
-                waits.dispatch(&call.name, &call.call_id);
-            } else {
-                waits.cancel();
-            }
+        if event == ServingLifecycleEvent::ClientToolsDispatched {
+            request.track_client_tool(current_output, &self.registry);
         }
     }
 
@@ -494,5 +480,37 @@ impl<'a> AgentTurn<'a> {
         )
         .await?;
         Ok(gateway_results)
+    }
+}
+
+/// Whether the upstream ended the response early, so its last output item may be unfinished. A steering cut does not
+/// count: the gateway then stops reading before the upstream says how the response ended.
+fn upstream_cut_off(payload: &ResponsePayload) -> bool {
+    let steered = payload
+        .incomplete_details
+        .as_ref()
+        .is_some_and(|details| details.reason.as_deref() == Some("steered"));
+    payload.status == "incomplete" && !steered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_upstream_stop_cuts_an_item_off() {
+        for (status, reason, cut_off) in [
+            ("incomplete", Some("max_output_tokens"), true),
+            ("incomplete", None, true),
+            ("incomplete", Some("steered"), false),
+            ("completed", None, false),
+        ] {
+            let payload = serde_json::from_value(serde_json::json!({
+                "id": "resp_1", "object": "response", "created_at": 0, "model": "test-model", "status": status,
+                "incomplete_details": reason.map(|reason| serde_json::json!({"reason": reason})), "output": []
+            }))
+            .unwrap();
+            assert_eq!(upstream_cut_off(&payload), cut_off, "{status} {reason:?}");
+        }
     }
 }

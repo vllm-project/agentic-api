@@ -384,11 +384,6 @@ async fn websocket_admission_rejection_preserves_transient_parent_for_retry() {
             ("top_logprobs", "unsupported_value", json!({"top_logprobs":3})),
             ("background", "unsupported_value", json!({"background":true})),
             ("prompt", "unsupported_parameter", json!({"prompt":{"id":"template"}})),
-            (
-                "tool_choice",
-                "unsupported_value",
-                json!({"tool_choice":{"type":"mcp","server_label":"test"}}),
-            ),
         ] {
             let mut invalid = continuation.clone();
             invalid["generate"] = json!(generate);

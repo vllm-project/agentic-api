@@ -176,7 +176,7 @@ impl GatewayScheduler {
                 let OutputItem::FunctionCall(call) = item else {
                     return None;
                 };
-                let entry = registry.lookup(&call.name)?;
+                let entry = registry.lookup_call(call)?;
                 let ToolOwnership::Gateway(binding) = &entry.ownership else {
                     return None;
                 };
@@ -401,20 +401,10 @@ impl GatewayScheduler {
         });
         let (output, status) = match dispatched {
             Ok(output) => (output, GatewayCallStatus::Completed),
-            Err(ToolError::FileSearch(error)) => (
-                execution_error_output(&call, &error.public_message())?,
+            Err(error) => (
+                execution_error_output(&call, &error.into_call_failure_message()?)?,
                 GatewayCallStatus::Failed,
             ),
-            Err(ToolError::Execution(message) | ToolError::Config(message)) => {
-                (execution_error_output(&call, &message)?, GatewayCallStatus::Failed)
-            }
-            Err(
-                error @ (ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::InvalidUpstreamToolSearch
-                | ToolError::UpstreamWithheldFunctionCall),
-            ) => return Err(ExecutorError::from(error)),
         };
         enforce_gateway_tool_output_size(output.output.len())?;
         response_budget.consume(output.output.len())?;
@@ -1773,8 +1763,8 @@ mod tests {
             )],
         );
         let discovered_output = OutputItem::McpListTools(list_tools.clone());
-        let public_output =
-            super::public_output_items(&[discovered_output], &ToolRegistry::default(), &[]).expect("public output");
+        let public_output = super::public_output_items(&[discovered_output], false, &ToolRegistry::default(), &[])
+            .expect("public output");
         let plans = super::mcp_list_tools_event_plans(&public_output, 0);
         let (sender, mut receiver) = mpsc::channel(32);
         let mut relay = StreamRelay::client(sender, RelayLimits::default());
