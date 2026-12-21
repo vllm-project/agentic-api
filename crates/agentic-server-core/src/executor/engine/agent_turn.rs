@@ -300,17 +300,7 @@ impl<'a> AgentTurn<'a> {
 
         let decision = self.round_decision(&mut payload, client_calls, &gateway_results, round);
         if !multi_agent {
-            let event = match &decision {
-                RoundDecision::RequiresClientAction => Some(ServingLifecycleEvent::ClientToolsDispatched),
-                RoundDecision::Done => Some(ServingLifecycleEvent::TaskFinished),
-                RoundDecision::Incomplete(_) | RoundDecision::UpstreamTerminal => {
-                    Some(ServingLifecycleEvent::TaskInterrupted)
-                }
-                RoundDecision::Continue => None,
-            };
-            if let Some(event) = event {
-                self.pipeline.request.observe_serving_lifecycle(event);
-            }
+            self.observe_round_decision(&decision, &current_output);
         }
         if matches!(decision, RoundDecision::Continue) || multi_agent {
             self.append_round_input(&current_output, &payload.output, multi_agent);
@@ -320,6 +310,35 @@ impl<'a> AgentTurn<'a> {
         // Loads persist with the response whatever this round decided.
         self.load_hosted_tools(&hosted_loads).await?;
         Ok(RoundResult { payload, decision })
+    }
+
+    fn observe_round_decision(&mut self, decision: &RoundDecision, current_output: &[OutputItem]) {
+        let event = match decision {
+            RoundDecision::RequiresClientAction => ServingLifecycleEvent::ClientToolsDispatched,
+            RoundDecision::Done => ServingLifecycleEvent::TaskFinished,
+            RoundDecision::Incomplete(_) | RoundDecision::UpstreamTerminal => ServingLifecycleEvent::TaskInterrupted,
+            RoundDecision::Continue => return,
+        };
+        let request = &mut self.pipeline.request;
+        request.observe_serving_lifecycle(event);
+        if event == ServingLifecycleEvent::ClientToolsDispatched
+            && let Some(waits) = request
+                .serving_lifecycle
+                .as_mut()
+                .and_then(|state| state.tool_waits.as_mut())
+        {
+            let mut calls = current_output.iter().filter_map(|item| match item {
+                OutputItem::FunctionCall(call) => Some(call),
+                _ => None,
+            });
+            if let Some(call) = calls.next()
+                && calls.next().is_none()
+            {
+                waits.dispatch(&call.name, &call.call_id);
+            } else {
+                waits.cancel();
+            }
+        }
     }
 
     fn round_decision(

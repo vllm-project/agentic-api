@@ -225,7 +225,7 @@ projection only. The `vllm_kv_hints` format additionally emits a typed retention
 envelope with a 1–100 priority and bounded TTL. The tool-layer constructor preserves
 caller metadata. Cache salt remains caller-owned; no cache identity is inferred
 from the gateway tenant ID.
-The optional `serving_hint_policy` selects baseline or lifecycle-derived priorities.
+The optional `serving_hint_policy` selects baseline, lifecycle or per-tool history for native KV retention.
 It assigns upstream metadata per agent; it does not create a gateway-wide inference
 queue. `GatewaySchedulerPolicy` independently controls gateway tool concurrency.
 `types/serving_policy.rs` owns bounded wait observations and the experimental score;
@@ -978,6 +978,9 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   tokenizes each prepared request before direct EngineCore submission. Gateway-generated
   KV retention hints are attached to the prepared text request using the upstream
   typed envelope; the shared frontend still owns rendering, detokenization, and output parsing.
+  With native per-tool history enabled, the adapter reads the parsed function name and
+  sends one bounded update on successful completion. The local scheduler extension
+  revises the existing hold on the scheduler thread.
 - **`pipeline.rs`, `pipeline/`** — `AgentPipeline`, the request-owned entry point for
   JSON, SSE, and normalized events. `RoundIngestion` owns the synchronous per-round semantic
   core; its `StreamRelay` (`relay.rs`, `relay/`) owns awaited, ordered client delivery

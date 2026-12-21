@@ -146,3 +146,34 @@ frontend’s prepared text request before EngineCore submission, retaining its
 existing renderer and output processor. The engine must implement the matching
 KV-hints protocol and retention executor. See
 [serving hints](../../docs/guides/serving-hints.md).
+
+### Per-tool retention scheduler
+
+The optional [per-tool history policy](../../docs/guides/serving-hints.md#per-tool-history)
+uses the pinned vLLM revision `1d73d5fae37d0b126365d1712760407f6f23d809`.
+The Python extension uses its scheduler and allocator internals. Use one
+local Unix engine with async scheduling and prefix caching. Set these variables
+in the native gateway process, starting in the repository root.
+
+```bash
+export PYTHONPATH="$PWD/crates/agentic-vllm/python${PYTHONPATH:+:$PYTHONPATH}"
+export AGENTIC_RETENTION_SOCKET="$(mktemp -d)/update.sock"
+```
+
+Append `"--async-scheduling", "--scheduler-cls", "agentic_tool_retention.ToolRetentionScheduler"`
+to the model's `engine_args`. Use a fresh socket path per engine in a directory
+owned by the engine user with mode 0700. The engine and gateway must share the
+path. An existing socket prevents a second engine from taking over.
+
+The adapter uses the parsed function name to look up prior waits. It leaves
+tool parameters and argument deltas unchanged. On successful completion it sends
+at most one small nonblocking datagram with the private attempt ID and bounded
+priority and TTL. The scheduler keeps a bounded snapshot of the completed
+request's eligible blocks. It drains updates on the scheduler thread before
+allocation, subtracts elapsed time and revises only the same session's live
+hold on a contiguous prefix. It never reserves a block or waits for the model.
+Idle periods can delay processing until the next scheduling step. The extension
+tracks up to 64 completed attempts and 16,384 eligible blocks per attempt.
+
+Run the allocator tests with the pinned vLLM interpreter in
+`crates/agentic-vllm/python` using `python -m unittest -v test_tool_retention`.

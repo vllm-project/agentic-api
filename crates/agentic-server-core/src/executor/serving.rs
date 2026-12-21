@@ -4,19 +4,18 @@ use chrono::Utc;
 
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::types::io::{InOutItem, InputItem};
-use crate::types::serving_policy::{ServingLifecycleEvent, ServingWaitKind};
+use crate::types::serving_policy::{ServingHintPolicy, ServingLifecycleEvent, ServingWaitKind};
 
 impl RequestContext {
     pub(super) fn prepare_serving_lifecycle(&mut self, exec: &ExecutionContext) {
-        if exec
+        let Some(policy) = exec
             .model_capabilities
             .for_model(&self.enriched_request.model)
             .and_then(|model| model.serving_hint_policy)
-            .is_none()
-        {
+        else {
             self.serving_lifecycle = None;
             return;
-        }
+        };
         if self.serving_lifecycle.is_some() {
             return;
         }
@@ -27,6 +26,13 @@ impl RequestContext {
                 .and_then(|parent| parent.metadata.serving_lifecycle.clone())
                 .unwrap_or_default(),
         );
+        if let Some(state) = &mut self.serving_lifecycle {
+            if policy == ServingHintPolicy::HistoryOnly {
+                state.tool_waits.get_or_insert_default();
+            } else {
+                state.tool_waits = None;
+            }
+        }
         let has_result = self.new_input_items.iter().any(|item| {
             matches!(
                 item,
@@ -53,7 +59,24 @@ impl RequestContext {
         let Some(state) = &mut self.serving_lifecycle else {
             return;
         };
-        state.observe(event, Utc::now().timestamp_millis());
+        let now = Utc::now().timestamp_millis();
+        if event == ServingLifecycleEvent::ToolResultsReceived
+            && let Some(wait) = state.wait
+            && wait.kind == ServingWaitKind::ClientTools
+            && let Some(waits) = &mut state.tool_waits
+            && let Some(elapsed) = now.checked_sub(wait.started_ms).and_then(|v| u64::try_from(v).ok())
+        {
+            let mut results = self.new_input_items.iter().filter_map(|item| match item {
+                InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(&output.call_id),
+                _ => None,
+            });
+            if let Some(id) = results.next()
+                && results.next().is_none()
+            {
+                waits.resolve(id, elapsed);
+            }
+        }
+        state.observe(event, now);
         tracing::info!(target: "agentic_api::serving_hints", response_id = %self.response_id,
             event = ?event, wait_samples = state.tool_wait_samples,
             observed_wait_ms = state.observed_tool_wait_ms, "serving lifecycle");

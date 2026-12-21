@@ -15,7 +15,7 @@ use crate::tool::{ToolRegistry, ToolSearchState};
 use crate::types::io::ToolChoice;
 use crate::types::io::{InputItem, InputMessage, MultiAgentAction};
 use crate::types::request_response::{ResponsePayload, ServingHintsBackend, UpstreamRequest, UpstreamTool};
-use crate::types::serving_policy::ServingLifecycleState;
+use crate::types::serving_policy::{ServingHintPolicy, ServingLifecycleState};
 use crate::utils::common::serialized_size_up_to;
 use std::sync::Arc;
 
@@ -142,7 +142,10 @@ async fn model_request<'a>(
         if explicit.is_none() {
             request.priority = Some(priority);
             if backend == Some(ServingHintsBackend::VllmKvHints) {
-                request.apply_vllm_retention_hints(decision, &ctx.response_id, retention_owner);
+                let history =
+                    (policy == ServingHintPolicy::HistoryOnly && offers_tools && exec_ctx.direct_inference.is_some())
+                        .then(|| state.tool_retention());
+                request.apply_vllm_retention_hints(decision, &ctx.response_id, retention_owner, history);
             }
         }
         tracing::info!(target: "agentic_api::serving_hints", response_id = %ctx.response_id,

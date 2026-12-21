@@ -21,6 +21,7 @@ use vllm_llm::EngineCoreLlm;
 use vllm_text::TextLlm;
 
 use crate::model_config::{ModelConfig, model_registry};
+use crate::retention::RetentionUpdate;
 use crate::{Result, events, prepare};
 
 /// Shared tokenizer, renderer, output parsers, and engine client for one model.
@@ -134,19 +135,21 @@ async fn connect_model(
 impl DirectInferenceBackend for VllmBackend {
     fn generate<'a>(
         &'a self,
-        request: UpstreamRequest<'a>,
+        mut request: UpstreamRequest<'a>,
         control: GenerationControl,
     ) -> BoxFuture<'a, ExecutorResult<EventStream>> {
         Box::pin(async move {
             // The shared chat facade currently initializes TextRequest.kv_hints
             // to None. Its public preparation API lets us attach the typed
             // engine envelope without duplicating rendering or output parsing.
-            let kv_hints = request
+            let mut kv_hints = request
                 .kv_hints
                 .as_ref()
                 .map(|hints| serde_json::to_value(hints).and_then(serde_json::from_value::<KvHintsEnvelope>))
                 .transpose()
                 .map_err(backend_error)?;
+            let retention = RetentionUpdate::prepare(&mut request, kv_hints.as_mut(), &control.request_id)
+                .map_err(|error| *error)?;
             let request = prepare::chat_request(
                 request,
                 &control.request_id,
@@ -169,7 +172,7 @@ impl DirectInferenceBackend for VllmBackend {
                     output.process(Box::pin(decoded.map_err(ChatError::from)))
                 } => result.map_err(request_error)?,
             };
-            Ok(events::convert(stream, control, Arc::clone(&self.chat)))
+            Ok(events::convert(stream, control, Arc::clone(&self.chat), retention))
         })
     }
 }

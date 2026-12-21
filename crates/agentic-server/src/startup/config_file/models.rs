@@ -70,6 +70,14 @@ impl ModelFileConfig {
                 path.display()
             )));
         }
+        if self.serving_hint_policy == Some(ServingHintPolicy::HistoryOnly)
+            && self.serving_hints_backend != Some(ServingHintsBackend::VllmKvHints)
+        {
+            return Err(Error::Config(format!(
+                "configuration file {}: model {model_id:?} requires serving_hints_backend = 'vllm_kv_hints' for per-tool retention",
+                path.display()
+            )));
+        }
         if let Some(tiers) = &self.service_tiers {
             if tiers.is_empty() {
                 return Err(Error::Config(format!(
@@ -114,9 +122,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lifecycle_policy_is_explicit_and_model_advice_is_not_a_supported_mode() {
-        for policy in ["baseline", "lifecycle"] {
-            let source = format!("serving_hint_policy = {policy:?}");
+    fn serving_policy_is_explicit_and_round_trips() {
+        for policy in ["baseline", "lifecycle", "history_only"] {
+            let source = format!("serving_hint_policy = {policy:?}\nserving_hints_backend = 'vllm_kv_hints'");
             let model: ModelFileConfig = toml::from_str(&source).unwrap();
             model.validate(Path::new("agentic.toml"), "test").unwrap();
             let restored: ModelFileConfig = toml::from_str(&toml::to_string(&model).unwrap()).unwrap();
@@ -125,7 +133,12 @@ mod tests {
                 model.serving_hint_policy
             );
         }
-        assert!(toml::from_str::<ModelFileConfig>("serving_hint_policy = 'model_advised'").is_err());
+        assert!(toml::from_str::<ModelFileConfig>("serving_hint_policy = 'unknown'").is_err());
+        for suffix in ["", "\nserving_hints_backend = 'vllm'"] {
+            let source = format!("serving_hint_policy = 'history_only'{suffix}");
+            let model = toml::from_str::<ModelFileConfig>(&source).unwrap();
+            assert!(model.validate(Path::new("agentic.toml"), "test").is_err());
+        }
         assert!(ModelFileConfig::default().serving_hint_policy.is_none());
     }
 
