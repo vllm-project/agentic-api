@@ -19,6 +19,22 @@ SPEC.loader.exec_module(benchmark)
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_profile_ttft_p70_excludes_warmup_and_requires_complete_samples(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            summary = {"request_count": {"avg": 3}, "time_to_first_token": {"unit": "ms", "p99": 98.4}}
+            (root / "profile_export_aiperf.json").write_text(json.dumps(summary))
+            rows = [{"metadata": {"benchmark_phase": phase},
+                     "metrics": {"time_to_first_token": {"value": value, "unit": "ms"}}}
+                    for phase, value in (("warmup", 999), ("profiling", 100), ("profiling", 10), ("profiling", 20))]
+            profile = root / "profile_export.jsonl"
+            profile.write_text("\n".join(map(json.dumps, rows)))
+            stats = benchmark.collect_result(root, 0)["metrics"]["time_to_first_token"]
+            self.assertAlmostEqual(stats["p70"], 52)
+            self.assertEqual(stats["p99"], 98.4)
+            profile.write_text("\n".join(map(json.dumps, rows[:-1])))
+            self.assertNotIn("p70", benchmark.collect_result(root, 0)["metrics"]["time_to_first_token"])
+
     def test_simulated_wait_configuration_rejects_shortcuts_and_stateless_replay(self):
         base = ["--cache-hints", "--native-url", "http://localhost:9066", "--model", "model",
                 "--traces-jsonl", "/tmp/traces.jsonl", "--max-context-length", "8192",
@@ -31,6 +47,21 @@ class BenchmarkTests(unittest.TestCase):
         for invalid in ("nan", "inf", "-1", "0"):
             with self.assertRaises(SystemExit):
                 benchmark.arguments(base + ["--simulated-tool-waits", invalid])
+
+    def test_hint_dry_run_and_alternating_order(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "traces.jsonl"
+            source.write_text('{"id":"trace","requests":[]}\n')
+            common = ["--cache-hints", "--native-url", "http://localhost:9066", "--model", "model",
+                      "--traces-jsonl", str(source), "--max-context-length", "8192", "--allow-cache-flush",
+                      "--legacy-tool-overlay", "--reset-command", "restart", "--transport", "http",
+                      "--concurrency", "8", "--repetitions", "2", "--dry-run", "--output", str(root / "out"),
+                      "--first", "baseline"]
+            policies = ["baseline", "hints"]
+            self.assertEqual(benchmark.main(common), 0)
+            plans = json.loads((root / "out" / "manifest.json").read_text())["plans"]
+            self.assertEqual([plan["arm"] for plan in plans], policies + policies[::-1])
 
     def test_remote_configuration_keeps_secrets_out_of_artifacts(self):
         with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"BENCHMARK_TOKEN": "test-secret"}):

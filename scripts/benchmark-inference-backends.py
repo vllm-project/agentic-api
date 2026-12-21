@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 
 from benchmark_cpu import interrupted, measure, process, summarize_samples
-from benchmark_cache_hints import cache_usage, reset_cache, tool_wait_usage
+from benchmark_cache_hints import cache_usage, linear_percentile, reset_cache, tool_wait_usage
 
 AGENTX_VERSION = "1.0.14"
 DATASET_SHA256 = "e39cd2ff3eba21d4a3664be51da743ac3d2149a1933898cafc7bfeac8147eeef"
@@ -89,6 +89,11 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
                         help="client transport(s) to compare; WebSocket requires --cache-hints")
     parser.add_argument("--idle-gap-cap", type=positive_int,
                         help="optionally shorten globally idle replay gaps to this many seconds; cache-hints preserves waits by default")
+    parser.add_argument("--freeinference-source", type=Path,
+                        help="FreeInference directory with conversion provenance, pinned index and downloaded shards")
+    parser.add_argument("--vllm-metrics-url", help="vLLM Prometheus endpoint to snapshot at profiling boundaries")
+    parser.add_argument("--native-frontend-pid-file", type=Path,
+                        help="read the local native gateway PID after each synchronous reset")
     parser.add_argument("--simulated-tool-waits", type=positive_seconds, nargs="+",
                         help="synthetic minimum tool waits in seconds, assigned deterministically per continuation; longer trace gaps are preserved")
     parser.add_argument("--reset-url", help="dedicated engine cache reset URL (POST before each cache-hints arm)")
@@ -152,6 +157,16 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--compact-threshold requires stored --cache-hints replay")
     if args.min_output_tokens != 64 and (not args.cache_hints or args.stateless_replay):
         parser.error("--min-output-tokens requires stored --cache-hints replay")
+    if args.freeinference_source and (not args.cache_hints or args.stateless_replay or args.idle_gap_cap
+                                      or args.simulated_tool_waits or args.legacy_tool_overlay):
+        parser.error("--freeinference-source requires stored --cache-hints with unmodified recorded gaps and tools")
+    if args.native_frontend_pid_file and (not args.cache_hints or not args.native_url or args.native_frontend):
+        parser.error("--native-frontend-pid-file requires --cache-hints, --native-url and no --native-frontend")
+    if args.vllm_metrics_url:
+        parsed = urllib.parse.urlsplit(args.vllm_metrics_url)
+        if (not args.cache_hints or parsed.scheme not in ("http", "https") or not parsed.hostname
+                or parsed.username or parsed.password or parsed.fragment or parsed.query):
+            parser.error("--vllm-metrics-url requires --cache-hints and an HTTP(S) URL without credentials")
     if args.idle_gap_cap is not None and not args.cache_hints:
         parser.error("--idle-gap-cap requires --cache-hints")
     if args.simulated_tool_waits is not None:
@@ -306,6 +321,31 @@ def run_process(argv: list[str], log: Path, env: dict[str, str], timeout: int) -
                     process.wait()
 
 
+def _add_profile_p70(directory: Path, metrics: dict, successful: int) -> None:
+    """AgentX omits p70. Use linear interpolation on complete profiling samples."""
+    keys = [k for k in ("time_to_first_token", "inter_token_latency") if metrics.get(k) and "p70" not in metrics[k]]
+    profile = directory / "profile_export.jsonl"
+    if not keys or not successful or not profile.is_file():
+        return
+    samples = {k: [] for k in keys}
+    with profile.open() as stream:
+        for line in stream:
+            record = json.loads(line)
+            if record.get("metadata", {}).get("benchmark_phase") != "profiling":
+                continue
+            for key in keys:
+                sample = record.get("metrics", {}).get(key) or {}
+                value = sample.get("value")
+                if (sample.get("unit") == metrics[key].get("unit")
+                        and isinstance(value, (int, float)) and math.isfinite(value)):
+                    samples[key].append(value)
+    for key, values in samples.items():
+        if len(values) != successful or len(values) != metrics[key].get("count", successful):
+            continue
+        values.sort()
+        metrics[key]["p70"] = linear_percentile(values, .7)
+
+
 def collect_result(directory: Path, returncode: int) -> dict:
     path = directory / "profile_export_aiperf.json"
     result = {"returncode": returncode, "status": "failed", "metrics": {}, "problems": []}
@@ -317,6 +357,7 @@ def collect_result(directory: Path, returncode: int) -> dict:
                    "metadata": data.get("metadata", {}), "error_summary": data.get("error_summary"),
                    "was_cancelled": data.get("was_cancelled", False), "summary": str(path)})
     successful = data.get("request_count", {}).get("avg", 0) or 0
+    _add_profile_p70(directory, result["metrics"], successful)
 
     errors = data.get("error_request_count", {}).get("avg", 0) or 0
     overflows = data.get("context_overflow_count", {}).get("avg", 0) or 0
@@ -411,8 +452,8 @@ def report(output: Path, runs: list[dict]) -> None:
         "Smoke runs are integration validation only, not performance conclusions.", "",
     ]
     latency_lines = [
-        "| Run | Status | Requests | Errors | Output length mismatches | TTFT p50 | TTFT p95 | ITL p50 | Output tokens/s |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Run | Status | Requests | Errors | Output length mismatches | TTFT p50 | TTFT p70 | TTFT p95 | TTFT p99 | ITL p50 | ITL p70 | ITL p95 | ITL p99 | Output tokens/s |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for run in runs:
         metrics = run.get("metrics", {})
@@ -424,8 +465,28 @@ def report(output: Path, runs: list[dict]) -> None:
             return f"{value:.3f} {metric.get('unit', '')}".strip()
         latency_lines.append(f"| {run['name']} | {run['status']} | {run.get('successful_requests', 'n/a')} | "
                      f"{run.get('failed_requests', 'n/a')} | {cell('osl_mismatch_count')} | {cell('time_to_first_token', 'p50')} | "
-                     f"{cell('time_to_first_token', 'p95')} | {cell('inter_token_latency', 'p50')} | "
-                     f"{cell('output_token_throughput')} |")
+                     f"{cell('time_to_first_token', 'p70')} | {cell('time_to_first_token', 'p95')} | "
+                     f"{cell('time_to_first_token', 'p99')} | {cell('inter_token_latency', 'p50')} | "
+                     f"{cell('inter_token_latency', 'p70')} | {cell('inter_token_latency', 'p95')} | "
+                     f"{cell('inter_token_latency', 'p99')} | {cell('output_token_throughput')} |")
+    if any("vllm" in run for run in runs):
+        lines += ["", "## vLLM inference", "",
+                  "Each generation is counted, including summaries. Latency percentiles are histogram estimates.",
+                  "Rates use the first profiling request to the final completion, including drain.", "",
+                  "| Run | Generations | Requests/s | Output tokens/s | Cached/input | TTFT p50/p70/p95/p99 s | "
+                  "Queue p50/p70/p95/p99 s | Prefill p50/p70/p95/p99 s | Generation latency p50/p70/p95/p99 s |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+        for run in runs:
+            if engine := run.get("vllm"):
+                hist = engine["histogram_estimates_seconds"]
+                cells = []
+                for key in ("time_to_first_token_seconds", "request_queue_time_seconds", "request_prefill_time_seconds",
+                            "e2e_request_latency_seconds"):
+                    cells.append(" / ".join(f"{v:.3f}" if v is not None else "n/a"
+                                            for v in (hist[key].get(q) for q in ("p50", "p70", "p95", "p99"))))
+                lines.append(f"| {run['name']} | {engine['requests']} | {engine['requests_per_second']:.4f} | "
+                             f"{engine['generated_tokens_per_second']:.2f} | {engine['hit_rate']:.2%} | "
+                             + " | ".join(cells) + " |")
     if any("cache" in run for run in runs):
         lines += ["", "## Observed server cache usage", "",
                   "Token hit rate = sum(cached input tokens) / sum(input tokens), profiling requests only.",
@@ -438,6 +499,16 @@ def report(output: Path, runs: list[dict]) -> None:
                 lines.append(f"| {run['name']} | {cache['requests']} | {cache['cached_tokens']} | "
                              f"{cache['input_tokens']} | {cache['token_hit_rate']:.2%} | "
                              f"{cache.get('ttft_requests', 'n/a')} | {cache.get('empty_length_limited_responses', 0)} |")
+    if any("per_request_hit_rate" in run.get("cache", {}) for run in runs):
+        lines += ["", "### Per-request KV-cache hit rates", "",
+                  "Each request contributes one cached input / total input fraction with equal weight. "
+                  "Percentiles use linear interpolation. The overall token hit rate above weights by input length.", "",
+                  "| Run | Requests | Mean | p50 | p70 | p95 | p99 |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+        for run in runs:
+            if rates := run.get("cache", {}).get("per_request_hit_rate"):
+                cells = " | ".join(f"{rates[key]:.2%}" for key in ("mean", "p50", "p70", "p95", "p99"))
+                lines.append(f"| {run['name']} | {run['cache']['requests']} | {cells} |")
     if any("tool_waits" in run for run in runs):
         lines += ["", "## Verified simulated tool waits", "",
                   "Waits are measured from the completed live call to its matching output request.",
@@ -464,7 +535,7 @@ def report(output: Path, runs: list[dict]) -> None:
             cost = f"{cpu['frontend_cpu_seconds'] * 1000 / count:.2f}" if count else "n/a"
             lines.append(f"| {run['name']} | {run['status']} | {count} | {cpu['frontend_cpu_seconds']:.3f} | "
                          f"{cost} | {cpu['frontend_mean_cores']:.3f} | {cpu['frontend_peak_sum_rss_mib']:.1f} |")
-    lines += ["", "## Inference replay diagnostics", "", *latency_lines]
+    lines += ["", "## Client end-to-end replay diagnostics", "", *latency_lines]
     for run in runs:
         for problem in run.get("problems", []) + run.get("limitations", []):
             lines.append("")
@@ -490,6 +561,13 @@ def main(argv: list[str] | None = None) -> int:
            if not key.startswith(("AIPERF_", "AGENTIC_CACHE_HINTS_"))}
     lifecycle = args.cache_hints and not args.stateless_replay
     env["AIPERF_DATASET_WEKA_TOOL_SHAPED_MESSAGES"] = str(args.cache_hints and not lifecycle).lower()
+    if args.freeinference_source:
+        from benchmark_freeinference import prepare_freeinference
+
+        tools = prepare_freeinference(args.freeinference_source, args.output, dataset)
+        dataset["freeinference"] = tools
+        env["AGENTIC_CACHE_HINTS_FREEINFERENCE"] = tools["file"]
+        env["AIPERF_DATASET_MMAP_CACHE_ENABLED"] = "false"
     if args.simulated_tool_waits is not None:
         env["AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS"] = json.dumps(args.simulated_tool_waits)
         env["AGENTIC_CACHE_HINTS_SEED"] = str(args.seed)
@@ -502,7 +580,8 @@ def main(argv: list[str] | None = None) -> int:
                 "tool_wait_policy": {"mode": "synthetic_minimum" if args.simulated_tool_waits else "recorded_gaps",
                                      "minimum_seconds": args.simulated_tool_waits,
                                      "seed": args.seed, "warmup": "AgentX accelerated warmup and handoff"},
-                "output_policy": (("strict ready=true calls" if args.simulated_tool_waits else "strict empty-argument calls")
+                "output_policy": (("FreeInference named calls with sanitized arguments" if args.freeinference_source else
+                                   "strict ready=true calls" if args.simulated_tool_waits else "strict empty-argument calls")
                                   + f" and final completion marker; EOS enabled; minimum {args.min_output_tokens} tokens"
                                   if lifecycle else "recorded decode budgets with ignore_eos"),
                 "token_counts": "server usage" if lifecycle else "client tokenizer",
@@ -554,6 +633,10 @@ def main(argv: list[str] | None = None) -> int:
                     arm["models"] = probe(arm["url"], args.model, api_key)
                     write_json(args.output / "manifest.json", manifest)
                     run_env["AGENTIC_CACHE_HINTS_ARM"] = plan["arm"]
+                    if args.native_frontend_pid_file:
+                        frontend = [("native-gateway", int(args.native_frontend_pid_file.read_text().strip()))]
+                    if args.vllm_metrics_url:
+                        run_env["AGENTIC_CACHE_HINTS_METRICS_URL"] = args.vllm_metrics_url
                     run_env["AGENTIC_CACHE_HINTS_AUDIT_DIR"] = str(directory)
                     run_env["AGENTIC_CACHE_HINTS_LEGACY_TOOL_OVERLAY"] = str(args.legacy_tool_overlay).lower()
                     run_env["AGENTIC_CACHE_HINTS_TOOL_LIFECYCLE"] = str(lifecycle).lower()
@@ -569,8 +652,14 @@ def main(argv: list[str] | None = None) -> int:
                     directory.mkdir()
                     code = run_process(plan["command"], directory / "agentx.log", run_env, args.wall_timeout)
                 result = collect_result(directory, code)
-                if args.simulated_tool_waits is not None:
-                    result["tool_waits"] = tool_wait_usage(directory)
+                if args.vllm_metrics_url:
+                    with urllib.request.urlopen(args.vllm_metrics_url, timeout=15) as response:
+                        (directory / "vllm-after.prom").write_bytes(response.read())
+                    for stage in ("before", "after"):
+                        if b"vllm:time_to_first_token_seconds_count" not in (directory / f"vllm-{stage}.prom").read_bytes():
+                            raise ValueError(f"missing vLLM TTFT histogram in {stage} scrape")
+                if args.simulated_tool_waits is not None or args.freeinference_source:
+                    result["tool_waits"] = tool_wait_usage(directory, freeinference=bool(args.freeinference_source))
                 if args.cache_hints:
                     result["cache"] = cache_usage(directory, result.get("successful_requests", 0), tool_lifecycle=lifecycle)
                     if not lifecycle:
@@ -591,6 +680,10 @@ def main(argv: list[str] | None = None) -> int:
                     if result["status"] in ("ok", "partial_ttft") and result["cpu"]["profiling_records"] != expected:
                         result["status"] = "failed"
                         result["problems"].append("profiling record count differs from the successful request count")
+                if args.vllm_metrics_url:
+                    from benchmark_vllm_metrics import engine_metrics
+
+                    result["vllm"] = engine_metrics(directory)
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 # CPU attribution must not discard already-collected AgentX diagnostics.
                 result["status"] = "failed"

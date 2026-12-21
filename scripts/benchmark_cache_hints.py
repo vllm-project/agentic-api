@@ -71,6 +71,14 @@ def empty_truncations(directory: Path, failed_ids: set[str]) -> dict:
     return verified
 
 
+def linear_percentile(ordered: list[float], fraction: float) -> float:
+    """Interpolate between adjacent observations, using the AgentX sample convention."""
+    pos = fraction * (len(ordered) - 1)
+    low = int(pos)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (pos - low) * (ordered[high] - ordered[low])
+
+
 def cache_usage(directory: Path, expected_requests: int, *, tool_lifecycle: bool = False) -> dict:
     audits = [json.loads(line) for path in directory.glob("payload-audit-*.jsonl")
               for line in path.read_text().splitlines()]
@@ -81,7 +89,8 @@ def cache_usage(directory: Path, expected_requests: int, *, tool_lifecycle: bool
     if tool_lifecycle and any(
         not item.get("tool_lifecycle") or not item.get("store")
         or (item.get("previous_response_id") and (
-            item["function_outputs"] != 1 or item["function_calls"] or item["input_items"] != 1))
+            item["function_outputs"] != 1 or item["function_calls"]
+            or item["input_items"] != (2 if item.get("source_task") else 1)))
         or (item["function_outputs"] and not item.get("previous_response_id"))
         for item in audits
     ):
@@ -103,7 +112,7 @@ def cache_usage(directory: Path, expected_requests: int, *, tool_lifecycle: bool
             metrics = record.get("metrics", {})
             prompt = metrics.get("usage_prompt_tokens", {}).get("value")
             cached = metrics.get("usage_prompt_cache_read_tokens", {}).get("value")
-            if not isinstance(prompt, int) or not isinstance(cached, int) or not 0 <= cached <= prompt:
+            if type(prompt) is not int or type(cached) is not int or not 0 <= cached <= prompt:
                 raise ValueError("missing/invalid server cache usage on a profiling request")
             records.append({"metadata": metadata, "input_tokens": prompt, "cached_tokens": cached,
                             "ttft": metrics.get("time_to_first_token")})
@@ -113,11 +122,17 @@ def cache_usage(directory: Path, expected_requests: int, *, tool_lifecycle: bool
     records.extend(truncated.values())
     prompt = sum(record["input_tokens"] for record in records)
     cached = sum(record["cached_tokens"] for record in records)
-    if prompt <= 0:
-        raise ValueError("no server input tokens in profiling records")
+    if any(record["input_tokens"] <= 0 for record in records):
+        raise ValueError("no server input tokens on a profiling request")
+    for record in records:
+        record["token_hit_rate"] = record["cached_tokens"] / record["input_tokens"]
+    rates = sorted(record["token_hit_rate"] for record in records)
+    distribution = {f"p{p}": linear_percentile(rates, p / 100) for p in (50, 70, 95, 99)}
+    distribution["mean"] = sum(rates) / len(rates)
     (directory / "cache-requests.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
     return {"requests": len(records), "input_tokens": prompt, "cached_tokens": cached,
             "token_hit_rate": cached / prompt, "source": "verified profiling response usage",
+            "per_request_hit_rate": distribution,
             "content_requests": expected_requests, "empty_length_limited_responses": len(truncated),
             "failed_profiling_requests_excluded": failed - len(truncated),
             "ttft_requests": sum(record["ttft"] is not None for record in records),
@@ -128,13 +143,22 @@ def cache_usage(directory: Path, expected_requests: int, *, tool_lifecycle: bool
                 item["last_input_type"] == "function_call_output" for item in audits)}
 
 
-def tool_wait_usage(directory: Path) -> dict:
+def tool_wait_usage(directory: Path, *, freeinference: bool = False) -> dict:
     """Validate simulated waits against completed calls, independently of cache gains."""
     rows = [json.loads(line) for path in directory.glob("tool-timing-*.jsonl")
             for line in path.read_text().splitlines()]
+    if freeinference:
+        audited = [json.loads(line)["request_id"] for path in directory.glob("payload-audit-*.jsonl")
+                   for line in path.read_text().splitlines()]
+        if not audited or sorted(audited) != sorted(row["request_id"] for row in rows):
+            raise ValueError("missing FreeInference request timing evidence")
+        for row in rows:
+            if row["status"] != "completed" or not row.get("source_call_matches") or not row.get("response_id"):
+                raise ValueError(f"incomplete or mismatched FreeInference call for request {row['request_id']}")
     by_response = {row["response_id"]: row for row in rows if row.get("response_id")}
     waits = []
     categories = {}
+    names = {}
     handoffs = 0
     for row in rows:
         if row["phase"] != "profiling" or not row.get("previous_response_id"):
@@ -146,7 +170,10 @@ def tool_wait_usage(directory: Path) -> dict:
                 or previous["conversation_id"] != row["conversation_id"]):
             raise ValueError("simulated tool output does not match a completed live call")
         annotation = previous.get("next_tool")
-        if not annotation or annotation.get("provenance") != "synthetic":
+        if freeinference and (previous["source_trace_id"] != row["source_trace_id"]
+                              or previous["turn_index"] + 1 != row["turn_index"]):
+            raise ValueError("FreeInference continuation skipped or changed source turns")
+        if not annotation or annotation.get("provenance") != ("freeinference" if freeinference else "synthetic"):
             raise ValueError("missing simulated tool annotation")
         elapsed_ms = (row["request_start_ns"] - previous["response_end_ns"]) / 1e6
         if elapsed_ms < 0:
@@ -161,11 +188,17 @@ def tool_wait_usage(directory: Path) -> dict:
         waits.append(elapsed_ms)
         category = annotation["tool_category"]
         categories[category] = categories.get(category, 0) + 1
+        if freeinference:
+            name = annotation["name"]
+            names[name] = names.get(name, 0) + 1
     if not waits:
         raise ValueError("no simulated tool waits between profiling responses were verified")
-    return {"verified_waits": len(waits), "warmup_handoffs": handoffs,
-            "minimum_observed_ms": min(waits), "median_observed_ms": median(waits),
-            "maximum_observed_ms": max(waits), "tool_categories": categories}
+    result = {"verified_waits": len(waits), "warmup_handoffs": handoffs,
+              "minimum_observed_ms": min(waits), "median_observed_ms": median(waits),
+              "maximum_observed_ms": max(waits), "tool_categories": categories}
+    if freeinference:
+        result["verified_tool_names"] = names
+    return result
 
 
 TOKEN_EVENTS = {

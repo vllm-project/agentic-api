@@ -101,3 +101,65 @@ of the requested budget; they have no TTFT sample. These runs are labelled
 
 See [benchmark guide](../../docs/guides/serving-hints-benchmark.md) for commands and
 interpretation. Live multi-agent cassette scenarios remain a separate execution test.
+
+## Replay named FreeInference functions
+
+For the converted FreeInference cohort, use `--freeinference-source DIR` alongside
+`--traces-jsonl DIR/cohort.jsonl --cache-hints`. Run the benchmark script with the
+plugin environment's Python. The directory contains the conversion's
+`provenance.json` (cohort SHA-256, source sessions and steps), `pinned-index.json`
+(relative shard paths and SHA-256 values), and the original
+`release/*/traces/*.jsonl.zst` shards. A dry run verifies these inputs and writes
+`freeinference-tools.json` with the selected calls. Protect that file like the
+source dataset. This mode accepts linear, append-only segments with one linked
+tool return at a time. Unknown functions, unsupported arguments, changed
+catalogs, subagents and ambiguous joins fail validation.
+
+The gateway sees a fixed subset of the session's available function names and
+reconstructed parameter definitions for supported tools. Values are sanitized
+strings from the public release, including placeholders. The task at the end
+of the input asks the model to reproduce just the current call. A continuation
+provides the live call's output followed by that short user task so automatic
+compaction preserves it. There are no extra instructions about retention.
+This measures replay with a prescribed action. It does not assess autonomous tool selection.
+AgentX checks the generated name, arguments and call ID. A mismatch fails the run.
+The recorded gap ends at the next model request and includes orchestration.
+No command, browser action or other tool is executed. Output text remains synthetic.
+Omit `--legacy-tool-overlay`, `--simulated-tool-waits`, `--stateless-replay`
+and `--idle-gap-cap` in this mode.
+
+### Compare retention policies and collect inference metrics
+
+For a history comparison, configure the native gateway with
+`serving_hint_policy = 'history_only'` and `serving_hints_backend = 'vllm_kv_hints'`.
+Follow the [native scheduler instructions](../../crates/agentic-vllm/README.md#per-tool-retention-scheduler).
+Run the existing paired benchmark with `--cache-hints --native-url URL`.
+The baseline sends explicit priority zero. The hints arm lets the gateway set
+priority and TTL. Use the same synchronous reset command before both arms.
+It must leave the dedicated engine ready for requests. Repetitions alternate
+the order. Client TTFT and inter-token latency include p50, p70, p95 and
+p99. The runner derives p70 from the complete per-request profiling export
+when AgentX omits it. Incomplete or mixed-unit samples leave it unavailable.
+
+The reset script may write its new gateway PID to `--native-frontend-pid-file PATH`
+for the existing Linux CPU sampler. That PID includes any in-process model
+frontend work and excludes separate engine workers.
+
+The overall KV-cache hit rate divides the sum of server-reported cached
+input tokens by the sum of input tokens. The per-request table instead
+computes `usage.input_tokens_details.cached_tokens / usage.input_tokens`
+on each profiling response, then reports the unweighted mean and linearly
+interpolated p50, p70, p95 and p99. Each request contributes one observation.
+Both use server counts and exclude warmup. Missing usage or an empty
+denominator is an error.
+
+If the deployment exports vLLM Prometheus metrics, add
+`--vllm-metrics-url http://127.0.0.1:PORT/metrics`. The native headless engine
+requires an exporter for its vLLM registry. The inference URL still points at the
+gateway. On Linux the first profiling worker takes a locked snapshot after warmup
+and before dispatch. The runner takes a second one after drain. Use a dedicated
+engine without unrelated traffic. The report counts all model generations,
+including summaries, and interpolates histogram percentiles from the difference
+between the two scrapes. An unbounded percentile is shown as unavailable.
+TTFT on the inference side includes queueing. Client TTFT includes gateway
+processing and any internal generations before the first streamed content.

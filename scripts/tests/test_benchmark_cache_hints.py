@@ -137,6 +137,17 @@ class CacheTests(unittest.TestCase):
             result = cache_usage(root, 2)
             self.assertEqual(result["token_hit_rate"], 0.5)
             self.assertEqual(result["input_tokens"], 400)
+            rates = result["per_request_hit_rate"]
+            self.assertAlmostEqual(rates["mean"], 1 / 3)
+            for percentile in (50, 70, 95, 99):
+                self.assertAlmostEqual(rates[f"p{percentile}"], (2 / 3) * percentile / 100)
+            saved = [json.loads(line) for line in (root / "cache-requests.jsonl").read_text().splitlines()]
+            self.assertEqual([x["token_hit_rate"] for x in saved], [0, 2 / 3])
+            rows[1]["metrics"]["usage_prompt_tokens"]["value"] = 0
+            path.write_text("\n".join(map(json.dumps, rows)))
+            with self.assertRaisesRegex(ValueError, "no server input tokens"):
+                cache_usage(root, 2)
+            rows[1]["metrics"]["usage_prompt_tokens"]["value"] = 100
             self.assertEqual(result["requests_with_cached_tokens"], 1)
             rows.insert(1, {"metadata": {"benchmark_phase": "profiling"},
                             "error": {"type": "InvalidInferenceResultError"}, "metrics": {}})

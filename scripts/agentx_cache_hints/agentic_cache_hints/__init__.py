@@ -1,12 +1,13 @@
 """AgentX endpoint extension; keeps its loader, scheduler and streaming metrics intact."""
-import os
 import json
+import os
+import urllib.request
 from pathlib import Path
 
 from aiperf.endpoints.openai_responses import ResponsesEndpoint
 from aiperf.common.models import ParsedResponse
 
-from . import lifecycle
+from . import freeinference, lifecycle
 
 
 def responses_tool_items(messages):
@@ -65,6 +66,22 @@ def legacy_tool_overlay(messages):
     return result
 
 
+def snapshot_after_warmup(directory):
+    """Serialize the first post-warmup scrape before workers send profiling traffic."""
+    import fcntl
+
+    path = Path(directory) / "vllm-before.prom"
+    if path.exists():
+        return
+    with path.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not path.exists():
+            with urllib.request.urlopen(os.environ["AGENTIC_CACHE_HINTS_METRICS_URL"], timeout=15) as response:
+                temp = path.with_suffix(".part")
+                temp.write_bytes(response.read())
+                temp.replace(path)
+
+
 class ServingHintsResponsesEndpoint(ResponsesEndpoint):
     """Enable native Responses tool pairs only for the explicitly selected A/B run."""
 
@@ -83,9 +100,13 @@ class ServingHintsResponsesEndpoint(ResponsesEndpoint):
             payload["input"] = responses_tool_items(messages)
         payload["cache_salt"] = "agentx-cache-retention-user"
         payload["session_id"] = f"{request_info.root_correlation_id or 'root'}/{request_info.conversation_id}"
-        payload["tools"] = [{"type": "function", "name": "recorded_tool", "strict": lifecycle.enabled(),
-                             "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}]
-        if os.environ.get("AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS"):
+        plan = freeinference.plan_for(request_info)
+        if plan:
+            freeinference.configure(payload, request_info, plan)
+        else:
+            payload["tools"] = [{"type": "function", "name": "recorded_tool", "strict": lifecycle.enabled(),
+                                 "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}]
+        if not plan and os.environ.get("AGENTIC_CACHE_HINTS_SIMULATED_TOOL_WAITS"):
             # A bounded nonempty argument gives live models an explicit completion
             # target. Categories/durations remain benchmark annotations, not hints.
             payload["tools"][0]["parameters"].update(
@@ -95,8 +116,11 @@ class ServingHintsResponsesEndpoint(ResponsesEndpoint):
         else:
             payload.pop("priority", None)  # Exercise the gateway's per-round policy.
         if directory := os.environ.get("AGENTIC_CACHE_HINTS_AUDIT_DIR"):
+            if os.environ.get("AGENTIC_CACHE_HINTS_METRICS_URL") and str(request_info.credit_phase) == "profiling":
+                snapshot_after_warmup(directory)
             audit = {"arm": arm, "legacy_synthetic_tool_overlay": overlay and not lifecycle.enabled(),
                      "tool_lifecycle": lifecycle.enabled(),
+                     "source_task": bool(plan and request_info.previous_response_id and not request_info.is_final_turn),
                      "store": payload.get("store", False), "input_items": len(payload["input"]),
                      "previous_response_id": payload.get("previous_response_id"),
                      "source_trace_id": getattr(request_info, "source_trace_id", None),
@@ -109,7 +133,9 @@ class ServingHintsResponsesEndpoint(ResponsesEndpoint):
                      "function_outputs": sum(item.get("type") == "function_call_output" for item in payload["input"]),
                      "last_input_type": payload["input"][-1].get("type", "message")}
             if payload.get("previous_response_id"):
-                audit["simulated_tool"] = lifecycle.simulated_tool(request_info.conversation_id, request_info.turn_index)
+                audit["simulated_tool"] = (freeinference.annotation(plan["calls"][request_info.turn_index - 1])
+                                           if plan else lifecycle.simulated_tool(request_info.conversation_id,
+                                                                                request_info.turn_index))
                 audit["scheduled_delay_ms"] = request_info.turns[-1].delay
             with (Path(directory) / f"payload-audit-{os.getpid()}.jsonl").open("a") as stream:
                 stream.write(json.dumps(audit) + "\n")
