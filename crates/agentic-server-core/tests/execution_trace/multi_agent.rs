@@ -302,7 +302,7 @@ fn assert_replaced_upstream_headers(traces: &Traces, clients: &[&SpanData], head
     assert_eq!(observed_traceparents, expected_traceparents);
 }
 
-fn assert_multi_agent_trace_tree(traces: &Traces, spans: &[SpanData], headers: &[HeaderMap], expect_compact: bool) {
+fn assert_multi_agent_trace_tree(traces: &Traces, spans: &[SpanData], headers: &[HeaderMap]) {
     trace_attributes::assert_allowed(
         spans,
         &[
@@ -359,24 +359,20 @@ fn assert_multi_agent_trace_tree(traces: &Traces, spans: &[SpanData], headers: &
         attribute(tools[0], "agentic.tool.type"),
         Some(&Value::from("web_search"))
     );
-    if expect_compact {
+    assert_eq!(
+        compactions.len(),
+        5,
+        "expected 3 root + 2 subagent automatic compactions"
+    );
+    for compaction in &compactions {
         assert_eq!(
-            compactions.len(),
-            5,
-            "expected 3 root + 2 subagent automatic compactions"
+            attribute(compaction, "agentic.compaction.operation"),
+            Some(&Value::from("summarize"))
         );
-        for compaction in &compactions {
-            assert_eq!(
-                attribute(compaction, "agentic.compaction.operation"),
-                Some(&Value::from("summarize"))
-            );
-            assert_eq!(
-                attribute(compaction, "agentic.compaction.trigger"),
-                Some(&Value::from("context_management"))
-            );
-        }
-    } else {
-        assert!(compactions.is_empty(), "unexpected compaction span");
+        assert_eq!(
+            attribute(compaction, "agentic.compaction.trigger"),
+            Some(&Value::from("context_management"))
+        );
     }
 
     for span in [rehydrate, persist]
@@ -444,7 +440,7 @@ async fn multi_agent_blocking_propagates_execute_span_to_rounds_tools_compaction
     let execute = spans.iter().find(|span| span.name == "agentic.execute").unwrap();
     assert_execute_attributes(execute, false, "completed", "delivered");
     let headers = upstream.request_headers().await;
-    assert_multi_agent_trace_tree(&traces, &spans, &headers, true);
+    assert_multi_agent_trace_tree(&traces, &spans, &headers);
 }
 
 #[tokio::test]
@@ -477,7 +473,7 @@ async fn multi_agent_stream_keeps_execute_parent_when_polled_under_unrelated_spa
     let execute = spans.iter().find(|span| span.name == "agentic.execute").unwrap();
     assert_execute_attributes(execute, true, "completed", "delivered");
     let headers = upstream.request_headers().await;
-    assert_multi_agent_trace_tree(&traces, &spans, &headers, true);
+    assert_multi_agent_trace_tree(&traces, &spans, &headers);
 }
 
 #[tokio::test]
@@ -584,7 +580,7 @@ async fn multi_agent_retained_propagates_rehydrate_and_stages_when_prepared_outs
     let execute = spans.iter().find(|span| span.name == "agentic.execute").unwrap();
     assert_execute_attributes(execute, true, "completed", "delivered");
     let headers = upstream.request_headers().await;
-    assert_multi_agent_trace_tree(&traces, &spans, &headers, true);
+    assert_multi_agent_trace_tree(&traces, &spans, &headers);
 }
 
 #[tokio::test]

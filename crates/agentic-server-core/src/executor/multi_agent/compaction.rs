@@ -46,7 +46,7 @@ impl CompactionPlan {
         if estimate_history_tokens(history) <= threshold {
             return Ok(None);
         }
-        Self::with_trigger(
+        Self::resolved_prefix(
             agent,
             generation,
             history,
@@ -56,16 +56,7 @@ impl CompactionPlan {
     }
 
     /// Capture only the resolved prefix; pending calls remain outside the snapshot.
-    pub(in crate::executor) fn prepare_explicit(
-        agent: &AgentIdentity,
-        generation: u64,
-        history: &[InputItem],
-        request: &RequestPayload,
-    ) -> ExecutorResult<Option<Self>> {
-        Self::with_trigger(agent, generation, history, request, CompactionTrigger::InputItem)
-    }
-
-    fn with_trigger(
+    pub(in crate::executor) fn resolved_prefix(
         agent: &AgentIdentity,
         generation: u64,
         history: &[InputItem],
