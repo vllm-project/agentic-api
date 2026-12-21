@@ -177,8 +177,9 @@ fresh database before upgrading; no automatic reset or history migration is perf
 
 Migration `0015_response_tenant_scoping.sql` assigns responses written before tenant scoping to `default_tenant`,
 because those rows record no owner. Shared-API-key and unauthenticated deployments keep access; an OIDC principal
-receives not-found for its pre-upgrade responses until an operator reassigns them with
+receives not-found for its pre-upgrade responses and conversations until an operator reassigns them with
 `agentic-server reassign-tenant --database-url "$DATABASE_URL" --issuer <issuer> --subject <subject> --response-id <id>`
+or `--conversation-id <id>`
 (see the [Kubernetes migration policy](kubernetes.md#choose-a-migration-policy) for the command's safety rules).
 
 The separate legacy-history cutoff is migration **9**. Before migrating, startup checks whether a database's latest

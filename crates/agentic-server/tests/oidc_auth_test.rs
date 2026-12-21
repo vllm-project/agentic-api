@@ -1741,6 +1741,121 @@ async fn pre_upgrade_response_is_recovered_by_operator_reassignment() {
     fixture.close().await;
 }
 
+#[allow(clippy::too_many_lines)]
+#[tokio::test]
+async fn pre_upgrade_conversation_is_recovered_by_operator_reassignment() {
+    let fixture = gateway_with_responses_upstream().await;
+    let pool = std::sync::Arc::new(fixture.exec.storage_pool().unwrap().clone());
+    let conversations = agentic_core::storage::ConversationStore::new(std::sync::Arc::clone(&pool));
+    let conversation = conversations
+        .create(
+            "default_tenant",
+            &agentic_core::types::conversations::ConversationMetadata::new(),
+            &[],
+        )
+        .await
+        .unwrap();
+    let conversation_id = conversation.conversation_id.clone();
+    let checkpoint = conversations
+        .rehydrate("default_tenant", &conversation_id)
+        .await
+        .unwrap()
+        .checkpoint;
+    let snapshot: agentic_core::types::request_response::ResponsePayload = serde_json::from_value(json!({
+        "id": "resp_legacy_turn", "object": "response", "created_at": 123,
+        "model": "test-model", "status": "completed", "output": []
+    }))
+    .unwrap();
+    let legacy_item: agentic_core::types::io::InOutItem = serde_json::from_value(json!({
+        "type": "message", "role": "user", "content": "written before scoping"
+    }))
+    .unwrap();
+    conversations
+        .persist(
+            "default_tenant",
+            &conversation_id,
+            &checkpoint,
+            "resp_legacy_turn",
+            vec![legacy_item],
+            Some(&snapshot),
+            &agentic_core::storage::ResponseMetadata::default(),
+        )
+        .await
+        .unwrap();
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{}", fixture.gateway.address);
+    let owner = fixture.owner_token();
+    let other = other_principal_token(&fixture.issuer, &fixture.private_key);
+    let continuation = |token: &str| {
+        client
+            .post(format!("{base}/v1/responses"))
+            .bearer_auth(token)
+            .json(&json!({
+                "model": "test-model",
+                "input": "continue",
+                "conversation": conversation_id,
+                "store": true,
+                "stream": false
+            }))
+    };
+    let paths = [
+        format!("/v1/conversations/{conversation_id}"),
+        format!("/v1/conversations/{conversation_id}/items"),
+        "/v1/responses/resp_legacy_turn".to_owned(),
+    ];
+
+    // The pre-upgrade conversation sits under default_tenant, so the owner sees not-found and cannot continue it.
+    for path in &paths {
+        let response = client
+            .get(format!("{base}{path}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let response = continuation(&owner).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 0);
+
+    let tenant = agentic_core::types::tenant::principal_tenant_id(&fixture.issuer, "github-user-123");
+    let moved = conversations
+        .reassign_legacy_conversations(&tenant, std::slice::from_ref(&conversation_id))
+        .await
+        .unwrap();
+    assert_eq!(moved.conversations, vec![conversation_id.clone()]);
+    assert_eq!(moved.responses, vec!["resp_legacy_turn".to_owned()]);
+
+    for path in &paths {
+        let response = client
+            .get(format!("{base}{path}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+    let response = continuation(&owner).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 1);
+
+    // Recovery does not expose the conversation, its items, or its turns to another principal.
+    for path in &paths {
+        let response = client
+            .get(format!("{base}{path}"))
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let response = continuation(&other).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 1);
+    fixture.close().await;
+}
+
 #[tokio::test]
 async fn cross_principal_requests_fail_before_inference_and_mutation() {
     let fixture = gateway_with_a_stored_response().await;

@@ -184,6 +184,30 @@ pub async fn select_any_tenant_children_in_tx(
     Ok(rows)
 }
 
+/// Select every response belonging to one of `conversation_ids`, regardless of tenant.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database query fails.
+pub async fn select_any_tenant_by_conversation_ids_in_tx(
+    tx: &mut DbTransaction<'_>,
+    conversation_ids: &[String],
+) -> DbResult<Vec<Response>> {
+    let mut rows = Vec::new();
+    for batch in conversation_ids.chunks(RECOVERY_BATCH) {
+        let placeholders = (1..=batch.len())
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!("SELECT * FROM responses WHERE conversation_id IN ({placeholders})");
+        let mut query = sqlx::query_as::<_, Response>(&sql);
+        for id in batch {
+            query = query.bind(id);
+        }
+        rows.extend(query.fetch_all(&mut **tx).await?);
+    }
+    Ok(rows)
+}
+
 /// The first active background response among `ids`, if any.
 ///
 /// # Errors

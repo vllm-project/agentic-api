@@ -2220,11 +2220,13 @@ to the response's tenant. Split execution carries the tenant in the signed `Spli
 response history items are tenant-scoped to the response's owner.
 Migration `0015_response_tenant_scoping.sql` assigns rows written before scoping to `default_tenant` because those rows
 record no owner: API-key deployments keep access, while an OIDC principal receives not-found for its pre-upgrade
-responses until an operator runs `agentic-server reassign-tenant --issuer <issuer> --subject <subject> --response-id
-<id>...`. That command reassigns the selected responses, their full `previous_response_id` chain, and their history items
-in one transaction; it refuses conversation turns, active background responses, and rows owned by another tenant.
-Conversations created through the HTTP routes before this scoping was enforced were stored under `default_tenant` and
-remain there.
+responses and conversations until an operator runs `agentic-server reassign-tenant --issuer <issuer> --subject <subject>
+--response-id <id>...` or `--conversation-id <id>...`. That command reassigns the selected responses, their full
+`previous_response_id` chain, and their history items, or the selected conversations with all of their responses, items,
+and referenced history items, in one transaction; it refuses conversation turns selected by response ID, active
+background responses, cross-conversation references, and rows owned by another tenant. Conversations created through
+the HTTP routes before this scoping was enforced were stored under `default_tenant` and are recovered with
+`--conversation-id`.
 
 #### Enforcing storage ownership
 

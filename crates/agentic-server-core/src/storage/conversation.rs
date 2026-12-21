@@ -8,6 +8,7 @@ use super::models::background::{self, Claim};
 use super::models::conversation::ConversationHistory;
 use super::models::{conversation, item, response};
 use super::pool::{DbPool, DbTransaction};
+use super::recovery::{TenantReassignment, reassign_legacy_conversations};
 use super::types::conversation::encode_metadata;
 use super::types::item::{decode_public, encode};
 use super::types::response::{decode_turn_metadata, encode_history};
@@ -71,6 +72,23 @@ impl ConversationStore {
         item::create_in_tx(&mut tx, items, Some(&id), tenant_id).await?;
         tx.commit().await?;
         row.try_into()
+    }
+
+    /// Reassigns legacy conversations from `default_tenant` (or an unowned pre-migration row) to `tenant_id`.
+    ///
+    /// Each selected conversation moves with all of its responses, items, and the history items those responses
+    /// reference in one transaction. Rows already owned by another tenant, active background responses, and
+    /// cross-conversation references are refused so an operator cannot split state across tenants. Returns every
+    /// moved conversation and response ID in sorted order.
+    ///
+    /// # Errors
+    /// As [`super::recovery::reassign_legacy_conversations`].
+    pub async fn reassign_legacy_conversations(
+        &self,
+        tenant_id: &str,
+        conversation_ids: &[String],
+    ) -> StoreResult<TenantReassignment> {
+        reassign_legacy_conversations(self.pool()?, tenant_id, conversation_ids).await
     }
 
     /// Rehydrates a tenant-owned conversation: its items and the checkpoint a turn continues (the latest turn's
