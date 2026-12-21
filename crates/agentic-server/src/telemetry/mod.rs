@@ -11,6 +11,7 @@ pub mod config;
 pub mod http;
 mod lifecycle;
 pub(crate) mod proxy;
+pub mod rate_limit;
 mod subscriber;
 pub mod websocket;
 

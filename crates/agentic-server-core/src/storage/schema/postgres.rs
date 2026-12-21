@@ -2,8 +2,8 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 63;
-pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 21;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 65;
+pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 22;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
 pub(super) async fn postgres_required_schema_column_count<'e, E>(executor: E) -> DbResult<i64>
@@ -75,7 +75,9 @@ where
                  ('message_threads', 'state', 'text', 'NO'), \
                  ('message_threads', 'lease_token', 'text', 'YES'), \
                  ('message_threads', 'lease_until', 'bigint', 'NO'), \
-                 ('message_threads', 'expires_at', 'bigint', 'NO') \
+                 ('message_threads', 'expires_at', 'bigint', 'NO'), \
+                 ('rate_limit_buckets', 'caller_key', 'text', 'NO'), \
+                 ('rate_limit_buckets', 'arrival_at_us', 'bigint', 'NO') \
          ) \
          SELECT COUNT(*) \
          FROM required \
@@ -107,6 +109,7 @@ where
                  ('file_search_vec_map', 'p', 'PRIMARY KEY (id)'), \
                  ('file_search_vec_map', 'u', 'UNIQUE (store_id, file_id, chunk_index)'), \
                  ('message_threads', 'p', 'PRIMARY KEY (message_id)'), \
+                 ('rate_limit_buckets', 'p', 'PRIMARY KEY (caller_key)'), \
                  ('message_threads', 'c', 'CHECK ((state = ANY (ARRAY[''ready''::text, ''in_flight''::text, ''consumed''::text])))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''consumed''::text) AND (checkpoint IS NULL)) OR ((state <> ''consumed''::text) AND (checkpoint IS NOT NULL))))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''in_flight''::text) AND (lease_token IS NOT NULL)) OR ((state <> ''in_flight''::text) AND (lease_token IS NULL))))'), \

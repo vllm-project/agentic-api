@@ -15,6 +15,8 @@ use agentic_core::error::Error;
 use agentic_core::types::model_capabilities::{ModelCapabilities, ModelOverride};
 use serde::{Deserialize, Serialize};
 
+use crate::rate_limit::{RateLimitBackend, RateLimitFailureMode};
+
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct WebSearchFileConfig {
@@ -93,6 +95,10 @@ pub(crate) struct ServerFileConfig {
     pub rate_limit_requests_per_minute: Option<NonZeroU32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rate_limit_burst: Option<NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_limit_backend: Option<RateLimitBackend>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_limit_failure_mode: Option<RateLimitFailureMode>,
 }
 
 impl ServerFileConfig {
@@ -100,6 +106,8 @@ impl ServerFileConfig {
         self.max_request_body_size_bytes.is_none()
             && self.rate_limit_requests_per_minute.is_none()
             && self.rate_limit_burst.is_none()
+            && self.rate_limit_backend.is_none()
+            && self.rate_limit_failure_mode.is_none()
     }
 }
 
@@ -482,8 +490,8 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        CodeInterpreterFileConfig, FileConfig, McpFileConfig, ServerFileConfig, WebSearchFileConfig,
-        WebSearchProviderKind,
+        CodeInterpreterFileConfig, FileConfig, McpFileConfig, RateLimitBackend, RateLimitFailureMode, ServerFileConfig,
+        WebSearchFileConfig, WebSearchProviderKind,
     };
 
     #[test]
@@ -584,6 +592,8 @@ mod tests {
                 max_request_body_size_bytes: std::num::NonZeroUsize::new(20 * 1024 * 1024),
                 rate_limit_requests_per_minute: std::num::NonZeroU32::new(120),
                 rate_limit_burst: None,
+                rate_limit_backend: Some(RateLimitBackend::Database),
+                rate_limit_failure_mode: None,
             },
             ..FileConfig::default()
         };
@@ -602,6 +612,8 @@ mod tests {
         assert!(contents.contains("max_request_body_size_bytes = 20971520"));
         assert!(contents.contains("rate_limit_requests_per_minute = 120"));
         assert!(!contents.contains("rate_limit_burst"), "an unset burst is not written");
+        assert!(contents.contains("rate_limit_backend = \"database\""));
+        assert!(!contents.contains("rate_limit_failure_mode"));
         assert!(!contents.contains("YOU_API_KEY ="));
         assert!(!contents.contains("[mcp_servers]"));
         assert!(!contents.contains("[models"));
@@ -1112,6 +1124,37 @@ mod tests {
         for key in ["rate_limit_requests_per_minute", "rate_limit_burst"] {
             fs::write(home.path().join("config.toml"), format!("[server]\n{key} = 0\n")).expect("write config");
             let error = FileConfig::load(home.path()).expect_err("zero must fail");
+            assert!(error.to_string().contains(key), "{error}");
+        }
+    }
+
+    #[test]
+    fn rate_limit_backend_settings_parse_and_reject_unknown_values() {
+        let home = tempdir().expect("temp home");
+        fs::write(
+            home.path().join("config.toml"),
+            "[server]\nrate_limit_backend = \"database\"\nrate_limit_failure_mode = \"fail_closed\"\n",
+        )
+        .expect("write config");
+        let config = FileConfig::load(home.path())
+            .expect("rate limit backend settings parse")
+            .expect("existing config");
+        assert_eq!(config.server.rate_limit_backend, Some(RateLimitBackend::Database));
+        assert_eq!(
+            config.server.rate_limit_failure_mode,
+            Some(RateLimitFailureMode::FailClosed)
+        );
+
+        for (key, value) in [
+            ("rate_limit_backend", "redis"),
+            ("rate_limit_failure_mode", "fail-open"),
+        ] {
+            fs::write(
+                home.path().join("config.toml"),
+                format!("[server]\n{key} = \"{value}\"\n"),
+            )
+            .expect("write config");
+            let error = FileConfig::load(home.path()).expect_err("an unknown value must fail");
             assert!(error.to_string().contains(key), "{error}");
         }
     }

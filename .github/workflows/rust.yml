@@ -312,6 +312,11 @@ jobs:
       - name: Verify Messages HTTP thread continuations and gateway restart
         run: cargo test -p agentic-server --test messages_threads_test --test messages_threads_cassette_test
 
+      - name: Verify shared rate limits across concurrent gateway instances
+        run: |
+          cargo test -p agentic-server-core --test rate_limit_storage_test
+          cargo test -p agentic-server --test shared_rate_limit_test
+
       - name: Verify PostgreSQL file search persistence
         run: cargo test -p agentic-server-core --test file_search_service postgres_file_search -- --ignored --test-threads=1
 

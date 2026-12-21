@@ -6,6 +6,10 @@ All notable changes to Agentic API are documented here.
 
 ### Upgrade notes
 
+- Startup and `/ready` now require the `rate_limit_buckets` table from migration `0015_rate_limit_buckets.sql`, even
+  when rate limits are off or use the memory backend. Supervisor-managed schemas (`AGENTIC_API_SCHEMA_READY`) must
+  apply it and grant the gateway role `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the table before upgrading; other
+  deployments create it at startup. The migration only adds a table, so it permits a rolling update.
 - `agentic_core`'s `AllowedTool` changes from a `type_`/`name` struct to an enum by entry kind; embedders that build
   or match `allowed_tools` entries should read the `agentic_core` entry under Changed.
 - Responses stored by earlier versions with `allowed_tools` entries still continue. A response stored by this version
@@ -20,6 +24,15 @@ All notable changes to Agentic API are documented here.
   `allowed_tools` accept `{"type":"computer"}`. `multi_agent` requests reject the tool. In `agentic_core`,
   `ResponsesTool`, `ToolDeclaration`, `ToolType`, `ToolChoice`, `BuiltInTool`, `InputItem` and `OutputItem` gain
   variants for it.
+- Per-caller rate limits can be shared by every gateway instance on one persistence database (#645).
+  `server.rate_limit_backend = "database"` (`AGENTIC_RATE_LIMIT_BACKEND`, `--rate-limit-backend`) keeps each
+  caller's bucket in the new `rate_limit_buckets` table, created by migration `0015_rate_limit_buckets.sql`, and
+  charges a request with one atomic upsert, so while the database answers, concurrent instances never admit more than
+  the burst between them. Instances need the same rate settings and synchronized clocks.
+  `server.rate_limit_failure_mode` (`AGENTIC_RATE_LIMIT_FAILURE_MODE`, `--rate-limit-failure-mode`) decides requests
+  the database cannot charge within one second, and for the second after such a timeout: `fail_open` (the default)
+  admits them and `fail_closed` rejects them with `429`. Each such request is counted in
+  `agentic.rate_limit.store.failures`. The default `memory` backend is unchanged.
 - `tool_choice` of type `mcp`, with or without `name`, and `allowed_tools` entries of type `mcp` are supported on
   Responses. The upstream receives the functions the server's discovered tools are offered as, and the response
   echoes the selector as sent. An undeclared server, or a single selector naming a tool the server does not offer,

@@ -9,9 +9,9 @@ use std::env::VarError;
 use std::num::{NonZeroU32, NonZeroUsize};
 
 use crate::app::DEFAULT_MAX_REQUEST_BODY_SIZE;
-use crate::rate_limit::RateLimitConfig;
+use crate::rate_limit::{RateLimitBackend, RateLimitConfig, RateLimitFailureMode};
 use agentic_core::error::Error;
-use clap::Args;
+use clap::{Args, ValueEnum};
 
 use crate::startup::config_file::ServerFileConfig;
 
@@ -21,6 +21,10 @@ pub(crate) const MAX_REQUEST_BODY_SIZE_ENV: &str = "AGENTIC_MAX_REQUEST_BODY_SIZ
 pub(crate) const RATE_LIMIT_REQUESTS_PER_MINUTE_ENV: &str = "AGENTIC_RATE_LIMIT_REQUESTS_PER_MINUTE";
 /// Environment override for each caller's burst.
 pub(crate) const RATE_LIMIT_BURST_ENV: &str = "AGENTIC_RATE_LIMIT_BURST";
+/// Environment override for where the buckets live.
+pub(crate) const RATE_LIMIT_BACKEND_ENV: &str = "AGENTIC_RATE_LIMIT_BACKEND";
+/// Environment override for the database backend's failure mode.
+pub(crate) const RATE_LIMIT_FAILURE_MODE_ENV: &str = "AGENTIC_RATE_LIMIT_FAILURE_MODE";
 
 #[derive(Args, Clone, Debug, Default)]
 pub(crate) struct RateLimitArgs {
@@ -35,6 +39,27 @@ pub(crate) struct RateLimitArgs {
     /// `server.rate_limit_burst` in the configuration file.
     #[arg(long, global = true)]
     pub rate_limit_burst: Option<NonZeroU32>,
+
+    /// Where the buckets live: `memory` limits each gateway process on its own;
+    /// `database` shares one limit per caller across every gateway on the
+    /// persistence database. Defaults to `memory`. Overrides
+    /// `AGENTIC_RATE_LIMIT_BACKEND` and `server.rate_limit_backend` in the
+    /// configuration file.
+    #[arg(id = "rate_limit_backend", long = "rate-limit-backend", global = true, value_enum)]
+    pub backend: Option<RateLimitBackend>,
+
+    /// What the `database` backend does with a request when the database fails
+    /// or does not answer within a second: `fail_open` admits it and
+    /// `fail_closed` rejects it. Defaults to `fail_open`. Overrides
+    /// `AGENTIC_RATE_LIMIT_FAILURE_MODE` and `server.rate_limit_failure_mode` in
+    /// the configuration file.
+    #[arg(
+        id = "rate_limit_failure_mode",
+        long = "rate-limit-failure-mode",
+        global = true,
+        value_enum
+    )]
+    pub failure_mode: Option<RateLimitFailureMode>,
 }
 
 pub(crate) fn resolve_max_request_body_size(
@@ -64,12 +89,53 @@ pub(crate) fn resolve_rate_limit(
     cli: &RateLimitArgs,
     file: &ServerFileConfig,
 ) -> Result<Option<RateLimitConfig>, Error> {
-    resolve_rate_limit_values(
+    let rate = resolve_rate_limit_values(
         cli,
         file,
         std::env::var(RATE_LIMIT_REQUESTS_PER_MINUTE_ENV),
         std::env::var(RATE_LIMIT_BURST_ENV),
+    )?;
+    resolve_rate_limit_backend_values(
+        rate,
+        cli,
+        file,
+        std::env::var(RATE_LIMIT_BACKEND_ENV),
+        std::env::var(RATE_LIMIT_FAILURE_MODE_ENV),
     )
+}
+
+/// `rate` with its configured backend.
+pub(crate) fn resolve_rate_limit_backend_values(
+    rate: Option<RateLimitConfig>,
+    cli: &RateLimitArgs,
+    file: &ServerFileConfig,
+    backend: Result<String, VarError>,
+    failure_mode: Result<String, VarError>,
+) -> Result<Option<RateLimitConfig>, Error> {
+    let backend = resolve_choice(RATE_LIMIT_BACKEND_ENV, cli.backend, backend, file.rate_limit_backend)?;
+    let failure_mode = resolve_choice(
+        RATE_LIMIT_FAILURE_MODE_ENV,
+        cli.failure_mode,
+        failure_mode,
+        file.rate_limit_failure_mode,
+    )?;
+    let Some(rate) = rate else {
+        return match (backend, failure_mode) {
+            (None, None) => Ok(None),
+            (Some(_), _) => Err(Error::Config(format!(
+                "{RATE_LIMIT_BACKEND_ENV} requires {RATE_LIMIT_REQUESTS_PER_MINUTE_ENV}"
+            ))),
+            (None, Some(_)) => Err(Error::Config(format!(
+                "{RATE_LIMIT_FAILURE_MODE_ENV} requires {RATE_LIMIT_REQUESTS_PER_MINUTE_ENV}"
+            ))),
+        };
+    };
+    // The failure mode applies only to the database backend, so choosing `memory`
+    // over a file's `database` settings rolls back without editing the file.
+    Ok(Some(match backend {
+        Some(RateLimitBackend::Database) => rate.with_database(failure_mode.unwrap_or_default()),
+        Some(RateLimitBackend::Memory) | None => rate,
+    }))
 }
 
 pub(crate) fn resolve_rate_limit_values(
@@ -115,6 +181,30 @@ fn resolve_nonzero_u32(
     }
 }
 
+fn resolve_choice<T: ValueEnum>(
+    name: &str,
+    cli: Option<T>,
+    value: Result<String, VarError>,
+    file: Option<T>,
+) -> Result<Option<T>, Error> {
+    if cli.is_some() {
+        return Ok(cli);
+    }
+    match value {
+        Ok(value) => T::from_str(value.trim(), true).map(Some).map_err(|_| {
+            let expected = T::value_variants()
+                .iter()
+                .filter_map(ValueEnum::to_possible_value)
+                .map(|choice| choice.get_name().to_owned())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Error::Config(format!("{name} must be one of {expected}, not {value:?}"))
+        }),
+        Err(VarError::NotPresent) => Ok(file),
+        Err(error) => Err(Error::Config(format!("failed to read {name}: {error}"))),
+    }
+}
+
 /// The `[server]` table a generated configuration file records from the environment.
 pub(crate) fn generated_server_file_config(environment: impl Fn(&str) -> Option<String>) -> ServerFileConfig {
     ServerFileConfig {
@@ -122,6 +212,10 @@ pub(crate) fn generated_server_file_config(environment: impl Fn(&str) -> Option<
         rate_limit_requests_per_minute: environment(RATE_LIMIT_REQUESTS_PER_MINUTE_ENV)
             .and_then(|value| value.parse().ok()),
         rate_limit_burst: environment(RATE_LIMIT_BURST_ENV).and_then(|value| value.parse().ok()),
+        rate_limit_backend: environment(RATE_LIMIT_BACKEND_ENV)
+            .and_then(|value| RateLimitBackend::from_str(value.trim(), true).ok()),
+        rate_limit_failure_mode: environment(RATE_LIMIT_FAILURE_MODE_ENV)
+            .and_then(|value| RateLimitFailureMode::from_str(value.trim(), true).ok()),
     }
 }
 
@@ -182,6 +276,7 @@ mod tests {
         let cli = RateLimitArgs {
             rate_limit_requests_per_minute: rate(240),
             rate_limit_burst: rate(9),
+            ..RateLimitArgs::default()
         };
         assert_eq!(
             resolved(&cli, &file, Ok("0".to_owned()), Ok("x".to_owned())),
@@ -235,17 +330,143 @@ mod tests {
         assert!(Cli::try_parse_from(["agentic-server", "--rate-limit-requests-per-minute", "0"]).is_err());
     }
 
+    fn backend(
+        rate: Option<RateLimitConfig>,
+        cli: &RateLimitArgs,
+        file: &ServerFileConfig,
+        backend: Result<String, VarError>,
+        failure_mode: Result<String, VarError>,
+    ) -> Result<Option<(RateLimitBackend, Option<RateLimitFailureMode>)>, Error> {
+        resolve_rate_limit_backend_values(rate, cli, file, backend, failure_mode)
+            .map(|config| config.map(|config| (config.backend(), config.failure_mode())))
+    }
+
+    #[test]
+    fn the_backend_defaults_to_memory_and_the_database_fails_open() {
+        let rate = RateLimitConfig::new(NonZeroU32::MIN, None).ok();
+        let none = RateLimitArgs::default();
+        let empty = ServerFileConfig::default();
+        assert_eq!(
+            backend(rate, &none, &empty, MISSING, MISSING).unwrap(),
+            Some((RateLimitBackend::Memory, None))
+        );
+        assert_eq!(
+            backend(rate, &none, &empty, Ok("Database".to_owned()), MISSING).unwrap(),
+            Some((RateLimitBackend::Database, Some(RateLimitFailureMode::FailOpen))),
+            "environment values are case-insensitive"
+        );
+        assert_eq!(
+            backend(rate, &none, &empty, MISSING, Ok("fail_closed".to_owned())).unwrap(),
+            Some((RateLimitBackend::Memory, None)),
+            "the memory backend ignores the failure mode"
+        );
+        assert_eq!(backend(None, &none, &empty, MISSING, MISSING).unwrap(), None);
+    }
+
+    #[test]
+    fn each_backend_knob_resolves_cli_then_environment_then_file() {
+        let rate = RateLimitConfig::new(NonZeroU32::MIN, None).ok();
+        let none = RateLimitArgs::default();
+        let file = ServerFileConfig {
+            rate_limit_backend: Some(RateLimitBackend::Database),
+            rate_limit_failure_mode: Some(RateLimitFailureMode::FailClosed),
+            ..ServerFileConfig::default()
+        };
+        let database = |failure_mode| Some((RateLimitBackend::Database, Some(failure_mode)));
+        assert_eq!(
+            backend(rate, &none, &file, MISSING, MISSING).unwrap(),
+            database(RateLimitFailureMode::FailClosed),
+            "file"
+        );
+        assert_eq!(
+            backend(rate, &none, &file, MISSING, Ok("fail_open".to_owned())).unwrap(),
+            database(RateLimitFailureMode::FailOpen),
+            "the environment overrides the file"
+        );
+        assert_eq!(
+            backend(rate, &none, &file, Ok("memory".to_owned()), MISSING).unwrap(),
+            Some((RateLimitBackend::Memory, None)),
+            "choosing memory over the file's database settings drops their failure mode"
+        );
+        let cli = RateLimitArgs {
+            backend: Some(RateLimitBackend::Memory),
+            ..RateLimitArgs::default()
+        };
+        assert_eq!(
+            backend(
+                rate,
+                &cli,
+                &ServerFileConfig::default(),
+                Ok("redis".to_owned()),
+                MISSING
+            )
+            .unwrap(),
+            Some((RateLimitBackend::Memory, None)),
+            "the CLI overrides a malformed environment value"
+        );
+    }
+
+    #[test]
+    fn invalid_backend_settings_name_the_knob() {
+        let rate = RateLimitConfig::new(NonZeroU32::MIN, None).ok();
+        let none = RateLimitArgs::default();
+        let empty = ServerFileConfig::default();
+        for (rate, backend_value, failure_mode, knob) in [
+            (rate, Ok("redis".to_owned()), MISSING, RATE_LIMIT_BACKEND_ENV),
+            (rate, MISSING, Ok("fail-open".to_owned()), RATE_LIMIT_FAILURE_MODE_ENV),
+            (
+                None,
+                Ok("database".to_owned()),
+                MISSING,
+                RATE_LIMIT_REQUESTS_PER_MINUTE_ENV,
+            ),
+            (
+                None,
+                MISSING,
+                Ok("fail_open".to_owned()),
+                RATE_LIMIT_REQUESTS_PER_MINUTE_ENV,
+            ),
+        ] {
+            let error = backend(rate, &none, &empty, backend_value, failure_mode).unwrap_err();
+            assert!(error.to_string().contains(knob), "{error}");
+        }
+    }
+
+    #[test]
+    fn backend_flags_parse_in_snake_case() {
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            rate_limit: RateLimitArgs,
+        }
+        let cli = Cli::try_parse_from([
+            "agentic-server",
+            "--rate-limit-backend",
+            "database",
+            "--rate-limit-failure-mode",
+            "fail_closed",
+        ])
+        .unwrap();
+        assert_eq!(cli.rate_limit.backend, Some(RateLimitBackend::Database));
+        assert_eq!(cli.rate_limit.failure_mode, Some(RateLimitFailureMode::FailClosed));
+        assert!(Cli::try_parse_from(["agentic-server", "--rate-limit-backend", "redis"]).is_err());
+    }
+
     #[test]
     fn a_generated_configuration_records_the_environment() {
         let environment = |name: &str| match name {
             RATE_LIMIT_REQUESTS_PER_MINUTE_ENV => Some("60".to_owned()),
             RATE_LIMIT_BURST_ENV => Some("4".to_owned()),
+            RATE_LIMIT_BACKEND_ENV => Some("database".to_owned()),
+            RATE_LIMIT_FAILURE_MODE_ENV => Some("fail_closed".to_owned()),
             MAX_REQUEST_BODY_SIZE_ENV => Some("2048".to_owned()),
             _ => None,
         };
         let server = generated_server_file_config(environment);
         assert_eq!(server.rate_limit_requests_per_minute, rate(60));
         assert_eq!(server.rate_limit_burst, rate(4));
+        assert_eq!(server.rate_limit_backend, Some(RateLimitBackend::Database));
+        assert_eq!(server.rate_limit_failure_mode, Some(RateLimitFailureMode::FailClosed));
         assert_eq!(server.max_request_body_size_bytes, NonZeroUsize::new(2048));
     }
 }

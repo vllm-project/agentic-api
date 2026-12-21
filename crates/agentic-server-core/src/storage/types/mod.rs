@@ -5,6 +5,7 @@ pub mod conversation;
 pub mod errors;
 pub mod item;
 pub mod message_thread;
+pub(crate) mod rate_limit;
 pub mod response;
 
 pub use background::{BackgroundStatus, FinishedTurn, QueuedTurn, UnknownBackgroundStatus};

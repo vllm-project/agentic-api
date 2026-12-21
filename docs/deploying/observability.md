@@ -340,6 +340,14 @@ data.
 Each `response.create` is its own execution, so N requests on one connection
 record N executions and one connection.
 
+#### Rate limiting
+
+| Instrument | Type | Unit | Recorded |
+| --- | --- | --- | --- |
+| `agentic.rate_limit.store.failures` | counter | `{request}` | Once per request the `database` rate-limit backend could not charge: the database failed, did not answer within one second, or timed out less than a second before. Attribute `agentic.rate_limit.decision`: `admitted` under `fail_open`, `rejected` under `fail_closed`. Requests the memory backend charges are never counted. |
+
+HTTP requests the limiter rejects are recorded by the HTTP metrics as `429` responses.
+
 #### Histogram boundaries
 
 | Instruments | Boundaries |

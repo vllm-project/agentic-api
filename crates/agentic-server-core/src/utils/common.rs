@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::Utc;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 #[must_use]
@@ -42,6 +43,19 @@ pub fn lowercase_hex(bytes: &[u8]) -> String {
         let _ = write!(hex, "{byte:02x}");
     }
     hex
+}
+
+/// The lowercase-hex SHA-256 digest of `components` under `tag`. Each component is length-prefixed, so no two
+/// lists share a digest.
+pub(crate) fn tagged_digest(tag: &[u8], components: &[&[u8]]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(tag);
+    for component in components {
+        hash.update(component.len().to_string());
+        hash.update([0]);
+        hash.update(component);
+    }
+    lowercase_hex(&hash.finalize())
 }
 
 /// A stable 64-bit FNV-1a hash, for names that must not change across processes.

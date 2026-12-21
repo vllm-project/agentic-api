@@ -104,9 +104,43 @@ limited create receives an `error` event with `status: 429` and the same `type` 
 open. `response.steer` and `response.inject` act on a response that was already admitted and are not charged, nor are
 continuations the gateway starts itself.
 
-The limit is kept in each process's memory: with N replicas, a caller can send up to N times the configured rate. The
-gateway tracks up to 100,000 callers. When that many are tracked, it forgets idle callers at most once a second, and new
-callers share one bucket until a sweep frees room.
+By default the limit is kept in each process's memory: with N replicas, a caller can send up to N times the configured
+rate. The gateway tracks up to 100,000 callers. When that many are tracked, it forgets idle callers at most once a
+second, and new callers share one bucket until a sweep frees room.
+
+### One limit across gateway instances
+
+`server.rate_limit_backend = "database"` (or `AGENTIC_RATE_LIMIT_BACKEND=database`, or `--rate-limit-backend
+database`) keeps the buckets in the persistence database instead, so every gateway instance on that database enforces
+one limit per caller. Charging a request is one atomic update of its caller's row, so while the database answers,
+concurrent requests through different instances never exceed the burst between them. Callers are identified as above;
+rows are keyed by a SHA-256 digest of that identity and the rate, which is a stable pseudonym rather than a secret. The `429`
+responses are the same as the memory backend's.
+
+- Every instance needs the same rate and burst settings, and clocks that agree to well within one request interval
+  (60 seconds divided by the per-minute rate). Buckets hold wall-clock times, so an instance whose clock runs ahead
+  treats every bucket as emptier by that much. Each rate and burst has its own buckets, so instances with different
+  settings limit callers separately, and changing the settings starts every caller with a full bucket.
+- Every request that reaches the database runs one statement on its caller's row, or two when the bucket is full,
+  using a connection from the persistence pool; size `POSTGRES_MAX_CONNECTIONS` for it. An instance remembers the last
+  time the database gave for each of up to 100,000 callers, so a caller it already knows to be over its limit is
+  rejected without a database call. Callers beyond that are still charged to their own rows. Each instance deletes
+  buckets that have been full again for a minute, once a minute.
+- Use PostgreSQL for instances on more than one host. Processes on one host can share a SQLite file, where every charge
+  waits behind every other write to the database.
+
+When the database fails or does not answer within one second, `rate_limit_failure_mode` decides the request:
+`fail_open` (the default) admits it, and `fail_closed` rejects it with `429` and `retry-after: 1`. After a timeout the
+failure mode decides requests for a second without asking the database, then one request at a time asks again, so
+after the first timeout a hung database keeps at most one request per instance waiting on it. A charge that times out
+may still be recorded once the database answers. With `fail_open`, a database too busy to answer in time leaves
+requests unlimited, and a database that is down also fails `/ready`. Either way the gateway logs a warning at most
+once a minute and counts each request in `agentic.rate_limit.store.failures` (see
+[Observability](../deploying/observability.md#rate-limiting)). A caller the instance already knows to be over its
+limit stays limited while the database is down.
+
+The limiter counts requests, not tokens. A request's token usage is known only after the upstream answers, so it
+cannot be charged when the request is admitted; per-caller token quotas are not supported.
 
 ## Chat Completions and Embeddings
 

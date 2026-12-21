@@ -30,6 +30,9 @@ pub(crate) mod models;
 pub mod messages;
 pub mod response;
 
+// Request-rate buckets shared by gateway instances
+pub mod rate_limit;
+
 // Conversation storage operations
 pub mod conversation;
 
@@ -40,6 +43,7 @@ pub use pool::{
     DbPool, DbResult, DbTransaction, create_pool, create_pool_with_configs, create_pool_with_schema,
     create_pool_with_schema_and_configs,
 };
+pub use rate_limit::RateLimitStore;
 pub use response::ResponseStore;
 pub use schema::{PoolWithSchema, SchemaManager};
 pub use types::{

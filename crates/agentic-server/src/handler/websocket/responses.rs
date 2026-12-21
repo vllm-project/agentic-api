@@ -91,7 +91,7 @@ fn upgrade_responses_ws(
         })
 }
 
-fn handle_ws_client_message(
+async fn handle_ws_client_message(
     message: Message,
     sender: &mut WsSender,
     multiplexer: &mut WsMultiplexer,
@@ -155,9 +155,11 @@ fn handle_ws_client_message(
                 }
             }
             // Charged before any capacity is reserved, so a limited create holds nothing.
-            if let Some(Decision::Limited { retry_after, .. }) =
-                multiplexer.rate_limit.as_ref().map(RateLimitCharge::check)
-            {
+            let decision = match &multiplexer.rate_limit {
+                Some(charge) => Some(charge.check().await),
+                None => None,
+            };
+            if let Some(Decision::Limited { retry_after, .. }) = decision {
                 let message = rate_limited_message(retry_after);
                 let stream_id = stream_id_from_text(&text);
                 return handle_ws_error(

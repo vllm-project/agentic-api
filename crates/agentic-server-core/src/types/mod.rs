@@ -9,6 +9,7 @@ pub mod messages;
 pub mod model_capabilities;
 mod parameters;
 pub use parameters::{ReasoningEffortLevel, RequestField, ServiceTier};
+pub mod rate_limit;
 pub mod request_response;
 pub mod tools;
 

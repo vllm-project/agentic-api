@@ -5,6 +5,7 @@ pub mod conversation;
 pub(crate) mod file_search;
 pub mod item;
 pub(crate) mod message_thread;
+pub(crate) mod rate_limit;
 pub mod response;
 
 pub use conversation::Conversation;
