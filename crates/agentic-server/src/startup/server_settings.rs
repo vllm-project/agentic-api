@@ -49,7 +49,8 @@ pub(crate) struct RateLimitArgs {
     pub backend: Option<RateLimitBackend>,
 
     /// What the `database` backend does with a request when the database fails
-    /// or does not answer within a second: `fail_open` admits it and
+    /// or does not answer within a second: `fail_open` admits it, and limits
+    /// this process on its own while a hung database is not being asked;
     /// `fail_closed` rejects it. Defaults to `fail_open`. Overrides
     /// `AGENTIC_RATE_LIMIT_FAILURE_MODE` and `server.rate_limit_failure_mode` in
     /// the configuration file.

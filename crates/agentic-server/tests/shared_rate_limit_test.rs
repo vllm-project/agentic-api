@@ -268,16 +268,11 @@ async fn the_failure_mode_decides_while_the_database_is_down() {
     );
 }
 
-#[tokio::test]
-async fn a_hung_database_keeps_at_most_one_request_waiting_on_it() {
-    let (upstream, calls) = counting_upstream().await;
-    let (database_url, _directory) = messages_database::database().await;
-    let rate_limit = per_minute(3).with_database(RateLimitFailureMode::FailClosed);
-    let gateway = Gateway::new(&upstream, Some(&database_url), rate_limit).await;
-
-    // Another connection holds a lock every charge waits on. The gateway's own SQLite busy timeout and PostgreSQL
-    // lock timeout are longer than its one-second wait, so a charge times out rather than failing at once.
-    let holder = agentic_core::storage::create_pool(Some(&database_url)).await.unwrap();
+/// Hold a lock every charge waits on until the returned transaction ends. The gateway's own SQLite busy timeout
+/// and PostgreSQL lock timeout are longer than its one-second wait, so a charge times out rather than failing at
+/// once.
+async fn hang_charges(database_url: &str) -> sqlx::Transaction<'static, sqlx::Any> {
+    let holder = agentic_core::storage::create_pool(Some(database_url)).await.unwrap();
     let mut lock = holder.as_ref().begin().await.unwrap();
     let statement = if database_url.starts_with("sqlite") {
         "INSERT INTO rate_limit_buckets (caller_key, arrival_at_us) VALUES ('held', 0)"
@@ -285,6 +280,16 @@ async fn a_hung_database_keeps_at_most_one_request_waiting_on_it() {
         "LOCK TABLE rate_limit_buckets IN ACCESS EXCLUSIVE MODE"
     };
     sqlx::query(statement).execute(&mut *lock).await.unwrap();
+    lock
+}
+
+#[tokio::test]
+async fn a_hung_database_keeps_at_most_one_request_waiting_on_it() {
+    let (upstream, calls) = counting_upstream().await;
+    let (database_url, _directory) = messages_database::database().await;
+    let rate_limit = per_minute(3).with_database(RateLimitFailureMode::FailClosed);
+    let gateway = Gateway::new(&upstream, Some(&database_url), rate_limit).await;
+    let lock = hang_charges(&database_url).await;
 
     let (status, waited) = gateway.timed_models_from("192.0.2.7:4000").await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
@@ -315,6 +320,39 @@ async fn a_hung_database_keeps_at_most_one_request_waiting_on_it() {
     tokio::time::sleep(STORE_TIMEOUT + Duration::from_millis(100)).await;
     assert_eq!(gateway.models_from("192.0.2.8:4000").await.status(), StatusCode::OK);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn fail_open_charges_the_instance_bucket_while_it_does_not_ask_a_hung_database() {
+    let (upstream, calls) = counting_upstream().await;
+    let (database_url, _directory) = messages_database::database().await;
+    let gateway = Gateway::new(&upstream, Some(&database_url), database(per_minute(2))).await;
+    assert_eq!(gateway.models_from("192.0.2.7:4000").await.status(), StatusCode::OK);
+    let lock = hang_charges(&database_url).await;
+
+    let (status, waited) = gateway.timed_models_from("192.0.2.7:4000").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a request the database did not answer is admitted"
+    );
+    assert!(waited >= STORE_TIMEOUT, "the charge waited for the database");
+    // That request was not charged; the instance's bucket continues from the one the database did charge.
+    let (status, waited) = gateway.timed_models_from("192.0.2.7:4000").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(waited < STORE_TIMEOUT / 2, "the gateway did not ask the database");
+    assert_eq!(
+        gateway.models_from("192.0.2.7:4000").await.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "the caller used its burst of two"
+    );
+    assert_eq!(
+        gateway.models_from("192.0.2.8:4000").await.status(),
+        StatusCode::OK,
+        "another caller has its own bucket"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    lock.rollback().await.unwrap();
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;

@@ -71,7 +71,7 @@ pub enum RateLimitBackend {
 #[serde(rename_all = "snake_case")]
 #[value(rename_all = "snake_case")]
 pub enum RateLimitFailureMode {
-    /// Admit the request.
+    /// Admit the request, or charge this instance's own bucket while the database is not being asked.
     #[default]
     FailOpen,
     /// Reject the request with `429`.
@@ -217,8 +217,9 @@ pub(crate) struct RateLimiter {
 #[derive(Debug, Default)]
 struct LimiterState {
     /// Each tracked caller's theoretical arrival time for its next request:
-    /// the bucket itself for the memory backend, and the last arrival time the
-    /// database returned for the database backend.
+    /// the bucket itself for the memory backend, and for the database backend
+    /// the last arrival time the database returned, advanced by what
+    /// `fail_open` charges to this instance.
     arrivals: HashMap<RateLimitKey, Instant>,
     /// When a full map may next be swept; a sweep is due when unset.
     next_sweep: Option<Instant>,

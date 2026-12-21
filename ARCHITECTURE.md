@@ -596,12 +596,18 @@ Opt-in rate limiting with one bucket per caller, kept in process memory (the def
   in `rate_limit_buckets` through `ExecutionContext::shared_rate_limits()`, one atomic
   upsert per charge (plus a read when the bucket is full), so instances on one database
   share each bucket. The key map caches the last arrival time the database returned and
-  rejects a caller it shows over the limit without a round trip; a full map only stops
-  caching, it never sends a caller to the overflow bucket. A database error, or no answer
-  within one second, is decided by `RateLimitFailureMode`, counted in
+  rejects a caller it shows over the limit without a round trip; on the database path a
+  full map only stops caching, it never sends a caller to the overflow bucket. A database
+  error, or no answer within one second, is decided by `RateLimitFailureMode`, counted in
   `agentic.rate_limit.store.failures`, and logged at most once a minute. For a second after
-  a timeout the failure mode decides without asking the database, then one request at a
-  time asks again, so after the first timeout a hung database keeps at most one request waiting. The table holds
+  a timeout the gateway does not ask the database, then one request at a time asks again,
+  so after the first timeout a hung database keeps at most one request waiting. `FailClosed`
+  rejects every request the database did not charge. `FailOpen` admits one the database
+  failed or did not answer, and charges one the database was not asked about to the same
+  key map through the memory path (`RateLimiter::check`, overflow bucket included), so
+  during a hang an instance still limits the requests it does not ask about. Only requests
+  that did not wait are charged there: a charge dated after the wait could reject a caller
+  within its limit. The table holds
   wall-clock microseconds, so instances need synchronized clocks. `serve_gateway` prunes
   buckets that have been full again for a minute, once a minute.
 - **Keys.** `RateLimitKey::for_caller` uses the OIDC principal (`issuer` + `subject`)

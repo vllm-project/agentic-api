@@ -30,9 +30,10 @@ All notable changes to Agentic API are documented here.
   charges a request with one atomic upsert, so while the database answers, concurrent instances never admit more than
   the burst between them. Instances need the same rate settings and synchronized clocks.
   `server.rate_limit_failure_mode` (`AGENTIC_RATE_LIMIT_FAILURE_MODE`, `--rate-limit-failure-mode`) decides requests
-  the database cannot charge within one second, and for the second after such a timeout: `fail_open` (the default)
-  admits them and `fail_closed` rejects them with `429`. Each such request is counted in
-  `agentic.rate_limit.store.failures`. The default `memory` backend is unchanged.
+  the database cannot charge within one second, and for the second after such a timeout: `fail_closed` rejects them
+  with `429`, and `fail_open` (the default) admits them, charging those it decides without asking the database to the
+  instance's own in-memory bucket, so a hung database does not leave those requests unlimited. Each such request is
+  counted in `agentic.rate_limit.store.failures`. The default `memory` backend is unchanged.
 - `tool_choice` of type `mcp`, with or without `name`, and `allowed_tools` entries of type `mcp` are supported on
   Responses. The upstream receives the functions the server's discovered tools are offered as, and the response
   echoes the selector as sent. An undeclared server, or a single selector naming a tool the server does not offer,

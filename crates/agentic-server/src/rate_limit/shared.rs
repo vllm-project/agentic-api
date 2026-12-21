@@ -8,6 +8,10 @@
 //! limit without a round trip. A full key map only stops that caching: every
 //! caller is still charged to its own row.
 //!
+//! `fail_open` admits a request the database fails or does not answer. While the
+//! database is not being asked after a timeout, it charges that key map as the
+//! memory backend does, so a hung database does not leave those requests unlimited.
+//!
 //! The database stores wall-clock times, so instances need synchronized clocks.
 
 use std::net::IpAddr;
@@ -106,15 +110,13 @@ impl SharedBuckets {
         charge.map_err(|error| StoreFailure::Storage(Box::new(error)))
     }
 
-    /// The failure mode's decision for a request the database could not charge.
-    fn fail(&self, failure: &StoreFailure) -> Decision {
-        let admitted = self.failure_mode == RateLimitFailureMode::FailOpen;
-        self.metrics.record_store_failure(admitted);
+    /// Start the wait after a timeout, and log that the database could not charge a request.
+    fn note(&self, failure: &StoreFailure) {
         let now = Instant::now();
         let mut health = self.health();
         match failure {
-            // The timeout that started the wait was logged; this request only counts.
-            StoreFailure::RecentlyTimedOut => return self.failure_decision(),
+            // The timeout that started the wait was logged.
+            StoreFailure::RecentlyTimedOut => return,
             StoreFailure::TimedOut => health.retry_at = Some(now + STORE_RETRY_INTERVAL),
             StoreFailure::NoStorage | StoreFailure::Storage(_) => {}
         }
@@ -128,17 +130,6 @@ impl SharedBuckets {
                 failure_mode = ?self.failure_mode,
                 "rate limiter could not charge the database; its failure mode decides requests until it recovers"
             );
-        }
-        self.failure_decision()
-    }
-
-    fn failure_decision(&self) -> Decision {
-        match self.failure_mode {
-            RateLimitFailureMode::FailOpen => Decision::Allowed,
-            RateLimitFailureMode::FailClosed => Decision::Limited {
-                retry_after: FAIL_CLOSED_RETRY_AFTER,
-                reset: FAIL_CLOSED_RETRY_AFTER,
-            },
         }
     }
 
@@ -168,7 +159,7 @@ impl RateLimiter {
         let (arrival, admitted) = match shared.charge(&key, wall_clock).await {
             Ok(BucketCharge::Admitted { arrival }) => (arrival, true),
             Ok(BucketCharge::Limited { arrival }) => (arrival, false),
-            Err(failure) => return shared.fail(&failure),
+            Err(failure) => return self.fail(shared, key, &failure),
         };
         // The same distance ahead on the monotonic clock the key map uses.
         let arrival = now + arrival.duration_since(wall_clock).unwrap_or_default();
@@ -178,6 +169,30 @@ impl RateLimiter {
         } else {
             self.limited(arrival, Instant::now())
         }
+    }
+
+    /// The failure mode's decision for a request the database could not charge.
+    fn fail(&self, shared: &SharedBuckets, key: RateLimitKey, failure: &StoreFailure) -> Decision {
+        shared.note(failure);
+        let decision = match (shared.failure_mode, failure) {
+            (RateLimitFailureMode::FailClosed, _) => Decision::Limited {
+                retry_after: FAIL_CLOSED_RETRY_AFTER,
+                reset: FAIL_CLOSED_RETRY_AFTER,
+            },
+            // The database was not asked, so the request is charged on arrival to this instance's own bucket, as
+            // on the memory backend. The bucket continues from the arrival the database last returned and counts
+            // only what this instance serves, so it does not reject a caller within the limit.
+            (RateLimitFailureMode::FailOpen, StoreFailure::NoStorage | StoreFailure::RecentlyTimedOut) => {
+                self.check(key)
+            }
+            // A request that waited on the database is admitted uncharged: a charge dated after the wait could
+            // reject the caller's next request while it is within its limit.
+            (RateLimitFailureMode::FailOpen, StoreFailure::TimedOut | StoreFailure::Storage(_)) => Decision::Allowed,
+        };
+        shared
+            .metrics
+            .record_store_failure(!matches!(decision, Decision::Limited { .. }));
+        decision
     }
 
     /// Cache the database's `arrival` for `key`, if the key map has room.
@@ -289,12 +304,31 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn fail_open_admits_and_counts_what_the_database_could_not_charge() {
+    #[tokio::test(start_paused = true)]
+    async fn fail_open_charges_this_instances_own_bucket() {
         let harness = without_database(RateLimitFailureMode::FailOpen);
-        for _ in 0..3 {
-            assert_eq!(harness.limiter.charge(RateLimitKey::Anonymous).await, Decision::Allowed);
-        }
+        let minute = Duration::from_mins(1);
+        assert_eq!(harness.limiter.charge(RateLimitKey::Anonymous).await, Decision::Allowed);
+        assert_eq!(
+            harness.limiter.charge(RateLimitKey::Anonymous).await,
+            Decision::Limited {
+                retry_after: minute,
+                reset: minute
+            },
+            "the caller used its burst on this instance"
+        );
+        assert_eq!(
+            harness.limiter.charge(RateLimitKey::Peer([192, 0, 2, 7].into())).await,
+            Decision::Allowed,
+            "another caller has its own bucket"
+        );
+
+        tokio::time::advance(minute).await;
+        assert_eq!(
+            harness.limiter.charge(RateLimitKey::Anonymous).await,
+            Decision::Allowed,
+            "a caller pacing at the limit is admitted"
+        );
         assert_eq!(harness.store_failures(), [("admitted".to_owned(), 3)]);
     }
 
@@ -315,7 +349,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_cached_caller_over_its_limit_is_rejected_without_asking_the_database() {
-        // Failing open, so any request that reached the database would be admitted.
+        // A request that asked the database would be counted as a store failure.
         let harness = without_database(RateLimitFailureMode::FailOpen);
         let arrival = Instant::now() + Duration::from_secs(90);
         harness

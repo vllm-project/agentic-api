@@ -131,13 +131,25 @@ responses are the same as the memory backend's.
 
 When the database fails or does not answer within one second, `rate_limit_failure_mode` decides the request:
 `fail_open` (the default) admits it, and `fail_closed` rejects it with `429` and `retry-after: 1`. After a timeout the
-failure mode decides requests for a second without asking the database, then one request at a time asks again, so
-after the first timeout a hung database keeps at most one request per instance waiting on it. A charge that times out
-may still be recorded once the database answers. With `fail_open`, a database too busy to answer in time leaves
-requests unlimited, and a database that is down also fails `/ready`. Either way the gateway logs a warning at most
-once a minute and counts each request in `agentic.rate_limit.store.failures` (see
-[Observability](../deploying/observability.md#rate-limiting)). A caller the instance already knows to be over its
-limit stays limited while the database is down.
+gateway does not ask the database for a second, then lets one request at a time ask again, so after the first timeout
+a hung database keeps at most one request per instance waiting on it. A charge that times out may still be recorded
+once the database answers, and a database that is down also fails `/ready`.
+
+`fail_closed` also rejects the requests the gateway does not ask the database about. `fail_open` charges those to
+the instance's own in-memory bucket, exactly as the memory backend above would, including its 100,000-caller bound.
+While the database hangs, is overloaded, or refuses connections (which the pool retries until the wait runs out),
+each instance therefore keeps limiting the requests it decides without the database, instead of admitting them all:
+
+- The instance's bucket continues from the last time the database gave for the caller and counts only requests that
+  instance serves, so short of that bound it does not reject a caller that stays within the limit.
+- A request that asked the database and got an error or no answer is admitted and not charged. That leaves
+  unlimited the first second of each stall, when every request still waits, the one request about every two seconds
+  that asks whether the database is back, and every request to a database that fails each one at once.
+- What an instance charges itself is not written to the database. While the database comes and goes, a caller over
+  the limit can be admitted up to the limit by each instance on top of what the database admits.
+
+The gateway logs a warning at most once a minute and counts each request the failure mode decided in
+`agentic.rate_limit.store.failures` (see [Observability](../deploying/observability.md#rate-limiting)).
 
 The limiter counts requests, not tokens. A request's token usage is known only after the upstream answers, so it
 cannot be charged when the request is admitted; per-caller token quotas are not supported.

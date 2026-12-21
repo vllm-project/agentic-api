@@ -344,7 +344,7 @@ record N executions and one connection.
 
 | Instrument | Type | Unit | Recorded |
 | --- | --- | --- | --- |
-| `agentic.rate_limit.store.failures` | counter | `{request}` | Once per request the `database` rate-limit backend could not charge: the database failed, did not answer within one second, or timed out less than a second before. Attribute `agentic.rate_limit.decision`: `admitted` under `fail_open`, `rejected` under `fail_closed`. Requests the memory backend charges are never counted. |
+| `agentic.rate_limit.store.failures` | counter | `{request}` | Once per request the `database` rate-limit backend's failure mode decided: the database failed, did not answer within one second, or was not asked because it timed out less than a second before. Attribute `agentic.rate_limit.decision`: `admitted` or `rejected`. `fail_closed` rejects every such request; `fail_open` rejects one only when it charges the instance's own bucket and finds it full. A caller the instance already knows to be over its limit is rejected before the database is tried and is not counted. Requests the memory backend charges are never counted. |
 
 HTTP requests the limiter rejects are recorded by the HTTP metrics as `429` responses.
 

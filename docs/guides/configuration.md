@@ -138,7 +138,9 @@ max_request_body_size_bytes = 10485760
 # "memory" limits each gateway process on its own; "database" shares one limit
 # per caller across every gateway on the persistence database.
 # rate_limit_backend = "memory"
-# What the database backend does when the database cannot be reached.
+# When the database cannot charge a request, "fail_open" admits it, and limits
+# each gateway process on its own while a hung database is not being asked;
+# "fail_closed" rejects it.
 # rate_limit_failure_mode = "fail_open"
 
 [tools]
@@ -258,8 +260,9 @@ file setting.
 and defaults to the per-minute rate. A caller over its limit receives `429` with `retry-after`. With the default
 `rate_limit_backend = "memory"` the limit is per process, so N replicas allow N times the rate.
 `rate_limit_backend = "database"` keeps the buckets in the persistence database instead, so every gateway on that
-database enforces one limit per caller; `rate_limit_failure_mode` (`fail_open` by default, or `fail_closed`) then
-decides requests the database cannot charge; the memory backend ignores it. Order of precedence is the
+database enforces one limit per caller; `rate_limit_failure_mode` then decides requests the database cannot charge:
+`fail_open` (the default) admits them, falling back to each process's own bucket while a hung database is not being
+asked, and `fail_closed` rejects them. The memory backend ignores it. Order of precedence is the
 `--rate-limit-*` arguments, then the `AGENTIC_RATE_LIMIT_*` variables, then these file settings. Callers are told
 apart by their OIDC identity, otherwise by peer address, never by a credential the gateway does not verify. Behind a
 proxy every request shares the proxy's address, so enable OIDC for per-caller limits.
