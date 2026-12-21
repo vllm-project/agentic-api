@@ -11,14 +11,18 @@
 //!   client-side through [`DomainFilter`] as defense in depth;
 //! - `count` is clamped because Google returns up to 10 results per page;
 //!   the mapped results are also truncated;
-//! - `freshness` maps to Google's `tbs=qdr:*`; an explicit range becomes
-//!   `after:` / `before:` operators because a custom `tbs` range is not passed through;
-//! - `language` sets both `hl` (interface language) and, for the languages
-//!   Google can restrict results to, `lr=lang_xx` (see [`searchapi_lr`]);
+//! - `freshness` maps to `time_period`, and an explicit range to
+//!   `time_period_min` / `time_period_max`; SearchApi ignores Google's raw `tbs`;
+//! - `language` is mapped to the values SearchApi accepts for `hl` (interface
+//!   language) and `lr` (result language), because an unsupported `hl` fails the
+//!   whole search (see [`searchapi_hl`] and [`searchapi_lr`]);
 //! - recency-filtered responses can carry opaque `https://www.google.com/goto?url=...`
 //!   redirect links, which are kept as-is (they redirect to the page); the domain
-//!   filter checks those hits against the `domain` field, which holds the real host;
+//!   filter checks those hits against the `domain` field, which holds the real host,
+//!   and rejects a redirect without one;
 //! - every hit lands in the `web` section and `news` stays empty.
+
+mod language;
 
 use std::future::Future;
 use std::num::NonZeroUsize;
@@ -27,6 +31,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
+use self::language::{searchapi_hl, searchapi_lr};
 use super::args::{Freshness, SearchArgument, SearchScope, WebSearchArguments, clean_string, log_ignored_arguments};
 use super::provider::{ProviderErrors, ProviderSettings, failure_from_status};
 use super::{
@@ -45,7 +50,8 @@ pub(crate) const SEARCHAPI_API_KEY: &str = WebSearchProviderKind::SearchApi.defa
 pub(crate) const SEARCHAPI_MAX_COUNT: u8 = 10;
 
 const SEARCH_PATH: &str = "/api/v1/search";
-const DATE_FORMAT: &str = "%Y-%m-%d";
+/// `MM/DD/YYYY`, the format of `time_period_min` and `time_period_max`.
+const DATE_FORMAT: &str = "%m/%d/%Y";
 
 #[derive(Debug, Clone)]
 pub(crate) struct SearchApiSearchProvider {
@@ -129,11 +135,13 @@ impl WebSearchProvider for SearchApiSearchProvider {
 /// [`DomainFilter`] that re-checks the `site:` operators.
 #[derive(Debug, PartialEq, Eq)]
 struct SearchApiSearchRequest {
-    /// The query as sent, including any `site:` and date operators.
+    /// The query as sent, including any `site:` operators.
     q: String,
-    tbs: Option<&'static str>,
+    time_period: Option<&'static str>,
+    /// Inclusive bounds of an explicit date range, rendered as [`DATE_FORMAT`].
+    time_period_range: Option<(String, String)>,
     gl: Option<String>,
-    hl: Option<String>,
+    hl: Option<&'static str>,
     lr: Option<&'static str>,
     safe: Option<&'static str>,
     domain_filter: DomainFilter,
@@ -141,25 +149,27 @@ struct SearchApiSearchRequest {
 }
 
 impl SearchApiSearchRequest {
-    fn query_params(&self) -> Vec<(&'static str, String)> {
-        let mut params = vec![("engine", "google".to_owned()), ("q", self.q.clone())];
+    fn query_params(&self) -> Vec<(&'static str, &str)> {
+        let (time_period_min, time_period_max) = self
+            .time_period_range
+            .as_ref()
+            .map(|(min, max)| (min.as_str(), max.as_str()))
+            .unzip();
         // Do not send `num`: Google has phased it out, and SearchApi returns up to 10.
-        if let Some(tbs) = self.tbs {
-            params.push(("tbs", tbs.to_owned()));
-        }
-        if let Some(gl) = &self.gl {
-            params.push(("gl", gl.clone()));
-        }
-        if let Some(hl) = &self.hl {
-            params.push(("hl", hl.clone()));
-        }
-        if let Some(lr) = self.lr {
-            params.push(("lr", lr.to_owned()));
-        }
-        if let Some(safe) = self.safe {
-            params.push(("safe", safe.to_owned()));
-        }
-        params
+        [
+            ("engine", Some("google")),
+            ("q", Some(self.q.as_str())),
+            ("time_period", self.time_period),
+            ("time_period_min", time_period_min),
+            ("time_period_max", time_period_max),
+            ("gl", self.gl.as_deref()),
+            ("hl", self.hl),
+            ("lr", self.lr),
+            ("safe", self.safe),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| (name, value)))
+        .collect()
     }
 
     fn from_args_and_config(
@@ -176,33 +186,25 @@ impl SearchApiSearchRequest {
             .or_else(|| args.country.clone())
             .map(|value| value.to_ascii_lowercase());
 
-        // Date operators go before the `site:` list: Google ignores terms past
-        // the 32nd word, and unlike domains they are not re-checked client-side.
         let mut q = query.trim().to_owned();
-        let tbs = match args.freshness {
-            Some(Freshness::Range { from, to }) => {
-                // Google's `before:` is exclusive, so the inclusive range end is widened by a day.
-                let before = to.succ_opt().unwrap_or(to);
-                q.push_str(" after:");
-                q.push_str(&from.format(DATE_FORMAT).to_string());
-                q.push_str(" before:");
-                q.push_str(&before.format(DATE_FORMAT).to_string());
-                None
-            }
-            Some(freshness) => searchapi_tbs(freshness),
-            None => None,
-        };
         push_site_operators(
             &mut q,
             scope.include_domains.as_deref(),
             scope.exclude_domains.as_deref(),
         );
+        let time_period_range = match args.freshness {
+            Some(Freshness::Range { from, to }) => {
+                Some((from.format(DATE_FORMAT).to_string(), to.format(DATE_FORMAT).to_string()))
+            }
+            _ => None,
+        };
 
         Ok(Self {
             q,
-            tbs,
+            time_period: args.freshness.and_then(searchapi_time_period),
+            time_period_range,
             gl,
-            hl: args.language.clone(),
+            hl: args.language.as_deref().and_then(searchapi_hl),
             lr: args.language.as_deref().and_then(searchapi_lr),
             safe: args
                 .safesearch
@@ -246,84 +248,16 @@ const IGNORED_ARGUMENTS: &[SearchArgument] = &[
     SearchArgument::BoostDomains,
 ];
 
-/// Renders a relative freshness filter as Google's `tbs` value; a range is
-/// expressed as query operators instead and has no `tbs`.
-fn searchapi_tbs(freshness: Freshness) -> Option<&'static str> {
+/// Renders a relative freshness filter as SearchApi's `time_period`; a range is
+/// sent as `time_period_min` / `time_period_max` instead.
+fn searchapi_time_period(freshness: Freshness) -> Option<&'static str> {
     match freshness {
-        Freshness::Day => Some("qdr:d"),
-        Freshness::Week => Some("qdr:w"),
-        Freshness::Month => Some("qdr:m"),
-        Freshness::Year => Some("qdr:y"),
+        Freshness::Day => Some("last_day"),
+        Freshness::Week => Some("last_week"),
+        Freshness::Month => Some("last_month"),
+        Freshness::Year => Some("last_year"),
         Freshness::Range { .. } => None,
     }
-}
-
-/// Google's documented `lr` result-language restricts, as
-/// `(primary language subtag, lr value)`. Hebrew is `lang_iw` and Norwegian is
-/// `lang_no` in Google's list; Chinese is split by [`searchapi_lr`] instead.
-const GOOGLE_RESULT_LANGUAGES: [(&str, &str); 36] = [
-    ("ar", "lang_ar"),
-    ("bg", "lang_bg"),
-    ("ca", "lang_ca"),
-    ("cs", "lang_cs"),
-    ("da", "lang_da"),
-    ("de", "lang_de"),
-    ("el", "lang_el"),
-    ("en", "lang_en"),
-    ("es", "lang_es"),
-    ("et", "lang_et"),
-    ("fi", "lang_fi"),
-    ("fr", "lang_fr"),
-    ("hr", "lang_hr"),
-    ("hu", "lang_hu"),
-    ("id", "lang_id"),
-    ("is", "lang_is"),
-    ("it", "lang_it"),
-    ("he", "lang_iw"),
-    ("iw", "lang_iw"),
-    ("ja", "lang_ja"),
-    ("ko", "lang_ko"),
-    ("lt", "lang_lt"),
-    ("lv", "lang_lv"),
-    ("nl", "lang_nl"),
-    ("no", "lang_no"),
-    ("nb", "lang_no"),
-    ("nn", "lang_no"),
-    ("pl", "lang_pl"),
-    ("pt", "lang_pt"),
-    ("ro", "lang_ro"),
-    ("ru", "lang_ru"),
-    ("sk", "lang_sk"),
-    ("sl", "lang_sl"),
-    ("sr", "lang_sr"),
-    ("sv", "lang_sv"),
-    ("tr", "lang_tr"),
-];
-
-/// Maps a BCP 47 language tag to Google's `lr` result-language restrict, so
-/// `language: "ja"` returns Japanese pages rather than only a Japanese
-/// interface (`hl`). Chinese becomes `lang_zh-TW` for a `TW`, `HK` or `MO`
-/// region or the `Hant` script and `lang_zh-CN` otherwise. A language Google
-/// cannot restrict to is sent as `hl` only.
-fn searchapi_lr(language: &str) -> Option<&'static str> {
-    let normalized = language.trim().replace('_', "-").to_ascii_lowercase();
-    let mut subtags = normalized.split('-');
-    let primary = subtags.next()?;
-    if primary == "zh" {
-        let traditional = subtags.any(|subtag| matches!(subtag, "tw" | "hk" | "mo" | "hant"));
-        return Some(if traditional { "lang_zh-TW" } else { "lang_zh-CN" });
-    }
-    let lr = GOOGLE_RESULT_LANGUAGES
-        .iter()
-        .find(|(code, _)| *code == primary)
-        .map(|(_, lr)| *lr);
-    if lr.is_none() {
-        tracing::debug!(
-            language,
-            "web_search language has no Google lr restrict; sending hl only"
-        );
-    }
-    lr
 }
 
 /// SearchApi's `GET /api/v1/search` envelope. Only `organic_results`, `error`,
@@ -365,16 +299,17 @@ struct SearchApiResult {
 }
 
 impl SearchApiResult {
-    /// The URL the domain filter checks: the link itself, or the real host for a
-    /// `google.com/goto` redirect, whose own host would never match a filter.
-    fn filter_url(&self) -> String {
+    /// Whether an active domain filter admits this hit. A `google.com/goto`
+    /// redirect is checked by its real host in `domain`, and rejected without
+    /// one, because its destination cannot be checked.
+    fn allowed_by(&self, filter: &DomainFilter) -> bool {
         let link = self.link.trim();
-        let is_redirect =
-            url::Url::parse(link).is_ok_and(|url| url.host_str() == Some("www.google.com") && url.path() == "/goto");
-        match self.domain.as_deref().map(str::trim) {
-            Some(domain) if is_redirect && !domain.is_empty() => format!("https://{domain}/"),
-            _ => link.to_owned(),
+        let is_redirect = url::Url::parse(link)
+            .is_ok_and(|url| matches!(url.host_str(), Some("www.google.com" | "google.com")) && url.path() == "/goto");
+        if !is_redirect {
+            return filter.allows(link);
         }
+        clean_string(self.domain.as_deref()).is_some_and(|domain| filter.allows(&format!("https://{domain}/")))
     }
 }
 
@@ -395,7 +330,7 @@ impl SearchApiSearchResponse {
     fn into_provider_response(self, query: &str, request: &SearchApiSearchRequest) -> WebSearchProviderResponse {
         let mut hits = self.organic_results;
         if !request.domain_filter.is_empty() {
-            hits.retain(|hit| request.domain_filter.allows(&hit.filter_url()));
+            hits.retain(|hit| hit.allowed_by(&request.domain_filter));
         }
         let mut web: Vec<WebSearchResult> = hits.into_iter().map(Into::into).collect();
         if let Some(count) = request.count {
@@ -478,45 +413,39 @@ mod tests {
             [
                 ("engine", "google"),
                 ("q", "rust async"),
-                ("tbs", "qdr:w"),
+                ("time_period", "last_week"),
                 ("gl", "gb"),
                 ("hl", "en"),
                 ("lr", "lang_en"),
                 ("safe", "active"),
             ]
-            .map(|(key, value)| (key, value.to_owned()))
         );
         assert!(request.domain_filter.is_empty());
         assert_eq!(
             build_request("{\"query\":\"q\"}").query_params(),
-            [("engine", "google".to_owned()), ("q", "q".to_owned())]
+            [("engine", "google"), ("q", "q")]
         );
         assert_eq!(build_request(r#"{"query":"q","safesearch":"moderate"}"#).safe, None);
     }
 
     #[test]
-    fn language_maps_to_google_result_language_restrict() {
-        let request = build_request(r#"{"query":"q","language":"ja"}"#);
-        assert_eq!(request.hl.as_deref(), Some("ja"));
-        assert_eq!(request.lr, Some("lang_ja"));
-
-        assert_eq!(searchapi_lr("en-GB"), Some("lang_en"));
-        assert_eq!(searchapi_lr(" PT_br "), Some("lang_pt"));
-        assert_eq!(searchapi_lr("he"), Some("lang_iw"));
-        assert_eq!(searchapi_lr("nb-NO"), Some("lang_no"));
-        assert_eq!(searchapi_lr("sv-SE"), Some("lang_sv"));
-        assert_eq!(searchapi_lr("zh"), Some("lang_zh-CN"));
-        assert_eq!(searchapi_lr("zh-Hans-CN"), Some("lang_zh-CN"));
-        assert_eq!(searchapi_lr("zh-TW"), Some("lang_zh-TW"));
-        assert_eq!(searchapi_lr("zh-Hant"), Some("lang_zh-TW"));
-        assert_eq!(searchapi_lr("zh_hk"), Some("lang_zh-TW"));
-
-        // A language Google cannot restrict results to keeps `hl` and sends no `lr`.
-        let request = build_request(r#"{"query":"q","language":"vi"}"#);
-        assert_eq!(request.hl.as_deref(), Some("vi"));
-        assert_eq!(request.lr, None);
-        assert!(!request.query_params().iter().any(|(key, _)| *key == "lr"));
-        assert_eq!(searchapi_lr(""), None);
+    fn language_is_sent_as_supported_hl_and_lr_values() {
+        for (language, expected) in [
+            ("ja", &[("hl", "ja"), ("lr", "lang_ja")][..]),
+            ("en-GB", &[("hl", "en"), ("lr", "lang_en")]),
+            ("he", &[("hl", "iw"), ("lr", "lang_iw")]),
+            ("zh-Hant", &[("hl", "zh-tw"), ("lr", "lang_zh-TW")]),
+            ("pt-BR", &[("hl", "pt-br"), ("lr", "lang_pt")]),
+            // Google has a Swahili interface but no Swahili result restrict.
+            ("sw", &[("hl", "sw")]),
+            // An unknown language is dropped instead of failing the search.
+            ("tlh", &[]),
+        ] {
+            let request = build_request(&format!(r#"{{"query":"q","language":"{language}"}}"#));
+            let mut params = vec![("engine", "google"), ("q", "q")];
+            params.extend_from_slice(expected);
+            assert_eq!(request.query_params(), params, "language {language:?}");
+        }
     }
 
     #[test]
@@ -550,30 +479,30 @@ mod tests {
     }
 
     #[test]
-    fn freshness_renders_tbs_or_date_operators() {
-        assert_eq!(searchapi_tbs(Freshness::Day), Some("qdr:d"));
-        assert_eq!(searchapi_tbs(Freshness::Week), Some("qdr:w"));
-        assert_eq!(searchapi_tbs(Freshness::Month), Some("qdr:m"));
-        assert_eq!(searchapi_tbs(Freshness::Year), Some("qdr:y"));
+    fn freshness_renders_time_period_or_its_bounds() {
+        for (freshness, time_period) in [
+            ("day", "last_day"),
+            ("week", "last_week"),
+            ("month", "last_month"),
+            ("year", "last_year"),
+        ] {
+            let request = build_request(&format!(r#"{{"query":"q","freshness":"{freshness}"}}"#));
+            assert_eq!(
+                request.query_params(),
+                [("engine", "google"), ("q", "q"), ("time_period", time_period)]
+            );
+        }
 
         let request = build_request(r#"{"query":"q","freshness":"2026-01-02to2026-12-31"}"#);
-        assert_eq!(request.q, "q after:2026-01-02 before:2027-01-01");
-        assert_eq!(request.tbs, None);
-    }
-
-    #[test]
-    fn date_operators_precede_a_long_site_list() {
-        let domains: Vec<String> = (0..20).map(|i| format!("\"d{i}.com\"")).collect();
-        let request = build_request(&format!(
-            r#"{{"query":"q","freshness":"2026-01-02to2026-12-31","include_domains":[{}]}}"#,
-            domains.join(",")
-        ));
-        assert!(
-            request
-                .q
-                .starts_with("q after:2026-01-02 before:2027-01-01 site:d0.com OR ")
+        assert_eq!(
+            request.query_params(),
+            [
+                ("engine", "google"),
+                ("q", "q"),
+                ("time_period_min", "01/02/2026"),
+                ("time_period_max", "12/31/2026"),
+            ]
         );
-        assert!(request.q.ends_with(" OR site:d19.com"));
     }
 
     #[test]
@@ -672,7 +601,7 @@ mod tests {
         assert!(response.news.is_empty());
         assert_eq!(
             serde_json::to_string(&response.metadata).unwrap(),
-            r#"{"provider":"search_api","query":"rust","latency":1.25}"#
+            r#"{"provider":"searchapi","query":"rust","latency":1.25}"#
         );
     }
 
@@ -684,7 +613,7 @@ mod tests {
             assert!(response.web.is_empty());
             assert_eq!(
                 serde_json::to_string(&response.metadata).unwrap(),
-                r#"{"provider":"search_api","query":"q"}"#
+                r#"{"provider":"searchapi","query":"q"}"#
             );
         }
     }
@@ -722,7 +651,7 @@ mod tests {
                 r#"{"organic_results": [
                     {"link": "https://www.google.com/goto?url=CAES1", "domain": "docs.example.com"},
                     {"link": "https://www.google.com/goto?url=CAES2", "domain": "other.com"},
-                    {"link": "https://www.google.com/goto?url=CAES3"}
+                    {"link": "https://www.google.com/goto?url=CAES3", "domain": " "}
                 ]}"#,
             )
             .unwrap()
@@ -741,10 +670,11 @@ mod tests {
         let urls: Vec<_> = excluded.web.iter().map(|r| r.url.as_str()).collect();
         assert_eq!(
             urls,
-            [
-                "https://www.google.com/goto?url=CAES2",
-                "https://www.google.com/goto?url=CAES3"
-            ]
+            ["https://www.google.com/goto?url=CAES2"],
+            "a redirect without a domain cannot be checked, so an active filter rejects it"
         );
+
+        let unfiltered = response().into_provider_response("q", &build_request(r#"{"query":"q"}"#));
+        assert_eq!(unfiltered.web.len(), 3, "without a filter every redirect is kept");
     }
 }

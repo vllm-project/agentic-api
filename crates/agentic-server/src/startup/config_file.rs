@@ -559,6 +559,24 @@ mod tests {
     }
 
     #[test]
+    fn loads_the_documented_searchapi_provider_name() {
+        let home = tempdir().expect("temp home");
+        fs::write(
+            home.path().join("config.toml"),
+            "[web_search]\nprovider = \"searchapi\"\napi_key_env = \"SEARCHAPI_API_KEY\"\n",
+        )
+        .unwrap();
+        let config = FileConfig::load(home.path())
+            .expect("documented provider name")
+            .unwrap();
+        assert_eq!(config.web_search.provider, Some(WebSearchProviderKind::SearchApi));
+        assert_eq!(
+            toml::Value::try_from(&config.web_search).unwrap()["provider"].as_str(),
+            Some("searchapi")
+        );
+    }
+
+    #[test]
     fn missing_config_file_uses_defaults() {
         let home = tempdir().expect("temp home");
         let config = FileConfig::load(home.path()).expect("missing config is optional");

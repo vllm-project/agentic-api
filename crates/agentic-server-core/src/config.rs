@@ -343,6 +343,7 @@ pub enum WebSearchProviderKind {
     Serply,
     Keenable,
     Sofya,
+    #[serde(rename = "searchapi")]
     SearchApi,
 }
 
@@ -857,6 +858,15 @@ mod tests {
         );
         for kind in WebSearchProviderKind::ALL.iter().copied() {
             assert_eq!(kind.config_name().parse::<WebSearchProviderKind>().unwrap(), kind);
+            assert_eq!(
+                serde_json::to_value(kind).unwrap(),
+                kind.config_name(),
+                "the serialized name must match the documented one"
+            );
+            assert_eq!(
+                serde_json::from_value::<WebSearchProviderKind>(kind.config_name().into()).unwrap(),
+                kind
+            );
         }
     }
 

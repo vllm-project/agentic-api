@@ -1,0 +1,180 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/search",
+    "query": {
+      "engine": "google",
+      "q": "release notes site:rust-lang.org OR site:github.com",
+      "time_period": "last_week",
+      "gl": "us",
+      "hl": "en",
+      "lr": "lang_en"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "search_metadata": {
+        "status": "Success",
+        "created_at": "2026-12-21T14:33:47Z",
+        "request_time_taken": 2.7,
+        "parsing_time_taken": 0.02,
+        "total_time_taken": 2.73,
+        "request_url": "https://www.google.com/search?q=release+notes+site%3Arust-lang.org+OR+site%3Agithub.com&oq=release+notes+site%3Arust-lang.org+OR+site%3Agithub.com&gl=us&hl=en&lr=lang_en&udm=14&tbs=qdr:w,lr:lang_1en"
+      },
+      "search_parameters": {
+        "engine": "google",
+        "q": "release notes site:rust-lang.org OR site:github.com",
+        "device": "desktop",
+        "hl": "en",
+        "gl": "us",
+        "lr": "lang_en",
+        "time_period": "last_week"
+      },
+      "search_information": {
+        "query_displayed": "release notes site:rust-lang.org OR site:github.com",
+        "total_results": 12800,
+        "time_taken_displayed": 0.23,
+        "detected_location": "Unknown",
+        "has_no_results_for": false
+      },
+      "organic_results": [
+        {
+          "position": 1,
+          "title": "Releases · NousResearch/hermes-agent",
+          "link": "https://www.google.com/goto?url=CAEScwHEIkXXjEVSOXjeb9cYqsvPpIG7ZBNgf-48tvn07_8UaGviDkE3AkX4jzi4g7NSVmWkJfnAFvQ7XZ-OJwEpZc2z4rs6sEuciQv6gIEj539QY_s-jmp0DCKCVw8M3V5rFRx21EOvfTZwve3Wd1Id_NIVKkg",
+          "source": "GitHub",
+          "domain": "github.com",
+          "displayed_link": "https://github.com › NousResearch › releases",
+          "snippet": "This patch rolls up 358 PRs merged since v1.0.4 for the CLI, desktop apps, Microsoft Store, Docker and Hermes Cloud. Full curated notes follow in v1.1.0.",
+          "snippet_highlighted_words": [
+            "patch",
+            "notes"
+          ],
+          "date": "18 hours ago"
+        },
+        {
+          "position": 2,
+          "title": "Release notes - GitHub Enterprise Server 3.23 Docs",
+          "link": "https://docs.github.com/en/enterprise-server@3.23/admin/release-notes",
+          "source": "GitHub Docs",
+          "domain": "docs.github.com",
+          "displayed_link": "https://docs.github.com › admin › release-notes",
+          "snippet": "Detailed information for all releases of the currently selected version of GitHub Enterprise Server.",
+          "snippet_highlighted_words": [
+            "currently selected version of GitHub Enterprise Server"
+          ],
+          "date": "5 days ago"
+        },
+        {
+          "position": 3,
+          "title": "Releases · immich-app/immich",
+          "link": "https://www.google.com/goto?url=CAESawHEIkXXjpyYsz8PvVO9UCqP6ha0vMifo3OTsrwpxEWR8mjAUA47_eC5qRAqDPWpp_8evxRlhScgBXuNuBpLrNaRTpsKoMgCJnTnStGkAxpmlhLiaENe-L-wpYa6mScVaO9NPKOSVy55iK-l",
+          "source": "GitHub",
+          "domain": "github.com",
+          "displayed_link": "https://github.com › immich-app › immich › releases",
+          "snippet": "Keep reading below for the draft release notes and instructions on how to run this release candidate. Release notes. Work-in-progress release notes can be found ...",
+          "snippet_highlighted_words": [
+            "draft release notes"
+          ],
+          "date": "2 days ago"
+        },
+        {
+          "position": 4,
+          "title": "show release notes before installing an update · Issue #624",
+          "link": "https://www.google.com/goto?url=CAESdgHEIkXXY4z2Sp6Cb64BwfjpY5X2Kba7j-iv5shR24iFxBrXVukglnV73u3L1Ky0EeTzq-iTLdA4wm54SLNKHAlj1gFxqYSD1MiJw-aIojFqP2za-wB7wi2Dep7gzaQkziQMIA617eXlM15-pYOkyV6wNEgNm2U",
+          "source": "GitHub",
+          "domain": "github.com",
+          "displayed_link": "https://github.com › danieldaeschle › rusty-teams › issues",
+          "snippet": "Expected: the dialog shows the release notes from the GitHub release body so the user can read the changelog before deciding to install. Proposed fix. The ...",
+          "snippet_highlighted_words": [
+            "release notes"
+          ],
+          "date": "6 days ago"
+        },
+        {
+          "position": 5,
+          "title": "Releases · electron/electron",
+          "link": "https://www.google.com/goto?url=CAESawHEIkXX76BGvU28RkbGea2Zf056ULtu1JSHqBvOgmBk2mzJulXElCo7X5nv1g2513veelOrqBLB74h5x37NzP5k5O3Xe41_TmPbpoimMi1sTCb6GTGsYbjX09FblSCwRL7aHTHGJ9Ukk2WD",
+          "source": "GitHub",
+          "domain": "github.com",
+          "displayed_link": "https://github.com › electron › electron › releases",
+          "snippet": "Release Notes for v46.0.0-beta.6. Other Changes. Updated Chromium to 160.0.8195.45. #56371.",
+          "snippet_highlighted_words": [
+            "Release Notes for v46.0.0-beta.6"
+          ],
+          "date": "4 days ago"
+        },
+        {
+          "position": 6,
+          "title": "Releases · mastodon/mastodon",
+          "link": "https://www.google.com/goto?url=CAESawHEIkXXgnly9w38D3po1JP2gHpeFWPzmlLcd0bSqtvQiO13_VwxMt5QJhZUj8FRTZJOsvK4fWaDaeN4BIkfZCV-2OXll12ZdgR8JiwBxhoNY6wpqWpnR5sKf1NHrQykDKQCAHLS9fAQoyTv",
+          "source": "GitHub",
+          "domain": "github.com",
+          "displayed_link": "https://github.com › mastodon › mastodon › releases",
+          "snippet": "For more information, view the complete release notes and scroll down to the upgrade instructions section. Changelog. Security. Update Node.js version in ...",
+          "snippet_highlighted_words": [
+            "view the complete release notes"
+          ],
+          "date": "2 days ago"
+        },
+        {
+          "position": 7,
+          "title": "Releases · DuendeSoftware/products",
+          "link": "https://www.google.com/goto?url=CAEScQHEIkXX-Q3gPngC_3AGsAEs-MmCbTDe24qpFTSi9DM3tneKnCWGZE4IWu8hb8Xk1sYBTv_Gn6oJfIwar17FUzc8ErCqwZeflkG7pAiRoo6RWVp7WVcQDMAc4Dy_GvCcSfB7Y8ktbOHvu3-Nsqp0b6u6",
+          "source": "GitHub",
+          "domain": "github.com",
+          "displayed_link": "https://github.com › duendesoftware › products › releases",
+          "snippet": "8 release notes for what changes for your application. Before you upgrade. Migrate your database. This release adds schema version 4. Migrate every storage ...",
+          "snippet_highlighted_words": [
+            "8 release notes for what changes for your application"
+          ],
+          "date": "3 days ago"
+        },
+        {
+          "position": 8,
+          "title": "Releases · launchdarkly/ld-relay",
+          "link": "https://www.google.com/goto?url=CAESbwHEIkXXjVdA4jWC_PlrjkmtzP2-jNn-E1VXnbA8u5cJB87waDRcjEXNc0q9zKKFJIHBbVdav4AHeY8wtZPzrUUFtjVZY9dfA635d3yvV8ES6AxQM4U3U23ZYwCg4l47vcEMzgubc1tQf0BfNg_lVw",
+          "source": "GitHub",
+          "domain": "github.com",
+          "displayed_link": "https://github.com › launchdarkly › ld-relay › releases",
+          "snippet": "9.3.1 (2026-12-17). Bug Fixes. Answer matching FDv2 polls with 304 before taking an initialization slot (#980) (8e40e69); Give offline archive data no FDv2 ...",
+          "snippet_highlighted_words": [
+            "Bug Fixes"
+          ],
+          "date": "4 days ago"
+        },
+        {
+          "position": 9,
+          "title": "Releases · rustfs/rustfs",
+          "link": "https://www.google.com/goto?url=CAESZwHEIkXXd9t85X8XtLLyZUGS1ZSQpqn2dkYBCV9TW_YQxVGRfuU1gdQuDJ_3sYiFaZDF3FSw4BrZC8oD5Twye1-gM9sNMysX1fwIlZLl35tymp0rsFuQIZNAFiTK4xTSGCSNSqIrJzo",
+          "source": "GitHub",
+          "domain": "github.com",
+          "displayed_link": "https://github.com › rustfs › rustfs › releases",
+          "snippet": "Upgrade notes. Complete the upgrade from 1.0.4 on every node before adding or removing pools, or retrying a decommission operation. While 1.0.4 and 1.0.5 ...",
+          "snippet_highlighted_words": [
+            "Upgrade notes"
+          ],
+          "date": "2 days ago"
+        },
+        {
+          "position": 10,
+          "title": "Releases · anomalyco/opencode",
+          "link": "https://www.google.com/goto?url=CAESbAHEIkXXeeasuwBZmuq7ZNskrb0p5O3ou2ymmcKA7T2N5KzZLQaa978CnFByDzHaCEsa9MdTnDagzR5nEkFc3Gc0IWuQiP7Wa_O3Q99uA0dfJRxFNCnhQItL_njqouWOi_X6WzX_ppozvU4rEg",
+          "source": "GitHub",
+          "domain": "github.com",
+          "displayed_link": "https://github.com › anomalyco › opencode › releases",
+          "snippet": "Highlights. GUI plugins on Web and remote servers: Experimental GUI plugins now work in OpenCode Web and with remote servers in Desktop, isolated per server ...",
+          "snippet_highlighted_words": [
+            "GUI plugins on Web and remote servers"
+          ],
+          "date": "18 hours ago"
+        }
+      ],
+      "pagination": {
+        "current": 1,
+        "next": "https://www.google.com/search?q=release+notes+site%3Arust-lang.org+OR+site%3Agithub.com%20after%3A2026-12-14&oq=release+notes+site%3Arust-lang.org+OR+site%3Agithub.com%20after%3A2026-12-14&gl=us&hl=en&lr=lang_en&pws=0&start=10&udm=14&tbs=lr:lang_1en,li:1,"
+      }
+    }
+  }
+}

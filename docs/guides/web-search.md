@@ -129,15 +129,17 @@ adapts the shared tool contract to SearchApi:
   `-site:` query operators and re-checked by the gateway on the response as defense in depth, so a filtered search can
   return fewer than `count` results.
 - `count` is clamped to 10 (Google returns up to 10 results per page and has phased out the `num` parameter); extra
-  results are trimmed. `freshness` maps to Google's `tbs=qdr:d`/`w`/`m`/`y`, while a date range becomes `after:` /
-  `before:` operators with the end widened by one day so both boundary dates stay in scope; `country` maps to `gl`;
-  `safesearch: "strict"` becomes `safe=active`.
+  results are trimmed. `freshness` maps to `time_period=last_day`/`last_week`/`last_month`/`last_year`, while a date
+  range becomes `time_period_min` / `time_period_max`, both inclusive; `country` maps to `gl`; `safesearch: "strict"`
+  becomes `safe=active`.
 - `language` sets Google's interface language `hl` and, for the languages Google can restrict results to, the
-  result-language restrict `lr` (`ja` becomes `lr=lang_ja`, `zh-TW` becomes `lr=lang_zh-TW`); any other language is
-  sent as `hl` only.
+  result-language restrict `lr` (`ja` becomes `lr=lang_ja`, `zh-TW` becomes `lr=lang_zh-TW`). SearchApi rejects a
+  search with an `hl` it does not list, so a regional tag falls back to its language (`en-GB` becomes `hl=en`, while
+  `pt-BR` keeps `hl=pt-br`), `he` is sent as Google's `iw`, and an unknown language is not sent.
 - All hits land in `results.web` and `results.news` is always empty. Recency-filtered responses can carry opaque
   `google.com/goto` redirect links; they are kept as-is (they redirect to the page), and the domain filter checks them
-  against the real host in SearchApi's `domain` field. `page_age` carries SearchApi's `date` when present.
+  against the real host in SearchApi's `domain` field. While a domain filter is active, a redirect without `domain` is
+  dropped because its destination cannot be checked. `page_age` carries SearchApi's `date` when present.
 - The You.com-specific arguments above are ignored (logged at debug level).
 - Each per-query `metadata[]` entry carries `"provider": "searchapi"` plus SearchApi's `total_time_taken` as `latency`.
 - Batched queries inherit the gateway concurrency limit. A rate-limited request (HTTP 429) fails that
