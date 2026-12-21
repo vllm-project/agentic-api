@@ -1,13 +1,22 @@
 # Lifecycle-aware serving hints
 
-Agentic API derives a retention priority and TTL from its agent loop and forwards
-these through the upstream Responses API. This integration targets
-[vLLM PR #38514](https://github.com/vllm-project/vllm/pull/38514), commit
-`1d73d5fae37d0b126365d1712760407f6f23d809`, plus Responses ingress support.
-The PR is unmerged. Its current action is `vllm.set_priority`; the older
-`kv.retain` example in the PR description is not its current wire contract.
+Set `serving_hint_policy = "lifecycle"` to let the gateway rank requests using
+observed tool waits and parent dependencies. The backend determines when the
+gateway can use a function's history and which fields reach the worker.
+
+| `serving_hints_backend` | Priority at admission | KV retention |
+|---|---|---|
+| `dynamo` | Positive score in `nvext.agent_hints.priority` for tool-enabled requests. A named function can use its own history. | The configured worker can use priority for eviction. The gateway sends no TTL. |
+| `vllm` | Negative scheduling score for tool-enabled requests. | No generated retention action. |
+| `vllm_kv_hints` | Same scheduling score as `vllm`. | A compatible engine applies a positive score and TTL at completion. Native inference can refine the hold after parsing the function call. |
 
 ## Configuration
+
+For Dynamo, see the [Dynamo configuration and worker requirements](#dynamo).
+For vLLM retention, use a build compatible with
+[vLLM PR #38514](https://github.com/vllm-project/vllm/pull/38514). The tested
+revision was `1d73d5fae37d0b126365d1712760407f6f23d809` with Responses ingress
+support for `vllm.set_priority`.
 
 ```toml
 [models."Qwen/Qwen3-8B"]
@@ -39,20 +48,20 @@ a decision before each inference round, including internal tool rounds.
 Let `w` be the observed tool wait in milliseconds, initially 10,000. The moving
 average uses one quarter of each new observation and three quarters of the previous
 estimate. The reuse horizon `h` is 10,000 ms, or 20,000 ms when a child's parent is
-waiting for mailbox updates:
+waiting for mailbox updates.
 
-- Retention priority: `max(1, floor(100 * h / (h + w)))`, bounded to **1–100**.
-- Retention TTL: twice the expected wait, bounded to **1–60 seconds**.
-- Explicit priority zero and rounds with no offered tools skip automatic retention.
+For a tool-enabled request, the priority is
+`max(1, floor(100 * h / (h + w)))`. A shorter expected wait raises the score.
+Without tools the score is zero. An explicit priority, including zero, overrides
+the automatic score. Higher priority can improve reuse under eviction pressure,
+but it can also increase queue time for lower-priority requests.
 
-Higher retention priority survives longer under memory pressure. This is a bounded
-heuristic, not a guarantee of a cache hit. Shorter expected waits receive higher
-priority. TTL begins when vLLM applies the hint at successful completion, before
-freeing the request's blocks, so it covers the subsequent tool wait.
+With `vllm_kv_hints`, the initial TTL is twice the expected wait, bounded to
+1–60 seconds. It starts when vLLM applies the hint at successful completion,
+before freeing the request's blocks, so it covers the subsequent tool wait.
 
 The gateway sends the same score with a negative sign in vLLM's separate request
-scheduling field, where lower values run earlier. Explicit caller `priority`,
-including zero, overrides automatic hints. With HTTP-backed inference, explicit
+scheduling field, where lower values run earlier. With HTTP-backed vLLM, explicit
 `kv_hints` envelopes are forwarded unchanged and take precedence over the generated
 retention envelope. Native inference accepts the gateway-generated typed envelope;
 opaque caller extension fields remain unsupported.
@@ -201,9 +210,10 @@ serving_hints_backend = "dynamo"
 serving_hint_policy = "lifecycle"
 ```
 
-When `tool_choice` specifies a function by
-name, the gateway knows which history to use before generation. It scores that
-function using the [per-tool median](#per-tool-history). An automatic choice
+When `tool_choice` names a function, the gateway uses its
+[median wait](#per-tool-history) at admission. For example, with no waiting
+parent and a 2,500 ms median, the lifecycle score is 80. The per-function
+adjustment raises it to 90. A new function starts at 60. An automatic choice
 uses the general lifecycle score because the model may choose a different
 function or finish without a call. Explicit priority, including zero, still wins.
 The worker receives a priority at admission. No TTL or post-generation renewal
