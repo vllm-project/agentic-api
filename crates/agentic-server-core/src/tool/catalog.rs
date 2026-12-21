@@ -296,6 +296,7 @@ pub(crate) fn tool_identity(tool: &ResponsesTool) -> Result<Option<ToolIdentity>
         | ResponsesTool::FileSearch(_)
         | ResponsesTool::CodeInterpreter(_)
         | ResponsesTool::Shell(_)
+        | ResponsesTool::Computer(_)
         | ResponsesTool::Custom(_)
         | ResponsesTool::Unknown => return Ok(None),
     };
@@ -328,6 +329,7 @@ fn definition_record(
         | ResponsesTool::FileSearch(_)
         | ResponsesTool::CodeInterpreter(_)
         | ResponsesTool::Shell(_)
+        | ResponsesTool::Computer(_)
         | ResponsesTool::Custom(_)
         | ResponsesTool::Unknown => {
             return Err(ToolError::Config(

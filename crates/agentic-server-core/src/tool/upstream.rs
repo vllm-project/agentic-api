@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 
 use super::async_execution::lower_async_calls;
+use super::computer::ComputerHandler;
 use super::file_search::FileSearchHandler;
 use super::{
     CodexNamespaceHandler, CustomHandler, FunctionHandler, McpDiscoveryState, McpHandler, NamespaceMap, SelectedNames,
@@ -70,6 +71,7 @@ impl RequestPayload {
             | ToolChoice::None
             | ToolChoice::Required
             | ToolChoice::Shell
+            | ToolChoice::Computer
             | ToolChoice::FileSearch
             | ToolChoice::WebSearch
             | ToolChoice::Custom { .. }
@@ -161,6 +163,7 @@ impl RequestPayload {
         let tool_choice = CodexNamespaceHandler.resolve_tool_choice(namespace_map.as_ref(), self.tool_choice.as_ref());
         CustomHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
         FileSearchHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
+        ComputerHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
         validate_web_search_tool_choice(declarations.as_deref(), &tool_choice)?;
         validate_allowed_built_in_tools(declarations.as_deref(), &tool_choice)?;
         // Lowered only after validation: a custom selector must still name a declared custom tool.
@@ -274,9 +277,9 @@ impl RequestPayload {
     }
 }
 
-/// The choice as the upstream receives it: the shell, file search, web search and custom selectors, and the custom and
-/// built-in entries of an `allowed_tools` selector, become function selectors matching the function tools the
-/// declarations are lowered to. MCP selectors were lowered before, by [`McpHandler::lower_tool_choice`].
+/// The choice as the upstream receives it: the shell, computer, file search, web search and custom selectors, and the
+/// custom and built-in entries of an `allowed_tools` selector, become function selectors matching the function tools
+/// the declarations are lowered to. MCP selectors were lowered before, by [`McpHandler::lower_tool_choice`].
 fn lower_tool_choice(choice: ToolChoice) -> ToolChoice {
     let function = |tool: BuiltInTool| ToolChoice::Function {
         namespace: None,
@@ -284,6 +287,7 @@ fn lower_tool_choice(choice: ToolChoice) -> ToolChoice {
     };
     match choice {
         ToolChoice::Shell => function(BuiltInTool::Shell),
+        ToolChoice::Computer => function(BuiltInTool::Computer),
         ToolChoice::FileSearch => function(BuiltInTool::FileSearch),
         ToolChoice::WebSearch => function(BuiltInTool::WebSearch),
         ToolChoice::Custom { name } => ToolChoice::Function { namespace: None, name },
@@ -330,6 +334,7 @@ mod tests {
     fn built_in_allowed_tool_entries_lower_to_their_functions() {
         for (entry, function) in [
             ("shell", "shell"),
+            ("computer", "computer"),
             ("code_interpreter", "code_interpreter"),
             ("file_search", "file_search"),
             ("web_search", "web_search"),

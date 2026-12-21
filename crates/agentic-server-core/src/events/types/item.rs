@@ -17,6 +17,7 @@ pub enum SSEItemType {
     McpCall,
     McpListTools,
     ShellCall,
+    ComputerCall,
     Compaction,
     Message,
 }
@@ -46,6 +47,7 @@ impl SSEItemType {
             Self::McpCall => "mcp_call",
             Self::McpListTools => "mcp_list_tools",
             Self::ShellCall => "shell_call",
+            Self::ComputerCall => "computer_call",
             Self::Compaction => "compaction",
             Self::Message => "message",
         }
@@ -77,6 +79,7 @@ impl std::str::FromStr for SSEItemType {
             "mcp_call" => Ok(Self::McpCall),
             "mcp_list_tools" => Ok(Self::McpListTools),
             "shell_call" => Ok(Self::ShellCall),
+            "computer_call" => Ok(Self::ComputerCall),
             "compaction" => Ok(Self::Compaction),
             "message" => Ok(Self::Message),
             _ => Err(()),
@@ -100,6 +103,7 @@ impl TryFrom<&OutputItem> for SSEItemType {
             OutputItem::McpCall(_) => Ok(Self::McpCall),
             OutputItem::McpListTools(_) => Ok(Self::McpListTools),
             OutputItem::ShellCall(_) => Ok(Self::ShellCall),
+            OutputItem::ComputerCall(_) => Ok(Self::ComputerCall),
             OutputItem::Reasoning(_) => Ok(Self::Reasoning),
             OutputItem::Compaction(_) => Ok(Self::Compaction),
             OutputItem::MultiAgentCall(_) => Ok(Self::MultiAgentCall),

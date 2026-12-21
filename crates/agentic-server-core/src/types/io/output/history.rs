@@ -19,6 +19,7 @@ impl OutputItem {
             Self::ToolSearchOutput(output) => Some(InputItem::ToolSearchOutput(output.clone())),
             Self::CustomToolCall(call) => Some(InputItem::CustomToolCall(call.clone())),
             Self::ShellCall(call) => Some(InputItem::ShellCall(call.clone())),
+            Self::ComputerCall(call) => Some(InputItem::ComputerCall(call.clone())),
             Self::FileSearchCall(call) => {
                 let mut call = call.clone();
                 call.omit_results = false;

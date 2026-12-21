@@ -36,6 +36,7 @@ use crate::types::tools::names::SHELL_FUNCTION_NAME;
 use super::{InOutItem, OutputItem};
 
 use super::code_interpreter::CodeInterpreterCall;
+use super::computer::{ComputerCall, ComputerCallOutputMessage};
 use super::multi_agent::{AgentAttribution, InputAgentMessage, InputMultiAgentCall, InputMultiAgentCallOutput};
 use super::output::{
     CustomToolCall, FileSearchCall, FunctionToolCall, McpCall, McpListTools, MessagePhase, ReasoningOutput,
@@ -306,6 +307,10 @@ pub enum InputItem {
     ShellCall(ShellCall),
     #[serde(rename = "shell_call_output")]
     ShellCallOutput(ShellCallOutputMessage),
+    #[serde(rename = "computer_call")]
+    ComputerCall(ComputerCall),
+    #[serde(rename = "computer_call_output")]
+    ComputerCallOutput(ComputerCallOutputMessage),
     #[serde(rename = "reasoning")]
     Reasoning(ReasoningOutput),
     /// A public file-search call supplied as request history.
@@ -400,6 +405,16 @@ impl ResponsesInput {
             InOutItem::Input(InputItem::CompactionTrigger))))
     }
 
+    /// Whether the input carries a computer call or its output.
+    #[must_use]
+    pub fn has_computer_items(&self) -> bool {
+        matches!(self, Self::Items(items) if items.iter().any(|item| matches!(
+            item,
+            InOutItem::Input(InputItem::ComputerCall(_) | InputItem::ComputerCallOutput(_))
+                | InOutItem::Output(OutputItem::ComputerCall(_))
+        )))
+    }
+
     /// Whether the input replays a call to an async tool.
     #[must_use]
     pub fn has_async_call(&self) -> bool {
@@ -472,6 +487,7 @@ fn function_call_item_id(item_id: &str) -> Option<String> {
     if let Some(suffix) = item_id
         .strip_prefix("ctc_")
         .or_else(|| item_id.strip_prefix("sh_"))
+        .or_else(|| item_id.strip_prefix("cu_"))
         .filter(|suffix| !suffix.is_empty())
     {
         return Some(format!("fc_{suffix}"));
@@ -780,7 +796,6 @@ mod tests {
     #[test]
     fn unmodeled_input_item_types_fail_deserialization() {
         for kind in [
-            "computer_call",
             "image_generation_call",
             "file_search_call",
             "local_shell_call",
@@ -821,6 +836,7 @@ mod tests {
     fn explicit_non_message_types_cannot_fall_back_to_shorthand() {
         for kind in [
             serde_json::json!("computer_call"),
+            serde_json::json!("computer_call_output"),
             serde_json::json!("function_call"),
             serde_json::json!("web_search_call"),
             serde_json::json!("mcp_call"),

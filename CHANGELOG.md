@@ -15,6 +15,11 @@ All notable changes to Agentic API are documented here.
 ### Added
 
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+- Responses accepts the client-executed `computer` tool (#676). The model receives a `computer` function, its call is
+  returned as a `computer_call`, and the client answers with a `computer_call_output` screenshot. `tool_choice` and
+  `allowed_tools` accept `{"type":"computer"}`. `multi_agent` requests reject the tool. In `agentic_core`,
+  `ResponsesTool`, `ToolDeclaration`, `ToolType`, `ToolChoice`, `BuiltInTool`, `InputItem` and `OutputItem` gain
+  variants for it.
 - `tool_choice` of type `mcp`, with or without `name`, and `allowed_tools` entries of type `mcp` are supported on
   Responses. The upstream receives the functions the server's discovered tools are offered as, and the response
   echoes the selector as sent. An undeclared server, or a single selector naming a tool the server does not offer,
@@ -35,8 +40,8 @@ All notable changes to Agentic API are documented here.
 - `agentic_core`: the request's upstream lowering is defined in the tool layer (#550).
   `RequestPayload::to_upstream_request` and `tool_declarations` keep their names and signatures;
   `UpstreamRequestError` moves from `types::request_response` to `tool::UpstreamRequestError` (`tool::upstream`).
-  `UpstreamRequest.tool_choice` now holds the choice already lowered for the upstream (shell, file search, web search
-  and custom selectors, and the custom and built-in entries of `allowed_tools`, as function selectors), so a
+  `UpstreamRequest.tool_choice` now holds the choice already lowered for the upstream (shell, computer, file search, web
+  search and custom selectors, and the custom and built-in entries of `allowed_tools`, as function selectors), so a
   `DirectInferenceBackend` receives it lowered; serializing it no longer lowers it, and
   `ToolChoice::normalized_for_upstream` is removed. `tool::declares_async(&ResponsesTool)` becomes
   `ResponsesTool::declares_async(&self)`.
@@ -53,6 +58,9 @@ All notable changes to Agentic API are documented here.
   API's "not found in 'tools' parameter" sentence. `image_generation` entries are parsed and then rejected: the
   gateway has no image generation tool. Unknown entry types are still forwarded as sent,
   where the Responses API rejects them.
+- A call to a namespaced client function whose bare name matches a built-in or custom tool on the same request, such as
+  `inventory.web_search` beside `web_search`, is returned to the client as its `function_call`. The gateway no longer
+  runs it as the built-in tool or rewrites it as a `shell_call` or `custom_tool_call` (#676).
 
 ## [0.11.0] - 2026-12-04
 

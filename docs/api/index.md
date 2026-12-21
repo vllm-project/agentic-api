@@ -551,8 +551,8 @@ Qualify cache behavior and supported parameters against the deployed model.
 
 `max_tool_calls` limits the built-in tool calls one response may dispatch: web
 search, MCP calls, and code interpreter share one limit across every inference
-round. Listing MCP tools and client-executed function, custom, and shell calls do
-not count. A dispatched call counts even when it fails. The behavior matches the
+round. Listing MCP tools and client-executed function, custom, shell, and
+computer calls do not count. A dispatched call counts even when it fails. The behavior matches the
 OpenAI reference recordings under `crates/agentic-server-core/tests/cassettes/max_tool_calls`.
 
 - The value must be an integer from 1 to 9223372036854775807. Other values return
@@ -563,7 +563,7 @@ OpenAI reference recordings under `crates/agentic-server-core/tests/cassettes/ma
   `{"error":"UserError: Reached tool call limit of N"}` as its tool call output, and later
   rounds of the response no longer offer gateway-executed built-in tools. An `allowed_tools`
   `tool_choice` then names only the tools still offered, and runs as `none` when it allowed
-  only built-in tools. One refused call stays in the output: the first refused
+  only gateway-executed built-in tools. One refused call stays in the output: the first refused
   `web_search_call` ends at `searching` or `code_interpreter_call` at `interpreting`,
   without a completed event. Refused MCP calls and every other refused call are
   omitted. The response still completes normally.

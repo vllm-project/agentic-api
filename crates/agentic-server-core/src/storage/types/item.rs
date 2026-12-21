@@ -63,9 +63,13 @@ pub(in crate::storage) fn encode(item: &InOutItem) -> StoreResult<StorageDbItem>
     let item = if matches!(
         item,
         InOutItem::Input(InputItem::FileSearchCall(_)) | InOutItem::Output(OutputItem::FileSearchCall(_))
-    ) {
+    ) || matches!(item, InOutItem::Input(InputItem::ComputerCallOutput(output)) if output.omit_image_url)
+    {
         expanded = item.clone();
-        expanded.apply_include(&[ItemInclude::FileSearchCallResults]);
+        expanded.apply_include(&[
+            ItemInclude::FileSearchCallResults,
+            ItemInclude::ComputerCallOutputImageUrl,
+        ]);
         &expanded
     } else {
         item
@@ -148,6 +152,26 @@ mod tests {
         ))
         .unwrap_err();
         assert!(error.is_validation());
+    }
+
+    #[test]
+    fn computer_screenshot_is_stored_whole_and_listed_by_include() {
+        let screenshot =
+            json!({"type": "computer_screenshot", "image_url": "data:image/png;base64,AA==", "detail": "original"});
+        let mut item =
+            stored(json!({"type": "computer_call_output", "id": "cuo_1", "call_id": "call_1", "output": screenshot}));
+        // A listing without the include omits the image, as the provider lists it.
+        item.apply_include(&[]);
+        let listed = serde_json::to_value(&item).unwrap();
+        assert_eq!(
+            listed["output"],
+            json!({"type": "computer_screenshot", "file_id": null, "image_url": null, "detail": "original"})
+        );
+        // Presentation never reaches storage: the stored row keeps the screenshot.
+        let row: Value = serde_json::from_str(&stored_row(&item).data).unwrap();
+        assert_eq!(row["output"], screenshot);
+        item.apply_include(&[ItemInclude::ComputerCallOutputImageUrl]);
+        assert_eq!(serde_json::to_value(&item).unwrap()["output"], screenshot);
     }
 
     #[test]

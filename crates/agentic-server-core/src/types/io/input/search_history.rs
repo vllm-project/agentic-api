@@ -260,6 +260,7 @@ impl ResponsesInput {
                 | ResponsesTool::FileSearch(_)
                 | ResponsesTool::CodeInterpreter(_)
                 | ResponsesTool::Shell(_)
+                | ResponsesTool::Computer(_)
                 | ResponsesTool::Custom(_)
                 | ResponsesTool::Unknown => None,
             })
@@ -335,6 +336,7 @@ fn canonical_search_output(tools: &[ResponsesTool]) -> String {
             | ResponsesTool::FileSearch(_)
             | ResponsesTool::CodeInterpreter(_)
             | ResponsesTool::Shell(_)
+            | ResponsesTool::Computer(_)
             | ResponsesTool::Custom(_)
             | ResponsesTool::Unknown => None,
         })
