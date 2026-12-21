@@ -4,6 +4,7 @@ use indexmap::IndexMap;
 
 use super::active::MessagePart;
 use crate::events::EventPayload;
+use crate::types::io::ComputerCall;
 use crate::types::io::output::McpListTools;
 use crate::types::io::{
     CodeInterpreterCall, CompactionItem, CustomToolCall, FunctionToolCall, McpCall, OutputMessage, ReasoningOutput,
@@ -139,6 +140,12 @@ impl MergeDone for CompactionItem {
 }
 
 impl MergeDone for ShellCall {
+    fn merge_done(&mut self, done: &Self, (): ()) {
+        self.clone_from(done);
+    }
+}
+
+impl MergeDone for ComputerCall {
     fn merge_done(&mut self, done: &Self, (): ()) {
         self.clone_from(done);
     }

@@ -48,7 +48,7 @@ engine_args = ["--tensor-parallel-size", "1", "--dtype", "bfloat16"]
 ```
 
 The Python executable must have the vLLM engine matching the Rust dependency pinned in `Cargo.toml`, currently
-`f2f9edcac30d128bc090a3c032e4ba125716a641`. The release wheel's `[local]` extra is for the existing managed HTTP
+`1d73d5fae37d0b126365d1712760407f6f23d809` from vLLM PR #38514. The release wheel's `[local]` extra is for the existing managed HTTP
 launcher and does not supply this native engine version. Use `HF_TOKEN` for private model downloads.
 
 Model, tokenizer, template, parser, revision, and generation defaults are prepared once at startup. `engine_args`
@@ -83,6 +83,15 @@ are rejected by shared admission before history lookup or inference, including `
 For structured Responses output, set `text.format` to `{"type":"json_object"}` or supply a
 `json_schema` format with a `name` and `schema`. The managed Rust frontend uses XGrammar.
 Each request selects its own format, including turns continued with `previous_response_id`.
+
+Native Responses requests can also use vLLM's `stop` (a nonempty string or a list of nonempty strings)
+and `stop_token_ids` (IDs in the served model's vocabulary). The default limits are four stop strings and
+128 distinct token IDs, configurable through `VLLM_MAX_STOP_STRINGS` and `VLLM_MAX_STOP_TOKEN_IDS`.
+A match ends generation with status `completed`. Set `include_stop_str_in_output: true` to include the matched
+text or the decoded stop token in the answer. Special tokens follow the model's decoding rules.
+Each continuation selects its own stop conditions.
+If native inference rejects a stop field before the first streaming event, the gateway returns HTTP 400
+with the field name in `error.param`.
 
 ## Gateway settings
 
@@ -221,6 +230,7 @@ The same `[models."<served-model-id>"]` table accepts optional Responses capabil
 | `prompt_cache_retention_supported = false` | Reject non-null legacy `prompt_cache_retention`. |
 | `serving_hints_backend = "vllm"`, `"vllm_kv_hints"`, or `"dynamo"` | Select vLLM scheduling metadata, or additionally generate priority/TTL retention envelopes for a compatible KV-hints Responses endpoint. Retention uses positive scores 1–100; scheduling uses their negatives. Dynamo maps priority/salt into `nvext` and session identity into its HTTP header. Explicit and configured scheduling values stay native. |
 | `serving_hint_policy = "baseline"` or `"lifecycle"` | Opt-in automatic priority using observed tool waits and live parent dependencies. Baseline uses zero; caller priority wins. Compatible `vllm_kv_hints` endpoints also receive the bounded retention TTL. See [serving hints](serving-hints.md#lifecycle-policy). |
+| `serving_hint_policy = "history_only"` | Refine priority and TTL from [per-tool history](serving-hints.md#per-tool-history) using native `vllm_kv_hints` and the scheduler extension. |
 | `tool_request_priority = 80` | Opt-in priority default for Responses inference offering tools. Explicit request priority, including zero, wins. Qualify upstream scheduling and eviction flags before enabling. |
 | `tool_result_priority = 90` | Priority for tool-enabled inference resuming after a function result; falls back to tool-request/default priority. |
 | `default_request_priority = 20` | Fallback priority, including inference with no enabled tools. All defaults yield to explicit caller priority. |

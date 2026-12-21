@@ -47,6 +47,13 @@ type WsSender = mpsc::Sender<WsOutboundEvent>;
 /// `WS_OUTBOUND_BUFFER * max_stream_event_bytes` serialized bytes.
 const WS_OUTBOUND_BUFFER: usize = 64;
 
+#[cfg_attr(feature = "openapi", utoipa::path(
+    get,
+    path = "/v1/responses",
+    responses((status = 101, description = "Upgrade to the Responses WebSocket protocol")),
+    security(("bearer_auth" = [])),
+    tag = "responses",
+))]
 pub(crate) async fn responses_ws_with_auth(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedPrincipal>>,

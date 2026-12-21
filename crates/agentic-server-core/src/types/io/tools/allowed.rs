@@ -81,11 +81,12 @@ impl BuiltInSelector {
 }
 
 /// The built-in tools an `allowed_tools` entry can select; tool search and the Messages-only web fetch cannot be.
-const SELECTABLE_BUILT_IN_TOOLS: [BuiltInTool; 4] = [
+const SELECTABLE_BUILT_IN_TOOLS: [BuiltInTool; 5] = [
     BuiltInTool::FileSearch,
     BuiltInTool::WebSearch,
     BuiltInTool::Shell,
     BuiltInTool::CodeInterpreter,
+    BuiltInTool::Computer,
 ];
 
 /// The other wire types an entry may name web search by.
@@ -368,8 +369,8 @@ mod tests {
             (
                 json!({"type": "namespace", "name": "crm"}),
                 "Invalid value: 'namespace'. Supported values are: 'function', 'custom', 'mcp', 'file_search', \
-                 'web_search', 'shell', 'code_interpreter', 'web_search_preview', 'web_search_preview_2025_03_11', \
-                 and 'image_generation'.",
+                 'web_search', 'shell', 'code_interpreter', 'computer', 'web_search_preview', \
+                 'web_search_preview_2025_03_11', and 'image_generation'.",
             ),
         ] {
             assert_eq!(parse(entry.clone()).unwrap_err(), error, "{entry}");
@@ -380,6 +381,7 @@ mod tests {
     fn built_in_entries_name_their_tool_and_keep_their_spelling() {
         for (type_, tool) in [
             ("shell", BuiltInTool::Shell),
+            ("computer", BuiltInTool::Computer),
             ("code_interpreter", BuiltInTool::CodeInterpreter),
             ("file_search", BuiltInTool::FileSearch),
             ("web_search", BuiltInTool::WebSearch),

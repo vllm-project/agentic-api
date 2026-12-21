@@ -84,6 +84,9 @@ flowchart LR
 Planned: stateful Messages and the Interactions API. See the [API reference](docs/api/index.md) for routing,
 authentication, retrieval, and WebSocket details.
 
+Export the generated OpenAPI contract with `cargo run -p agentic-server --example export_openapi > openapi.json`.
+The same routes register in Axum; CI checks the contract and uploads it as `agentic-api-openapi`.
+
 ## 🚀 Quickstart
 
 **1. Serve a model with vLLM.** Any recipe from [recipes.vllm.ai](https://recipes.vllm.ai) works:
@@ -98,6 +101,7 @@ vllm serve Qwen/Qwen3-30B-A3B-FP8 \
 Responses requests can carry [serving hints](docs/guides/serving-hints.md) for priority,
 cache salt, and session identity on vLLM and Dynamo, with an opt-in lifecycle policy that
 derives KV retention priorities and TTLs from observed tool waits on compatible engines.
+Native deployments can refine retention using [per-tool wait history](docs/guides/serving-hints.md#per-tool-history).
 
 **2. Start Agentic API** in front of it. Web search is optional; pick a [provider](docs/guides/web-search.md) and set its key:
 

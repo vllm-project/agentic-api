@@ -192,6 +192,7 @@ fn extract_output_item_added(json: &Value) -> EventPayload {
                 "message"
                     | "function_call"
                     | "shell_call"
+                    | "computer_call"
                     | "multi_agent_call"
                     | "multi_agent_call_output"
                     | "agent_message"

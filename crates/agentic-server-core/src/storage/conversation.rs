@@ -10,7 +10,7 @@ use super::models::{conversation, item, response};
 use super::pool::{DbPool, DbTransaction};
 use super::types::conversation::encode_metadata;
 use super::types::item::{decode_public, encode};
-use super::types::response::decode_turn_metadata;
+use super::types::response::{decode_turn_metadata, encode_history};
 use super::types::{
     ConversationData, ConversationSnapshot, QueuedTurn, ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult,
 };
@@ -18,7 +18,7 @@ use crate::types::conversations::ConversationMetadata;
 use crate::types::io::InOutItem;
 use crate::types::io::ItemOrder;
 use crate::types::request_response::ResponsePayload;
-use crate::utils::common::{serialize_to_string, uuid7_str};
+use crate::utils::common::uuid7_str;
 
 /// One turn's writes: its response row, items, snapshot and metadata, and the claim of a queued background turn.
 struct TurnWrite<'a> {
@@ -204,7 +204,7 @@ impl ConversationStore {
         let joins = claim.is_none().then_some(conversation_id);
         let created = item::create_in_tx(&mut tx, new_items, joins).await?;
         history_item_ids.extend(created.into_iter().map(|row| row.id));
-        let history_item_ids_json = serialize_to_string(&history_item_ids)?;
+        let history_item_ids_json = encode_history(&history_item_ids)?;
 
         response::create_in_tx(
             &mut tx,

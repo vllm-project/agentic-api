@@ -205,7 +205,7 @@ The [dataset](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-0621
 with synthetic prompt content. It does not preserve original tool schemas, arguments, or results, and the replay
 does not execute tools. Use the existing `transport` and BFCL workloads above for function-call behavior.
 
-Each arm uses `/v1/responses` SSE, `store:false`, deterministic sampling, and `ignore_eos:true` to follow trace output
+Without `--cache-hints`, each arm uses `/v1/responses` SSE, `store:false`, deterministic sampling, and `ignore_eos:true` to follow trace output
 budgets. AgentX supplies full replay inputs; durable `previous_response_id` continuation is not measured here.
 Both arms use client tokenization: AgentX 1.0.14's server-count mode adds `stream_options.include_usage`, an upstream
 extension the native adapter currently rejects. Token throughput and lengths are therefore client estimates;
@@ -218,7 +218,7 @@ errors, output-length mismatches, TTFT, ITL, and throughput. The runner returns 
 even when the harness exits zero. Full latency distributions remain in the per-arm summaries.
 Time-bounded runs can complete different request mixes: check lengths, errors, context overflow, and per-request
 records alongside latency. Output-length mismatches can reflect retokenization or generation differences and limit
-throughput comparisons. Warmup is per lane; repetitions alternate arm order. Caches are not reset by this script.
+throughput comparisons. Warmup is per lane; repetitions alternate arm order. Caches are not reset in this mode.
 
 Match model weights, tokenizer/template and thinking settings, engine revision, dtype, context limit, scheduler,
 prefix-cache policy, GPU model, and gateway build for a transport-focused result. Different engine revisions,
@@ -459,9 +459,12 @@ as wins.
 ### Serving-hint trace comparison
 
 The same `scripts/benchmark-inference-backends.py` runner accepts `--cache-hints` to
-compare priority 0 against gateway defaults on one HTTP-backed gateway. Install its
-optional `scripts/agentx_cache_hints` plugin to map WEKA synthetic tool pairs to native
-Responses items. The loader, scheduler, trace timing, and TTFT metrics remain AgentX's.
+compare priority 0 against gateway lifecycle priorities on one native or HTTP-backed gateway.
+Install its optional `scripts/agentx_cache_hints` plugin. Stored `previous_response_id`
+continuations are the default: live function calls remain pending during AgentX's scheduled
+delays, and the next input resolves the matching call. Use `--stateless-replay` to compare
+reconstructed full histories, or `--transport http websocket` to compare client transports.
+The scheduler, trace timing, child dependencies, and TTFT metrics remain AgentX's.
 The comparison uses server-observed cache usage, not theoretical prefix overlap.
 See [serving hints](../../../../../docs/guides/serving-hints.md#agentx--weka-trace-benchmark)
 for installation, whole-trace selection, dedicated-worker reset, and limitations.

@@ -292,7 +292,8 @@ impl<'a> AgentTurn<'a> {
         let gateway_results = self
             .execute_round_output(&current_output, output_offset, response_budget)
             .await?;
-        payload.output = public_output_items(&current_output, &self.registry, &gateway_results)?;
+        let cut_off = upstream_cut_off(&payload);
+        payload.output = public_output_items(&current_output, cut_off, &self.registry, &gateway_results)?;
         payload.output.splice(0..0, compaction);
         if self.tool_call_budget.has_refused() {
             self.pipeline.withhold_builtin_tools();
@@ -300,17 +301,7 @@ impl<'a> AgentTurn<'a> {
 
         let decision = self.round_decision(&mut payload, client_calls, &gateway_results, round);
         if !multi_agent {
-            let event = match &decision {
-                RoundDecision::RequiresClientAction => Some(ServingLifecycleEvent::ClientToolsDispatched),
-                RoundDecision::Done => Some(ServingLifecycleEvent::TaskFinished),
-                RoundDecision::Incomplete(_) | RoundDecision::UpstreamTerminal => {
-                    Some(ServingLifecycleEvent::TaskInterrupted)
-                }
-                RoundDecision::Continue => None,
-            };
-            if let Some(event) = event {
-                self.pipeline.request.observe_serving_lifecycle(event);
-            }
+            self.observe_round_decision(&decision, &current_output);
         }
         if matches!(decision, RoundDecision::Continue) || multi_agent {
             self.append_round_input(&current_output, &payload.output, multi_agent);
@@ -320,6 +311,20 @@ impl<'a> AgentTurn<'a> {
         // Loads persist with the response whatever this round decided.
         self.load_hosted_tools(&hosted_loads).await?;
         Ok(RoundResult { payload, decision })
+    }
+
+    fn observe_round_decision(&mut self, decision: &RoundDecision, current_output: &[OutputItem]) {
+        let event = match decision {
+            RoundDecision::RequiresClientAction => ServingLifecycleEvent::ClientToolsDispatched,
+            RoundDecision::Done => ServingLifecycleEvent::TaskFinished,
+            RoundDecision::Incomplete(_) | RoundDecision::UpstreamTerminal => ServingLifecycleEvent::TaskInterrupted,
+            RoundDecision::Continue => return,
+        };
+        let request = &mut self.pipeline.request;
+        request.observe_serving_lifecycle(event);
+        if event == ServingLifecycleEvent::ClientToolsDispatched {
+            request.track_client_tool(current_output, &self.registry);
+        }
     }
 
     fn round_decision(
@@ -475,5 +480,37 @@ impl<'a> AgentTurn<'a> {
         )
         .await?;
         Ok(gateway_results)
+    }
+}
+
+/// Whether the upstream ended the response early, so its last output item may be unfinished. A steering cut does not
+/// count: the gateway then stops reading before the upstream says how the response ended.
+fn upstream_cut_off(payload: &ResponsePayload) -> bool {
+    let steered = payload
+        .incomplete_details
+        .as_ref()
+        .is_some_and(|details| details.reason.as_deref() == Some("steered"));
+    payload.status == "incomplete" && !steered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_upstream_stop_cuts_an_item_off() {
+        for (status, reason, cut_off) in [
+            ("incomplete", Some("max_output_tokens"), true),
+            ("incomplete", None, true),
+            ("incomplete", Some("steered"), false),
+            ("completed", None, false),
+        ] {
+            let payload = serde_json::from_value(serde_json::json!({
+                "id": "resp_1", "object": "response", "created_at": 0, "model": "test-model", "status": status,
+                "incomplete_details": reason.map(|reason| serde_json::json!({"reason": reason})), "output": []
+            }))
+            .unwrap();
+            assert_eq!(upstream_cut_off(&payload), cut_off, "{status} {reason:?}");
+        }
     }
 }

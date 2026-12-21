@@ -20,8 +20,6 @@ pub const BACKGROUND_PARAM: &str = "background";
 pub const BACKGROUND_OPTIONS_PARAM: &str = "background_options";
 /// Request parameter name for a reusable prompt reference.
 pub const PROMPT_PARAM: &str = "prompt";
-/// Request parameter name for the tool selector.
-pub const TOOL_CHOICE_PARAM: &str = "tool_choice";
 /// vLLM extension that renders a client-supplied item history before `input`.
 const PREVIOUS_INPUT_MESSAGES_PARAM: &str = "previous_input_messages";
 /// vLLM extension that returns the rendered upstream messages in the response.
@@ -76,8 +74,6 @@ pub enum UnsupportedParameterError {
     BackgroundOptions,
     #[error("reusable prompt templates are not supported; send `instructions` and `input` instead of `prompt`")]
     PromptTemplate,
-    #[error("MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead")]
-    McpToolChoice,
     #[error("image input is not supported by the configured model policy")]
     ImageInput,
     #[error("temperature is not supported by the configured model policy")]
@@ -122,7 +118,6 @@ impl UnsupportedParameterError {
             Self::BackgroundMode | Self::BackgroundType(_) => BACKGROUND_PARAM,
             Self::BackgroundOptions => BACKGROUND_OPTIONS_PARAM,
             Self::PromptTemplate => PROMPT_PARAM,
-            Self::McpToolChoice => TOOL_CHOICE_PARAM,
             Self::ImageInput => "input",
             Self::Temperature => "temperature",
             Self::TopP => "top_p",
@@ -144,7 +139,6 @@ impl UnsupportedParameterError {
     pub const fn code(self) -> &'static str {
         match self {
             Self::BackgroundMode
-            | Self::McpToolChoice
             | Self::ImageInput
             | Self::Temperature
             | Self::TopP
@@ -312,10 +306,7 @@ impl RequestPayload {
         if self.prompt.is_some() {
             return Err(UnsupportedParameterError::PromptTemplate);
         }
-        match &self.tool_choice {
-            Some(choice) if !choice.is_supported() => Err(UnsupportedParameterError::McpToolChoice),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 }
 

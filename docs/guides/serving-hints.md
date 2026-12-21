@@ -26,8 +26,9 @@ for the tested revision, setup and results.
 identity without generating retention actions. Use this mode with released engines
 that lack the KV-hints retention executor. Neither mode is inferred from a URL.
 Messages and raw proxy routes keep their existing forwarding behavior.
-The direct EngineCore adapter supports scheduling metadata but rejects generated
-retention envelopes; use the HTTP Responses backend for `vllm_kv_hints`.
+The direct EngineCore adapter forwards scheduling metadata and generated retention
+envelopes through the shared frontend’s typed text request. Retention in either mode
+requires an engine with a compatible KV-hints executor.
 
 ## Lifecycle policy
 
@@ -51,8 +52,10 @@ freeing the request's blocks, so it covers the subsequent tool wait.
 
 The gateway sends the same score with a negative sign in vLLM's separate request
 scheduling field, where lower values run earlier. Explicit caller `priority`,
-including zero, overrides automatic hints. Explicit `kv_hints` envelopes are
-forwarded unchanged and take precedence over the generated retention envelope.
+including zero, overrides automatic hints. With HTTP-backed inference, explicit
+`kv_hints` envelopes are forwarded unchanged and take precedence over the generated
+retention envelope. Native inference accepts the gateway-generated typed envelope;
+opaque caller extension fields remain unsupported.
 `serving_hint_policy = "baseline"` emits scheduling priority zero without retention
 hints. Consequently, the A/B benchmark changes both scheduling and retention metadata;
 it does not isolate their individual contributions to TTFT.
@@ -60,6 +63,40 @@ it does not isolate their individual contributions to TTFT.
 Without an automatic policy, the optional `tool_request_priority`,
 `tool_result_priority` and `default_request_priority` settings remain native
 scheduling defaults. They do not generate retention actions.
+
+## Per-tool history
+
+For native vLLM, set the following options on the served model. Install the
+[local scheduler extension](https://github.com/vllm-project/agentic-api/tree/main/crates/agentic-vllm#per-tool-retention-scheduler)
+and use a private socket shared by the gateway and its engine.
+
+```toml
+[models."my-model"]
+serving_hint_policy = "history_only"
+serving_hints_backend = "vllm_kv_hints"
+```
+
+The gateway starts with a lifecycle hold. When a successful generation emits a
+function call, the adapter reads its name from the existing parser. The gateway
+uses the observed waits for that function in the stored conversation to revise
+the hold. It leaves the function definition, arguments and streaming events
+unchanged. The scheduling priority of a running request stays the same.
+
+- The retention priority uses the lifecycle formula with the median wait for
+  this function, plus ten points capped at 100.
+- TTL is twice the nearest-rank p90 wait, bounded to 1–60 seconds. An unseen
+  function starts with a ten-second wait estimate for both calculations.
+  With no waiting parent, the initial per-tool priority is 60 and TTL is 20 seconds.
+- A single client function call and its matching output supply one observation.
+  This interval includes orchestration and network delays. The gateway retains
+  up to 32 samples for each of 16 recently observed function names. An ambiguous
+  batch provides no per-tool sample. Parallel calls share the highest priority
+  and longest TTL in that generation.
+
+Use stored continuations to carry timing history between requests. The native
+scheduler updates only blocks that still carry the same session's unexpired
+hold. A late or lost update leaves the original lifecycle hold in effect.
+An HTTP inference backend receives only the initial lifecycle hints.
 
 ## Wire format
 
@@ -118,8 +155,11 @@ A deployment's gateway `tenant_id` is not substituted for a salt or session ID.
 The session ID owns retention hints and is independent of Responses history.
 It does not reconstruct history or replace `previous_response_id`. Use distinct
 IDs for independently managed sessions. Without a caller session ID, automatic
-retention uses the current response ID, shared across its internal rounds. Later
-HTTP requests should provide a stable session ID to renew the same ownership scope.
+retention uses the current response ID, scoped to each agent in a multi-agent run.
+Each agent reuses its fallback owner across internal rounds, so sibling agents
+cannot overwrite one another's retention priority or TTL. Explicit caller session
+IDs are forwarded unchanged. Later HTTP requests should provide a stable session
+ID to renew the same ownership scope.
 
 Request metadata is preserved through internal tool rounds. Clients resend it on
 external continuations. Stored Responses and agent checkpoints retain compact

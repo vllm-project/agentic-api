@@ -74,6 +74,8 @@ attempt token on admission cancellation, timeout, stream error, or drop.
 - Temperature, top-p, output-token limit, ignore-EOS, reasoning effort, parallel
   tool choice, and cache salt. Omitted sampling values remain omitted for vLLM's
   own defaults. Metadata and prompt-cache hints remain orchestration hints.
+- Per-request vLLM stop controls. The shared text decoder matches `stop` strings across tokens,
+  and EngineCore receives `stop_token_ids`. Set `include_stop_str_in_output` to retain a matched delimiter.
 - Responses `text.format` supports `text`, `json_object`, and `json_schema`.
   The adapter validates the schema, resolves local references such as `#/$defs/Answer`,
   and checks the configured decoder's capabilities.
@@ -87,7 +89,7 @@ attempt token on admission cancellation, timeout, stream error, or drop.
 Unsupported model/input/options fail before engine submission: multimodal input,
 opaque or summarized reasoning replay, requested logprobs,
 non-disabled truncation, prompt-cache controls (including `prompt_cache_retention`), non-default service tiers, upstream
-extension fields, and additional reasoning/text controls. Parser and tool
+extensions other than the stop controls above, and additional reasoning/text controls. Parser and tool
 support also depend on the loaded frontend/model. This profile does not establish
 Anthropic Messages parity, a gRPC adapter, or distributed cache routing.
 
@@ -97,7 +99,8 @@ engine failures keep their internal diagnostics out of API responses.
 
 ## Version and validation limits
 
-The workspace pins vLLM to `f2f9edcac30d128bc090a3c032e4ba125716a641` and carries its
+The workspace pins vLLM to `1d73d5fae37d0b126365d1712760407f6f23d809` from
+[vLLM PR #38514](https://github.com/vllm-project/vllm/pull/38514) and carries its
 required PCRE2 partial-matching patch. Applications composing this git dependency
 must retain that root Cargo patch; Cargo does not inherit dependency workspace
 patches. The headless engine must use the corresponding compatible protocol.
@@ -118,7 +121,8 @@ use Qwen2.5-0.5B-Instruct, vLLM Metal 0.34.0, XGrammar 0.2.8, `qwen3_json` tools
 That evidence covers the recorded structured-output/client-tool scenarios. Live built-in-tool, reasoning-parser,
 slow-consumer, cancellation and engine-failure qualification is provided by the
 [native qualification runner and captures](../agentic-server-native/tests/cassettes/README.md).
-The CUDA profile uses Qwen3-0.6B at a pinned revision, the Python engine matching the Rust dependency,
+The recorded CUDA profile uses Qwen3-0.6B at a pinned revision and the Python engine at the
+`f2f9edcac` revision recorded in its manifest,
 `qwen3_json`/`qwen3` native parsers, and an HTTP comparison using Python's `hermes`/`qwen3` parsers.
 It records JSON/SSE reasoning, stored continuation, client tool results and gateway-owned search, and checks
 abort dispatch, quiescence after disconnect, concurrent progress, and owned-process cleanup after engine failure.
@@ -129,7 +133,7 @@ no queue. Its event and retained-response limits apply to the shared pipeline.
 The pinned upstream engine client uses an internal unbounded output queue, so
 those limits do not establish an end-to-end memory bound under slow consumers.
 The queue fix belongs upstream in vLLM; see the [dependency and acceptance checks](../../docs/design/shared-responses-library.md#current-control-semantics).
-The gateway keeps its current dependency pin until that fix lands. Direct admission and event polling use the
+Direct admission and event polling use the
 existing idle timeout, not a total turn deadline; the gateway does not retry failed native inference automatically.
 
 ## Serving metadata
@@ -138,7 +142,40 @@ The direct adapter preserves request `cache_salt`, `session_id`, and native `pri
 when constructing the shared frontend `ChatRequest`. Lower vLLM priorities schedule
 earlier; enable priority scheduling in the engine. The gateway's optional lifecycle
 policy negates its generated score when `serving_hints_backend = "vllm"`, while caller
-priorities remain unchanged. These fields do not provide GPU KV retention, TTL leases,
-or prefetch. The `vllm_kv_hints` retention mode requires the HTTP Responses backend;
-the direct adapter rejects generated retention envelopes. See
+priorities remain unchanged. These scheduling fields alone do not provide KV retention. With
+`vllm_kv_hints`, the adapter attaches the generated retention envelope to the shared
+frontend’s prepared text request before EngineCore submission, retaining its
+existing renderer and output processor. The engine must implement the matching
+KV-hints protocol and retention executor. See
 [serving hints](../../docs/guides/serving-hints.md).
+
+### Per-tool retention scheduler
+
+The optional [per-tool history policy](../../docs/guides/serving-hints.md#per-tool-history)
+uses the pinned vLLM revision `1d73d5fae37d0b126365d1712760407f6f23d809`.
+The Python extension uses its scheduler and allocator internals. Use one
+local Unix engine with async scheduling and prefix caching. Set these variables
+in the native gateway process, starting in the repository root.
+
+```bash
+export PYTHONPATH="$PWD/crates/agentic-vllm/python${PYTHONPATH:+:$PYTHONPATH}"
+export AGENTIC_RETENTION_SOCKET="$(mktemp -d)/update.sock"
+```
+
+Append `"--async-scheduling", "--scheduler-cls", "agentic_tool_retention.ToolRetentionScheduler"`
+to the model's `engine_args`. Use a fresh socket path per engine in a directory
+owned by the engine user with mode 0700. The engine and gateway must share the
+path. An existing socket prevents a second engine from taking over.
+
+The adapter uses the parsed function name to look up prior waits. It leaves
+tool parameters and argument deltas unchanged. On successful completion it sends
+at most one small nonblocking datagram with the private attempt ID and bounded
+priority and TTL. The scheduler keeps a bounded snapshot of the completed
+request's eligible blocks. It drains updates on the scheduler thread before
+allocation, subtracts elapsed time and revises only the same session's live
+hold on a contiguous prefix. It never reserves a block or waits for the model.
+Idle periods can delay processing until the next scheduling step. The extension
+tracks up to 64 completed attempts and 16,384 eligible blocks per attempt.
+
+Run the allocator tests with the pinned vLLM interpreter in
+`crates/agentic-vllm/python` using `python -m unittest -v test_tool_retention`.

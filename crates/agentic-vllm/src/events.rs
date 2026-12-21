@@ -22,16 +22,19 @@ use futures::{Stream, StreamExt};
 use serde_json::{Value, json};
 use vllm_chat::{AssistantBlockKind, AssistantContentBlock, ChatEvent, ChatLlm, ChatTokenUsage, FinishReason};
 
+use crate::retention::RetentionUpdate;
 use crate::runtime::backend_error;
 
 pub(crate) fn convert(
     events: impl Stream<Item = vllm_chat::Result<ChatEvent>> + Send + 'static,
     control: GenerationControl,
     runtime: Arc<ChatLlm>,
+    retention: Option<RetentionUpdate>,
 ) -> EventStream {
     Box::pin(stream! {
         // Hold the runtime until this generation has closed its engine stream.
         let mut adapter = EventAdapter::new(&control.response_id, &control.request_id, runtime.served_model_name());
+        adapter.retention = retention;
         let _runtime = runtime;
         futures::pin_mut!(events);
         loop {
@@ -62,6 +65,7 @@ enum SourceIndex {
 }
 
 struct EventAdapter {
+    retention: Option<RetentionUpdate>,
     request_id: String,
     response: ResponsePayload,
     indexes: HashMap<SourceIndex, u32>,
@@ -71,6 +75,7 @@ impl EventAdapter {
     fn new(response_id: &str, request_id: &str, model: &str) -> Self {
         Self {
             request_id: request_id.to_owned(),
+            retention: None,
             indexes: HashMap::new(),
             response: ResponsePayload {
                 id: response_id.to_owned(),
@@ -146,6 +151,9 @@ impl EventAdapter {
             }
             ChatEvent::ToolCallEnd { index, call } => {
                 let index = self.output_index(SourceIndex::Tool(index))?;
+                if let Some(retention) = &mut self.retention {
+                    retention.observe_call(&self.request_id, &call.name);
+                }
                 let mut wire = wire(SSEEventType::FunctionCallArgumentsDone)?;
                 wire.output_index = Some(u64::from(index));
                 wire.rest.insert(
@@ -181,7 +189,13 @@ impl EventAdapter {
                 self.response.incomplete_details = reason.map(|reason| IncompleteDetails {
                     reason: Some(reason.to_owned()),
                 });
-                self.response_frame(event_type)?
+                let frame = self.response_frame(event_type)?;
+                if reason.is_none()
+                    && let Some(retention) = self.retention.take()
+                {
+                    retention.finish(&self.request_id, &self.response.id);
+                }
+                frame
             }
         };
         Ok(vec![frame])

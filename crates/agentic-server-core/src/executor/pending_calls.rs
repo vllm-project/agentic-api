@@ -18,7 +18,7 @@ use super::{ExecutorError, ExecutorResult};
 use crate::tool::ToolError;
 use crate::types::client_calls::{ClientCallId, ClientCallKind};
 use crate::types::io::InputItem;
-use crate::types::tools::names::SHELL_FUNCTION_NAME;
+use crate::types::tools::names::{COMPUTER_FUNCTION_NAME, SHELL_FUNCTION_NAME};
 use crate::types::tools::{ResponsesTool, ToolSearchExecution};
 use crate::types::websocket::SteeringRequiredInput;
 
@@ -35,7 +35,7 @@ pub(super) struct PendingCall {
 }
 
 impl PendingCall {
-    /// Canonical history normalizes public custom and shell calls into functions. Restore
+    /// Canonical history normalizes public custom, shell and computer calls into functions. Restore
     /// only their output kind from the same parent's public tool declarations;
     /// namespace members remain functions even when their member name matches.
     /// A function call recorded without its name retains its original identity. This
@@ -57,6 +57,9 @@ impl PendingCall {
                             ResponsesTool::Shell(_) if name == SHELL_FUNCTION_NAME => {
                                 return Ok(SteeringRequiredInput::Shell { call_id });
                             }
+                            ResponsesTool::Computer(_) if name == COMPUTER_FUNCTION_NAME => {
+                                return Ok(SteeringRequiredInput::Computer { call_id });
+                            }
                             ResponsesTool::Custom(declaration) if declaration.name.as_str() == name => {
                                 return Ok(SteeringRequiredInput::Custom { call_id });
                             }
@@ -68,6 +71,7 @@ impl PendingCall {
             }
             ClientCallKind::Custom => Ok(SteeringRequiredInput::Custom { call_id }),
             ClientCallKind::Shell => Ok(SteeringRequiredInput::Shell { call_id }),
+            ClientCallKind::Computer => Ok(SteeringRequiredInput::Computer { call_id }),
             ClientCallKind::ToolSearch => Ok(SteeringRequiredInput::ToolSearch {
                 call_id,
                 execution: ToolSearchExecution::Client,
@@ -124,6 +128,14 @@ impl CallLedger {
                     ledger.add_call(&call.call_id, ClientCallKind::Shell, false, None, false)?;
                 }
                 InputItem::ShellCallOutput(output) => ledger.resolve_call(&output.call_id, ClientCallKind::Shell)?,
+                // Nothing to run, so nothing to answer.
+                InputItem::ComputerCall(call) if call.lacks_actions() => {}
+                InputItem::ComputerCall(call) => {
+                    ledger.add_call(&call.call_id, ClientCallKind::Computer, false, None, false)?;
+                }
+                InputItem::ComputerCallOutput(output) => {
+                    ledger.resolve_call(&output.call_id, ClientCallKind::Computer)?;
+                }
                 // A hosted search (no call id) is resolved by the gateway, not the client.
                 InputItem::ToolSearchCall(call) => {
                     if let Some(call_id) = call.call_id.as_deref() {
@@ -836,5 +848,18 @@ mod tests {
             [true, true, false, true, false, false, true],
             "only the last output of the answered call is kept"
         );
+    }
+
+    #[test]
+    fn a_computer_call_without_actions_awaits_no_output() {
+        for (actions, awaits) in [(None, false), (Some(serde_json::json!([{"type": "screenshot"}])), true)] {
+            let mut call = serde_json::json!({"type": "computer_call", "id": "cu_1", "call_id": "call_1"});
+            call.as_object_mut()
+                .unwrap()
+                .extend(actions.map(|actions| ("actions".to_owned(), actions)));
+            let ledger = CallLedger::scan(&[serde_json::from_value(call).unwrap()]).unwrap();
+            assert_eq!(ledger.awaits_output(), awaits);
+            assert_eq!(ledger.pending().count(), usize::from(awaits));
+        }
     }
 }

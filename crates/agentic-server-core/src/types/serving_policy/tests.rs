@@ -82,3 +82,66 @@ fn compaction_preserves_an_unresolved_tools_wait() {
     assert_eq!(state.observed_tool_wait_ms, Some(1_000));
     assert_eq!(state.tool_wait_samples, 1);
 }
+
+#[test]
+fn per_tool_history_uses_only_matching_returns_and_caps_history() {
+    let mut waits = ToolWaits::default();
+    for ms in 1..=34 {
+        waits.dispatch("shell", "id");
+        waits.resolve("id", ms * 1000);
+    }
+    for (id, ms) in [("wrong", 9), ("id", 0), ("id", 3_600_001)] {
+        waits.dispatch("shell", "id");
+        waits.resolve(id, ms);
+    }
+    let state = ServingLifecycleState {
+        tool_waits: Some(waits),
+        ..Default::default()
+    };
+    let restored: ServingLifecycleState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+    let plan = restored.tool_retention();
+    let timing = plan.timing("shell");
+    assert_eq!((timing.samples, timing.median_ms, timing.p90_ms), (32, 18_500, 31_000));
+    assert_eq!(plan.timing("search").samples, 0);
+    assert_eq!(plan.decision(timing).retention_duration_ms, 60_000);
+}
+
+#[test]
+fn per_tool_history_ranks_by_median_and_protects_until_twice_p90() {
+    let mut waits = ToolWaits::default();
+    for ms in [200, 600, 1_000, 4_000, 12_000] {
+        waits.dispatch("search", "id");
+        waits.resolve("id", ms);
+    }
+    waits.dispatch("read", "file");
+    waits.resolve("file", 20);
+    let state = ServingLifecycleState {
+        tool_waits: Some(waits),
+        ..Default::default()
+    };
+    let plan = state.tool_retention();
+    for (tool, priority, ttl) in [("search", 100, 24_000), ("read", 100, 1_000), ("new", 60, 20_000)] {
+        let d = plan.decision(plan.timing(tool));
+        assert_eq!((d.priority, d.retention_duration_ms), (priority, ttl));
+    }
+}
+
+#[test]
+fn per_tool_history_bounds_names_and_clears_pending_on_interruption() {
+    let mut waits = ToolWaits::default();
+    for i in 0..17 {
+        waits.dispatch(&format!("tool-{i}"), "id");
+        waits.resolve("id", 3000);
+    }
+    waits.dispatch("read", "pending");
+    let mut state = ServingLifecycleState {
+        tool_waits: Some(waits),
+        ..Default::default()
+    };
+    state.observe(ServingLifecycleEvent::TaskInterrupted, 1);
+    state.tool_waits.as_mut().unwrap().resolve("pending", 200);
+    let plan = state.tool_retention();
+    assert_eq!(plan.timing("tool-0").samples, 0);
+    assert_eq!(plan.timing("tool-1").samples, 1);
+    assert_eq!(plan.timing("read").samples, 0);
+}

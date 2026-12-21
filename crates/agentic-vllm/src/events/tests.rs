@@ -25,6 +25,7 @@ fn usage() -> ChatTokenUsage {
 
 fn done(finish_reason: FinishReason) -> ChatEvent {
     ChatEvent::Done {
+        first_content_token_ts: None,
         message: AssistantMessage::default(),
         usage: usage(),
         finish_reason,
@@ -40,6 +41,7 @@ fn done(finish_reason: FinishReason) -> ChatEvent {
 fn sample_events(finish_reason: FinishReason) -> Vec<ChatEvent> {
     vec![
         ChatEvent::Start {
+            prompt_cache_usage: PromptCacheUsage::default(),
             prompt_token_ids: Arc::from([1, 2]),
             prompt_logprobs: None,
         },
@@ -224,4 +226,52 @@ fn native_event_stream_contains_complete_part_and_call_lifecycles() {
     assert_eq!(frames[9].wire.rest["part"]["text"], "");
     assert_eq!(frames[12].wire.rest["part"]["text"], "answer");
     assert_eq!(frames[16].wire.rest["arguments"], "{}");
+}
+
+#[test]
+fn history_preserves_argument_deltas_and_updates_only_complete_generations() {
+    use agentic_core::types::serving_policy::ToolRetention;
+    use std::os::unix::net::UnixDatagram;
+    for finish in [FinishReason::Stop(None), FinishReason::Length] {
+        let completed = matches!(finish, FinishReason::Stop(_));
+        let mut adapter = EventAdapter::new("resp", "attempt", "test");
+        let (tx, rx) = UnixDatagram::pair().unwrap();
+        rx.set_nonblocking(true).unwrap();
+        adapter.retention = Some(RetentionUpdate::new(ToolRetention::default(), tx));
+        let mut frames = Vec::new();
+        let args = r#"{"path":"caller-owned value"}"#;
+        for mut event in sample_events(finish) {
+            match &mut event {
+                ChatEvent::ToolCallArgumentsDelta { delta, .. } => {
+                    *delta = args[..8].to_owned();
+                }
+                ChatEvent::ToolCallEnd { call, .. } => {
+                    frames.extend(
+                        adapter
+                            .convert(ChatEvent::ToolCallArgumentsDelta {
+                                index: 0,
+                                delta: args[8..].to_owned(),
+                            })
+                            .unwrap(),
+                    );
+                    call.arguments = args.to_owned();
+                }
+                _ => {}
+            }
+            frames.extend(adapter.convert(event).unwrap());
+        }
+        assert_eq!(frames[15].wire.rest["delta"], &args[..8]);
+        assert_eq!(frames[16].wire.rest["delta"], &args[8..]);
+        assert_eq!(frames[17].wire.rest["arguments"], args);
+        let mut data = [0; 512];
+        if !completed {
+            assert_eq!(rx.recv(&mut data).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+            continue;
+        }
+        let n = rx.recv(&mut data).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&data[..n]).unwrap(),
+            json!({"ticket":"attempt","priority":60,"ttl_ms":20000})
+        );
+    }
 }

@@ -58,6 +58,10 @@ The OpenAI public contract uses:
 - `response.mcp_call.completed` or `response.mcp_call.failed`
 
 The internal function-tool representation is an implementation detail and must not leak as a public function call.
+A `tool_choice` of type `mcp`, and an `allowed_tools` entry of type `mcp`, reach the upstream the same way: as the
+function selectors of the server's offered tools. `McpHandler::validate_tool_choice` checks the server label before
+discovery and the tool after it, and `McpHandler::lower_tool_choice` lowers the selector once in
+`RequestPayload::to_upstream_request`; the response keeps the selector as sent.
 The gateway exposes discovery through the `mcp_list_tools` lifecycle before any selected tool is exposed through the
 `mcp_call` lifecycle. Blocking responses include the completed discovery item in `output`. Streaming responses emit
 the corresponding output-item and `response.mcp_list_tools.*` events. A discovery failure fails a Responses request,
@@ -142,7 +146,8 @@ continues. An empty listing from an operator-configured server is not cached, so
 
 ### `McpHandler`
 
-`McpHandler` has one responsibility: normalize and execute discovered MCP tools.
+`McpHandler` has one responsibility: normalize and execute discovered MCP tools, and lower `mcp` `tool_choice`
+selectors to the functions those tools are offered as.
 
 `McpHandler` owns a `McpConnection`: spec-only, a ready `Arc<McpClient>`, or a deferred connection shared through
 an initialization cell. A spec-only handler exists for `ToolDeclaration::to_function_tools()` normalization.

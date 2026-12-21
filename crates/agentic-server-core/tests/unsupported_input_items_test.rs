@@ -13,7 +13,6 @@ fn unsupported_input_item_is_rejected_during_request_deserialization() {
     for store in [false, true] {
         for stream in [false, true] {
             for kind in [
-                "computer_call",
                 "image_generation_call",
                 "file_search_call",
                 "local_shell_call",

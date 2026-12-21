@@ -12,6 +12,20 @@ All notable changes to Agentic API are documented here.
   may hold an entry such as `{"type":"shell"}`, which an earlier version cannot read, so roll back only with fresh
   response storage or after those responses expire.
 
+### Added
+
+- Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+- Responses accepts the client-executed `computer` tool (#676). The model receives a `computer` function, its call is
+  returned as a `computer_call`, and the client answers with a `computer_call_output` screenshot. `tool_choice` and
+  `allowed_tools` accept `{"type":"computer"}`. `multi_agent` requests reject the tool. In `agentic_core`,
+  `ResponsesTool`, `ToolDeclaration`, `ToolType`, `ToolChoice`, `BuiltInTool`, `InputItem` and `OutputItem` gain
+  variants for it.
+- `tool_choice` of type `mcp`, with or without `name`, and `allowed_tools` entries of type `mcp` are supported on
+  Responses. The upstream receives the functions the server's discovered tools are offered as, and the response
+  echoes the selector as sent. An undeclared server, or a single selector naming a tool the server does not offer,
+  returns the Responses API's `400`. An `allowed_tools` selector in `auto` mode whose entries allow nothing runs as
+  `none`.
+
 ### Changed
 
 - `agentic_core`: `AllowedTool`, an entry of an `allowed_tools` tool choice, is an enum by entry kind (#550, #616):
@@ -19,25 +33,34 @@ All notable changes to Agentic API are documented here.
   `ImageGeneration`, or `Other(UnknownAllowedTool)` for a type the gateway does not know, kept as sent. It is
   `#[non_exhaustive]`. The built-in tools (`types::tools::BuiltInTool`) carry their wire type and model-visible name
   in one definition, which the built-in tool name constants and the selectable entry types derive from.
-  `ToolChoice::is_supported` is no longer `const`: it also rejects an `allowed_tools` selector with an `mcp` entry.
+  `ToolChoice::is_supported` is removed, as are `UnsupportedParameterError::McpToolChoice` and
+  `types::request_response::TOOL_CHOICE_PARAM`: an MCP selector is no longer rejected at admission. A request that
+  names a server or tool it does not offer fails with `ToolError::ToolChoiceNotFound`, whose `ToolChoiceSelector` is
+  `McpServer` or `McpTool`.
 - `agentic_core`: the request's upstream lowering is defined in the tool layer (#550).
   `RequestPayload::to_upstream_request` and `tool_declarations` keep their names and signatures;
   `UpstreamRequestError` moves from `types::request_response` to `tool::UpstreamRequestError` (`tool::upstream`).
-  `UpstreamRequest.tool_choice` now holds the choice already lowered for the upstream (shell, file search, web search
-  and custom selectors, and the custom and built-in entries of `allowed_tools`, as function selectors), so a
+  `UpstreamRequest.tool_choice` now holds the choice already lowered for the upstream (shell, computer, file search, web
+  search and custom selectors, and the custom and built-in entries of `allowed_tools`, as function selectors), so a
   `DirectInferenceBackend` receives it lowered; serializing it no longer lowers it, and
   `ToolChoice::normalized_for_upstream` is removed. `tool::declares_async(&ResponsesTool)` becomes
   `ResponsesTool::declares_async(&self)`.
 
 ### Fixed
 
+- An `allowed_tools` `tool_choice` keeps limiting the model after a gateway tool runs: later rounds of the response
+  send the same tools in `auto` mode, where they used to send `auto` and offer every declared tool. The Responses API
+  keeps the restriction for the whole response.
 - `tool_choice` with `allowed_tools` reads the entries the Responses API reads (#616): `shell`, `code_interpreter`,
   `web_search`, `web_search_preview` and `file_search` without `name` select the declared built-in tool and reach
   the model as its function selector. A missing `name`, a `name` on a built-in entry, and `namespace` or
   `tool_search` entries fail with the API's first sentence; an undeclared shell or code interpreter fails with the
-  API's "not found in 'tools' parameter" sentence. `mcp` and `image_generation` entries are parsed and then rejected:
-  the gateway supports neither an MCP selector nor image generation. Unknown entry types are still forwarded as sent,
+  API's "not found in 'tools' parameter" sentence. `image_generation` entries are parsed and then rejected: the
+  gateway has no image generation tool. Unknown entry types are still forwarded as sent,
   where the Responses API rejects them.
+- A call to a namespaced client function whose bare name matches a built-in or custom tool on the same request, such as
+  `inventory.web_search` beside `web_search`, is returned to the client as its `function_call`. The gateway no longer
+  runs it as the built-in tool or rewrites it as a `shell_call` or `custom_tool_call` (#676).
 
 ## [0.11.0] - 2026-12-04
 

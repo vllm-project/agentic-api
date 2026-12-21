@@ -31,9 +31,7 @@ use serde_helpers::{
 };
 pub use standard_response::{ResponseReasoning, StandardResponseFields};
 pub use text_config::{ResponseTextConfig, ResponseTextFormat};
-pub use unsupported::{
-    BACKGROUND_PARAM, Background, PROMPT_PARAM, RejectedValue, TOOL_CHOICE_PARAM, UnsupportedParameterError,
-};
+pub use unsupported::{BACKGROUND_PARAM, Background, PROMPT_PARAM, RejectedValue, UnsupportedParameterError};
 #[cfg(feature = "openapi")]
 mod schema;
 
@@ -157,8 +155,8 @@ pub struct UpstreamRequest<'a> {
     /// Skipped when empty so vLLM does not receive an empty array.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<UpstreamTool>>,
-    /// Already lowered by `RequestPayload::to_upstream_request`: shell, file search, web search and custom selectors,
-    /// and the custom and built-in entries of `allowed_tools`, arrive as function selectors.
+    /// Already lowered by `RequestPayload::to_upstream_request`: shell, computer, file search, web search, custom
+    /// and MCP selectors, and the custom, built-in and MCP entries of `allowed_tools`, arrive as function selectors.
     #[serde(skip_serializing_if = "is_absent_or_default_tool_choice")]
     pub tool_choice: Option<ToolChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -221,6 +219,17 @@ pub enum UpstreamTool {
 }
 
 impl<T: ?Sized, C> RequestPayload<T, C> {
+    /// Whether generation has an explicit stop string or token ID.
+    pub(crate) fn has_stop_conditions(&self) -> bool {
+        matches!(self.extra.get("stop"), Some(Value::String(stop)) if !stop.is_empty())
+            || ["stop", "stop_token_ids"].iter().any(|key| {
+                self.extra
+                    .get(*key)
+                    .and_then(Value::as_array)
+                    .is_some_and(|stops| !stops.is_empty())
+            })
+    }
+
     /// The validated `max_tool_calls` limit; `None` means no limit.
     ///
     /// # Errors
@@ -265,6 +274,10 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
         // The gateway emulates async tools: the model server neither marks nor continues them.
         if self.declares_async_tools() || self.input.has_async_call() {
             return Some("async tools");
+        }
+        // Computer items reach the model only through the gateway's lowering to function calls.
+        if self.input.has_computer_items() {
+            return Some("computer items");
         }
         // Resolved file content comes from the gateway's file store before inference.
         if !file_references(&self.input).is_empty() {
@@ -1673,27 +1686,40 @@ mod tests {
              generation tool."
         );
         for entry in ["shell", "code_interpreter"] {
-            // The API's wording, after the gateway's prefix for a tool configuration error.
+            // The API's wording and error object, which gives an `allowed_tools` entry no code.
             let error = request(entry)
                 .to_upstream_request(false, &HashMap::default())
                 .unwrap_err();
             assert_eq!(
                 error.to_string(),
-                format!("invalid tool config: Tool choice '{entry}' not found in 'tools' parameter."),
+                format!("Tool choice '{entry}' not found in 'tools' parameter."),
+                "{entry}"
+            );
+            assert!(
+                matches!(
+                    error,
+                    crate::tool::UpstreamRequestError::Tool(crate::tool::ToolError::ToolChoiceNotFound {
+                        selector: crate::tool::ToolChoiceSelector::AllowedToolsEntry,
+                        ..
+                    })
+                ),
                 "{entry}"
             );
         }
     }
 
     #[test]
-    fn mcp_allowed_tool_entries_are_parsed_but_unsupported() {
+    fn mcp_allowed_tool_entry_needs_a_declared_server() {
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test",
             "input": "hi",
             "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "docs"}]}
         }))
         .unwrap();
-        assert!(!payload.tool_choice.as_ref().unwrap().is_supported());
+        let error = payload
+            .to_upstream_request(false, &HashMap::default())
+            .expect_err("an undeclared MCP server is rejected");
+        assert_eq!(error.to_string(), "MCP server 'docs' not found in 'tools' parameter.");
     }
 
     #[test]

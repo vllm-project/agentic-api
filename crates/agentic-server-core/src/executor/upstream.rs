@@ -11,11 +11,10 @@ use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::TranslationContext;
-use crate::tool::{ToolRegistry, ToolSearchState};
-use crate::types::io::ToolChoice;
-use crate::types::io::{InputItem, InputMessage, MultiAgentAction};
+use crate::tool::{McpDiscoveryState, ToolRegistry, ToolSearchState};
+use crate::types::io::{AllowedTool, InputItem, InputMessage, MultiAgentAction, ToolChoice};
 use crate::types::request_response::{ResponsePayload, ServingHintsBackend, UpstreamRequest, UpstreamTool};
-use crate::types::serving_policy::ServingLifecycleState;
+use crate::types::serving_policy::{ServingHintPolicy, ServingLifecycleState};
 use crate::utils::common::serialized_size_up_to;
 use std::sync::Arc;
 
@@ -79,7 +78,9 @@ pub async fn upstream_request(
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
 ) -> ExecutorResult<String> {
-    encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld).await?)
+    // The split (llm-d) flow lowers here without the executor's preparation or MCP discovery.
+    ctx.validate_function_tool_choice(McpDiscoveryState::Discovered)?;
+    encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld, &ctx.response_id).await?)
 }
 
 async fn model_request<'a>(
@@ -88,6 +89,7 @@ async fn model_request<'a>(
     stream: bool,
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
+    retention_owner: &'a str,
 ) -> ExecutorResult<UpstreamRequest<'a>> {
     let files = exec_ctx.file_handler.resolve(&ctx.enriched_request.input).await?;
     let mut request = ctx.enriched_request.to_upstream_request(stream, &files)?;
@@ -112,6 +114,9 @@ async fn model_request<'a>(
             }
         }
         tools.extend(collaboration::tools());
+    }
+    if withheld.is_some() {
+        keep_offered_tool_choice(&mut request);
     }
     if let Some(policy) = exec_ctx
         .model_capabilities
@@ -150,7 +155,10 @@ async fn model_request<'a>(
         if explicit.is_none() {
             request.priority = Some(priority);
             if backend == Some(ServingHintsBackend::VllmKvHints) {
-                request.apply_vllm_retention_hints(decision, &ctx.response_id);
+                let history =
+                    (policy == ServingHintPolicy::HistoryOnly && offers_tools && exec_ctx.direct_inference.is_some())
+                        .then(|| state.tool_retention());
+                request.apply_vllm_retention_hints(decision, &ctx.response_id, retention_owner, history);
             }
         }
         tracing::info!(target: "agentic_api::serving_hints", response_id = %ctx.response_id,
@@ -174,6 +182,33 @@ async fn model_request<'a>(
     Ok(request)
 }
 
+/// Narrows an `allowed_tools` selector to the functions the request still offers once withheld gateway tools are
+/// removed: `none` when it allows none of them, and no selector when the request offers no tools.
+fn keep_offered_tool_choice(request: &mut UpstreamRequest<'_>) {
+    let Some(ToolChoice::AllowedTools { tools: allowed, .. }) = request.tool_choice.as_mut() else {
+        return;
+    };
+    let Some(offered) = request.tools.as_deref() else {
+        request.tool_choice = None;
+        return;
+    };
+    allowed.retain(|entry| match entry {
+        AllowedTool::Function { name } => offered
+            .iter()
+            .any(|UpstreamTool::Function(function)| function.name == name.as_str()),
+        // Lowering already turned custom, built-in and MCP entries into function entries. An unknown entry type is
+        // forwarded as sent, as on the first round; the gateway does not know which tool it names.
+        AllowedTool::Custom { .. }
+        | AllowedTool::BuiltIn(_)
+        | AllowedTool::Mcp { .. }
+        | AllowedTool::ImageGeneration
+        | AllowedTool::Other(_) => true,
+    });
+    if allowed.is_empty() {
+        request.tool_choice = Some(ToolChoice::None);
+    }
+}
+
 /// The model request for the pipeline's next round, once its request is prepared. The future borrows the request
 /// and guidance, never the pipeline, so it stays `Send`.
 fn round_model_request<'a>(
@@ -190,6 +225,7 @@ fn round_model_request<'a>(
         stream,
         agent.agent_guidance(),
         withheld,
+        agent.retention_owner(),
     ))
 }
 

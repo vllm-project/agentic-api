@@ -226,6 +226,8 @@ pub enum SteeringRequiredInput {
     Custom { call_id: ClientCallId },
     #[serde(rename = "shell_call_output")]
     Shell { call_id: ClientCallId },
+    #[serde(rename = "computer_call_output")]
+    Computer { call_id: ClientCallId },
     #[serde(rename = "tool_search_output")]
     ToolSearch {
         call_id: ClientCallId,

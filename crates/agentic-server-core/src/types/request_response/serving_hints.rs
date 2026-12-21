@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::UpstreamRequest;
 use crate::types::io::{InputItem, ToolChoice};
 use crate::types::model_capabilities::ModelOverride;
-use crate::types::serving_policy::ServingDecision;
+use crate::types::serving_policy::{ServingDecision, ToolRetention};
 
 /// The wire format used for gateway-generated serving hints. No backend is inferred from a URL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +56,9 @@ pub struct NvidiaExtensions {
 pub struct VllmKvHints<'a> {
     protocol_version: &'static str,
     message_id: &'a str,
+    /// Never expose the gateway's observations or policy on the inference wire.
+    #[serde(skip)]
+    pub tool_retention: Option<ToolRetention>,
     actions: [VllmPriorityAction; 1],
 }
 
@@ -87,14 +90,21 @@ struct VllmTokenRange {
 
 impl<'a> UpstreamRequest<'a> {
     /// Protect the completed prefix, including generated tool calls, during the expected wait.
-    pub(crate) fn apply_vllm_retention_hints(&mut self, decision: ServingDecision, response_id: &'a str) {
+    pub(crate) fn apply_vllm_retention_hints(
+        &mut self,
+        decision: ServingDecision,
+        response_id: &'a str,
+        retention_owner: &'a str,
+        tool_retention: Option<ToolRetention>,
+    ) {
         if decision.priority == 0 || self.extra.contains_key("kv_hints") {
             return;
         }
-        self.session_id.get_or_insert(response_id);
+        self.session_id.get_or_insert(retention_owner);
         self.kv_hints = Some(VllmKvHints {
             protocol_version: "0.1",
             message_id: response_id,
+            tool_retention,
             actions: [VllmPriorityAction {
                 action_id: "retain-prefix",
                 action_type: "vllm.set_priority",

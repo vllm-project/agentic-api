@@ -221,6 +221,7 @@ pub(in crate::executor) async fn emit_gateway_start_events<'a>(
             | OutputItem::ToolSearchOutput(_)
             | OutputItem::CustomToolCall(_)
             | OutputItem::ShellCall(_)
+            | OutputItem::ComputerCall(_)
             | OutputItem::Reasoning(_)
             | OutputItem::Compaction(_)
             | OutputItem::MultiAgentCall(_)
@@ -268,6 +269,7 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
             OutputItem::CodeInterpreterCall(_)
             | OutputItem::Compaction(_)
             | OutputItem::ShellCall(_)
+            | OutputItem::ComputerCall(_)
             | OutputItem::ToolSearchCall(_)
             | OutputItem::ToolSearchOutput(_) => None,
             OutputItem::Message(_)

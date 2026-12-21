@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Animal catalog</title>
+<style>
+  html, body { margin: 0; width: 1024px; height: 768px; background: #ffffff; overflow: hidden; }
+  body { font: 20px/1.2 "DejaVu Sans", sans-serif; color: #1f2933; }
+  .abs { position: absolute; box-sizing: border-box; }
+  #title { left: 40px; top: 32px; font-size: 32px; font-weight: bold; }
+  #show-filters { left: 40px; top: 100px; width: 160px; height: 44px; background: #1d4ed8; color: #ffffff;
+    border-radius: 6px; text-align: center; line-height: 44px; }
+  #panel { left: 40px; top: 170px; width: 400px; height: 200px; border: 2px solid #94a3b8; border-radius: 6px;
+    background: #f1f5f9; display: none; }
+  #panel-title { left: 60px; top: 186px; font-weight: bold; display: none; }
+  #search-label { left: 60px; top: 222px; display: none; }
+  #search { left: 60px; top: 250px; width: 360px; height: 40px; background: #ffffff; border: 2px solid #475569;
+    border-radius: 4px; padding: 0 10px; line-height: 36px; display: none; }
+  #results { left: 480px; top: 170px; width: 500px; }
+  .open #panel, .open #panel-title, .open #search-label, .open #search { display: block; }
+</style>
+</head>
+<body>
+<div class="abs" id="title">Animal catalog</div>
+<div class="abs" id="show-filters">Show filters</div>
+<div class="abs" id="panel"></div>
+<div class="abs" id="panel-title">Filters</div>
+<div class="abs" id="search-label">Search</div>
+<div class="abs" id="search"></div>
+<div class="abs" id="results">12 animals</div>
+<script>
+  // Fixture states, selected by query string: closed (default), open, typed.
+  const state = new URLSearchParams(location.search).get("state") || "closed";
+  if (state !== "closed") document.body.classList.add("open");
+  if (state === "typed") {
+    document.getElementById("search").textContent = "penguin";
+    document.getElementById("results").textContent = "1 animal: Emperor penguin";
+  }
+</script>
+</body>
+</html>

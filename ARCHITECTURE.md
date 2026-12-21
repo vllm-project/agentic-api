@@ -224,9 +224,9 @@ opt-in priorities for tool requests, tool results, and other inference to the mo
 projection only. The `vllm_kv_hints` format additionally emits a typed retention
 envelope with a 1–100 priority and bounded TTL. The tool-layer constructor preserves
 caller metadata. Cache salt remains caller-owned; no cache identity is inferred
-from the gateway tenant ID. Dynamo projects common fields into `nvext`; the HTTP
-transport adds its canonical session header while preserving incoming header precedence.
-The optional `serving_hint_policy` selects baseline or lifecycle-derived priorities.
+from the gateway tenant ID. Dynamo projects common fields into the native request extension.
+The HTTP transport adds its canonical session header while preserving incoming header precedence.
+The optional serving hint policy selects baseline, lifecycle or per-tool history.
 It assigns upstream metadata per agent; it does not create a gateway-wide inference
 queue. `GatewaySchedulerPolicy` independently controls gateway tool concurrency.
 `types/serving_policy.rs` owns bounded wait observations and the experimental score;
@@ -847,6 +847,10 @@ ResponsesInput::model_input()          ← final upstream-visibility filter
   rebuilding continuation input from persisted history. Already stored `InputItem`s
   pass through unchanged.
 
+A completed assistant message can have no content parts when generation stops immediately.
+Both client-submitted and stored history retain its ID and empty content array.
+`ResponsesInput::normalized_model_input` converts that array to empty text so the model receives the assistant turn.
+
 Every output item keeps its public type: messages, reasoning, function, custom and shell
 calls, `file_search_call`, `web_search_call`, `mcp_call`, `code_interpreter_call`, tool-search calls and
 outputs (client and hosted), compaction items, and MCP list metadata. History stores
@@ -976,7 +980,12 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
 - **`inference/direct/`** — the injected runtime boundary, attempt identity,
   cancellation, idle/admission timeouts, and event-size enforcement. `agentic-vllm`
   loads tokenizer/template/parser resources once; its shared frontend renders and
-  tokenizes each prepared request before direct EngineCore submission.
+  tokenizes each prepared request before direct EngineCore submission. Gateway-generated
+  KV retention hints are attached to the prepared text request using the upstream
+  typed envelope; the shared frontend still owns rendering, detokenization, and output parsing.
+  With native per-tool history enabled, the adapter reads the parsed function name and
+  sends one bounded update on successful completion. The local scheduler extension
+  revises the existing hold on the scheduler thread.
 - **`pipeline.rs`, `pipeline/`** — `AgentPipeline`, the request-owned entry point for
   JSON, SSE, and normalized events. `RoundIngestion` owns the synchronous per-round semantic
   core; its `StreamRelay` (`relay.rs`, `relay/`) owns awaited, ordered client delivery
@@ -1127,8 +1136,10 @@ all persisted data comes from the enriched copy. Use the field-specific rules be
 `original_request` retains the client input and request policy, but it is not an
 immutable wire capture. The deliberate selector exception is
 `RequestContext::relax_tool_choice()`: it replaces the enriched selector with
-`"auto"` and moves the previous resolved selector into the original request if that
-field was absent. This transition does not clone the selector. After this step,
+`"auto"`, or an `allowed_tools` selector with the same tools in `auto` mode (the
+Responses API keeps that restriction for every round of a response), and moves the
+previous resolved selector into the original request if that field was absent. Only
+an `allowed_tools` list is cloned. After this step,
 `original_request.tool_choice.is_some()` no longer proves that the client explicitly
 supplied the field. Make inheritance and omission decisions during rehydration,
 before this mutation. Persistence may also
@@ -1141,7 +1152,9 @@ separate `UpstreamRequest`, lowering tool declarations and selectors into the fo
 the model understands and omitting gateway-managed state fields. It does not replace
 `enriched_request.tools` with those lowered schemas. `upstream.rs` can then filter
 withheld tools or append agent guidance to the temporary upstream request without
-changing the retained public declarations or canonical history.
+changing the retained public declarations or canonical history. When it withholds
+tools, it also narrows an `allowed_tools` selector to the functions still sent: `none`
+when the list allowed only withheld tools, and no selector when no tools are left.
 
 `AgentPipeline` owns ingestion and delivery across inference rounds. Request settings
 remain on `RequestContext`; the pipeline has no separate `tool_choice` field.
@@ -1495,8 +1508,10 @@ Only received usage is retained; a cut round may lack terminal usage accounting.
 The pipeline's HTTP/SSE streaming entry is `RoundIngestion::push(ClassifiedSseLine)`.
 It normalizes the data using the accumulator's fixed validation policy, then calls
 `RoundIngestion::push_frame(EventFrame)`. Already normalized events enter at that
-same method. Both paths use `ResponseAccumulator::process_event_frame` for validation
-and assembly, followed by the existing tool translator. `GatewayStreamAccumulator`
+same method. Each frame goes through `ResponseAccumulator::process_event_frame` for validation
+and assembly, then through the tool translator. When a sampled stop completes before an item
+opens, ingestion supplies the missing message events and matching terminal snapshot. The message
+goes through the usual output-index slots under either validation policy. `GatewayStreamAccumulator`
 continues to own client sequence numbers and output offsets. Native adapters should
 produce the existing `EventFrame`/`EventPayload`/`SSEEventType` representations; a second
 inference-event enum or output-item assembler is unnecessary. `ExecutionContext::with_direct_inference`
@@ -2100,7 +2115,7 @@ Retrieval reads by response ID with no principal check, like every stored-respon
   the conversation so Responses-persisted items are visible too. Item writes share `lock_in_tx` with
   turn persistence, so concurrent writers get distinct sequence numbers.
   Removal detaches items rather than destroying history referenced by stored responses.
-- **`models/`** — one `sqlx::FromRow` row struct per table (`Conversation`, `Item`,
+- **`models/` (private)** — one `sqlx::FromRow` row struct per table (`Conversation`, `Item`,
   `Response`) plus one SQL function per table operation (`create_in_tx`, `get`,
   `lock_in_tx`, ...). This is the literal DB row shape: JSON columns are still strings
   here. Query SQL is portable across SQLite and PostgreSQL; `lock_in_tx` is the one
@@ -2166,6 +2181,43 @@ lists the history without the snapshot's output. Only the retrieval reads decode
 `get_input_items`, which counts its outputs), so a continuation, and a session checkpoint built from it, never
 carries the parent's full response. A response stored without a snapshot, such as a `store: false` session checkpoint, remains
 usable for continuation, but GET retrieval reports a conflict rather than fabricating status, usage, or output.
+
+#### Enforcing storage ownership
+
+Raw row models are not part of the public crate API; store pool accessors are private; `ResponseStore::get` returns `ResponseData`, so HTTP handlers and
+executor callers cannot decode database columns themselves. Raw-row transaction and concurrency tests live
+inside `storage/tests/`. Public integration tests use typed stores and inspect SQL only to verify persisted facts.
+
+`scripts/check_storage_boundaries.py` runs in pre-commit and its CI job. It parses Rust syntax, excludes test-only
+items, and rejects response/conversation store access outside their executor modes and request bootstrap, history JSON codecs in stores or models,
+SQL outside storage or in the file-search service, duplicate default-tenant constants, Rust backup files, duplicate `ResponseCheckpoint` definitions,
+and additional `persist*`/`rehydrate*` store entry points. This is an ownership check, not a Rust name resolver or a
+proof that two arbitrary algorithms are equivalent; private modules and owner review enforce the remaining boundary.
+
+`storage_contract_test` runs in Rust CI against SQLite and PostgreSQL. Its unchanged OpenAI recordings supply public
+web-search, MCP, and code-interpreter records. It checks plain item JSON and typed metadata, order and identity through
+both continuation paths, snapshot isolation, model-only lowering, and actual SQL statement budgets. The counter
+observes SQLx query events and calibrates itself before assertions; a disabled logger fails the test. Budgets exclude
+transaction control and connection housekeeping. They currently allow two statements for response rehydration, one
+for conversation rehydration, three for persisting a continued response, and five/four for a SQLite/PostgreSQL
+conversation persist. Complete executor turns are also measured: a `previous_response_id` turn allows five statements;
+a plain-text conversation turn allows six/five on SQLite/PostgreSQL: one rehydration statement plus the five/four
+persistence statements above. The response baseline includes the parent read still present in response persistence.
+RFC #500's checkpoint follow-up can lower these budgets. A lower count is allowed. Increase a budget only with an
+explicit owner-reviewed explanation.
+
+The storage paths and the checks have explicit `.github/CODEOWNERS` entries. For merge enforcement, a repository
+administrator must enable **Require review from Code Owners**, **Dismiss stale pull request approvals when new commits
+are pushed**, and required successful checks for **pre-commit**, **rust**, and **postgres** in the `main` ruleset.
+The inspected ruleset currently requires one approval but has code-owner review disabled and no required status
+checks. Adding CODEOWNERS or a workflow does not itself change those repository settings.
+
+The manually triggered `Storage performance` workflow runs the existing `storage_crud` Criterion benchmarks on the selected branch and `origin/main`
+on the same runner, for 3, 30, and 300 history items. It uploads raw measurements and the statistical comparison as
+`storage-performance`, and warns on reported regressions. Hosted runner timing is advisory: confirm a regression on a
+stable machine before treating it as a timing gate.
+For concurrency investigations, use the existing `storage_concurrent` benchmarks with matching database configuration. SQL budgets are deterministic CI gates; latency measurements
+must include history size, concurrency, backend, and run variance before changing a hot path or adding a threshold.
 
 #### What a turn persists
 

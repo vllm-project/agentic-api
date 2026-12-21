@@ -11,7 +11,12 @@ use serde::{Deserialize, Serialize};
 pub enum ServingHintPolicy {
     Baseline,
     Lifecycle,
+    /// Refine native retention after a function call using observed per-tool waits.
+    HistoryOnly,
 }
+
+mod tool_waits;
+pub use tool_waits::{ToolRetention, ToolTiming, ToolWaits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +60,8 @@ pub struct ServingLifecycleState {
     pub wait: Option<ServingWait>,
     pub observed_tool_wait_ms: Option<u64>,
     pub tool_wait_samples: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_waits: Option<ToolWaits>,
     pub last_event: ServingLifecycleEvent,
     pub resumed: bool,
 }
@@ -109,6 +116,11 @@ impl ServingLifecycleState {
             Event::ContextReplaced => self.resumed = false,
             Event::TaskStarted | Event::InferenceStarted => {}
         }
+        if self.wait.is_none()
+            && let Some(waits) = &mut self.tool_waits
+        {
+            waits.cancel();
+        }
         self.last_event = event;
     }
 
@@ -116,6 +128,9 @@ impl ServingLifecycleState {
     pub fn restart(&mut self) {
         self.wait = None;
         self.resumed = false;
+        if let Some(waits) = &mut self.tool_waits {
+            waits.cancel();
+        }
         self.last_event = ServingLifecycleEvent::TaskStarted;
     }
 

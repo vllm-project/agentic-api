@@ -245,7 +245,8 @@ impl ExecutorError {
                 ToolError::Config(_)
                 | ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. },
+                | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. },
             )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
@@ -298,7 +299,8 @@ impl ExecutorError {
                 ToolError::Config(_)
                 | ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. },
+                | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. },
             )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
@@ -357,6 +359,7 @@ impl ExecutorError {
             Self::UnsupportedValue { code, .. } => code.unwrap_or("unsupported_value"),
             Self::UnsupportedParameter(error) => error.code(),
             Self::Tool(ToolError::UnknownParameter { .. }) => "unknown_parameter",
+            Self::Tool(ToolError::ToolChoiceNotFound { .. }) => "validation_error",
             Self::McpListToolsFailed(_) => "http_error",
             other => other.error_type(),
         }
@@ -375,6 +378,7 @@ impl ExecutorError {
                 _ => None,
             },
             Self::Tool(ToolError::UnknownParameter { param }) => Some(param),
+            Self::Tool(ToolError::ToolChoiceNotFound { .. }) => Some("tool_choice"),
             Self::UnsupportedValue { param, .. } => param.as_deref(),
             Self::Storage(StorageError::ItemAlreadyInConversation) => Some("items"),
             Self::Storage(StorageError::ItemConflict) => Some("item"),
@@ -405,12 +409,13 @@ impl ExecutorError {
                 | StorageError::ConversationNotFound { .. }),
             ) => error.to_string(),
             Self::Storage(StorageError::Database(_)) => "Internal server error".to_owned(),
-            // The recorded mutually exclusive envelope carries no gateway prefix.
-            Self::InvalidInput(error) if error.is_mutually_exclusive() => error.to_string(),
+            // Recorded input rejections carry no gateway prefix.
+            Self::InvalidInput(error) if error.has_recorded_message() => error.to_string(),
             Self::Tool(
                 error @ (ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }),
+                | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. }),
             ) => error.to_string(),
             other => other.to_string(),
         }
@@ -435,6 +440,12 @@ impl ExecutorError {
                 | Self::FileSearch(FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. })
                 | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
         );
+        let null_code = null_code
+            || matches!(visible, Self::InvalidInput(error) if error.has_null_code())
+            || matches!(
+                visible,
+                Self::Tool(ToolError::ToolChoiceNotFound { selector, .. }) if !selector.has_error_code()
+            );
         let null_param = matches!(
             visible,
             Self::Storage(StorageError::ResponseNotFound { .. } | StorageError::ConversationNotFound { .. })

@@ -1,0 +1,1914 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Search Microsoft docs for Azure Functions Python v2 briefly, then reply
+        with one short sentence.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      max_output_tokens: 1024
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+        name: microsoft_docs_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_06400e5c364c1e60016b16d44c73e487d08ca344fe9256a2f0
+      object: response
+      created_at: 1796658252
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796658257
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 1024
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_06400e5c364c1e60016b16d44cbf9087d0b9c7f75a82f27678
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: mcp_06400e5c364c1e60016b16d44f35e887d08a34a8403fbf2716
+        type: mcp_call
+        status: completed
+        approval_request_id: null
+        arguments: '{"query":"Azure Functions Python v2 programming model overview"}'
+        error: null
+        name: microsoft_docs_search
+        output: '{"results": [{"title": "Azure Functions developer reference guide
+          for Python apps (python-mode-decorators)", "content": "# Azure Functions
+          developer reference guide for Python apps (python-mode-decorators)\n## Building
+          your function app\nThis section covers the essential components for creating
+          and structuring your Python function app. Topics include the programming
+          model, project structure, triggers and bindings, and dependency management.\n###
+          Programming model\nFunctions supports two versions of the Python programming
+          model:\n| Version | Description| \n|  --- | ---  |\n| 2.x | Use a decorator-based
+          approach to define triggers and bindings directly in your Python code file.
+          You implement each function as a global, stateless method in a `function_app.py`
+          file or a referenced blueprint file. This model version is recommended for
+          new Python apps. |\n| 1.x | You define triggers and bindings for each function
+          in a separate `function.json` file. You implement each function as a global,
+          stateless method in your Python code file. This version of the model supports
+          legacy apps. |\n\nThis article targets a specific Python model version.
+          Choose your desired version at the .\nIn the Python v2 programming model,
+          Azure Functions uses a **decorator-based approach** to define triggers and
+          bindings directly in your code. Each function is implemented as a **global,
+          stateless method** within a `function_app.py` file.\n**Example**\nHere''s
+          a simple function that responds to an HTTP request:\n```python\nimport azure.functions
+          as func\n\napp = func.FunctionApp()\n\n@app.route(\"hello\")\ndef http_trigger(req):\n    user
+          = req.params.get(\"user\")\n    return f\"Hello, {user}!\"\n```\n```text\n#
+          requirements.txt\nazure-functions\n```\n#### Key concepts\n1. The code imports
+          the `azure-functions` package and uses decorators and types to define the
+          function app.\n2. The function has a single HTTP trigger.\n3. The [HttpRequest](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.httprequest)
+          object contains request headers, query parameters, route parameters, and
+          the message body. This function gets the value of the `name` query parameter
+          from the `params` parameter of the [HttpRequest](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.httprequest)
+          object.\n4. To send a name in this example, append `?name={name}` to the
+          exposed function URL. For example, if running locally, the full URL might
+          look like `http://localhost:7071/api/http_trigger?name=Test`. For examples
+          using bindings, see Triggers and Bindings.\n#### The `azure-functions` library",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},
+          {"title": "Azure Blob storage input binding for Azure Functions (programming-language-python)",
+          "content": "# Azure Blob storage input binding for Azure Functions (programming-language-python)\nThe
+          input binding allows you to read blob storage data as input to an Azure
+          Function.\nFor information on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-storage-blob).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-storage-blob-input"},
+          {"title": "Azure Functions developer reference guide for Python apps (python-mode-decorators)",
+          "content": "# Azure Functions developer reference guide for Python apps
+          (python-mode-decorators)\n## Building your function app\nInclude a `requirements.txt`
+          file when you deploy with [remote build](https://learn.microsoft.com/azure/azure-functions/python-build-options#remote-build).
+          If you don''t use remote build or want to use another file for defining
+          app dependencies, you can perform a [local build](https://learn.microsoft.com/azure/azure-functions/python-build-options#local-build)
+          and deploy the app with prebuilt dependencies.\nFor more information, see:\n1.
+          Unit testing\n2. [Deploy with custom containers](https://learn.microsoft.com/azure/azure-functions/functions-how-to-custom-container?pivots=azure-functions)\n###
+          Triggers and bindings\nAzure Functions uses **triggers** to start function
+          execution and **bindings** to connect your code to other services like storage,
+          queues, and databases. In the Python v2 programming model, you declare bindings
+          by using decorators.\nTwo main types of bindings exist:\n1. **Triggers**
+          (input that starts the function)\n2. **Inputs and outputs** (extra data
+          sources or destinations)\nFor more information about the available triggers
+          and bindings, see [Triggers and Bindings in Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-triggers-bindings).\n####
+          Example: Timer Trigger with Blob Input\nThis function:\n1. Triggers every
+          10 minutes\n2. Reads from a Blob by using SDK Type Bindings\n3. Caches results
+          and writes to a temporary file\n#### Key concepts\n1. Use SDK type bindings
+          to work with rich types. For more information, see SDK type bindings.\n2.
+          You can use global variables to cache expensive computations, but their
+          state isn''t guaranteed to persist across function executions.\n3. Temporary
+          files are stored in `tmp/` and aren''t guaranteed to persist across invocations
+          or scale-out instances.\n4. You can access the invocation context of a function
+          through the [Context class](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.context).\n####
+          Example: HTTP Trigger with Cosmos DB Input and Event Hub Output\nThis function:\n1.
+          Triggers on an HTTP request\n2. Reads from a Cosmos DB\n3. Writes to an
+          Event Hub output\n4. Returns an HTTP response\n#### Key concepts\n1. Use
+          `@route()` or trigger-specific decorators (`@timer_trigger`, `@queue_trigger`,
+          and others) to define how your function is invoked.\n2. Add inputs by using
+          decorators like `@blob_input`, `@queue_input`, and others.\n3. Outputs can
+          be:\n3.1. Returned directly (if only one output)\n3.2. Assigned by using
+          `Out` bindings and the `.set()` method for multiple outputs.", "contentUrl":
+          "https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},
+          {"title": "Azure Cosmos DB trigger for Azure Functions 2.x and higher (programming-language-python)",
+          "content": "# Azure Cosmos DB trigger for Azure Functions 2.x and higher
+          (programming-language-python)\nThe Azure Cosmos DB Trigger uses the [Azure
+          Cosmos DB change feed](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed)
+          to listen for inserts and updates across partitions. The change feed publishes
+          new and updated items, not including updates from deletions. For an end-to-end
+          scenario that uses the Azure Cosmos DB trigger, see [Quickstart: Respond
+          to database changes in Azure Cosmos DB using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-database-changes-azure-cosmosdb).\nFor
+          information on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).\nCosmos
+          DB scaling decisions for the Consumption and Premium plans are done via
+          target-based scaling. For more information, see [Target-based scaling](https://learn.microsoft.com/azure/azure-functions/functions-target-based-scaling).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.\nFor a complete end-to-end example
+          of using the Azure Cosmos DB trigger, see [Respond to database changes in
+          Azure Cosmos DB using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-database-changes-azure-cosmosdb).",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2-trigger"},
+          {"title": "Azure Event Hubs trigger for Azure Functions (programming-language-python)",
+          "content": "# Azure Event Hubs trigger for Azure Functions (programming-language-python)\nThis
+          article explains how to work with [Azure Event Hubs](https://learn.microsoft.com/azure/event-hubs/event-hubs-about)
+          trigger for Azure Functions. Azure Functions supports trigger and [output
+          bindings](https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs-output)
+          for Event Hubs.\nFor information on setup and configuration details, see
+          the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs).\nUse
+          the function trigger to respond to an event sent to an event hub event stream.
+          You need read access to the underlying event hub to set up the trigger.
+          When the function is triggered, the message passed to the function is typed
+          as a string.\nEvent Hubs scaling decisions for the Consumption and Premium
+          plans are done via Target Based Scaling. For more information, see [Target
+          Based Scaling](https://learn.microsoft.com/azure/azure-functions/functions-target-based-scaling).\nFor
+          information about how Azure Functions responds to events sent to an event
+          hub event stream using triggers, see [Integrate Event Hubs with serverless
+          functions on Azure](https://learn.microsoft.com/en-us/azure/architecture/serverless/event-hubs-functions/event-hubs-functions#consuming-events-with-azure-functions).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.\nFor a complete end-to-end example
+          of using the Event Hubs trigger, see [Process real-time events by using
+          Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-real-time-events-processing).",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs-trigger"},
+          {"title": "Azure Event Hubs output binding for Azure Functions (programming-language-python)",
+          "content": "# Azure Event Hubs output binding for Azure Functions (programming-language-python)\nThis
+          article explains how to work with [Azure Event Hubs](https://learn.microsoft.com/azure/event-hubs/event-hubs-about)
+          bindings for Azure Functions. Azure Functions supports trigger and output
+          bindings for Event Hubs.\nFor information on setup and configuration details,
+          see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs).\nUse
+          the Event Hubs output binding to write events to an event stream. You must
+          have send permission to an event hub to write events to it.\nMake sure the
+          required package references are in place before you try to implement an
+          output binding.\nAzure Functions supports two programming models for Python.
+          The way that you define your bindings depends on your chosen programming
+          model.\n### **v2**\nThe Python v2 programming model lets you define bindings
+          using decorators directly in your Python function code. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs-output"},
+          {"title": "Azure Cosmos DB input binding for Azure Functions 2.x and higher
+          (programming-language-python)", "content": "# Azure Cosmos DB input binding
+          for Azure Functions 2.x and higher (programming-language-python)\nThe Azure
+          Cosmos DB input binding uses the SQL API to retrieve one or more Azure Cosmos
+          DB documents and passes them to the input parameter of the function. The
+          document ID or query parameters can be determined based on the trigger that
+          invokes the function.\nFor information on setup and configuration details,
+          see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).\nNote\nWhen
+          the collection is [partitioned](https://learn.microsoft.com/en-us/azure/cosmos-db/partitioning-overview#logical-partitions),
+          lookup operations must also specify the partition key value.\nAzure Functions
+          supports two programming models for Python. The way that you define your
+          bindings depends on your chosen programming model.\n### **v2**\nThe Python
+          v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2-input"},
+          {"title": "Azure Functions HTTP trigger (programming-language-python)",
+          "content": "# Azure Functions HTTP trigger (programming-language-python)\nThe
+          HTTP trigger lets you invoke a function with an HTTP request. You can use
+          an HTTP trigger to build serverless APIs and respond to webhooks.\nThe default
+          return value for an HTTP-triggered function is `HTTP 204 No Content` with
+          an empty body.\nTo modify the HTTP response, configure an [output binding](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-output).\nFor
+          more information about HTTP bindings, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook)
+          and [output binding reference](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-output).\nTip\nIf
+          you plan to use the HTTP or WebHook bindings, plan to avoid port exhaustion
+          that can be caused by improper instantiation of `HttpClient`. For more information,
+          see [How to manage connections in Azure Functions](https://learn.microsoft.com/azure/azure-functions/manage-connections).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-trigger"},
+          {"title": "Azure Service Bus output binding for Azure Functions (programming-language-python)",
+          "content": "# Azure Service Bus output binding for Azure Functions (programming-language-python)\nUse
+          Azure Service Bus output binding to send queue or topic messages.\nFor information
+          on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus-output"},
+          {"title": "Azure Cosmos DB output binding for Azure Functions 2.x and higher
+          (programming-language-python)", "content": "# Azure Cosmos DB output binding
+          for Azure Functions 2.x and higher (programming-language-python)\nThe Azure
+          Cosmos DB output binding lets you write a new document to an Azure Cosmos
+          DB database using the SQL API.\nFor information on setup and configuration
+          details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.\n## Example\nUnless otherwise
+          noted, examples in this article target version 3.x of the [Azure Cosmos
+          DB extension](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).
+          For use with extension version 4.x, you need to replace the string `collection`
+          in property and attribute names with `container` and `connection_string_setting`
+          with `connection`.\nThe following example demonstrates how to write a document
+          to an Azure Cosmos DB database as the output of a function. The example
+          depends on whether you use the [v1 or v2 Python programming model](https://learn.microsoft.com/azure/azure-functions/functions-reference-python).\n###
+          **v2**\n### **v1**\nThe binding definition is defined in *function.json*
+          where *type* is set to `cosmosDB`.\nTo write to the database, pass a document
+          object to the `set` method of the database parameter.\n```python\nimport
+          azure.functions as func\n\ndef main(req: func.HttpRequest, doc: func.Out[func.Document])
+          -> func.HttpResponse:\n\n    request_body = req.get_body()\n\n    doc.set(func.Document.from_json(request_body))\n\n    return
+          ''OK''\n```", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2-output"}]}'
+        server_label: microsoft_learn
+      - id: msg_06400e5c364c1e60016b16d4509a1487d0ad4052dcfc22ce86
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: Azure Functions Python v2 uses decorators in `function_app.py` to
+            define triggers and bindings and is recommended for new apps.
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: mcp
+        name: microsoft_docs_search
+        server_label: microsoft_learn
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5266
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 59
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5325
+      user: null
+      metadata: {}
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Search Microsoft docs for Azure Functions Python v2 briefly, then reply
+        with one short sentence.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      max_output_tokens: 1024
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_079f3b6ec37c1bc3016b16d4515f7c87d0ba9342d757dff119
+      object: response
+      created_at: 1796658257
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796658262
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 1024
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_079f3b6ec37c1bc3016b16d451c21087d0a7dbdc065323e1b0
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: mcp_079f3b6ec37c1bc3016b16d453e56487d09c16fe643a465bfa
+        type: mcp_call
+        status: completed
+        approval_request_id: null
+        arguments: '{"query":"Azure Functions Python v2 programming model overview"}'
+        error: null
+        name: microsoft_docs_search
+        output: '{"results": [{"title": "Azure Functions developer reference guide
+          for Python apps (python-mode-decorators)", "content": "# Azure Functions
+          developer reference guide for Python apps (python-mode-decorators)\n## Building
+          your function app\nThis section covers the essential components for creating
+          and structuring your Python function app. Topics include the programming
+          model, project structure, triggers and bindings, and dependency management.\n###
+          Programming model\nFunctions supports two versions of the Python programming
+          model:\n| Version | Description| \n|  --- | ---  |\n| 2.x | Use a decorator-based
+          approach to define triggers and bindings directly in your Python code file.
+          You implement each function as a global, stateless method in a `function_app.py`
+          file or a referenced blueprint file. This model version is recommended for
+          new Python apps. |\n| 1.x | You define triggers and bindings for each function
+          in a separate `function.json` file. You implement each function as a global,
+          stateless method in your Python code file. This version of the model supports
+          legacy apps. |\n\nThis article targets a specific Python model version.
+          Choose your desired version at the .\nIn the Python v2 programming model,
+          Azure Functions uses a **decorator-based approach** to define triggers and
+          bindings directly in your code. Each function is implemented as a **global,
+          stateless method** within a `function_app.py` file.\n**Example**\nHere''s
+          a simple function that responds to an HTTP request:\n```python\nimport azure.functions
+          as func\n\napp = func.FunctionApp()\n\n@app.route(\"hello\")\ndef http_trigger(req):\n    user
+          = req.params.get(\"user\")\n    return f\"Hello, {user}!\"\n```\n```text\n#
+          requirements.txt\nazure-functions\n```\n#### Key concepts\n1. The code imports
+          the `azure-functions` package and uses decorators and types to define the
+          function app.\n2. The function has a single HTTP trigger.\n3. The [HttpRequest](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.httprequest)
+          object contains request headers, query parameters, route parameters, and
+          the message body. This function gets the value of the `name` query parameter
+          from the `params` parameter of the [HttpRequest](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.httprequest)
+          object.\n4. To send a name in this example, append `?name={name}` to the
+          exposed function URL. For example, if running locally, the full URL might
+          look like `http://localhost:7071/api/http_trigger?name=Test`. For examples
+          using bindings, see Triggers and Bindings.\n#### The `azure-functions` library",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},
+          {"title": "Azure Blob storage input binding for Azure Functions (programming-language-python)",
+          "content": "# Azure Blob storage input binding for Azure Functions (programming-language-python)\nThe
+          input binding allows you to read blob storage data as input to an Azure
+          Function.\nFor information on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-storage-blob).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-storage-blob-input"},
+          {"title": "Azure Functions developer reference guide for Python apps (python-mode-decorators)",
+          "content": "# Azure Functions developer reference guide for Python apps
+          (python-mode-decorators)\n## Building your function app\nInclude a `requirements.txt`
+          file when you deploy with [remote build](https://learn.microsoft.com/azure/azure-functions/python-build-options#remote-build).
+          If you don''t use remote build or want to use another file for defining
+          app dependencies, you can perform a [local build](https://learn.microsoft.com/azure/azure-functions/python-build-options#local-build)
+          and deploy the app with prebuilt dependencies.\nFor more information, see:\n1.
+          Unit testing\n2. [Deploy with custom containers](https://learn.microsoft.com/azure/azure-functions/functions-how-to-custom-container?pivots=azure-functions)\n###
+          Triggers and bindings\nAzure Functions uses **triggers** to start function
+          execution and **bindings** to connect your code to other services like storage,
+          queues, and databases. In the Python v2 programming model, you declare bindings
+          by using decorators.\nTwo main types of bindings exist:\n1. **Triggers**
+          (input that starts the function)\n2. **Inputs and outputs** (extra data
+          sources or destinations)\nFor more information about the available triggers
+          and bindings, see [Triggers and Bindings in Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-triggers-bindings).\n####
+          Example: Timer Trigger with Blob Input\nThis function:\n1. Triggers every
+          10 minutes\n2. Reads from a Blob by using SDK Type Bindings\n3. Caches results
+          and writes to a temporary file\n#### Key concepts\n1. Use SDK type bindings
+          to work with rich types. For more information, see SDK type bindings.\n2.
+          You can use global variables to cache expensive computations, but their
+          state isn''t guaranteed to persist across function executions.\n3. Temporary
+          files are stored in `tmp/` and aren''t guaranteed to persist across invocations
+          or scale-out instances.\n4. You can access the invocation context of a function
+          through the [Context class](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.context).\n####
+          Example: HTTP Trigger with Cosmos DB Input and Event Hub Output\nThis function:\n1.
+          Triggers on an HTTP request\n2. Reads from a Cosmos DB\n3. Writes to an
+          Event Hub output\n4. Returns an HTTP response\n#### Key concepts\n1. Use
+          `@route()` or trigger-specific decorators (`@timer_trigger`, `@queue_trigger`,
+          and others) to define how your function is invoked.\n2. Add inputs by using
+          decorators like `@blob_input`, `@queue_input`, and others.\n3. Outputs can
+          be:\n3.1. Returned directly (if only one output)\n3.2. Assigned by using
+          `Out` bindings and the `.set()` method for multiple outputs.", "contentUrl":
+          "https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},
+          {"title": "Azure Cosmos DB trigger for Azure Functions 2.x and higher (programming-language-python)",
+          "content": "# Azure Cosmos DB trigger for Azure Functions 2.x and higher
+          (programming-language-python)\nThe Azure Cosmos DB Trigger uses the [Azure
+          Cosmos DB change feed](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed)
+          to listen for inserts and updates across partitions. The change feed publishes
+          new and updated items, not including updates from deletions. For an end-to-end
+          scenario that uses the Azure Cosmos DB trigger, see [Quickstart: Respond
+          to database changes in Azure Cosmos DB using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-database-changes-azure-cosmosdb).\nFor
+          information on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).\nCosmos
+          DB scaling decisions for the Consumption and Premium plans are done via
+          target-based scaling. For more information, see [Target-based scaling](https://learn.microsoft.com/azure/azure-functions/functions-target-based-scaling).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.\nFor a complete end-to-end example
+          of using the Azure Cosmos DB trigger, see [Respond to database changes in
+          Azure Cosmos DB using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-database-changes-azure-cosmosdb).",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2-trigger"},
+          {"title": "Azure Event Hubs trigger for Azure Functions (programming-language-python)",
+          "content": "# Azure Event Hubs trigger for Azure Functions (programming-language-python)\nThis
+          article explains how to work with [Azure Event Hubs](https://learn.microsoft.com/azure/event-hubs/event-hubs-about)
+          trigger for Azure Functions. Azure Functions supports trigger and [output
+          bindings](https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs-output)
+          for Event Hubs.\nFor information on setup and configuration details, see
+          the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs).\nUse
+          the function trigger to respond to an event sent to an event hub event stream.
+          You need read access to the underlying event hub to set up the trigger.
+          When the function is triggered, the message passed to the function is typed
+          as a string.\nEvent Hubs scaling decisions for the Consumption and Premium
+          plans are done via Target Based Scaling. For more information, see [Target
+          Based Scaling](https://learn.microsoft.com/azure/azure-functions/functions-target-based-scaling).\nFor
+          information about how Azure Functions responds to events sent to an event
+          hub event stream using triggers, see [Integrate Event Hubs with serverless
+          functions on Azure](https://learn.microsoft.com/en-us/azure/architecture/serverless/event-hubs-functions/event-hubs-functions#consuming-events-with-azure-functions).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.\nFor a complete end-to-end example
+          of using the Event Hubs trigger, see [Process real-time events by using
+          Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-real-time-events-processing).",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs-trigger"},
+          {"title": "Azure Event Hubs output binding for Azure Functions (programming-language-python)",
+          "content": "# Azure Event Hubs output binding for Azure Functions (programming-language-python)\nThis
+          article explains how to work with [Azure Event Hubs](https://learn.microsoft.com/azure/event-hubs/event-hubs-about)
+          bindings for Azure Functions. Azure Functions supports trigger and output
+          bindings for Event Hubs.\nFor information on setup and configuration details,
+          see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs).\nUse
+          the Event Hubs output binding to write events to an event stream. You must
+          have send permission to an event hub to write events to it.\nMake sure the
+          required package references are in place before you try to implement an
+          output binding.\nAzure Functions supports two programming models for Python.
+          The way that you define your bindings depends on your chosen programming
+          model.\n### **v2**\nThe Python v2 programming model lets you define bindings
+          using decorators directly in your Python function code. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs-output"},
+          {"title": "Azure Cosmos DB input binding for Azure Functions 2.x and higher
+          (programming-language-python)", "content": "# Azure Cosmos DB input binding
+          for Azure Functions 2.x and higher (programming-language-python)\nThe Azure
+          Cosmos DB input binding uses the SQL API to retrieve one or more Azure Cosmos
+          DB documents and passes them to the input parameter of the function. The
+          document ID or query parameters can be determined based on the trigger that
+          invokes the function.\nFor information on setup and configuration details,
+          see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).\nNote\nWhen
+          the collection is [partitioned](https://learn.microsoft.com/en-us/azure/cosmos-db/partitioning-overview#logical-partitions),
+          lookup operations must also specify the partition key value.\nAzure Functions
+          supports two programming models for Python. The way that you define your
+          bindings depends on your chosen programming model.\n### **v2**\nThe Python
+          v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2-input"},
+          {"title": "Azure Functions HTTP trigger (programming-language-python)",
+          "content": "# Azure Functions HTTP trigger (programming-language-python)\nThe
+          HTTP trigger lets you invoke a function with an HTTP request. You can use
+          an HTTP trigger to build serverless APIs and respond to webhooks.\nThe default
+          return value for an HTTP-triggered function is `HTTP 204 No Content` with
+          an empty body.\nTo modify the HTTP response, configure an [output binding](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-output).\nFor
+          more information about HTTP bindings, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook)
+          and [output binding reference](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-output).\nTip\nIf
+          you plan to use the HTTP or WebHook bindings, plan to avoid port exhaustion
+          that can be caused by improper instantiation of `HttpClient`. For more information,
+          see [How to manage connections in Azure Functions](https://learn.microsoft.com/azure/azure-functions/manage-connections).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-trigger"},
+          {"title": "Azure Service Bus output binding for Azure Functions (programming-language-python)",
+          "content": "# Azure Service Bus output binding for Azure Functions (programming-language-python)\nUse
+          Azure Service Bus output binding to send queue or topic messages.\nFor information
+          on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus-output"},
+          {"title": "Azure Cosmos DB output binding for Azure Functions 2.x and higher
+          (programming-language-python)", "content": "# Azure Cosmos DB output binding
+          for Azure Functions 2.x and higher (programming-language-python)\nThe Azure
+          Cosmos DB output binding lets you write a new document to an Azure Cosmos
+          DB database using the SQL API.\nFor information on setup and configuration
+          details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.\n## Example\nUnless otherwise
+          noted, examples in this article target version 3.x of the [Azure Cosmos
+          DB extension](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).
+          For use with extension version 4.x, you need to replace the string `collection`
+          in property and attribute names with `container` and `connection_string_setting`
+          with `connection`.\nThe following example demonstrates how to write a document
+          to an Azure Cosmos DB database as the output of a function. The example
+          depends on whether you use the [v1 or v2 Python programming model](https://learn.microsoft.com/azure/azure-functions/functions-reference-python).\n###
+          **v2**\n### **v1**\nThe binding definition is defined in *function.json*
+          where *type* is set to `cosmosDB`.\nTo write to the database, pass a document
+          object to the `set` method of the database parameter.\n```python\nimport
+          azure.functions as func\n\ndef main(req: func.HttpRequest, doc: func.Out[func.Document])
+          -> func.HttpResponse:\n\n    request_body = req.get_body()\n\n    doc.set(func.Document.from_json(request_body))\n\n    return
+          ''OK''\n```", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2-output"}]}'
+        server_label: microsoft_learn
+      - id: msg_079f3b6ec37c1bc3016b16d455ad1c87d0bec462f390eb8215
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: Azure Functions Python v2 uses decorators in `function_app.py` to
+            define triggers and bindings and is recommended for new apps.
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: mcp
+        name: null
+        server_label: microsoft_learn
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5266
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 59
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5325
+      user: null
+      metadata: {}
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: mcp
+        server_label: no_such_server
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: MCP server 'no_such_server' not found in 'tools' parameter.
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+        name: no_such_tool
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Tool choice 'no_such_tool' MCP tool not found for MCP server 'microsoft_learn'
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+        allowed_tools:
+        - microsoft_docs_fetch
+      max_output_tokens: 64
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+        name: microsoft_docs_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Tool choice 'microsoft_docs_search' MCP tool not found for MCP server
+          'microsoft_learn'
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Search Microsoft docs for Azure Functions Python v2 briefly, then reply
+        with one short sentence.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      max_output_tokens: 1024
+      tool_choice:
+        type: allowed_tools
+        mode: required
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+          name: microsoft_docs_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0753a4bb23207237016b16d45b3f2887d08417b0fd0d996473
+      object: response
+      created_at: 1796658267
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796658271
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 1024
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_0753a4bb23207237016b16d45b4ffc87d0a3842dd3ff3c1347
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: mcp_0753a4bb23207237016b16d45dec1c87d0ab1beab7cc45d5f5
+        type: mcp_call
+        status: completed
+        approval_request_id: null
+        arguments: '{"query":"Azure Functions Python v2 programming model overview
+          official documentation"}'
+        error: null
+        name: microsoft_docs_search
+        output: '{"results": [{"title": "Azure Functions developer reference guide
+          for Python apps (python-mode-decorators)", "content": "# Azure Functions
+          developer reference guide for Python apps (python-mode-decorators)\n## Building
+          your function app\nThis section covers the essential components for creating
+          and structuring your Python function app. Topics include the programming
+          model, project structure, triggers and bindings, and dependency management.\n###
+          Programming model\nFunctions supports two versions of the Python programming
+          model:\n| Version | Description| \n|  --- | ---  |\n| 2.x | Use a decorator-based
+          approach to define triggers and bindings directly in your Python code file.
+          You implement each function as a global, stateless method in a `function_app.py`
+          file or a referenced blueprint file. This model version is recommended for
+          new Python apps. |\n| 1.x | You define triggers and bindings for each function
+          in a separate `function.json` file. You implement each function as a global,
+          stateless method in your Python code file. This version of the model supports
+          legacy apps. |\n\nThis article targets a specific Python model version.
+          Choose your desired version at the .\nIn the Python v2 programming model,
+          Azure Functions uses a **decorator-based approach** to define triggers and
+          bindings directly in your code. Each function is implemented as a **global,
+          stateless method** within a `function_app.py` file.\n**Example**\nHere''s
+          a simple function that responds to an HTTP request:\n```python\nimport azure.functions
+          as func\n\napp = func.FunctionApp()\n\n@app.route(\"hello\")\ndef http_trigger(req):\n    user
+          = req.params.get(\"user\")\n    return f\"Hello, {user}!\"\n```\n```text\n#
+          requirements.txt\nazure-functions\n```\n#### Key concepts\n1. The code imports
+          the `azure-functions` package and uses decorators and types to define the
+          function app.\n2. The function has a single HTTP trigger.\n3. The [HttpRequest](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.httprequest)
+          object contains request headers, query parameters, route parameters, and
+          the message body. This function gets the value of the `name` query parameter
+          from the `params` parameter of the [HttpRequest](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.httprequest)
+          object.\n4. To send a name in this example, append `?name={name}` to the
+          exposed function URL. For example, if running locally, the full URL might
+          look like `http://localhost:7071/api/http_trigger?name=Test`. For examples
+          using bindings, see Triggers and Bindings.\n#### The `azure-functions` library",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},
+          {"title": "Azure Blob storage input binding for Azure Functions (programming-language-python)",
+          "content": "# Azure Blob storage input binding for Azure Functions (programming-language-python)\nThe
+          input binding allows you to read blob storage data as input to an Azure
+          Function.\nFor information on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-storage-blob).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-storage-blob-input"},
+          {"title": "Azure Cosmos DB trigger for Azure Functions 2.x and higher (programming-language-python)",
+          "content": "# Azure Cosmos DB trigger for Azure Functions 2.x and higher
+          (programming-language-python)\nThe Azure Cosmos DB Trigger uses the [Azure
+          Cosmos DB change feed](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed)
+          to listen for inserts and updates across partitions. The change feed publishes
+          new and updated items, not including updates from deletions. For an end-to-end
+          scenario that uses the Azure Cosmos DB trigger, see [Quickstart: Respond
+          to database changes in Azure Cosmos DB using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-database-changes-azure-cosmosdb).\nFor
+          information on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).\nCosmos
+          DB scaling decisions for the Consumption and Premium plans are done via
+          target-based scaling. For more information, see [Target-based scaling](https://learn.microsoft.com/azure/azure-functions/functions-target-based-scaling).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.\nFor a complete end-to-end example
+          of using the Azure Cosmos DB trigger, see [Respond to database changes in
+          Azure Cosmos DB using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-database-changes-azure-cosmosdb).",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2-trigger"},
+          {"title": "Azure Functions developer reference guide for Python apps (python-mode-decorators)",
+          "content": "# Azure Functions developer reference guide for Python apps
+          (python-mode-decorators)\n## Building your function app\nThe `azure-functions`
+          Python library is a core part of the Azure Functions programming model.
+          It provides the decorators, trigger and binding types, and request/response
+          objects used to define and interact with functions at runtime. To see all
+          types and decorators available, visit the [`azure-functions` API](https://learn.microsoft.com/en-us/python/api/azure-functions/).
+          Your function app code depends on this library to:\n1. Define all functions
+          using the `FunctionApp` object\n2. Declare triggers and bindings (for example,
+          `@app.route`, `@app.timer_trigger`)\n3. Access typed inputs and outputs
+          (such as `HttpRequest` and `HttpResponse`, and Out`)\nYou must include `azure-functions`
+          in your project dependencies. To learn more, see package management.\nNote\nThe
+          `azure-functions` library defines the programming surface for Python Azure
+          Functions, but it isn\u2019t a general-purpose SDK. Use it specifically
+          for authoring and running functions within the Azure Functions runtime.\nUse
+          **type annotations** to improve IntelliSense and editor support:\n```python\ndef
+          http_trigger(req: func.HttpRequest) -> str:\n```\n### Reading route parameters\nYou
+          can define route parameters directly in the HTTP route template and read
+          them from the request object.\nFor example, the route `products/{product_id}`
+          captures the value from the URL path and makes it available through `HttpRequest.route_params`.\n```python\nimport
+          azure.functions as func\n\napp = func.FunctionApp()\n\n@app.route(route=\"products/{product_id}\",
+          methods=[\"GET\"])\ndef get_product(req: func.HttpRequest) -> func.HttpResponse:\n    product_id
+          = req.route_params.get(\"product_id\")\n    if not product_id:\n        return
+          func.HttpResponse(\"Missing route parameter: product_id\", status_code=400)\n    return
+          func.HttpResponse(f\"Product: {product_id}\")\n```\nImportant\nIn the Python
+          v2 model, don''t add route parameters as extra function arguments. Read
+          them from `req.route_params` instead.\n### Organizing with blueprints\nFor
+          larger or modular apps, use *blueprints* to define functions in separate
+          Python files and register them with your main app. This separation keeps
+          your code organized and reusable.\nTo define and register a blueprint:\n1.
+          Define a blueprint in another Python file, such as `http_blueprint.py`:",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},
+          {"title": "Azure Service Bus output binding for Azure Functions (programming-language-python)",
+          "content": "# Azure Service Bus output binding for Azure Functions (programming-language-python)\nUse
+          Azure Service Bus output binding to send queue or topic messages.\nFor information
+          on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus-output"},
+          {"title": "Azure Functions HTTP trigger (programming-language-python)",
+          "content": "# Azure Functions HTTP trigger (programming-language-python)\nThe
+          HTTP trigger lets you invoke a function with an HTTP request. You can use
+          an HTTP trigger to build serverless APIs and respond to webhooks.\nThe default
+          return value for an HTTP-triggered function is `HTTP 204 No Content` with
+          an empty body.\nTo modify the HTTP response, configure an [output binding](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-output).\nFor
+          more information about HTTP bindings, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook)
+          and [output binding reference](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-output).\nTip\nIf
+          you plan to use the HTTP or WebHook bindings, plan to avoid port exhaustion
+          that can be caused by improper instantiation of `HttpClient`. For more information,
+          see [How to manage connections in Azure Functions](https://learn.microsoft.com/azure/azure-functions/manage-connections).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-trigger"},
+          {"title": "Azure Cosmos DB input binding for Azure Functions 2.x and higher
+          (programming-language-python)", "content": "# Azure Cosmos DB input binding
+          for Azure Functions 2.x and higher (programming-language-python)\nThe Azure
+          Cosmos DB input binding uses the SQL API to retrieve one or more Azure Cosmos
+          DB documents and passes them to the input parameter of the function. The
+          document ID or query parameters can be determined based on the trigger that
+          invokes the function.\nFor information on setup and configuration details,
+          see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).\nNote\nWhen
+          the collection is [partitioned](https://learn.microsoft.com/en-us/azure/cosmos-db/partitioning-overview#logical-partitions),
+          lookup operations must also specify the partition key value.\nAzure Functions
+          supports two programming models for Python. The way that you define your
+          bindings depends on your chosen programming model.\n### **v2**\nThe Python
+          v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2-input"},
+          {"title": "Azure Functions developer reference guide for Python apps (python-mode-decorators)",
+          "content": "# Azure Functions developer reference guide for Python apps
+          (python-mode-decorators)\n## Building your function app\nInclude a `requirements.txt`
+          file when you deploy with [remote build](https://learn.microsoft.com/azure/azure-functions/python-build-options#remote-build).
+          If you don''t use remote build or want to use another file for defining
+          app dependencies, you can perform a [local build](https://learn.microsoft.com/azure/azure-functions/python-build-options#local-build)
+          and deploy the app with prebuilt dependencies.\nFor more information, see:\n1.
+          Unit testing\n2. [Deploy with custom containers](https://learn.microsoft.com/azure/azure-functions/functions-how-to-custom-container?pivots=azure-functions)\n###
+          Triggers and bindings\nAzure Functions uses **triggers** to start function
+          execution and **bindings** to connect your code to other services like storage,
+          queues, and databases. In the Python v2 programming model, you declare bindings
+          by using decorators.\nTwo main types of bindings exist:\n1. **Triggers**
+          (input that starts the function)\n2. **Inputs and outputs** (extra data
+          sources or destinations)\nFor more information about the available triggers
+          and bindings, see [Triggers and Bindings in Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-triggers-bindings).\n####
+          Example: Timer Trigger with Blob Input\nThis function:\n1. Triggers every
+          10 minutes\n2. Reads from a Blob by using SDK Type Bindings\n3. Caches results
+          and writes to a temporary file\n#### Key concepts\n1. Use SDK type bindings
+          to work with rich types. For more information, see SDK type bindings.\n2.
+          You can use global variables to cache expensive computations, but their
+          state isn''t guaranteed to persist across function executions.\n3. Temporary
+          files are stored in `tmp/` and aren''t guaranteed to persist across invocations
+          or scale-out instances.\n4. You can access the invocation context of a function
+          through the [Context class](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.context).\n####
+          Example: HTTP Trigger with Cosmos DB Input and Event Hub Output\nThis function:\n1.
+          Triggers on an HTTP request\n2. Reads from a Cosmos DB\n3. Writes to an
+          Event Hub output\n4. Returns an HTTP response\n#### Key concepts\n1. Use
+          `@route()` or trigger-specific decorators (`@timer_trigger`, `@queue_trigger`,
+          and others) to define how your function is invoked.\n2. Add inputs by using
+          decorators like `@blob_input`, `@queue_input`, and others.\n3. Outputs can
+          be:\n3.1. Returned directly (if only one output)\n3.2. Assigned by using
+          `Out` bindings and the `.set()` method for multiple outputs.", "contentUrl":
+          "https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},
+          {"title": "Azure Event Hubs output binding for Azure Functions (programming-language-python)",
+          "content": "# Azure Event Hubs output binding for Azure Functions (programming-language-python)\nThis
+          article explains how to work with [Azure Event Hubs](https://learn.microsoft.com/azure/event-hubs/event-hubs-about)
+          bindings for Azure Functions. Azure Functions supports trigger and output
+          bindings for Event Hubs.\nFor information on setup and configuration details,
+          see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs).\nUse
+          the Event Hubs output binding to write events to an event stream. You must
+          have send permission to an event hub to write events to it.\nMake sure the
+          required package references are in place before you try to implement an
+          output binding.\nAzure Functions supports two programming models for Python.
+          The way that you define your bindings depends on your chosen programming
+          model.\n### **v2**\nThe Python v2 programming model lets you define bindings
+          using decorators directly in your Python function code. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-bindings-event-hubs-output"},
+          {"title": "Azure Functions developer reference guide for Python apps (python-mode-configuration)",
+          "content": "# Azure Functions developer reference guide for Python apps
+          (python-mode-configuration)\n## Building your function app\nThis section
+          covers the essential components for creating and structuring your Python
+          function app. Topics include the programming model, project structure, triggers
+          and bindings, and dependency management.\n### Programming model\nFunctions
+          supports two versions of the Python programming model:\n| Version | Description|
+          \n|  --- | ---  |\n| 2.x | Use a decorator-based approach to define triggers
+          and bindings directly in your Python code file. You implement each function
+          as a global, stateless method in a `function_app.py` file or a referenced
+          blueprint file. This model version is recommended for new Python apps. |\n|
+          1.x | You define triggers and bindings for each function in a separate `function.json`
+          file. You implement each function as a global, stateless method in your
+          Python code file. This version of the model supports legacy apps. |\n\nThis
+          article targets a specific Python model version. Choose your desired version
+          at the .\nImportant\nUse the v2 programming model for a **decorator-based
+          approach** to define triggers and bindings directly in your code.\nIn the
+          Python v1 programming model, each function is defined as a global, stateless
+          `main()` method inside a file named `__init__.py`. The function\u2019s triggers
+          and bindings are configured separately in a `function.json` file, and the
+          binding `name` values are used as parameters in your `main()` method.\n**Example**\nHere''s
+          a simple function that responds to an HTTP request:\n```python\n# __init__.py\ndef
+          main(req):\n    user = req.params.get(''user'')\n    return f''Hello, {user}!''\n```\nHere''s
+          the corresponding `function.json` file:\n```json\n{\n    \"scriptFile\":
+          \"__init__.py\",\n    \"bindings\": [\n        {\n            \"authLevel\":
+          \"function\",\n            \"type\": \"httpTrigger\",\n            \"direction\":
+          \"in\",\n            \"name\": \"req\",\n            \"methods\": [\n                \"get\",\n                \"post\"\n            ]\n        },\n        {\n            \"type\":
+          \"http\",\n            \"direction\": \"out\",\n            \"name\": \"$return\"\n        }\n    ]\n}\n```\n####
+          Key concepts\n1. The function has a single HTTP trigger.", "contentUrl":
+          "https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"}]}'
+        server_label: microsoft_learn
+      - id: msg_0753a4bb23207237016b16d45f6c0487d087549834c0f83ce8
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: Azure Functions Python v2 uses decorators in `function_app.py` to
+            define triggers and bindings and is recommended for new apps.
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: required
+        tools:
+        - type: mcp
+          name: microsoft_docs_search
+          server_label: microsoft_learn
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5323
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 61
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5384
+      user: null
+      metadata: {}
+- filename: t7
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+          name: no_such_tool
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_036d3a1648a5f328016b16d460686887d0834c45402a6df829
+      object: response
+      created_at: 1796658272
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796658274
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_036d3a1648a5f328016b16d46077e887d0a508bca205871e21
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_036d3a1648a5f328016b16d462c41087d0bc42bc4956f65bd4
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          name: no_such_tool
+          server_label: microsoft_learn
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 790
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 795
+      user: null
+      metadata: {}
+- filename: t8
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: no_such_server
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: MCP server 'no_such_server' not found in 'tools' parameter.
+        type: invalid_request_error
+        param: tool_choice
+        code: null
