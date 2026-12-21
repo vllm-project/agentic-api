@@ -43,7 +43,7 @@ waiting for mailbox updates:
 
 - Retention priority: `max(1, floor(100 * h / (h + w)))`, bounded to **1–100**.
 - Retention TTL: twice the expected wait, bounded to **1–60 seconds**.
-- Baseline policy and rounds with no offered tools: no automatic retention action.
+- Explicit priority zero and rounds with no offered tools skip automatic retention.
 
 Higher retention priority survives longer under memory pressure. This is a bounded
 heuristic, not a guarantee of a cache hit. Shorter expected waits receive higher
@@ -56,9 +56,8 @@ including zero, overrides automatic hints. With HTTP-backed inference, explicit
 `kv_hints` envelopes are forwarded unchanged and take precedence over the generated
 retention envelope. Native inference accepts the gateway-generated typed envelope;
 opaque caller extension fields remain unsupported.
-`serving_hint_policy = "baseline"` emits scheduling priority zero without retention
-hints. Consequently, the A/B benchmark changes both scheduling and retention metadata;
-it does not isolate their individual contributions to TTFT.
+For the no-hints benchmark arm, send `"priority": 0` with the same gateway
+configuration. The comparison measures scheduling and retention together.
 
 Without an automatic policy, the optional `tool_request_priority`,
 `tool_result_priority` and `default_request_priority` settings remain native
@@ -66,15 +65,12 @@ scheduling defaults. They do not generate retention actions.
 
 ## Per-tool history
 
-For native vLLM, set the following options on the served model. Install the
+The same `lifecycle` setting covers both admission and per-tool refinement.
+To enable the second step on native vLLM, install the
 [local scheduler extension](https://github.com/vllm-project/agentic-api/tree/main/crates/agentic-vllm#per-tool-retention-scheduler)
-and use a private socket shared by the gateway and its engine.
-
-```toml
-[models."my-model"]
-serving_hint_policy = "history_only"
-serving_hints_backend = "vllm_kv_hints"
-```
+and share a private socket with the gateway. When `AGENTIC_RETENTION_SOCKET`
+is unset, the initial hold stays in effect. If a configured socket cannot
+be opened, the gateway reports an error.
 
 The gateway starts with a lifecycle hold. When a successful generation emits a
 function call, the adapter reads its name from the existing parser. The gateway
@@ -205,8 +201,7 @@ serving_hints_backend = "dynamo"
 serving_hint_policy = "lifecycle"
 ```
 
-To apply per-tool history, set `serving_hint_policy = "history_only"` with
-`serving_hints_backend = "dynamo"`. When `tool_choice` specifies a function by
+When `tool_choice` specifies a function by
 name, the gateway knows which history to use before generation. It scores that
 function using the [per-tool median](#per-tool-history). An automatic choice
 uses the general lifecycle score because the model may choose a different

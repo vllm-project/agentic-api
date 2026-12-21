@@ -70,17 +70,6 @@ impl ModelFileConfig {
                 path.display()
             )));
         }
-        if self.serving_hint_policy == Some(ServingHintPolicy::HistoryOnly)
-            && !matches!(
-                self.serving_hints_backend,
-                Some(ServingHintsBackend::VllmKvHints | ServingHintsBackend::Dynamo)
-            )
-        {
-            return Err(Error::Config(format!(
-                "configuration file {}: model {model_id:?} requires serving_hints_backend = 'vllm_kv_hints' or 'dynamo' for per-tool history",
-                path.display()
-            )));
-        }
         if let Some(tiers) = &self.service_tiers {
             if tiers.is_empty() {
                 return Err(Error::Config(format!(
@@ -126,25 +115,23 @@ mod tests {
 
     #[test]
     fn serving_policy_is_explicit_and_round_trips() {
-        for policy in ["baseline", "lifecycle", "history_only"] {
-            let source = format!("serving_hint_policy = {policy:?}\nserving_hints_backend = 'vllm_kv_hints'");
+        for suffix in [
+            "",
+            "\nserving_hints_backend = 'vllm'",
+            "\nserving_hints_backend = 'dynamo'",
+            "\nserving_hints_backend = 'vllm_kv_hints'",
+        ] {
+            let source = format!("serving_hint_policy = 'lifecycle'{suffix}");
             let model: ModelFileConfig = toml::from_str(&source).unwrap();
             model.validate(Path::new("agentic.toml"), "test").unwrap();
             let restored: ModelFileConfig = toml::from_str(&toml::to_string(&model).unwrap()).unwrap();
             assert_eq!(
                 ModelOverride::from(&restored).serving_hint_policy,
-                model.serving_hint_policy
+                Some(ServingHintPolicy::Lifecycle)
             );
         }
-        assert!(toml::from_str::<ModelFileConfig>("serving_hint_policy = 'unknown'").is_err());
-        let dynamo =
-            toml::from_str::<ModelFileConfig>("serving_hint_policy = 'history_only'\nserving_hints_backend = 'dynamo'")
-                .unwrap();
-        dynamo.validate(Path::new("agentic.toml"), "test").unwrap();
-        for suffix in ["", "\nserving_hints_backend = 'vllm'"] {
-            let source = format!("serving_hint_policy = 'history_only'{suffix}");
-            let model = toml::from_str::<ModelFileConfig>(&source).unwrap();
-            assert!(model.validate(Path::new("agentic.toml"), "test").is_err());
+        for invalid in ["baseline", "history_only", "unknown"] {
+            assert!(toml::from_str::<ModelFileConfig>(&format!("serving_hint_policy = '{invalid}'")).is_err());
         }
         assert!(ModelFileConfig::default().serving_hint_policy.is_none());
     }
@@ -159,7 +146,7 @@ mod tests {
 
     #[test]
     fn serving_backend_is_explicit_and_round_trips() {
-        for backend in ["vllm", "vllm_kv_hints", "dynamo"] {
+        for backend in ["vllm", "vllm_kv_hints"] {
             let source = format!(
                 "serving_hints_backend = {backend:?}\ntool_request_priority = 80\ntool_result_priority = 90\ndefault_request_priority = 20"
             );

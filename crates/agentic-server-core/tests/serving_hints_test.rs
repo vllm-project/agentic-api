@@ -17,87 +17,81 @@ async fn lifecycle_timings_drive_provider_projections_and_preserve_caller_priori
         ServingHintsBackend::VllmKvHints,
         ServingHintsBackend::Dynamo,
     ] {
-        for policy in [ServingHintPolicy::Baseline, ServingHintPolicy::Lifecycle] {
-            let capabilities = ModelCapabilities::new(BTreeMap::from([(
-                "test".into(),
-                ModelOverride {
-                    serving_hints_backend: Some(backend),
-                    serving_hint_policy: Some(policy),
-                    tool_request_priority: Some(80),
+        let capabilities = ModelCapabilities::new(BTreeMap::from([(
+            "test".into(),
+            ModelOverride {
+                serving_hints_backend: Some(backend),
+                serving_hint_policy: Some(ServingHintPolicy::Lifecycle),
+                tool_request_priority: Some(80),
+                ..Default::default()
+            },
+        )]));
+        let exec = TestContext::new("http://127.0.0.1:1")
+            .model_capabilities(capabilities)
+            .build()
+            .await;
+        for explicit in [None, Some(i32::MIN), Some(0), Some(65)] {
+            let mut ctx = rehydrate(
+                serde_json::from_value(json!({"model":"test", "input":"hi",
+                    "store":false, "priority":explicit, "tools":[{"type":"function","name":"probe"}]
+                }))
+                .unwrap(),
+                &exec,
+                None,
+            )
+            .await
+            .unwrap();
+            let mut priorities = Vec::new();
+            for wait in [1_000, 60_000] {
+                ctx.serving_lifecycle = Some(ServingLifecycleState {
+                    observed_tool_wait_ms: Some(wait),
+                    tool_wait_samples: 1,
                     ..Default::default()
-                },
-            )]));
-            let exec = TestContext::new("http://127.0.0.1:1")
-                .model_capabilities(capabilities)
-                .build()
-                .await;
-            for explicit in [None, Some(i32::MIN), Some(0), Some(65)] {
-                let mut ctx = rehydrate(
-                    serde_json::from_value(json!({"model":"test", "input":"hi",
-                        "store":false, "priority":explicit, "tools":[{"type":"function","name":"probe"}]
-                    }))
-                    .unwrap(),
-                    &exec,
-                    None,
-                )
-                .await
-                .unwrap();
-                let mut priorities = Vec::new();
-                for wait in [1_000, 60_000] {
-                    ctx.serving_lifecycle = Some(ServingLifecycleState {
-                        observed_tool_wait_ms: Some(wait),
-                        tool_wait_samples: 1,
-                        ..Default::default()
-                    });
-                    let sent: Value =
-                        serde_json::from_str(&upstream_request(&exec, &ctx, false, None, None).await.unwrap()).unwrap();
-                    let priority = if backend == ServingHintsBackend::Dynamo {
-                        sent["nvext"]["agent_hints"]["priority"].as_i64().unwrap()
-                    } else {
-                        sent["priority"].as_i64().unwrap()
-                    };
-                    priorities.push(priority);
-                    assert!(sent.get("retention_duration_ms").is_none());
-                    assert!(sent.get("work_hint").is_none());
-                    if backend == ServingHintsBackend::VllmKvHints
-                        && policy == ServingHintPolicy::Lifecycle
-                        && explicit.is_none()
-                    {
-                        let hint = &sent["kv_hints"]["actions"][0];
-                        assert_eq!(sent["kv_hints"]["protocol_version"], "0.1");
-                        assert_eq!(sent["kv_hints"]["message_id"], ctx.response_id);
-                        assert_eq!(sent["session_id"], ctx.response_id);
-                        assert_eq!(hint["action_type"], "vllm.set_priority");
-                        assert_eq!(hint["action_version"], "1.0");
-                        assert_eq!(hint["payload"]["priority"], -priority);
-                        assert!((1..=100).contains(&(-priority)));
-                        assert_eq!(hint["payload"]["ttl_unit"], "ms");
-                        assert_eq!(hint["payload"]["ttl_value"], (wait * 2).min(60_000));
-                        assert_eq!(hint["payload"]["apply_at"], "completion");
-                        assert_eq!(hint["payload"]["location"], "GPU");
-                        assert_eq!(
-                            hint["payload"]["blocks"],
-                            json!({"type":"token_range", "start":0, "end":null})
-                        );
-                    } else {
-                        assert!(sent.get("kv_hints").is_none());
-                    }
-                    if let Some(explicit) = explicit {
-                        assert_eq!(priority, i64::from(explicit));
-                    }
+                });
+                let sent: Value =
+                    serde_json::from_str(&upstream_request(&exec, &ctx, false, None, None).await.unwrap()).unwrap();
+                let priority = if backend == ServingHintsBackend::Dynamo {
+                    sent["nvext"]["agent_hints"]["priority"].as_i64().unwrap()
+                } else {
+                    sent["priority"].as_i64().unwrap()
+                };
+                priorities.push(priority);
+                assert!(sent.get("retention_duration_ms").is_none());
+                assert!(sent.get("work_hint").is_none());
+                if backend == ServingHintsBackend::VllmKvHints && explicit.is_none() {
+                    let hint = &sent["kv_hints"]["actions"][0];
+                    assert_eq!(sent["kv_hints"]["protocol_version"], "0.1");
+                    assert_eq!(sent["kv_hints"]["message_id"], ctx.response_id);
+                    assert_eq!(sent["session_id"], ctx.response_id);
+                    assert_eq!(hint["action_type"], "vllm.set_priority");
+                    assert_eq!(hint["action_version"], "1.0");
+                    assert_eq!(hint["payload"]["priority"], -priority);
+                    assert!((1..=100).contains(&(-priority)));
+                    assert_eq!(hint["payload"]["ttl_unit"], "ms");
+                    assert_eq!(hint["payload"]["ttl_value"], (wait * 2).min(60_000));
+                    assert_eq!(hint["payload"]["apply_at"], "completion");
+                    assert_eq!(hint["payload"]["location"], "GPU");
+                    assert_eq!(
+                        hint["payload"]["blocks"],
+                        json!({"type":"token_range", "start":0, "end":null})
+                    );
+                } else {
+                    assert!(sent.get("kv_hints").is_none());
                 }
-                if explicit.is_none() {
-                    if policy == ServingHintPolicy::Baseline {
-                        assert_eq!(priorities, [0, 0]);
-                    } else if matches!(backend, ServingHintsBackend::Vllm | ServingHintsBackend::VllmKvHints) {
-                        assert!(priorities[0] < priorities[1]);
-                        assert!(priorities.iter().all(|priority| *priority < 0));
-                    } else {
-                        assert!(priorities[0] > priorities[1]);
-                    }
+                if let Some(explicit) = explicit {
+                    assert_eq!(priority, i64::from(explicit));
                 }
-                assert_eq!(ctx.enriched_request.priority, explicit);
             }
+            if explicit.is_none() {
+                if backend == ServingHintsBackend::Dynamo {
+                    assert!(priorities[0] > priorities[1]);
+                    assert!(priorities.iter().all(|priority| *priority > 0));
+                } else {
+                    assert!(priorities[0] < priorities[1]);
+                    assert!(priorities.iter().all(|priority| *priority < 0));
+                }
+            }
+            assert_eq!(ctx.enriched_request.priority, explicit);
         }
     }
 }
@@ -216,7 +210,7 @@ async fn dynamo_history_uses_only_the_named_function_available_at_admission() {
         "test".into(),
         ModelOverride {
             serving_hints_backend: Some(ServingHintsBackend::Dynamo),
-            serving_hint_policy: Some(ServingHintPolicy::HistoryOnly),
+            serving_hint_policy: Some(ServingHintPolicy::Lifecycle),
             ..Default::default()
         },
     )]));
