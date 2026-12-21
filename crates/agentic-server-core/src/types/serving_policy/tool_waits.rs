@@ -51,7 +51,7 @@ impl ToolWaits {
     }
 }
 
-/// Native-only snapshot of the observations available before generation.
+/// Snapshot of the observations available before generation.
 #[derive(Debug, Default)]
 pub struct ToolRetention {
     waits: ToolWaits,

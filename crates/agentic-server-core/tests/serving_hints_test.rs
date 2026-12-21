@@ -211,6 +211,54 @@ fn invalid_serving_hint_types_and_duplicate_programmatic_fields_are_rejected() {
 }
 
 #[tokio::test]
+async fn dynamo_history_uses_only_the_named_function_available_at_admission() {
+    let capabilities = ModelCapabilities::new(BTreeMap::from([(
+        "test".into(),
+        ModelOverride {
+            serving_hints_backend: Some(ServingHintsBackend::Dynamo),
+            serving_hint_policy: Some(ServingHintPolicy::HistoryOnly),
+            ..Default::default()
+        },
+    )]));
+    let exec = TestContext::new("http://127.0.0.1:1")
+        .model_capabilities(capabilities)
+        .build()
+        .await;
+    let named = json!({"type":"function", "name":"probe"});
+    for (choice, priority, native, expected) in [
+        (named.clone(), None, None, 90),
+        (json!({"type":"function", "name":"other"}), None, None, 60),
+        (json!("auto"), None, None, 50),
+        (json!("none"), None, None, 0),
+        (named.clone(), Some(0), None, 0),
+        (named.clone(), Some(85), Some(0), 0),
+    ] {
+        let mut ctx = rehydrate(
+            serde_json::from_value(json!({"model":"test", "input":"hi", "store":false,
+                "tools":[named, {"type":"function","name":"other"}], "tool_choice":choice,
+                "priority":priority, "nvext":{"agent_hints":{"priority":native}}}))
+            .unwrap(),
+            &exec,
+            None,
+        )
+        .await
+        .unwrap();
+        ctx.serving_lifecycle = Some(ServingLifecycleState {
+            tool_waits: Some(serde_json::from_value(json!({"samples":[["probe",[2500]]]})).unwrap()),
+            ..Default::default()
+        });
+        for stream in [false, true] {
+            let sent: Value =
+                serde_json::from_str(&upstream_request(&exec, &ctx, stream, None, None).await.unwrap()).unwrap();
+            assert_eq!(sent["nvext"]["agent_hints"], json!({"priority":expected}));
+            for key in ["priority", "kv_hints", "retention_duration_ms", "prompt_cache_options"] {
+                assert!(sent.get(key).is_none());
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn dynamo_maps_common_hints_and_preserves_native_extensions_and_precedence() {
     let capabilities = ModelCapabilities::new(BTreeMap::from([(
         "test".into(),

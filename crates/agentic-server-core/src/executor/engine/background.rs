@@ -137,11 +137,13 @@ struct Supervisor {
 impl Supervisor {
     async fn run(mut self, job: BackgroundJob) {
         let span = self.execution.span().clone();
-        async move {
-            let stop = self.drive(&job).await;
-            self.finish(&job, stop).await;
-        }
-        .instrument(span)
+        Box::pin(
+            async move {
+                let stop = self.drive(&job).await;
+                self.finish(&job, stop).await;
+            }
+            .instrument(span),
+        )
         .await;
     }
 

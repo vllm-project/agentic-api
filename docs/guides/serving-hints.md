@@ -96,7 +96,8 @@ unchanged. The scheduling priority of a running request stays the same.
 Use stored continuations to carry timing history between requests. The native
 scheduler updates only blocks that still carry the same session's unexpired
 hold. A late or lost update leaves the original lifecycle hold in effect.
-An HTTP inference backend receives only the initial lifecycle hints.
+HTTP-backed vLLM receives only the initial lifecycle hints. [Dynamo](#dynamo)
+can use a named function at admission.
 
 ## Wire format
 
@@ -203,6 +204,16 @@ Select Dynamo's native request format with the same lifecycle policy:
 serving_hints_backend = "dynamo"
 serving_hint_policy = "lifecycle"
 ```
+
+To apply per-tool history, set `serving_hint_policy = "history_only"` with
+`serving_hints_backend = "dynamo"`. When `tool_choice` specifies a function by
+name, the gateway knows which history to use before generation. It scores that
+function using the [per-tool median](#per-tool-history). An automatic choice
+uses the general lifecycle score because the model may choose a different
+function or finish without a call. Explicit priority, including zero, still wins.
+The worker receives a priority at admission. No TTL or post-generation renewal
+is sent. Enable priority scheduling and priority radix eviction on the worker to
+test the combined effect on scheduling and reuse.
 
 The gateway maps the common fields on every Responses inference round:
 

@@ -71,10 +71,13 @@ impl ModelFileConfig {
             )));
         }
         if self.serving_hint_policy == Some(ServingHintPolicy::HistoryOnly)
-            && self.serving_hints_backend != Some(ServingHintsBackend::VllmKvHints)
+            && !matches!(
+                self.serving_hints_backend,
+                Some(ServingHintsBackend::VllmKvHints | ServingHintsBackend::Dynamo)
+            )
         {
             return Err(Error::Config(format!(
-                "configuration file {}: model {model_id:?} requires serving_hints_backend = 'vllm_kv_hints' for per-tool retention",
+                "configuration file {}: model {model_id:?} requires serving_hints_backend = 'vllm_kv_hints' or 'dynamo' for per-tool history",
                 path.display()
             )));
         }
@@ -134,6 +137,10 @@ mod tests {
             );
         }
         assert!(toml::from_str::<ModelFileConfig>("serving_hint_policy = 'unknown'").is_err());
+        let dynamo =
+            toml::from_str::<ModelFileConfig>("serving_hint_policy = 'history_only'\nserving_hints_backend = 'dynamo'")
+                .unwrap();
+        dynamo.validate(Path::new("agentic.toml"), "test").unwrap();
         for suffix in ["", "\nserving_hints_backend = 'vllm'"] {
             let source = format!("serving_hint_policy = 'history_only'{suffix}");
             let model = toml::from_str::<ModelFileConfig>(&source).unwrap();
