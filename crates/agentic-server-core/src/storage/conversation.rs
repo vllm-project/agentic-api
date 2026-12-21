@@ -18,7 +18,6 @@ use crate::types::conversations::ConversationMetadata;
 use crate::types::io::InOutItem;
 use crate::types::io::ItemOrder;
 use crate::types::request_response::ResponsePayload;
-use crate::types::tenant::DEFAULT_TENANT_ID;
 use crate::utils::common::uuid7_str;
 
 /// One turn's writes: its response row, items, snapshot and metadata, and the claim of a queued background turn.
@@ -74,20 +73,20 @@ impl ConversationStore {
         row.try_into()
     }
 
-    /// Rehydrates a conversation: its items and the checkpoint a turn continues (the latest turn's metadata and the
-    /// history rows).
+    /// Rehydrates a tenant-owned conversation: its items and the checkpoint a turn continues (the latest turn's
+    /// metadata and the history rows).
     ///
     /// # Errors
     ///
-    /// Returns an error if the conversation does not exist, a stored item is invalid or missing its sequence number,
-    /// the turn's metadata is missing or invalid, or the database query fails.
-    pub async fn rehydrate(&self, conversation_id: &str) -> StoreResult<ConversationSnapshot> {
+    /// Returns an error if the conversation does not exist or belongs to another tenant, a stored item is invalid or
+    /// missing its sequence number, the turn's metadata is missing or invalid, or the database query fails.
+    pub async fn rehydrate(&self, tenant_id: &str, conversation_id: &str) -> StoreResult<ConversationSnapshot> {
         let pool = self.pool()?;
         let Some(ConversationHistory {
             latest_response_id,
             latest_turn,
             items: rows,
-        }) = conversation::get_with_items(pool, conversation_id).await?
+        }) = conversation::get_with_items(pool, tenant_id, conversation_id).await?
         else {
             return Err(StorageError::ConversationNotFound {
                 id: conversation_id.to_owned(),
@@ -130,8 +129,13 @@ impl ConversationStore {
     ///
     /// Returns [`StorageError::ConversationConflict`] if the checkpoint requires the latest turn and another turn was
     /// stored since, and [`StorageError`] if the conversation was not found or a database operation fails.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a conversation turn write needs its tenant, target, checkpoint, response, items, snapshot, and metadata"
+    )]
     pub async fn persist(
         &self,
+        tenant_id: &str,
         conversation_id: &str,
         checkpoint: &ResponseCheckpoint,
         response_id: &str,
@@ -146,7 +150,7 @@ impl ConversationStore {
             metadata,
             claim: None,
         };
-        self.insert(conversation_id, checkpoint, turn).await
+        self.insert(tenant_id, conversation_id, checkpoint, turn).await
     }
 
     /// [`Self::persist`] for a background turn stored as `queued` before it runs. The response keeps the request's
@@ -157,6 +161,7 @@ impl ConversationStore {
     /// As [`Self::persist`].
     pub(crate) async fn enqueue_background(
         &self,
+        tenant_id: &str,
         conversation_id: &str,
         checkpoint: &ResponseCheckpoint,
         turn: QueuedTurn<'_>,
@@ -168,11 +173,12 @@ impl ConversationStore {
             metadata: turn.metadata,
             claim: Some(turn.claim),
         };
-        self.insert(conversation_id, checkpoint, turn).await
+        self.insert(tenant_id, conversation_id, checkpoint, turn).await
     }
 
     async fn insert(
         &self,
+        tenant_id: &str,
         conversation_id: &str,
         checkpoint: &ResponseCheckpoint,
         turn: TurnWrite<'_>,
@@ -190,9 +196,7 @@ impl ConversationStore {
         let metadata_json = String::try_from(metadata)?;
 
         let mut tx = pool.begin().await?;
-        let conversation = conversation::lock_in_tx(&mut tx, conversation_id)
-            .await
-            .map_err(|error| conversation_error(error, conversation_id))?;
+        let conversation = lock_owned(&mut tx, tenant_id, conversation_id).await?;
         if checkpoint.requires_latest && conversation.latest_response_id != checkpoint.response_id {
             return Err(StorageError::ConversationConflict {
                 conversation_id: conversation_id.to_owned(),
@@ -202,7 +206,6 @@ impl ConversationStore {
         // conversation while the turn ran are not part of it.
         let mut history_item_ids = checkpoint.history_item_ids.clone();
         // The turn's items and response belong to the conversation's tenant, so tenant-scoped reads find them.
-        let tenant_id = conversation.tenant_id.as_deref().unwrap_or(DEFAULT_TENANT_ID);
         // A queued background turn's items join the conversation when it finishes.
         let joins = claim.is_none().then_some(conversation_id);
         let created = item::create_in_tx(&mut tx, new_items, joins, tenant_id).await?;

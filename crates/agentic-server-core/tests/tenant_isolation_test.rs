@@ -132,7 +132,10 @@ async fn test_conversation_create_with_initial_items() {
     assert!(conv.conversation_id.starts_with("conv_"));
 
     // Rehydrate and verify items are present
-    let items = store.rehydrate(&conv.conversation_id).await.expect("rehydrate failed");
+    let items = store
+        .rehydrate("tenant_a", &conv.conversation_id)
+        .await
+        .expect("rehydrate failed");
 
     assert_eq!(items.items.len(), 1, "should have 1 initial item");
 }

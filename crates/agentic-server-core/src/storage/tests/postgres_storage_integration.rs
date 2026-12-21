@@ -96,6 +96,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
         .expect("create conversation");
     persist_turn(
         &first_conversation_store,
+        "default_tenant",
         &conversation.conversation_id,
         &conversation_response_id,
         vec![
@@ -142,7 +143,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     let second_conversation_store = ConversationStore::new(second_pool.clone());
     assert_eq!(
         second_conversation_store
-            .rehydrate(&conversation.conversation_id)
+            .rehydrate("default_tenant", &conversation.conversation_id)
             .await
             .expect("rehydrate conversation after restart")
             .items
@@ -151,6 +152,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     );
     persist_turn(
         &second_conversation_store,
+        "default_tenant",
         &conversation.conversation_id,
         &conversation_continuation_id,
         vec![input_item("conversation turn two")],
@@ -174,7 +176,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     );
     assert_eq!(
         ConversationStore::new(third_pool)
-            .rehydrate(&conversation.conversation_id)
+            .rehydrate("default_tenant", &conversation.conversation_id)
             .await
             .expect("rehydrate full conversation after restart")
             .items
@@ -242,11 +244,15 @@ async fn postgres_concurrent_conversation_writes_have_contiguous_sequences() {
             .expect("persist concurrent turn");
     }
 
-    let rows = crate::storage::models::conversation::get_with_items(&first_pool, &conversation.conversation_id)
-        .await
-        .expect("load concurrent conversation items")
-        .expect("conversation exists")
-        .items;
+    let rows = crate::storage::models::conversation::get_with_items(
+        &first_pool,
+        "default_tenant",
+        &conversation.conversation_id,
+    )
+    .await
+    .expect("load concurrent conversation items")
+    .expect("conversation exists")
+    .items;
     let sequences = rows
         .iter()
         .map(|row| row.seq.expect("conversation item sequence"))
@@ -301,6 +307,7 @@ async fn postgres_racing_conversation_turns_both_append() {
             barrier.wait().await;
             store
                 .persist(
+                    "default_tenant",
                     &conversation_id,
                     &ResponseCheckpoint::default(),
                     &response_id,
@@ -323,18 +330,22 @@ async fn postgres_racing_conversation_turns_both_append() {
         .expect("second turn persists");
 
     // As on OpenAI, both turns commit; the row lock gives each a contiguous run of sequence numbers.
-    let rows = crate::storage::models::conversation::get_with_items(&first_pool, &conversation.conversation_id)
-        .await
-        .expect("load conversation items")
-        .expect("conversation exists")
-        .items;
+    let rows = crate::storage::models::conversation::get_with_items(
+        &first_pool,
+        "default_tenant",
+        &conversation.conversation_id,
+    )
+    .await
+    .expect("load conversation items")
+    .expect("conversation exists")
+    .items;
     let sequences = rows
         .iter()
         .map(|row| row.seq.expect("conversation item sequence"))
         .collect::<Vec<_>>();
     assert_eq!(sequences, vec![0, 1, 2, 3]);
     let items = store
-        .rehydrate(&conversation.conversation_id)
+        .rehydrate("default_tenant", &conversation.conversation_id)
         .await
         .expect("rehydrate conversation items")
         .items;
@@ -389,6 +400,7 @@ async fn postgres_lock_wait_is_bounded_without_blocking_other_conversations() {
     let mut blocked_write = tokio::spawn(async move {
         persist_turn(
             &blocked_store,
+            "default_tenant",
             &blocked_conversation_id,
             &format!("resp_postgres_{}", uuid::Uuid::now_v7()),
             vec![input_item("blocked turn")],
@@ -401,6 +413,7 @@ async fn postgres_lock_wait_is_bounded_without_blocking_other_conversations() {
     let unrelated_metadata = ResponseMetadata::default();
     let unrelated_write = persist_turn(
         &unrelated_store,
+        "default_tenant",
         &unrelated_conversation.conversation_id,
         &unrelated_response_id,
         vec![input_item("unrelated turn")],

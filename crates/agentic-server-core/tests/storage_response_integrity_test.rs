@@ -66,6 +66,7 @@ async fn invalid_metadata_blocks_both_stores_without_echoing_secrets() -> Result
         .await?;
     persist_turn(
         &conversations,
+        "default_tenant",
         &conversation.conversation_id,
         "resp_parent",
         Vec::new(),
@@ -84,7 +85,7 @@ async fn invalid_metadata_blocks_both_stores_without_echoing_secrets() -> Result
             responses.get("default_tenant", "resp_parent").await.unwrap_err(),
             responses.rehydrate("default_tenant", "resp_parent").await.unwrap_err(),
             conversations
-                .rehydrate(&conversation.conversation_id)
+                .rehydrate("default_tenant", &conversation.conversation_id)
                 .await
                 .unwrap_err(),
         ] {
@@ -117,7 +118,7 @@ async fn foreign_latest_turn_is_not_empty_metadata() -> Result<(), Box<dyn std::
         .await?;
     assert!(
         store
-            .rehydrate(&other.conversation_id)
+            .rehydrate("default_tenant", &other.conversation_id)
             .await?
             .checkpoint
             .response_id
@@ -125,6 +126,7 @@ async fn foreign_latest_turn_is_not_empty_metadata() -> Result<(), Box<dyn std::
     );
     persist_turn(
         &store,
+        "default_tenant",
         &first.conversation_id,
         "resp_first",
         Vec::new(),
@@ -136,7 +138,10 @@ async fn foreign_latest_turn_is_not_empty_metadata() -> Result<(), Box<dyn std::
         .bind(&other.conversation_id)
         .execute(pool.as_ref())
         .await?;
-    let error = store.rehydrate(&other.conversation_id).await.unwrap_err();
+    let error = store
+        .rehydrate("default_tenant", &other.conversation_id)
+        .await
+        .unwrap_err();
     assert!(matches!(
         error,
         StorageError::InvalidResponseMetadata { ref response_id } if response_id == "resp_first"
@@ -154,6 +159,7 @@ async fn sql_null_legacy_fields_remain_readable() -> Result<(), Box<dyn std::err
         .await?;
     persist_turn(
         &conversations,
+        "default_tenant",
         &conversation.conversation_id,
         "resp_legacy",
         Vec::new(),
@@ -170,7 +176,7 @@ async fn sql_null_legacy_fields_remain_readable() -> Result<(), Box<dyn std::err
     assert!(responses.rehydrate("default_tenant", "resp_legacy").await?.1.is_empty());
     assert!(
         conversations
-            .rehydrate(&conversation.conversation_id)
+            .rehydrate("default_tenant", &conversation.conversation_id)
             .await?
             .checkpoint
             .response_id

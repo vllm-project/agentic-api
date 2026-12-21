@@ -50,9 +50,17 @@ async fn persist_turn(
     items: Vec<InOutItem>,
     metadata: &ResponseMetadata,
 ) -> StoreResult<()> {
-    let checkpoint = store.rehydrate(conversation_id).await?.checkpoint;
+    let checkpoint = store.rehydrate(DEFAULT_TENANT_ID, conversation_id).await?.checkpoint;
     store
-        .persist(conversation_id, &checkpoint, response_id, items, None, metadata)
+        .persist(
+            DEFAULT_TENANT_ID,
+            conversation_id,
+            &checkpoint,
+            response_id,
+            items,
+            None,
+            metadata,
+        )
         .await
 }
 
@@ -190,7 +198,7 @@ fn bench_concurrent_conversation_rehydrate(c: &mut Criterion, store: &Conversati
                                     let id = cid.clone();
                                     tokio::spawn(async move {
                                         store
-                                            .rehydrate(&black_box(id))
+                                            .rehydrate(DEFAULT_TENANT_ID, &black_box(id))
                                             .await
                                             .expect("concurrent rehydrate failed")
                                     })
@@ -317,7 +325,7 @@ fn bench_concurrent_conversation_rehydrate_independent(c: &mut Criterion, store:
                                     let store = store.clone();
                                     tokio::spawn(async move {
                                         store
-                                            .rehydrate(&black_box(id))
+                                            .rehydrate(DEFAULT_TENANT_ID, &black_box(id))
                                             .await
                                             .expect("independent rehydrate failed")
                                     })
@@ -395,7 +403,7 @@ fn bench_concurrent_conversation_mixed_read_write(c: &mut Criterion) {
                                 let reader_id = conversation_id.clone();
                                 tokio::spawn(async move {
                                     reader_store
-                                        .rehydrate(&black_box(reader_id))
+                                        .rehydrate(DEFAULT_TENANT_ID, &black_box(reader_id))
                                         .await
                                         .expect("mixed reader failed")
                                 })

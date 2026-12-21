@@ -84,7 +84,10 @@ async fn assert_recorded_conversation_history(
     second: &support::Turn,
 ) {
     let store = ConversationStore::new(Arc::clone(&fixture.pool));
-    let items = store.rehydrate(conversation_id).await.expect("rehydrate conversation");
+    let items = store
+        .rehydrate("default_tenant", conversation_id)
+        .await
+        .expect("rehydrate conversation");
     let history = Value::Array(
         items
             .items
@@ -681,7 +684,7 @@ async fn test_store_false_with_conversation_id_hydrates_without_persisting() {
 
     // Turn 2 reads the stored history but must not append to it.
     let store = ConversationStore::new(Arc::clone(&fixture.pool));
-    let before = store.rehydrate(&conv_id).await.unwrap().items;
+    let before = store.rehydrate("default_tenant", &conv_id).await.unwrap().items;
     let p2 = unwrap_blocking(
         ExecuteRequest::new(
             make_request(
@@ -699,7 +702,7 @@ async fn test_store_false_with_conversation_id_hydrates_without_persisting() {
     );
     assert_eq!(p2.status, "completed");
     assert_eq!(output_text(&p2), expected_text(t2));
-    assert_eq!(store.rehydrate(&conv_id).await.unwrap().items, before);
+    assert_eq!(store.rehydrate("default_tenant", &conv_id).await.unwrap().items, before);
 
     // Turn 2 was sent the full history from turn 1 (rehydrated correctly)
     let requests = fixture.request_bodies().await;
@@ -793,7 +796,11 @@ async fn stored_conversation_turn_resending_a_stored_item_is_refused_before_infe
         let conversation_id = create_conversation(&fixture.exec_ctx).await;
         let (_, mut input) = awaiting_weather(&fixture, Some(&conversation_id)).await;
         let store_view = ConversationStore::new(Arc::clone(&fixture.pool));
-        let stored = store_view.rehydrate(&conversation_id).await.expect("rehydrate").items;
+        let stored = store_view
+            .rehydrate("default_tenant", &conversation_id)
+            .await
+            .expect("rehydrate")
+            .items;
         input.push(weather_output());
 
         let request = make_request(input, true, stream, None, Some(conversation_id.clone()));
@@ -801,7 +808,11 @@ async fn stored_conversation_turn_resending_a_stored_item_is_refused_before_infe
         assert_eq!(outcome, duplicate_weather_call(), "stream={stream}");
         assert_eq!(inference_requests, 0, "stream={stream}");
         assert_eq!(
-            store_view.rehydrate(&conversation_id).await.expect("rehydrate").items,
+            store_view
+                .rehydrate("default_tenant", &conversation_id)
+                .await
+                .expect("rehydrate")
+                .items,
             stored,
             "stream={stream}"
         );
@@ -823,7 +834,11 @@ async fn unstored_conversation_turn_resending_a_stored_item_is_accepted() {
     let conversation_id = create_conversation(&fixture.exec_ctx).await;
     let (_, mut input) = awaiting_weather(&fixture, Some(&conversation_id)).await;
     let store_view = ConversationStore::new(Arc::clone(&fixture.pool));
-    let stored = store_view.rehydrate(&conversation_id).await.expect("rehydrate").items;
+    let stored = store_view
+        .rehydrate("default_tenant", &conversation_id)
+        .await
+        .expect("rehydrate")
+        .items;
     input.push(weather_output());
 
     let request = make_request(input, false, false, None, Some(conversation_id.clone()));
@@ -831,7 +846,11 @@ async fn unstored_conversation_turn_resending_a_stored_item_is_accepted() {
     assert_eq!(outcome["output"][0]["content"][0]["text"], "sunny", "{outcome}");
     assert_eq!(inference_requests, 1);
     assert_eq!(
-        store_view.rehydrate(&conversation_id).await.expect("rehydrate").items,
+        store_view
+            .rehydrate("default_tenant", &conversation_id)
+            .await
+            .expect("rehydrate")
+            .items,
         stored
     );
 }

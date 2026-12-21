@@ -244,7 +244,7 @@ async fn conversation_contract(
         .unwrap();
     queries.reset();
     let checkpoint = conversations
-        .rehydrate(&conversation.conversation_id)
+        .rehydrate(TENANT, &conversation.conversation_id)
         .await
         .unwrap()
         .checkpoint;
@@ -253,6 +253,7 @@ async fn conversation_contract(
     queries.reset();
     conversations
         .persist(
+            TENANT,
             &conversation.conversation_id,
             &checkpoint,
             &conv_response,
@@ -264,7 +265,10 @@ async fn conversation_contract(
         .unwrap();
     queries.budget("persist conversation turn", if postgres { 4 } else { 5 });
     queries.reset();
-    let restored_conversation = conversations.rehydrate(&conversation.conversation_id).await.unwrap();
+    let restored_conversation = conversations
+        .rehydrate(TENANT, &conversation.conversation_id)
+        .await
+        .unwrap();
     queries.budget("populated conversation rehydration", 1);
     assert_eq!(restored_conversation.items, history);
     assert_rows(pool, &restored_conversation.checkpoint.history_item_ids, history).await;
@@ -279,6 +283,7 @@ async fn conversation_contract(
     let conv_child = format!("resp_contract_{}", uuid::Uuid::now_v7());
     conversations
         .persist(
+            TENANT,
             &conversation.conversation_id,
             &restored_conversation.checkpoint,
             &conv_child,
@@ -294,7 +299,7 @@ async fn conversation_contract(
     );
     assert_eq!(
         conversations
-            .rehydrate(&conversation.conversation_id)
+            .rehydrate(TENANT, &conversation.conversation_id)
             .await
             .unwrap()
             .items,

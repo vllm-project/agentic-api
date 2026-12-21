@@ -75,6 +75,7 @@ async fn seed_conversation(store: &ConversationStore, items: usize) -> String {
         .expect("create conversation");
     store
         .persist(
+            TENANT,
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             &next_id("resp_"),
@@ -109,7 +110,7 @@ fn bench_conversation_rehydrate(c: &mut Criterion, rt: &Runtime, store: &Convers
         let id = rt.block_on(seed_conversation(store, items));
         group.bench_with_input(BenchmarkId::from_parameter(items), &id, |b, id| {
             b.to_async(rt)
-                .iter(|| async { store.rehydrate(black_box(id)).await.expect("rehydrate") });
+                .iter(|| async { store.rehydrate(TENANT, black_box(id)).await.expect("rehydrate") });
         });
     }
     group.finish();
@@ -157,10 +158,11 @@ fn bench_conversation_persist(c: &mut Criterion, rt: &Runtime, store: &Conversat
                 for _ in 0..iters {
                     let id = seed_conversation(store, items).await;
                     let (response_id, new_items) = (next_id("resp_"), turn());
-                    let checkpoint = store.rehydrate(&id).await.expect("rehydrate").checkpoint;
+                    let checkpoint = store.rehydrate(TENANT, &id).await.expect("rehydrate").checkpoint;
                     let start = Instant::now();
                     store
                         .persist(
+                            TENANT,
                             &id,
                             &checkpoint,
                             &response_id,

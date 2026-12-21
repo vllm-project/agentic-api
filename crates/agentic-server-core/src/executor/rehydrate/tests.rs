@@ -267,6 +267,7 @@ async fn inherited_multi_agent_preserves_checkpoint_and_validates_limits() {
         .unwrap();
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_conversation_tree",
@@ -391,6 +392,7 @@ async fn existing_conversation_rehydration_continues_the_latest_turn() -> Result
         .collect();
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_prior",
@@ -421,6 +423,7 @@ async fn conversation_rehydration_remembers_listed_mcp_servers() -> Result<(), B
         .await?;
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_prior",
@@ -656,6 +659,7 @@ async fn stored_code_interpreter_call_reaches_the_model_as_its_function_call() -
         .await?;
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_conversation_projection",
@@ -768,6 +772,7 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
     }))?;
     conversation_store
         .persist(
+            "default_tenant",
             id,
             &ResponseCheckpoint::default(),
             "resp_call",
@@ -826,7 +831,7 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
     }
 
     let answers = conversation_store
-        .rehydrate(id)
+        .rehydrate("default_tenant", id)
         .await?
         .items
         .iter()
@@ -912,6 +917,7 @@ async fn conversation_turn_resending_a_stored_item_is_refused_only_when_stored()
         .await?;
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_weather",
@@ -1016,6 +1022,7 @@ async fn overlapping_multi_agent_turns_keep_the_first_turns_pending_call() -> Re
     let id = conversation.conversation_id.as_str();
     conversation_store
         .persist(
+            "default_tenant",
             id,
             &ResponseCheckpoint::default(),
             "resp_tree",
