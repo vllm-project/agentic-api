@@ -14,7 +14,7 @@ use crate::executor::translate::TranslationContext;
 use crate::tool::{McpDiscoveryState, ToolRegistry, ToolSearchState};
 use crate::types::io::{AllowedTool, InputItem, InputMessage, MultiAgentAction, ToolChoice};
 use crate::types::request_response::{ResponsePayload, ServingHintsBackend, UpstreamRequest, UpstreamTool};
-use crate::types::serving_policy::{ServingHintPolicy, ServingLifecycleState};
+use crate::types::serving_policy::ServingLifecycleState;
 use crate::utils::common::serialized_size_up_to;
 use std::sync::Arc;
 
@@ -127,7 +127,7 @@ async fn model_request<'a>(
         let state = ctx.serving_lifecycle.as_ref().unwrap_or(&empty);
         let offers_tools = request.tools.as_ref().is_some_and(|tools| !tools.is_empty())
             && request.tool_choice.as_ref() != Some(&ToolChoice::None);
-        let decision = state.decision(policy, offers_tools, state.parent_waiting);
+        let decision = state.decision(offers_tools);
         let backend = exec_ctx
             .model_capabilities
             .for_model(request.model)
@@ -146,9 +146,7 @@ async fn model_request<'a>(
         if explicit.is_none() {
             request.priority = Some(priority);
             if backend == Some(ServingHintsBackend::VllmKvHints) {
-                let history =
-                    (policy == ServingHintPolicy::HistoryOnly && offers_tools && exec_ctx.direct_inference.is_some())
-                        .then(|| state.tool_retention());
+                let history = (offers_tools && exec_ctx.direct_inference.is_some()).then(|| state.tool_retention());
                 request.apply_vllm_retention_hints(decision, &ctx.response_id, retention_owner, history);
             }
         }

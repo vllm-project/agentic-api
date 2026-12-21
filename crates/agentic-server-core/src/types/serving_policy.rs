@@ -9,10 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServingHintPolicy {
-    Baseline,
+    /// Use observed waits and refine native holds with per-function history.
     Lifecycle,
-    /// Refine native retention after a function call using observed per-tool waits.
-    HistoryOnly,
 }
 
 mod tool_waits;
@@ -142,14 +140,14 @@ impl ServingLifecycleState {
     /// # Panics
     /// Only if the bounded priority calculation violates its 1..=100 invariant.
     #[must_use]
-    pub fn decision(&self, policy: ServingHintPolicy, offers_tools: bool, parent_waiting: bool) -> ServingDecision {
+    pub fn decision(&self, offers_tools: bool) -> ServingDecision {
         let expected = self.observed_tool_wait_ms.unwrap_or(10_000).min(3_600_000);
-        let horizon = if parent_waiting { 20_000_u64 } else { 10_000 };
+        let horizon = if self.parent_waiting { 20_000_u64 } else { 10_000 };
         let score = 100 * horizon / (horizon + expected);
-        let priority = if policy == ServingHintPolicy::Baseline || !offers_tools {
-            0
-        } else {
+        let priority = if offers_tools {
             i32::try_from(score.max(1)).expect("score is between one and one hundred")
+        } else {
+            0
         };
         ServingDecision {
             priority,

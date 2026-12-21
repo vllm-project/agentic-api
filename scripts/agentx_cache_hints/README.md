@@ -128,10 +128,10 @@ No command, browser action or other tool is executed. Output text remains synthe
 Omit `--legacy-tool-overlay`, `--simulated-tool-waits`, `--stateless-replay`
 and `--idle-gap-cap` in this mode.
 
-### Compare retention policies and collect inference metrics
+### Compare lifecycle hints against priority zero
 
-For a history comparison, configure the native gateway with
-`serving_hint_policy = 'history_only'` and `serving_hints_backend = 'vllm_kv_hints'`.
+For lifecycle retention including per-tool history, configure the native gateway with
+`serving_hint_policy = 'lifecycle'` and `serving_hints_backend = 'vllm_kv_hints'`.
 Follow the [native scheduler instructions](../../crates/agentic-vllm/README.md#per-tool-retention-scheduler).
 Run the existing paired benchmark with `--cache-hints --native-url URL`.
 The baseline sends explicit priority zero. The hints arm lets the gateway set

@@ -330,12 +330,12 @@ async fn native_steering_waits_for_a_completed_item_and_cancels_the_generation()
     assert!(backend.controls.lock().unwrap()[0].cancellation.is_cancelled());
 }
 
-async fn policy_context(backend: Arc<dyn DirectInferenceBackend>, policy: ServingHintPolicy) -> Arc<ExecutionContext> {
+async fn policy_context(backend: Arc<dyn DirectInferenceBackend>) -> Arc<ExecutionContext> {
     let capabilities = ModelCapabilities::new(BTreeMap::from([(
         "test".into(),
         ModelOverride {
             serving_hints_backend: Some(ServingHintsBackend::VllmKvHints),
-            serving_hint_policy: Some(policy),
+            serving_hint_policy: Some(ServingHintPolicy::Lifecycle),
             ..Default::default()
         },
     )]));
@@ -359,9 +359,8 @@ fn tool_request() -> RequestPayload {
 
 #[tokio::test]
 async fn per_tool_history_uses_one_generation_and_respects_explicit_controls() {
-    let policy = ServingHintPolicy::HistoryOnly;
     let backend = Arc::new(ConversationBackend::default());
-    let context = policy_context(backend.clone(), policy).await;
+    let context = policy_context(backend.clone()).await;
     let explicit = RequestPayload {
         priority: Some(0),
         ..tool_request()

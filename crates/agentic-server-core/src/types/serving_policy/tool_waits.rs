@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ServingDecision, ServingHintPolicy, ServingLifecycleState};
+use super::{ServingDecision, ServingLifecycleState};
 
 const MAX_TOOLS: usize = 16;
 const MAX_SAMPLES: usize = 32;
@@ -100,9 +100,10 @@ impl ToolRetention {
     pub fn decision(&self, timing: ToolTiming) -> ServingDecision {
         let state = ServingLifecycleState {
             observed_tool_wait_ms: Some(timing.median_ms),
+            parent_waiting: self.parent_waiting,
             ..ServingLifecycleState::default()
         };
-        let mut decision = state.decision(ServingHintPolicy::Lifecycle, true, self.parent_waiting);
+        let mut decision = state.decision(true);
         decision.priority = (decision.priority + 10).min(100);
         decision.retention_duration_ms = timing.p90_ms.saturating_mul(2).clamp(1_000, 60_000);
         decision

@@ -151,8 +151,12 @@ KV-hints protocol and retention executor. See
 
 ### Per-tool retention scheduler
 
-The optional [per-tool history policy](../../docs/guides/serving-hints.md#per-tool-history)
-uses the pinned vLLM revision `1d73d5fae37d0b126365d1712760407f6f23d809`.
+The [lifecycle policy](../../docs/guides/serving-hints.md#per-tool-history) combines
+the initial hold with a refinement based on observed function waits. Keep
+`serving_hint_policy = "lifecycle"` and `serving_hints_backend = "vllm_kv_hints"`.
+Without `AGENTIC_RETENTION_SOCKET` the initial hold remains in effect.
+
+The optional scheduler extension uses the pinned vLLM revision `1d73d5fae37d0b126365d1712760407f6f23d809`.
 The Python extension uses its scheduler and allocator internals. Use one
 local Unix engine with async scheduling and prefix caching. Set these variables
 in the native gateway process, starting in the repository root.

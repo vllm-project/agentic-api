@@ -5,14 +5,15 @@ use chrono::Utc;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::tool::ToolRegistry;
 use crate::types::io::{InOutItem, InputItem, OutputItem};
-use crate::types::serving_policy::{ServingHintPolicy, ServingLifecycleEvent, ServingWaitKind};
+use crate::types::request_response::ServingHintsBackend;
+use crate::types::serving_policy::{ServingLifecycleEvent, ServingWaitKind};
 
 impl RequestContext {
     pub(super) fn prepare_serving_lifecycle(&mut self, exec: &ExecutionContext) {
-        let Some(policy) = exec
+        let Some(model) = exec
             .model_capabilities
             .for_model(&self.enriched_request.model)
-            .and_then(|model| model.serving_hint_policy)
+            .filter(|model| model.serving_hint_policy.is_some())
         else {
             self.serving_lifecycle = None;
             return;
@@ -28,7 +29,8 @@ impl RequestContext {
                 .unwrap_or_default(),
         );
         if let Some(state) = &mut self.serving_lifecycle {
-            if policy == ServingHintPolicy::HistoryOnly {
+            if model.serving_hints_backend == Some(ServingHintsBackend::VllmKvHints) && exec.direct_inference.is_some()
+            {
                 state.tool_waits.get_or_insert_default();
             } else {
                 state.tool_waits = None;

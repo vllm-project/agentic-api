@@ -1,8 +1,8 @@
 //! Revise the lifecycle hold for a completed native generation using its function names.
 use std::env;
+use std::ffi::OsString;
 use std::os::unix::net::UnixDatagram;
 
-use agentic_core::executor::error::ExecutorError;
 use agentic_core::types::request_response::UpstreamRequest;
 use agentic_core::types::serving_policy::{ServingDecision, ToolRetention};
 use serde::Serialize;
@@ -37,14 +37,9 @@ impl RetentionUpdate {
         let Some(hints) = hints else {
             return Ok(None);
         };
-        let path = env::var_os("AGENTIC_RETENTION_SOCKET").ok_or_else(|| {
-            ExecutorError::InvalidRequest(
-                "per-tool retention requires AGENTIC_RETENTION_SOCKET and the native scheduler extension".into(),
-            )
-        })?;
-        let socket = UnixDatagram::unbound().map_err(backend_error)?;
-        socket.set_nonblocking(true).map_err(backend_error)?;
-        socket.connect(path).map_err(backend_error)?;
+        let Some(socket) = update_socket(env::var_os("AGENTIC_RETENTION_SOCKET"))? else {
+            return Ok(None);
+        };
         // Unlike the public response ID, this ticket is unique even across rounds and retries.
         hints.message_id = format!("tool/{request_id}");
         Ok(Some(Self::new(plan, socket)))
@@ -64,7 +59,7 @@ impl RetentionUpdate {
         let timing = self.plan.timing(name);
         tracing::info!(target: "agentic_api::serving_hints", request_id,
             history_samples = timing.samples, median_ms = timing.median_ms,
-            p90_ms = timing.p90_ms, "history only decision");
+            p90_ms = timing.p90_ms, "per-tool lifecycle decision");
         let mut decision = self.plan.decision(timing);
         // Parallel calls share one prefix. Merge priority and lifetime independently.
         if let Some(previous) = self.decision {
@@ -98,9 +93,26 @@ impl RetentionUpdate {
     }
 }
 
+// Without the scheduler extension the original lifecycle envelope stays intact.
+fn update_socket(path: Option<OsString>) -> Result<Option<UnixDatagram>> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let socket = UnixDatagram::unbound().map_err(backend_error)?;
+    socket.set_nonblocking(true).map_err(backend_error)?;
+    socket.connect(path).map_err(backend_error)?;
+    Ok(Some(socket))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduler_is_optional_but_a_misconfigured_socket_fails() {
+        assert!(update_socket(None).unwrap().is_none());
+        assert!(update_socket(Some(OsString::from("/dev/null"))).is_err());
+    }
 
     #[test]
     fn parallel_calls_share_one_hold_and_no_call_sends_nothing() {

@@ -3,27 +3,27 @@ use super::*;
 #[test]
 fn actual_waits_replace_the_prior_and_change_priority() {
     let mut state = ServingLifecycleState::default();
-    let initial = state.decision(ServingHintPolicy::Lifecycle, true, false);
+    let initial = state.decision(true);
     state.observe(Event::ClientToolsDispatched, 100);
     state.observe(Event::ToolResultsReceived, 1_100);
-    let measured = state.decision(ServingHintPolicy::Lifecycle, true, false);
+    let measured = state.decision(true);
     assert!(measured.priority > initial.priority);
     assert_eq!(measured.expected_tool_wait_ms, 1_000);
     assert!(measured.resumed);
     assert_eq!(state.tool_wait_samples, 1);
     state.observe(Event::ClientToolsDispatched, 2_000);
     state.observe(Event::ToolResultsReceived, 62_000);
-    assert!(state.decision(ServingHintPolicy::Lifecycle, true, false).priority < measured.priority);
+    assert!(state.decision(true).priority < measured.priority);
 }
 
 #[test]
-fn actual_parent_dependencies_increase_priority_but_baseline_and_no_tools_do_not() {
-    let state = ServingLifecycleState::default();
-    let lifecycle = state.decision(ServingHintPolicy::Lifecycle, true, false);
+fn actual_parent_dependencies_increase_priority_only_with_tools() {
+    let mut state = ServingLifecycleState::default();
+    let lifecycle = state.decision(true);
     assert_eq!(lifecycle.expected_tool_wait_ms, 10_000);
-    assert!(state.decision(ServingHintPolicy::Lifecycle, true, true).priority > lifecycle.priority);
-    assert_eq!(state.decision(ServingHintPolicy::Lifecycle, false, true).priority, 0);
-    assert_eq!(state.decision(ServingHintPolicy::Baseline, true, true).priority, 0);
+    state.parent_waiting = true;
+    assert!(state.decision(true).priority > lifecycle.priority);
+    assert_eq!(state.decision(false).priority, 0);
 }
 
 #[test]
