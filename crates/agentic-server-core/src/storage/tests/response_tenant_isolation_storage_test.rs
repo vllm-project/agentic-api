@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use agentic_core::storage::{
     ConversationStore, DbPool, QueuedTurn, ResponseCheckpoint, ResponseMetadata, ResponseStore, create_pool,
-    create_pool_with_schema,
+    create_pool_with_schema, reassign_legacy_tenant,
 };
 use agentic_core::types::conversations::ConversationMetadata;
-use agentic_core::types::io::InOutItem;
+use agentic_core::types::io::{InOutItem, ItemOrder};
 use agentic_core::types::request_response::ResponsePayload;
 use serde_json::json;
 use support::persist_turn;
@@ -367,6 +367,264 @@ async fn pre_upgrade_oidc_response_is_recovered_by_operator_reassignment() {
     assert!(store.get(&tenant, "resp_followup").await.is_ok());
 }
 
+#[allow(clippy::too_many_lines)]
+#[tokio::test]
+async fn pre_upgrade_oidc_conversation_is_recovered_by_operator_reassignment() {
+    let pool = legacy_database_before_tenant_scoping().await;
+    let conversations = ConversationStore::new(Arc::clone(&pool));
+    let responses = ResponseStore::new(Arc::clone(&pool));
+    let conversation = conversations
+        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
+    let conversation_id = conversation.conversation_id.clone();
+    let checkpoint = conversations
+        .rehydrate("default_tenant", &conversation_id)
+        .await
+        .unwrap()
+        .checkpoint;
+    let snapshot: ResponsePayload = serde_json::from_value(json!({
+        "id": "resp_turn", "object": "response", "created_at": 1, "model": "m", "status": "completed",
+        "output": []
+    }))
+    .unwrap();
+    conversations
+        .persist(
+            "default_tenant",
+            &conversation_id,
+            &checkpoint,
+            "resp_turn",
+            vec![message("legacy turn")],
+            Some(&snapshot),
+            &ResponseMetadata::default(),
+        )
+        .await
+        .unwrap();
+    sqlx::raw_sql(include_str!("../../../migrations/0015_response_tenant_scoping.sql"))
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+    let other_conversation = conversations
+        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
+    let other_conversation_id = other_conversation.conversation_id.clone();
+    persist_turn(
+        &conversations,
+        "default_tenant",
+        &other_conversation_id,
+        "resp_other",
+        vec![message("other turn")],
+        &ResponseMetadata::default(),
+    )
+    .await
+    .unwrap();
+
+    let tenant = agentic_core::types::tenant::principal_tenant_id("https://issuer.example", "user-a");
+    assert!(
+        conversations
+            .retrieve(&tenant, &conversation_id)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    assert!(responses.get(&tenant, "resp_turn").await.unwrap_err().is_not_found());
+    assert!(
+        conversations
+            .rehydrate(&tenant, &conversation_id)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+
+    let moved = conversations
+        .reassign_legacy_conversations(&tenant, std::slice::from_ref(&conversation_id))
+        .await
+        .unwrap();
+    assert_eq!(moved.conversations, vec![conversation_id.clone()]);
+    assert_eq!(moved.responses, vec!["resp_turn".to_owned()]);
+    assert!(
+        conversations
+            .retrieve("default_tenant", &conversation_id)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    assert!(
+        responses
+            .get("default_tenant", "resp_turn")
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    assert!(conversations.retrieve(&tenant, &conversation_id).await.is_ok());
+    assert_eq!(
+        conversations
+            .rehydrate(&tenant, &conversation_id)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert_eq!(
+        conversations
+            .list_items(&tenant, &conversation_id, 10, None, ItemOrder::Asc)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(responses.get_snapshot(&tenant, "resp_turn").await.unwrap().is_some());
+    // An unrelated legacy conversation stays with the default tenant.
+    assert!(
+        conversations
+            .retrieve("default_tenant", &other_conversation_id)
+            .await
+            .is_ok()
+    );
+    assert!(responses.get("default_tenant", "resp_other").await.is_ok());
+
+    // Another tenant still cannot see the recovered conversation or its response.
+    let other_tenant = agentic_core::types::tenant::principal_tenant_id("https://issuer.example", "user-b");
+    assert!(
+        conversations
+            .retrieve(&other_tenant, &conversation_id)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    assert!(
+        responses
+            .get(&other_tenant, "resp_turn")
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+
+    // The owning tenant can continue the recovered conversation.
+    let checkpoint = conversations
+        .rehydrate(&tenant, &conversation_id)
+        .await
+        .unwrap()
+        .checkpoint;
+    conversations
+        .persist(
+            &tenant,
+            &conversation_id,
+            &checkpoint,
+            "resp_followup",
+            vec![message("follow-up")],
+            None,
+            &ResponseMetadata::default(),
+        )
+        .await
+        .unwrap();
+    assert!(responses.get(&tenant, "resp_followup").await.is_ok());
+}
+
+#[tokio::test]
+async fn reassigning_legacy_conversations_refuses_ineligible_rows() {
+    let pool = pool().await;
+    let conversations = ConversationStore::new(Arc::clone(&pool));
+    let responses = ResponseStore::new(Arc::clone(&pool));
+    assert!(
+        conversations
+            .reassign_legacy_conversations("tenant_a", &[])
+            .await
+            .unwrap_err()
+            .is_validation()
+    );
+    assert!(
+        conversations
+            .reassign_legacy_conversations("default_tenant", &["conv_any".to_owned()])
+            .await
+            .unwrap_err()
+            .is_validation()
+    );
+    let error = conversations
+        .reassign_legacy_conversations("tenant_a", &["conv_missing".to_owned()])
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("was not found"));
+
+    let owned = conversations
+        .create("tenant_a", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
+    let error = conversations
+        .reassign_legacy_conversations("tenant_b", std::slice::from_ref(&owned.conversation_id))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("owned by another tenant"));
+
+    let legacy = conversations
+        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
+    let legacy_id = legacy.conversation_id.clone();
+    persist_turn(
+        &conversations,
+        "default_tenant",
+        &legacy_id,
+        "resp_turn",
+        vec![message("turn")],
+        &ResponseMetadata::default(),
+    )
+    .await
+    .unwrap();
+    let error = responses
+        .reassign_legacy_responses("tenant_a", &["resp_turn".to_owned()])
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("belongs to a conversation"));
+
+    sqlx::query("UPDATE responses SET background_status = 'in_progress' WHERE id = 'resp_turn'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let error = conversations
+        .reassign_legacy_conversations("tenant_a", std::slice::from_ref(&legacy_id))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("active background response"));
+    sqlx::query("UPDATE responses SET background_status = NULL WHERE id = 'resp_turn'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+    sqlx::query("UPDATE responses SET tenant_id = 'tenant_b' WHERE id = 'resp_turn'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let error = conversations
+        .reassign_legacy_conversations("tenant_a", std::slice::from_ref(&legacy_id))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("owned by another tenant"));
+    sqlx::query("UPDATE responses SET tenant_id = 'default_tenant' WHERE id = 'resp_turn'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+    sqlx::query("UPDATE items SET tenant_id = 'tenant_b' WHERE conversation_id = $1")
+        .bind(&legacy_id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let error = conversations
+        .reassign_legacy_conversations("tenant_a", std::slice::from_ref(&legacy_id))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("owned by another tenant"));
+    sqlx::query("UPDATE items SET tenant_id = 'default_tenant' WHERE conversation_id = $1")
+        .bind(&legacy_id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn reassigning_legacy_responses_moves_the_whole_continuation_chain() {
     let pool = pool().await;
@@ -395,6 +653,50 @@ async fn reassigning_legacy_responses_moves_the_whole_continuation_chain() {
     assert!(
         store
             .get("default_tenant", "resp_child")
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+}
+
+#[tokio::test]
+async fn reassigning_legacy_responses_and_conversations_moves_both_together() {
+    let pool = pool().await;
+    let responses = ResponseStore::new(Arc::clone(&pool));
+    let conversations = ConversationStore::new(Arc::clone(&pool));
+    stored(&responses, "default_tenant", "resp_legacy").await;
+    let conversation = conversations
+        .create("default_tenant", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
+    let conversation_id = conversation.conversation_id.clone();
+    persist_turn(
+        &conversations,
+        "default_tenant",
+        &conversation_id,
+        "resp_turn",
+        vec![message("turn")],
+        &ResponseMetadata::default(),
+    )
+    .await
+    .unwrap();
+
+    let moved = reassign_legacy_tenant(
+        &pool,
+        "tenant_a",
+        &["resp_legacy".to_owned()],
+        std::slice::from_ref(&conversation_id),
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved.responses, vec!["resp_legacy".to_owned(), "resp_turn".to_owned()]);
+    assert_eq!(moved.conversations, vec![conversation_id.clone()]);
+    assert!(responses.get("tenant_a", "resp_legacy").await.is_ok());
+    assert!(responses.get("tenant_a", "resp_turn").await.is_ok());
+    assert!(conversations.retrieve("tenant_a", &conversation_id).await.is_ok());
+    assert!(
+        responses
+            .get("default_tenant", "resp_legacy")
             .await
             .unwrap_err()
             .is_not_found()

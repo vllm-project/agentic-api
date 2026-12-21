@@ -34,6 +34,9 @@ pub mod response;
 // Conversation storage operations
 pub mod conversation;
 
+// Operator-controlled recovery for legacy rows
+mod recovery;
+
 // Re-export commonly used types for convenience
 pub use agent::AgentStore;
 pub use backend::DatabaseBackend;
@@ -42,7 +45,10 @@ pub use pool::{
     DbPool, DbResult, DbTransaction, create_pool, create_pool_with_configs, create_pool_with_schema,
     create_pool_with_schema_and_configs,
 };
-pub use response::{ResponseStore, reassign_legacy_responses};
+pub use recovery::{
+    TenantReassignment, reassign_legacy_conversations, reassign_legacy_responses, reassign_legacy_tenant,
+};
+pub use response::ResponseStore;
 pub use schema::{PoolWithSchema, SchemaManager};
 pub use types::{
     BackgroundStatus, ConversationData, ConversationSnapshot, FinishedTurn, ItemKind, QueuedTurn, ResponseCheckpoint,

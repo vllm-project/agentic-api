@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{ArgGroup, Args, Parser, Subcommand};
 use futures::future::LocalBoxFuture;
 
 use crate::auth::OidcConfig;
@@ -13,7 +13,7 @@ use agentic_core::config::{
     ensure_agentic_api_home, normalize_base_url,
 };
 use agentic_core::error::Error;
-use agentic_core::storage::{create_pool_with_schema_and_configs, reassign_legacy_responses};
+use agentic_core::storage::{create_pool_with_schema_and_configs, reassign_legacy_tenant};
 use agentic_core::types::file_search::FileSearchConfig;
 use agentic_core::types::tenant::principal_tenant_id;
 use agentic_core::utils::{parse_comma_list, trim_non_empty};
@@ -134,19 +134,29 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Reassign legacy default-tenant responses to an OIDC principal's tenant
+    /// Reassign legacy default-tenant responses and conversations to an OIDC principal's tenant
+    #[command(group(
+        ArgGroup::new("targets")
+            .required(true)
+            .multiple(true)
+            .args(["response_ids", "conversation_ids"])
+    ))]
     ReassignTenant {
-        /// OIDC issuer of the principal that owns the responses
+        /// OIDC issuer of the principal that owns the responses and conversations
         #[arg(long)]
         issuer: String,
 
-        /// OIDC subject of the principal that owns the responses
+        /// OIDC subject of the principal that owns the responses and conversations
         #[arg(long)]
         subject: String,
 
         /// Response ID to reassign; repeat the flag for multiple responses
-        #[arg(long = "response-id", required = true)]
+        #[arg(long = "response-id")]
         response_ids: Vec<String>,
+
+        /// Conversation ID to reassign with its responses and items; repeat the flag for multiple conversations
+        #[arg(long = "conversation-id")]
+        conversation_ids: Vec<String>,
     },
     /// Spawn vLLM and run the gateway in the foreground
     Serve {
@@ -346,7 +356,18 @@ async fn run(
             issuer,
             subject,
             response_ids,
-        }) => reassign_tenant(&common, &file_config, &issuer, &subject, &response_ids).await,
+            conversation_ids,
+        }) => {
+            reassign_tenant(
+                &common,
+                &file_config,
+                &issuer,
+                &subject,
+                &response_ids,
+                &conversation_ids,
+            )
+            .await
+        }
         None => {
             if model.is_some() {
                 return Err(Error::Config("--model requires agentic-server-native".to_owned()).into());
@@ -398,6 +419,7 @@ async fn reassign_tenant(
     issuer: &str,
     subject: &str,
     response_ids: &[String],
+    conversation_ids: &[String],
 ) -> Result<(), server::ServerError> {
     let db_url = match common.db_url.clone().or_else(|| file_config.database_url.clone()) {
         Some(url) => url,
@@ -408,9 +430,12 @@ async fn reassign_tenant(
         .await
         .map_err(|error| Error::Config(format!("failed to open database for tenant reassignment: {error}")))?;
     let tenant_id = principal_tenant_id(issuer, subject);
-    let moved = reassign_legacy_responses(pool.as_ref(), &tenant_id, response_ids).await?;
+    let moved = reassign_legacy_tenant(pool.as_ref(), &tenant_id, response_ids, conversation_ids).await?;
     pool.close().await;
-    for id in &moved {
+    for id in &moved.conversations {
+        println!("reassigned conversation {id} to tenant {tenant_id}");
+    }
+    for id in &moved.responses {
         println!("reassigned {id} to tenant {tenant_id}");
     }
     Ok(())
@@ -438,7 +463,8 @@ mod tests {
         DEFAULT_POSTGRES_MIGRATION_TIMEOUT_SECONDS, DEFAULT_POSTGRES_STATEMENT_TIMEOUT_SECONDS,
         DEFAULT_SQLITE_MAX_CONNECTIONS, SqliteTempStore,
     };
-    use agentic_core::storage::{ResponseMetadata, ResponseStore, create_pool_with_schema};
+    use agentic_core::storage::{ConversationStore, ResponseMetadata, ResponseStore, create_pool_with_schema};
+    use agentic_core::types::conversations::ConversationMetadata;
     use agentic_core::types::tenant::principal_tenant_id;
 
     #[tokio::test]
@@ -470,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn reassign_tenant_requires_issuer_subject_and_response_ids() {
+    fn reassign_tenant_requires_issuer_subject_and_target_ids() {
         let cli = Cli::try_parse_from([
             "agentic-server",
             "--db-url",
@@ -491,6 +517,7 @@ mod tests {
             issuer,
             subject,
             response_ids,
+            conversation_ids,
         }) = cli.command
         else {
             panic!("expected reassign-tenant command");
@@ -498,6 +525,53 @@ mod tests {
         assert_eq!(issuer, "https://issuer.example");
         assert_eq!(subject, "user-a");
         assert_eq!(response_ids, vec!["resp_a", "resp_b"]);
+        assert!(conversation_ids.is_empty());
+
+        let cli = Cli::try_parse_from([
+            "agentic-server",
+            "reassign-tenant",
+            "--issuer",
+            "https://issuer.example",
+            "--subject",
+            "user-a",
+            "--conversation-id",
+            "conv_a",
+        ])
+        .expect("valid conversation reassignment CLI");
+        let Some(Commands::ReassignTenant {
+            response_ids,
+            conversation_ids,
+            ..
+        }) = cli.command
+        else {
+            panic!("expected reassign-tenant command");
+        };
+        assert!(response_ids.is_empty());
+        assert_eq!(conversation_ids, vec!["conv_a"]);
+
+        let cli = Cli::try_parse_from([
+            "agentic-server",
+            "reassign-tenant",
+            "--issuer",
+            "https://issuer.example",
+            "--subject",
+            "user-a",
+            "--response-id",
+            "resp_a",
+            "--conversation-id",
+            "conv_a",
+        ])
+        .expect("valid combined reassignment CLI");
+        let Some(Commands::ReassignTenant {
+            response_ids,
+            conversation_ids,
+            ..
+        }) = cli.command
+        else {
+            panic!("expected reassign-tenant command");
+        };
+        assert_eq!(response_ids, vec!["resp_a"]);
+        assert_eq!(conversation_ids, vec!["conv_a"]);
         assert!(
             Cli::try_parse_from([
                 "agentic-server",
@@ -508,7 +582,7 @@ mod tests {
                 "user-a",
             ])
             .is_err(),
-            "at least one response ID is required"
+            "at least one response or conversation ID is required"
         );
     }
 
@@ -548,13 +622,21 @@ mod tests {
             issuer,
             subject,
             response_ids,
+            conversation_ids,
         }) = cli.command
         else {
             panic!("expected reassign-tenant command");
         };
-        reassign_tenant(&cli.common, &FileConfig::default(), &issuer, &subject, &response_ids)
-            .await
-            .unwrap();
+        reassign_tenant(
+            &cli.common,
+            &FileConfig::default(),
+            &issuer,
+            &subject,
+            &response_ids,
+            &conversation_ids,
+        )
+        .await
+        .unwrap();
 
         let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
         let store = ResponseStore::new(std::sync::Arc::clone(&pool));
@@ -563,6 +645,92 @@ mod tests {
         assert!(
             store
                 .get("default_tenant", "resp_legacy")
+                .await
+                .unwrap_err()
+                .is_not_found()
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn reassign_tenant_command_moves_legacy_sqlite_conversations() {
+        let home = tempfile::tempdir().unwrap();
+        let db_url = format!("sqlite://{}", home.path().join("legacy.db").display());
+        let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
+        let conversations = ConversationStore::new(std::sync::Arc::clone(&pool));
+        let conversation = conversations
+            .create("default_tenant", &ConversationMetadata::new(), &[])
+            .await
+            .unwrap();
+        let conversation_id = conversation.conversation_id.clone();
+        let checkpoint = conversations
+            .rehydrate("default_tenant", &conversation_id)
+            .await
+            .unwrap()
+            .checkpoint;
+        conversations
+            .persist(
+                "default_tenant",
+                &conversation_id,
+                &checkpoint,
+                "resp_legacy_turn",
+                Vec::new(),
+                None,
+                &ResponseMetadata::default(),
+            )
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let cli = Cli::try_parse_from([
+            "agentic-server",
+            "--db-url",
+            &db_url,
+            "reassign-tenant",
+            "--issuer",
+            "https://issuer.example",
+            "--subject",
+            "user-a",
+            "--conversation-id",
+            &conversation_id,
+        ])
+        .expect("valid reassign-tenant CLI");
+        let Some(Commands::ReassignTenant {
+            issuer,
+            subject,
+            response_ids,
+            conversation_ids,
+        }) = cli.command
+        else {
+            panic!("expected reassign-tenant command");
+        };
+        reassign_tenant(
+            &cli.common,
+            &FileConfig::default(),
+            &issuer,
+            &subject,
+            &response_ids,
+            &conversation_ids,
+        )
+        .await
+        .unwrap();
+
+        let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
+        let conversations = ConversationStore::new(std::sync::Arc::clone(&pool));
+        let responses = ResponseStore::new(std::sync::Arc::clone(&pool));
+        let tenant = principal_tenant_id("https://issuer.example", "user-a");
+        assert!(conversations.retrieve(&tenant, &conversation_id).await.is_ok());
+        assert!(responses.get(&tenant, "resp_legacy_turn").await.is_ok());
+        assert!(
+            conversations
+                .retrieve("default_tenant", &conversation_id)
+                .await
+                .unwrap_err()
+                .is_not_found()
+        );
+        assert!(
+            responses
+                .get("default_tenant", "resp_legacy_turn")
                 .await
                 .unwrap_err()
                 .is_not_found()
