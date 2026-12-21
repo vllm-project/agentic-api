@@ -31,6 +31,7 @@ use crate::types::io::{
     OutputMessage, ReasoningOutput, ReasoningStatus, ShellCall, ShellCallStatus, ToolSearchCall, WebSearchCall,
     WebSearchCallStatus,
 };
+use crate::types::io::{ComputerCall, ComputerCallStatus};
 use crate::types::tools::ToolSearchStatus;
 
 pub(super) type Budget<'a> = Option<&'a ExecutorResponseBudget>;
@@ -134,6 +135,7 @@ pub(super) enum ActiveItem {
     ShellCall(ShellCallState),
     CodeInterpreterCall { item: Option<CodeInterpreterCall> },
     ToolSearchCall { item: ToolSearchCall },
+    ComputerCall { item: ComputerCall },
     FileSearchCall { item: Option<FileSearchCall> },
     WebSearchCall { item: Option<WebSearchCall> },
     McpCall { item: McpCall },
@@ -184,6 +186,9 @@ impl ActiveItem {
             }),
             SSEItemType::CodeInterpreterCall => Self::CodeInterpreterCall { item: None },
             SSEItemType::FileSearchCall => Self::FileSearchCall { item: None },
+            SSEItemType::ComputerCall => Self::ComputerCall {
+                item: ComputerCall::try_from(payload).ok()?,
+            },
             SSEItemType::ToolSearchCall => Self::ToolSearchCall {
                 item: ToolSearchCall::try_from(payload).ok()?,
             },
@@ -224,6 +229,7 @@ impl ActiveItem {
             OutputItem::CodeInterpreterCall(item) => Self::CodeInterpreterCall { item: Some(item) },
             OutputItem::FileSearchCall(item) => Self::FileSearchCall { item: Some(item) },
             OutputItem::ToolSearchCall(item) => Self::ToolSearchCall { item },
+            OutputItem::ComputerCall(item) => Self::ComputerCall { item },
             OutputItem::CustomToolCall(item) => Self::CustomToolCall(CustomToolCallState {
                 item,
                 input: String::new(),
@@ -250,6 +256,7 @@ impl ActiveItem {
             Self::CodeInterpreterCall { item } => item.as_ref().map(|item| item.id.as_str()),
             Self::FileSearchCall { item } => item.as_ref().map(|item| item.id.as_str()),
             Self::ToolSearchCall { item } => Some(&item.id),
+            Self::ComputerCall { item } => item.id.as_deref(),
             Self::WebSearchCall { item } => item.as_ref().map(|item| item.id.as_str()),
             Self::McpCall { item } => Some(&item.id),
             Self::McpListTools { item } => Some(&item.id),
@@ -268,6 +275,7 @@ impl ActiveItem {
             Self::CodeInterpreterCall { .. } => SSEItemType::CodeInterpreterCall,
             Self::FileSearchCall { .. } => SSEItemType::FileSearchCall,
             Self::ToolSearchCall { .. } => SSEItemType::ToolSearchCall,
+            Self::ComputerCall { .. } => SSEItemType::ComputerCall,
             Self::CustomToolCall(_) => SSEItemType::CustomToolCall,
             Self::ShellCall(_) => SSEItemType::ShellCall,
             Self::WebSearchCall { .. } => SSEItemType::WebSearchCall,
@@ -307,6 +315,7 @@ impl ActiveItem {
             | Self::MultiAgentCall { .. }
             | Self::MultiAgentCallOutput { .. }
             | Self::ToolSearchCall { .. }
+            | Self::ComputerCall { .. }
             | Self::WebSearchCall { .. }
             | Self::McpCall { .. }
             | Self::McpListTools { .. }
@@ -367,6 +376,10 @@ impl ActiveItem {
             (Self::ToolSearchCall { .. }, Some(OutputItem::ToolSearchCall(done))) => {
                 matches!(done.status, ToolSearchStatus::Completed | ToolSearchStatus::Incomplete)
             }
+            (Self::ComputerCall { .. }, Some(OutputItem::ComputerCall(done))) => matches!(
+                done.status,
+                Some(ComputerCallStatus::Completed | ComputerCallStatus::Incomplete)
+            ),
             (Self::McpCall { .. }, Some(OutputItem::McpCall(done))) => matches!(
                 done.status,
                 Some(McpCallStatus::Completed | McpCallStatus::Incomplete | McpCallStatus::Failed)
@@ -432,6 +445,7 @@ impl ActiveItem {
             }
             (Self::FileSearchCall { item }, Some(OutputItem::FileSearchCall(done))) => *item = Some(done.clone()),
             (Self::ToolSearchCall { item }, Some(OutputItem::ToolSearchCall(done))) => item.merge_done(done, ()),
+            (Self::ComputerCall { item }, Some(OutputItem::ComputerCall(done))) => item.merge_done(done, ()),
             (Self::CustomToolCall(state), Some(OutputItem::CustomToolCall(done))) => {
                 state.item.merge_done(done, &mut state.input);
             }
@@ -443,6 +457,7 @@ impl ActiveItem {
             (Self::Reasoning(state), None) => state.item.apply_done(payload, &mut String::new()),
             (Self::FunctionCall(state), None) => state.item.apply_done(payload, &mut state.arguments),
             (Self::ToolSearchCall { item }, None) => item.apply_done(payload, &mut String::new()),
+            (Self::ComputerCall { item }, None) => item.apply_done(payload, &mut String::new()),
             (Self::CustomToolCall(state), None) => state.item.apply_done(payload, &mut state.input),
             (Self::McpCall { item }, None) => item.apply_done(payload, &mut String::new()),
             (Self::McpListTools { item }, None) => item.apply_done(payload, &mut String::new()),
@@ -459,6 +474,7 @@ impl ActiveItem {
             Self::CodeInterpreterCall { item } => OutputItem::CodeInterpreterCall(item?),
             Self::FileSearchCall { item } => OutputItem::FileSearchCall(item?),
             Self::ToolSearchCall { item } => OutputItem::ToolSearchCall(item),
+            Self::ComputerCall { item } => OutputItem::ComputerCall(item),
             Self::Message(state) => state.finalize(),
             Self::CustomToolCall(state) => state.finalize(),
             Self::WebSearchCall { item } => OutputItem::WebSearchCall(item?),

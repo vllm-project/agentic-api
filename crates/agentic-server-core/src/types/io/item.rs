@@ -312,6 +312,9 @@ impl ApplyInclude for InOutItem {
             Self::Input(InputItem::FileSearchCall(call)) => {
                 call.omit_results = !include.contains(&ItemInclude::FileSearchCallResults);
             }
+            Self::Input(InputItem::ComputerCallOutput(output)) => {
+                output.omit_image_url = !include.contains(&ItemInclude::ComputerCallOutputImageUrl);
+            }
             Self::Output(item) => item.apply_include(include),
             Self::Input(_) => {}
         }

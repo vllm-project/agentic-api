@@ -22,9 +22,9 @@ use crate::types::tools::names::{
     CODE_INTERPRETER_FUNCTION_NAME, FILE_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
 };
 use crate::types::tools::{
-    CodeInterpreterToolParam, CodexNamespaceToolParam, CustomToolParam, DomainFilters, FileSearchToolParam,
-    FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpToolFilter, McpToolParam, ResponsesTool, ShellToolParam,
-    ToolSearchToolParam, WebFetchToolParam, WebSearchToolParam, WebSearchUserLocation,
+    CodeInterpreterToolParam, CodexNamespaceToolParam, ComputerToolParam, CustomToolParam, DomainFilters,
+    FileSearchToolParam, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpToolFilter, McpToolParam,
+    ResponsesTool, ShellToolParam, ToolSearchToolParam, WebFetchToolParam, WebSearchToolParam, WebSearchUserLocation,
 };
 use crate::utils::common::deserialize_from_value_opt;
 
@@ -47,6 +47,7 @@ pub enum ToolDeclaration {
     FileSearch(FileSearchToolParam),
     CodeInterpreter(CodeInterpreterToolParam),
     Shell(ShellToolParam),
+    Computer(ComputerToolParam),
     Namespace(CodexNamespaceToolParam),
     Custom(CustomToolParam),
     /// A declaration of a kind the gateway does not implement.
@@ -67,6 +68,7 @@ impl ToolDeclaration {
             Self::ToolSearch(_)
             | Self::Mcp(_)
             | Self::Shell(_)
+            | Self::Computer(_)
             | Self::Namespace(_)
             | Self::Custom(_)
             | Self::Unsupported => None,
@@ -85,6 +87,7 @@ impl ToolDeclaration {
             | Self::FileSearch(_)
             | Self::CodeInterpreter(_)
             | Self::Shell(_)
+            | Self::Computer(_)
             | Self::Namespace(_)
             | Self::Custom(_)
             | Self::Unsupported => None,
@@ -102,6 +105,7 @@ impl From<ResponsesTool> for ToolDeclaration {
             ResponsesTool::FileSearch(param) => Self::FileSearch(param),
             ResponsesTool::CodeInterpreter(param) => Self::CodeInterpreter(param),
             ResponsesTool::Shell(param) => Self::Shell(param),
+            ResponsesTool::Computer(param) => Self::Computer(param),
             ResponsesTool::Namespace(param) => Self::Namespace(param),
             ResponsesTool::Custom(param) => Self::Custom(param),
             ResponsesTool::Unknown => Self::Unsupported,
@@ -578,6 +582,7 @@ mod tests {
             {"type": "file_search", "vector_store_ids": ["vs_1"]},
             {"type": "code_interpreter", "container": {"type": "auto"}},
             {"type": "shell", "environment": {"type": "local"}},
+            {"type": "computer"},
             {"type": "namespace", "name": "tools"},
             {"type": "custom", "name": "raw"},
             {"type": "something_new"}
@@ -594,6 +599,7 @@ mod tests {
                 Some(ToolType::FileSearch),
                 Some(ToolType::CodeInterpreter),
                 Some(ToolType::Shell),
+                Some(ToolType::Computer),
                 Some(ToolType::CodexNamespace),
                 Some(ToolType::Custom),
                 None,

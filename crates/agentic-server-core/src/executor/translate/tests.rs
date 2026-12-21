@@ -6,8 +6,8 @@ use crate::executor::modes::ResponseHandler;
 use crate::executor::pipeline::RoundIngestion;
 use crate::storage::ResponseStore;
 use crate::tool::{
-    ToolType, custom::public_item_id as custom_item_id, shell::public_item_id as shell_item_id,
-    tool_search::public_item_id as search_item_id,
+    ToolType, computer::public_item_id as computer_item_id, custom::public_item_id as custom_item_id,
+    shell::public_item_id as shell_item_id, tool_search::public_item_id as search_item_id,
 };
 use crate::types::io::InOutItem;
 use crate::types::request_response::RequestPayload;
@@ -216,6 +216,12 @@ fn public_function_id_normalization_keeps_other_tool_projection_ids() {
         ),
         ("shell", ToolType::Shell, r#"{"commands":["pwd"]}"#, shell_item_id(raw)),
         (
+            "computer",
+            ToolType::Computer,
+            r#"{"actions":[{"type":"screenshot"}]}"#,
+            computer_item_id(raw),
+        ),
+        (
             "tool_search",
             ToolType::ToolSearch,
             r#"{"query":"weather"}"#,
@@ -249,6 +255,7 @@ fn public_function_id_normalization_keeps_other_tool_projection_ids() {
         ToolType::CodeInterpreter,
         ToolType::Custom,
         ToolType::Shell,
+        ToolType::Computer,
     ] {
         let context = test_context(HashMap::from([("private_tool".into(), kind)]));
         let mut output = vec![
@@ -2007,6 +2014,12 @@ fn translators_preserve_event_and_item_attribution_independently() {
         ("lookup", ToolType::CodexNamespace, "{}", "function_call"),
         ("raw_echo", ToolType::Custom, r#"{"input":"hello"}"#, "custom_tool_call"),
         ("shell", ToolType::Shell, r#"{"commands":["pwd"]}"#, "shell_call"),
+        (
+            "computer",
+            ToolType::Computer,
+            r#"{"actions":[{"type":"screenshot"}]}"#,
+            "computer_call",
+        ),
         (
             "tool_search",
             ToolType::ToolSearch,

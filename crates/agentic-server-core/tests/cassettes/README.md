@@ -681,6 +681,7 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_custom_tool_cassettes.sh` | Matching two-turn custom-tool flows (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_async_tool_cassettes.py` | Async function/custom tool scenarios and probes; each scenario declares its modes | OpenAI reference and gateway (vLLM: unrecorded sampling) |
 | `record_shell_cassettes.sh` | Four two-turn local-shell scenarios (streaming + non-streaming) | gateway and OpenAI reference |
+| `record_computer_cassettes.sh` | Computer-use task loop (JSON, SSE, WebSocket), `tool_choice`, replay, `file_id` screenshot and rejections | gateway and OpenAI reference |
 | `record_mcp_cassettes.sh` | Native MCP counter tool discovery and calls (streaming + non-streaming); with `MCP_RECORD_CASE=approval`, one turn per `require_approval` form against Microsoft Learn MCP (`mcp-approval` items scenario) | gateway and OpenAI reference |
 | `record_web_search_cassettes.sh` | Matching web-search calls (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_max_tool_calls_cassettes.sh` | `max_tool_calls` validation, per-tool exhaustion, call counting, and WebSocket scenarios | gateway and OpenAI reference |
@@ -1341,6 +1342,42 @@ findings. `record_async_tool_cassettes.py` records an OpenAI reference set (`gpt
 contract, and a gateway set that replays the same scenarios through the gateway for a step-by-step comparison. Each
 scenario records only the modes that answer a distinct question. With `--provider vllm --sample N` it measures, without
 recording, how a model server continues around a pending call with and without the gateway's hints.
+
+### Computer use (gateway and OpenAI)
+
+Use `record_computer_cassettes.sh` from this directory. It records the scripted legs in `computer/scenarios.py`
+against `OpenAI` (`COMPUTER_RECORD_SET=openai`, the default, model `gpt-6.2-sol`) and the gateway
+(`COMPUTER_RECORD_SET=gateway` with `GATEWAY_URL` and `GATEWAY_MODEL`). Every leg uses the declaration
+`{"type":"computer"}`:
+
+- `loop`: the task to a final answer, one `computer_call_output` per round chained by `previous_response_id`, then
+  `input_items` with and without `include[]=computer_call_output.output.image_url` and a retrieval (JSON and SSE),
+  and the same loop over WebSocket (`websocket`). The last allowed round sends `tool_choice: none`, so a model that
+  has not finished still ends with a message.
+- `tool-choice`: `tool_choice: {"type":"computer"}` (JSON and SSE).
+- `allowed-tools`: an `allowed_tools` selector with mode `required` and a computer entry (JSON and SSE).
+- `replay`: a `store: false` replay of a forced call and its output.
+- `item-reference`: a stored forced call sent back by `item_reference`, followed by its output.
+- `file-id`: a screenshot uploaded to the Files API (`purpose: vision`) and returned by `file_id`.
+- `errors`: an output for an unknown `call_id`, a non-screenshot output, an empty screenshot, an output without the
+  tool declared, replayed calls with an unknown action, the legacy `action`, and empty `actions`, and
+  `computer_use_preview`.
+
+No browser runs. The client's screenshots are fixed 1024x768 renders of `computer/inputs/catalog.html`
+(`computer/inputs/render.sh`), chosen by a simulated three-state screen (filters closed, open, searched) from the
+model's actual actions; the `computer(actions=...)` callback serves the WebSocket leg through `--tool-outputs`. Requests
+and responses are captured live.
+
+The gateway legs were recorded against Qwen3.6 (`Qwen/Qwen3.6-35B-A3B-FP8`, `MAX_OUTPUT_TOKENS=16384`, and `32768` for
+`replay`) with `COMPUTER_SKIP_LEGS="allowed-tools item-reference"`: the gateway accepts no `item_reference` input, and
+the vLLM upstream does not honour an `allowed_tools` selector even when the gateway lowers its entry to the `computer`
+function, so Qwen3.6 answers it with raw tool-call text. Those two
+legs are `OpenAI`-only evidence. Qwen3.6 sometimes writes off-schema `computer` arguments under `tool_choice: auto`
+(which the gateway rejects with a typed failure) or reasons past the output budget, so a gateway leg was recorded again
+until every turn completed; a capture whose turn ended `incomplete`, `failed`, or in an error event was discarded.
+A capture was also discarded when Qwen3.6 answered without operating the screen, or when its final text was raw
+tool-call markup rather than an answer. Every loop capture must contain computer calls and submitted screenshots
+(`computer_recordings_test.rs`).
 
 ### Shell (gateway and OpenAI)
 

@@ -279,7 +279,7 @@ impl StreamRelay {
             .cloned()
             .map(OutputItem::McpListTools)
             .collect::<Vec<_>>();
-        let public_output = public_output_items(&discovered_output, registry, &[])?;
+        let public_output = public_output_items(&discovered_output, false, registry, &[])?;
         let event_plans = mcp_list_tools_event_plans(&public_output, 0);
 
         emit_gateway_start_events(&event_plans, self).await?;
