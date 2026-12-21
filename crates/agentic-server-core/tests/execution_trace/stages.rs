@@ -42,6 +42,13 @@ async fn recorded_two_round_stream_has_exact_stage_tree_and_upstream_parent() {
     assert!(chunks.iter().any(|chunk| chunk.contains("private search result")));
     let spans = traces.finished_by_name(&["agentic.execute", "agentic.persist"]).await;
     let requests = fixture.server.request_bodies().await;
+    for body in &requests {
+        assert!(body.get("operation_id").is_none());
+        assert!(body.get("attempt_id").is_none());
+    }
+    for frame in &chunks {
+        assert!(!frame.contains("operation_id") && !frame.contains("attempt_id"));
+    }
     let arguments: Vec<_> = requests[1]["input"]
         .as_array()
         .unwrap()
@@ -51,6 +58,7 @@ async fn recorded_two_round_stream_has_exact_stage_tree_and_upstream_parent() {
     assert!(!arguments.is_empty(), "scan the actual replayed tool arguments");
     trace_attributes::assert_allowed(&spans, &arguments);
     assert_stage_tree(&traces, &spans);
+    attempts::assert_dispatches(&spans, 2);
     let stages = &spans;
     let headers = fixture.server.request_headers().await;
     assert_eq!(headers.len(), 2);
@@ -138,6 +146,7 @@ async fn http_failure_records_status_without_error_body() {
         .finished_by_name(&["agentic.execute", "http.client.request"])
         .await;
     let client = spans.iter().find(|span| span.name == "http.client.request").unwrap();
+    attempts::assert_dispatches(&spans, 1);
     assert_eq!(attribute(client, "http.response.status_code"), Some(&Value::I64(503)));
     assert_eq!(attribute(client, "error.type"), Some(&Value::from("upstream_status")));
     assert!(matches!(client.status, Status::Error { .. }));
