@@ -168,6 +168,7 @@ async fn deleting_a_conversation_latest_response_clears_its_pointer_and_keeps_it
     for (response, text) in [("resp_first", "first"), ("resp_second", "second")] {
         persist_turn(
             &conversations,
+            DEFAULT_TENANT_ID,
             id,
             response,
             vec![message(text), answer(&format!("msg_{response}"))],
@@ -177,7 +178,7 @@ async fn deleting_a_conversation_latest_response_clears_its_pointer_and_keeps_it
         .unwrap();
     }
     let latest = |pool: Arc<DbPool>| async move {
-        conversation_model::get_with_items(&pool, id)
+        conversation_model::get_with_items(&pool, DEFAULT_TENANT_ID, id)
             .await
             .unwrap()
             .unwrap()

@@ -1447,6 +1447,7 @@ fn competing_turn_items() -> Vec<InOutItem> {
 async fn persist_competing_turn(pool: &Arc<DbPool>, conversation_id: &str) {
     persist_turn(
         &ConversationStore::new(Arc::clone(pool)),
+        "default_tenant",
         conversation_id,
         COMPETING_RESPONSE_ID,
         competing_turn_items(),
@@ -1463,7 +1464,7 @@ async fn persist_competing_turn(pool: &Arc<DbPool>, conversation_id: &str) {
 /// A turn that ran while a competing turn was stored is appended after it, as `OpenAI` does.
 async fn assert_turn_appended_after_competing_turn(pool: &Arc<DbPool>, conversation_id: &str, response_id: &str) {
     let items = ConversationStore::new(Arc::clone(pool))
-        .rehydrate(conversation_id)
+        .rehydrate("default_tenant", conversation_id)
         .await
         .expect("conversation history")
         .items;
@@ -2794,6 +2795,7 @@ async fn websocket_empty_prewarm_replaces_compacted_conversation_tool_search_sta
     let conversation_store = ConversationStore::new(Arc::clone(&fixture.pool));
     persist_turn(
         &conversation_store,
+        "default_tenant",
         &conversation_id,
         "resp_before_prewarm",
         vec![InOutItem::Input(InputItem::Compaction(CompactionItem {

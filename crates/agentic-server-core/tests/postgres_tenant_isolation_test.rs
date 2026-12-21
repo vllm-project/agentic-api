@@ -149,7 +149,10 @@ async fn postgres_conversation_create_with_initial_items() {
     assert!(conv.conversation_id.starts_with("conv_"));
 
     // Rehydrate and verify items are present
-    let items = store.rehydrate(&conv.conversation_id).await.expect("rehydrate failed");
+    let items = store
+        .rehydrate("tenant_a", &conv.conversation_id)
+        .await
+        .expect("rehydrate failed");
 
     assert_eq!(items.items.len(), 1, "should have 1 initial item");
 }
@@ -236,6 +239,7 @@ async fn postgres_item_crud_uses_turn_locking_and_preserves_history() {
     let response_id = agentic_core::utils::common::uuid7_str("resp_");
     persist_turn(
         &store,
+        "crud_tenant",
         &conv.conversation_id,
         &response_id,
         vec![make_item()],
@@ -281,6 +285,7 @@ async fn postgres_item_crud_uses_turn_locking_and_preserves_history() {
     // A turn that ran while an item was deleted still stores, as on OpenAI.
     store
         .persist(
+            "crud_tenant",
             &conv.conversation_id,
             &ResponseCheckpoint::default(),
             &agentic_core::utils::common::uuid7_str("resp_"),

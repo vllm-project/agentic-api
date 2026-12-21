@@ -318,7 +318,9 @@ agentic-server reassign-tenant \
 The command moves the selected responses, their full `previous_response_id` chain, and the history items they own to
 the derived tenant in one transaction, and prints every moved response ID. It refuses rows owned by another tenant,
 conversation turns, and active background responses, so stop the gateway or avoid active jobs before running it.
-Conversation turns stay with their conversation's tenant because conversations are not yet principal-scoped. Run the
+Conversation turns stay with their conversation's tenant; conversations created through the gateway are owned by the
+caller's tenant. Conversations created through the HTTP routes before tenant scoping was enforced were stored under
+`default_tenant` and are not moved by this command. Run the
 command from a host with the `agentic-server` binary and database access, or from a job using an image that contains it;
 the runtime image ships `agentic-server`, so the same command works as a Kubernetes Job override.
 

@@ -112,6 +112,7 @@ async fn a_conversation_turn_belongs_to_the_conversations_tenant() {
         .unwrap();
     persist_turn(
         &conversations,
+        "tenant_a",
         &conversation.conversation_id,
         "resp_turn",
         vec![message("turn")],
@@ -122,6 +123,75 @@ async fn a_conversation_turn_belongs_to_the_conversations_tenant() {
 
     responses.get("tenant_a", "resp_turn").await.unwrap();
     assert!(responses.get("tenant_b", "resp_turn").await.unwrap_err().is_not_found());
+}
+
+#[tokio::test]
+async fn a_conversation_is_rehydrated_and_persisted_only_by_its_tenant() {
+    let pool = pool().await;
+    let conversations = ConversationStore::new(Arc::clone(&pool));
+    let responses = ResponseStore::new(Arc::clone(&pool));
+    let conversation = conversations
+        .create("tenant_a", &ConversationMetadata::new(), &[])
+        .await
+        .unwrap();
+    let id = conversation.conversation_id.as_str();
+
+    assert!(
+        conversations
+            .rehydrate("tenant_b", id)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    let cross_turn = conversations
+        .persist(
+            "tenant_b",
+            id,
+            &ResponseCheckpoint::default(),
+            "resp_cross_tenant",
+            vec![message("cross tenant")],
+            None,
+            &ResponseMetadata::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(cross_turn.is_not_found());
+    assert!(
+        responses
+            .get("tenant_b", "resp_cross_tenant")
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    assert!(conversations.rehydrate("tenant_a", id).await.unwrap().items.is_empty());
+
+    conversations
+        .persist(
+            "tenant_a",
+            id,
+            &ResponseCheckpoint::default(),
+            "resp_owned_turn",
+            vec![message("owned")],
+            None,
+            &ResponseMetadata::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conversations.rehydrate("tenant_a", id).await.unwrap().items.len(), 1);
+    assert!(
+        conversations
+            .rehydrate("tenant_b", id)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    assert!(
+        responses
+            .get("tenant_b", "resp_owned_turn")
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
 }
 
 #[tokio::test]
@@ -364,6 +434,7 @@ async fn reassigning_legacy_responses_refuses_ineligible_rows() {
         .unwrap();
     persist_turn(
         &conversations,
+        "default_tenant",
         &conversation.conversation_id,
         "resp_turn",
         vec![message("turn")],

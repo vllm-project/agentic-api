@@ -2211,14 +2211,20 @@ Stored responses are tenant-scoped. Every `ResponseStore` read and write takes t
 `responses.tenant_id` records the owner; `get`, `delete`, child extension, rehydration, input-item listing, background
 cancel, and background recovery all filter on it, so another tenant sees the same not-found as for a missing response.
 `types/tenant.rs` derives the tenant from the verified OIDC principal as an opaque digest; requests authenticated with the
-shared API key, or with authentication disabled, belong to `default_tenant`, and a client never chooses its tenant. A
-conversation turn's response inherits the conversation's tenant, and split execution carries the tenant in the signed
-`SplitContext`. Public item-ID lookups and response history items are tenant-scoped to the response's owner.
+shared API key, or with authentication disabled, belong to `default_tenant`, and a client never chooses its tenant.
+Conversations and their items are tenant-scoped too: the `/v1/conversations` handlers derive the caller's tenant, and
+`ConversationStore` create, retrieve, update, delete, rehydration, item operations, and turn persistence take the
+tenant. Rehydration and turn persistence treat another tenant's conversation as missing, a conversation turn's response
+and items are written under the conversation's tenant, and background turn completion verifies the conversation belongs
+to the response's tenant. Split execution carries the tenant in the signed `SplitContext`. Public item-ID lookups and
+response history items are tenant-scoped to the response's owner.
 Migration `0015_response_tenant_scoping.sql` assigns rows written before scoping to `default_tenant` because those rows
 record no owner: API-key deployments keep access, while an OIDC principal receives not-found for its pre-upgrade
 responses until an operator runs `agentic-server reassign-tenant --issuer <issuer> --subject <subject> --response-id
 <id>...`. That command reassigns the selected responses, their full `previous_response_id` chain, and their history items
 in one transaction; it refuses conversation turns, active background responses, and rows owned by another tenant.
+Conversations created through the HTTP routes before this scoping was enforced were stored under `default_tenant` and
+remain there.
 
 #### Enforcing storage ownership
 

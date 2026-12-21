@@ -54,8 +54,8 @@ async fn test_store() -> TestStore {
 }
 
 /// Stored rows of a conversation in sequence order, for checks below the public item API.
-async fn conversation_rows(store: &TestStore, conversation_id: &str) -> Vec<Item> {
-    conversation_model::get_with_items(store.pool(), conversation_id)
+async fn conversation_rows(store: &TestStore, tenant_id: &str, conversation_id: &str) -> Vec<Item> {
+    conversation_model::get_with_items(store.pool(), tenant_id, conversation_id)
         .await
         .unwrap()
         .expect("conversation exists")
@@ -102,6 +102,7 @@ async fn regression_response_items_are_visible() {
         .unwrap();
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_review",
         vec![regression_message("from response persistence")],
@@ -109,7 +110,15 @@ async fn regression_response_items_are_visible() {
     )
     .await
     .unwrap();
-    assert_eq!(store.rehydrate(&conv.conversation_id).await.unwrap().items.len(), 1);
+    assert_eq!(
+        store
+            .rehydrate("default_tenant", &conv.conversation_id)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
     let rows = store
         .list_items("default_tenant", &conv.conversation_id, 100, None, ItemOrder::Asc)
         .await
@@ -128,7 +137,7 @@ async fn regression_delete_preserves_items() {
         )
         .await
         .unwrap();
-    let rows = conversation_rows(&store, &conv.conversation_id).await;
+    let rows = conversation_rows(&store, "default_tenant", &conv.conversation_id).await;
     store.delete("default_tenant", &conv.conversation_id).await.unwrap();
     assert!(item_row_exists(&store, &rows[0].id).await);
 }
@@ -189,6 +198,7 @@ async fn regression_turn_after_an_item_deletion_appends() {
     // OpenAI stores a turn that ran while an item was deleted after the remaining items.
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_after_deletion",
         vec![regression_message("based on deleted history")],
@@ -196,7 +206,7 @@ async fn regression_turn_after_an_item_deletion_appends() {
     )
     .await
     .unwrap();
-    let snapshot = store.rehydrate(&conv.conversation_id).await.unwrap();
+    let snapshot = store.rehydrate("default_tenant", &conv.conversation_id).await.unwrap();
     assert_eq!(snapshot.items.len(), 2);
     assert_eq!(snapshot.items[1], regression_message("based on deleted history"));
 }
@@ -259,6 +269,7 @@ async fn deletion_preserves_stored_response_history() {
     let inputs = vec![regression_message("keep response history")];
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_kept",
         inputs.clone(),
@@ -281,6 +292,7 @@ async fn deletion_preserves_stored_response_history() {
     );
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_kept_two",
         inputs.clone(),
@@ -311,6 +323,7 @@ async fn response_checkpoint_preserves_manual_items_after_conversation_deletion(
     let second = regression_message("OK");
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_before_manual",
         vec![first.clone()],
@@ -324,6 +337,7 @@ async fn response_checkpoint_preserves_manual_items_after_conversation_deletion(
         .unwrap();
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_after_manual",
         vec![second.clone()],
@@ -354,7 +368,11 @@ async fn response_checkpoint_preserves_manual_items_after_conversation_deletion(
         vec![first.clone(), manual, second.clone()]
     );
     assert_eq!(
-        store.rehydrate(&conv.conversation_id).await.unwrap().items,
+        store
+            .rehydrate("default_tenant", &conv.conversation_id)
+            .await
+            .unwrap()
+            .items,
         vec![first, second]
     );
 }
@@ -398,7 +416,15 @@ async fn item_operations_reject_another_tenant_and_another_conversations_cursor(
             .await
             .is_err()
     );
-    assert_eq!(store.rehydrate(&conv.conversation_id).await.unwrap().items.len(), 1);
+    assert_eq!(
+        store
+            .rehydrate("tenant_a", &conv.conversation_id)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -424,7 +450,14 @@ async fn regression_invalid_item_id_rejects_entire_batch_before_writing() {
         .await
         .unwrap_err();
     assert!(matches!(&error, ExecutorError::ClientItem(error) if error.param() == "items[1].id"));
-    assert!(store.rehydrate(&conversation.id).await.unwrap().items.is_empty());
+    assert!(
+        store
+            .rehydrate("default_tenant", &conversation.id)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
     let error = handler
         .create("default_tenant", &ConversationMetadata::new(), &[invalid])
         .await
@@ -459,7 +492,7 @@ async fn regression_database_rejects_duplicate_items_and_rolls_back_all_batches(
         .await
         .unwrap_err();
     assert!(matches!(error, StorageError::ItemAlreadyInConversation));
-    let rows = conversation_rows(&store, &conversation.conversation_id).await;
+    let rows = conversation_rows(&store, "default_tenant", &conversation.conversation_id).await;
     assert_eq!(rows.len(), 1, "failed insertion must leave the history unchanged");
     assert_eq!(rows[0].public_id, "msg_existing");
     assert_eq!(
@@ -474,7 +507,7 @@ async fn regression_database_rejects_duplicate_items_and_rolls_back_all_batches(
         )
         .await
         .unwrap();
-    let rows = conversation_rows(&store, &conversation.conversation_id).await;
+    let rows = conversation_rows(&store, "default_tenant", &conversation.conversation_id).await;
     assert_eq!(rows[1].public_id, "msg_new_0");
     assert_eq!(rows[1].seq, Some(1));
 }
@@ -536,7 +569,10 @@ async fn regression_concurrent_insert_checks_membership_under_the_conversation_l
         panic!("exactly one insert should succeed");
     };
     assert!(matches!(error, StorageError::ItemAlreadyInConversation));
-    let snapshot = store.rehydrate(&conversation.conversation_id).await.unwrap();
+    let snapshot = store
+        .rehydrate("default_tenant", &conversation.conversation_id)
+        .await
+        .unwrap();
     assert_eq!(
         snapshot.items.iter().map(InOutItem::id).collect::<Vec<_>>(),
         created.iter().map(InOutItem::id).collect::<Vec<_>>()
@@ -643,7 +679,11 @@ async fn response_history_does_not_reuse_another_tenants_item() {
         vec![supplied]
     );
     assert_eq!(
-        store.rehydrate(&conversation.conversation_id).await.unwrap().items,
+        store
+            .rehydrate("other_tenant", &conversation.conversation_id)
+            .await
+            .unwrap()
+            .items,
         vec![original]
     );
     let rows = response_rows(&store, "default_tenant", "resp_shared").await;

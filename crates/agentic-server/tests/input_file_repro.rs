@@ -205,9 +205,16 @@ impl Fixture {
                 .create("default_tenant", &ConversationMetadata::new(), &[])
                 .await
                 .expect("create conversation");
-            persist_turn(&store, &data.conversation_id, response_id, vec![placeholder], &metadata)
-                .await
-                .expect("persist conversation fixture");
+            persist_turn(
+                &store,
+                "default_tenant",
+                &data.conversation_id,
+                response_id,
+                vec![placeholder],
+                &metadata,
+            )
+            .await
+            .expect("persist conversation fixture");
             json!({"conversation_id":data.conversation_id})
         } else {
             response_store

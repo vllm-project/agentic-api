@@ -84,7 +84,11 @@ impl ResponseStore {
             })?;
         let created = if let Some(conversation_id) = row.conversation_id.as_deref() {
             // Conversation item writers share this lock, so the turn's items get the next sequence numbers.
-            conversation::lock_in_tx(&mut tx, conversation_id).await?;
+            let conversation = conversation::lock_in_tx(&mut tx, conversation_id).await?;
+            // A response can only join a conversation owned by its own tenant.
+            if conversation.tenant_id.as_deref() != Some(tenant_id) {
+                return Err(StorageError::not_found("Conversation", conversation_id));
+            }
             // The queued input keeps its public IDs; the row's history already holds it.
             let joined = queued.len();
             let mut created = item::create_in_tx(

@@ -1476,6 +1476,197 @@ impl StoredOidcGateway {
     }
 }
 
+/// An OIDC gateway whose storage starts empty and whose upstream returns a completed response.
+struct ConversationOidcGateway {
+    gateway: TestGateway,
+    issuer: String,
+    private_key: Vec<u8>,
+    exec: std::sync::Arc<agentic_core::executor::ExecutionContext>,
+    upstream_calls: std::sync::Arc<AtomicUsize>,
+}
+
+async fn gateway_with_responses_upstream() -> ConversationOidcGateway {
+    let upstream_calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let captured_calls = std::sync::Arc::clone(&upstream_calls);
+    let upstream = Router::new().route(
+        "/v1/responses",
+        post(move |Json(_request): Json<Value>| {
+            let captured_calls = std::sync::Arc::clone(&captured_calls);
+            async move {
+                captured_calls.fetch_add(1, Ordering::SeqCst);
+                Json(json!({
+                    "id": "resp_upstream",
+                    "object": "response",
+                    "created_at": 123,
+                    "model": "test-model",
+                    "status": "completed",
+                    "output": [{
+                        "id": "msg_answer",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": "hello"}]
+                    }],
+                    "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+                }))
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind upstream");
+    let address = listener.local_addr().expect("upstream address");
+    tokio::spawn(async move { axum::serve(listener, upstream).await.expect("serve upstream") });
+
+    let (issuer, private_key, _public_jwk, _jwks_requests, _provider) = spawn_oidc_provider().await;
+    let authenticator = discover_test_authenticator(&issuer).await;
+    let mut config = test_config(&format!("http://{address}"));
+    config.db_url = Some("sqlite://?mode=memory".into());
+    let exec = std::sync::Arc::new(
+        agentic_core::executor::ExecutionContext::from_config(&config)
+            .await
+            .unwrap(),
+    );
+    let mut state = test_state(&config).await;
+    state.exec_ctx = std::sync::Arc::clone(&exec);
+    let gateway = spawn_router(build_router_with_auth(
+        state,
+        &ServerConfig::from_env(),
+        Some(authenticator),
+    ))
+    .await;
+    ConversationOidcGateway {
+        gateway,
+        issuer,
+        private_key,
+        exec,
+        upstream_calls,
+    }
+}
+
+impl ConversationOidcGateway {
+    fn owner_token(&self) -> String {
+        identity_token(
+            &self.issuer,
+            TEST_AUDIENCE,
+            jsonwebtoken::get_current_timestamp() + 300,
+            "test-key",
+            &self.private_key,
+        )
+    }
+
+    async fn close(self) {
+        let Self { gateway, exec, .. } = self;
+        drop(gateway);
+        exec.storage_pool().unwrap().close().await;
+    }
+}
+
+#[tokio::test]
+async fn conversation_backed_response_is_owned_by_its_oidc_creator() {
+    let fixture = gateway_with_responses_upstream().await;
+    let client = reqwest::Client::new();
+    let base = format!("http://{}", fixture.gateway.address);
+    let owner = fixture.owner_token();
+    let other = other_principal_token(&fixture.issuer, &fixture.private_key);
+
+    let response = client
+        .post(format!("{base}/v1/conversations"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let conversation: Value = response.json().await.unwrap();
+    let conversation_id = conversation["id"].as_str().expect("conversation id").to_owned();
+
+    let response = client
+        .post(format!("{base}/v1/responses"))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "model": "test-model",
+            "input": "hello",
+            "conversation": conversation_id,
+            "store": true,
+            "stream": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let created: Value = response.json().await.unwrap();
+    let response_id = created["id"].as_str().expect("response id").to_owned();
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 1);
+
+    let response = client
+        .get(format!("{base}/v1/responses/{response_id}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let stored: Value = response.json().await.unwrap();
+    assert_eq!(stored["id"], response_id);
+
+    let response = client
+        .get(format!("{base}/v1/conversations/{conversation_id}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = client
+        .get(format!("{base}/v1/conversations/{conversation_id}/items"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let items: Value = response.json().await.unwrap();
+    assert!(!items["data"].as_array().expect("item data").is_empty());
+
+    for (method, path) in [
+        (reqwest::Method::GET, format!("/v1/conversations/{conversation_id}")),
+        (
+            reqwest::Method::GET,
+            format!("/v1/conversations/{conversation_id}/items"),
+        ),
+        (reqwest::Method::DELETE, format!("/v1/conversations/{conversation_id}")),
+        (reqwest::Method::GET, format!("/v1/responses/{response_id}")),
+    ] {
+        let response = client
+            .request(method.clone(), format!("{base}{path}"))
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    let response = client
+        .post(format!("{base}/v1/conversations/{conversation_id}"))
+        .bearer_auth(&other)
+        .json(&json!({"metadata": {}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = client
+        .post(format!("{base}/v1/responses"))
+        .bearer_auth(&other)
+        .json(&json!({
+            "model": "test-model",
+            "input": "cross tenant",
+            "conversation": conversation_id,
+            "store": true,
+            "stream": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 1);
+    fixture.close().await;
+}
+
 #[tokio::test]
 async fn retrieval_uses_oidc_instead_of_the_configured_upstream_key() {
     let fixture = gateway_with_a_stored_response().await;

@@ -652,7 +652,7 @@ mod tests {
             .unwrap();
         let mut transaction = pool.begin().await.unwrap();
         for conversation_id in ["conv_source", "conv_target"] {
-            conversation::create_in_tx(&mut transaction, conversation_id, None, None)
+            conversation::create_in_tx(&mut transaction, conversation_id, Some(DEFAULT_TENANT_ID), None)
                 .await
                 .unwrap();
         }
@@ -668,7 +668,7 @@ mod tests {
         let refused = create_in_tx(&mut transaction, repeated, Some("conv_target"), DEFAULT_TENANT_ID).await;
         assert!(matches!(refused, Err(StorageError::ItemConflict)));
         transaction.commit().await.unwrap();
-        let stored = conversation::get_with_items(&pool, "conv_target")
+        let stored = conversation::get_with_items(&pool, DEFAULT_TENANT_ID, "conv_target")
             .await
             .unwrap()
             .unwrap()
@@ -687,14 +687,14 @@ mod tests {
             .map(|index| row(format!("conversation_item_{index}")))
             .collect::<Vec<_>>();
         let mut transaction = pool.begin().await.expect("begin transaction");
-        conversation::create_in_tx(&mut transaction, conversation_id, None, None)
+        conversation::create_in_tx(&mut transaction, conversation_id, Some(DEFAULT_TENANT_ID), None)
             .await
             .expect("create conversation");
         let created = create_in_tx(&mut transaction, items, Some(conversation_id), DEFAULT_TENANT_ID)
             .await
             .expect("insert conversation item batches");
         transaction.commit().await.expect("commit item batches");
-        let stored = conversation::get_with_items(&pool, conversation_id)
+        let stored = conversation::get_with_items(&pool, DEFAULT_TENANT_ID, conversation_id)
             .await
             .expect("load conversation item batches")
             .expect("conversation exists")

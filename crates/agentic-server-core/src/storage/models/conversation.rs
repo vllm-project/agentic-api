@@ -48,15 +48,17 @@ pub struct LatestTurn {
     pub metadata: Option<String>,
 }
 
-/// Get what rehydration needs from a conversation in one statement.
+/// Get what rehydration needs from a tenant-owned conversation in one statement.
 ///
 /// Reading the header and the items in one statement keeps the latest turn consistent with the items. The header
 /// row carries the latest turn's `responses.metadata` in the `metadata` column that item
 /// rows use for their own. Items are ordered here rather than in SQL so the database does not sort item data.
+/// A conversation owned by another tenant is reported as missing, and only its own tenant's response can be its
+/// latest turn.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
-pub async fn get_with_items(pool: &DbPool, id: &str) -> DbResult<Option<ConversationHistory>> {
+pub async fn get_with_items(pool: &DbPool, tenant_id: &str, id: &str) -> DbResult<Option<ConversationHistory>> {
     let rows = sqlx::query(
         "SELECT conversations.id AS conversation, conversations.latest_response_id, responses.id AS turn_id, \
                 NULL AS id, NULL AS public_id, responses.metadata AS metadata, NULL AS data, \
@@ -64,14 +66,18 @@ pub async fn get_with_items(pool: &DbPool, id: &str) -> DbResult<Option<Conversa
          FROM conversations \
          LEFT JOIN responses ON responses.id = conversations.latest_response_id \
              AND responses.conversation_id = conversations.id \
-         WHERE conversations.id = $1 \
+             AND responses.tenant_id = conversations.tenant_id \
+         WHERE conversations.id = $1 AND conversations.tenant_id = $2 \
          UNION ALL \
          SELECT NULL, NULL, NULL, \
                 items.id, items.public_id, items.metadata, items.data, \
                 items.created_at, items.conversation_id, items.seq, items.tenant_id \
-         FROM items WHERE items.conversation_id = $1",
+         FROM items \
+         JOIN conversations ON conversations.id = items.conversation_id \
+         WHERE items.conversation_id = $1 AND conversations.tenant_id = $2",
     )
     .bind(id)
+    .bind(tenant_id)
     .fetch_all(pool)
     .await?;
     let mut header = None;

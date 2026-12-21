@@ -791,13 +791,22 @@ pub fn query_params_as_json(uri: &axum::http::Uri) -> serde_json::Value {
 /// Persist a turn without a response snapshot.
 pub async fn persist_turn(
     store: &ConversationStore,
+    tenant_id: &str,
     conversation_id: &str,
     response_id: &str,
     items: Vec<InOutItem>,
     metadata: &ResponseMetadata,
 ) -> StoreResult<()> {
-    let checkpoint = store.rehydrate(conversation_id).await?.checkpoint;
+    let checkpoint = store.rehydrate(tenant_id, conversation_id).await?.checkpoint;
     store
-        .persist(conversation_id, &checkpoint, response_id, items, None, metadata)
+        .persist(
+            tenant_id,
+            conversation_id,
+            &checkpoint,
+            response_id,
+            items,
+            None,
+            metadata,
+        )
         .await
 }
