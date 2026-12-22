@@ -245,6 +245,7 @@ async fn finish_background(
 /// has run no tool search yet, and background mode runs no multi-agent tree.
 fn queued_metadata(ctx: &RequestContext) -> ResponseMetadata {
     ResponseMetadata {
+        serving_lifecycle: None,
         multi_agent_tree: None,
         model: ctx.enriched_request.model.clone(),
         previous_response_id: ctx.original_request.previous_response_id.clone(),
@@ -263,6 +264,7 @@ fn prepare_metadata(ctx: &mut RequestContext, tool_search_metadata: Option<ToolS
         None => (ctx.enriched_request.tools.take(), None),
     };
     ResponseMetadata {
+        serving_lifecycle: ctx.serving_lifecycle.take(),
         multi_agent_tree: ctx.multi_agent_tree.take().map(ValidatedTreeCheckpoint::into_snapshot),
         model: std::mem::take(&mut ctx.enriched_request.model),
         previous_response_id: ctx.original_request.previous_response_id.clone(),

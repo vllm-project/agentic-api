@@ -41,6 +41,10 @@ pub struct CompactRequest {
     #[serde(default)]
     pub cache_salt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety_identifier: Option<String>,
     /// Compatibility fields sent by current SDK and Codex clients.
     #[serde(flatten)]
@@ -93,7 +97,7 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
 
 impl RequestPayload {
     /// The settings a compaction summary request keeps from this request: the model, instructions, prompt-cache
-    /// settings, `cache_salt` and service tier. It offers no tools and stores nothing.
+    /// settings, serving hints, `cache_salt` and service tier. It offers no tools and stores nothing.
     #[must_use]
     pub fn summary_settings(&self) -> Self {
         Self {
@@ -105,6 +109,8 @@ impl RequestPayload {
             prompt_cache_options: self.prompt_cache_options,
             service_tier: self.service_tier,
             cache_salt: self.cache_salt.clone(),
+            priority: self.priority,
+            session_id: self.session_id.clone(),
             ..Self::default()
         }
     }

@@ -20,6 +20,7 @@ serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 vllm-chat.workspace = true
 vllm-engine-core-client.workspace = true
 vllm-llm.workspace = true

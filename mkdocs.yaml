@@ -117,6 +117,8 @@ nav:
     - Codex Desktop: guides/codex-desktop.md
     - NVIDIA Dynamo Upstream: guides/dynamo-upstream.md
     - SGLang Upstream: guides/sglang-upstream.md
+    - Serving hints: guides/serving-hints.md
+    - Serving-hint benchmark: guides/serving-hints-benchmark.md
   - Developing:
     - Getting Started: developing/getting-started.md
     - Releases: developing/releases.md

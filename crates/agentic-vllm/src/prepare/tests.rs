@@ -64,6 +64,20 @@ fn prepare_request(fields: Value) -> Result<ChatRequest> {
 }
 
 #[test]
+fn serving_identity_and_native_priority_reach_the_direct_runtime() {
+    for priority in [i32::MIN, -95, 0, 65, i32::MAX] {
+        let chat =
+            prepare_request(json!({"priority":priority, "session_id":"session-a", "cache_salt":"user-a"})).unwrap();
+        assert_eq!(chat.priority, priority);
+        assert_eq!(chat.session_id.as_deref(), Some("session-a"));
+        assert_eq!(chat.cache_salt.as_deref(), Some("user-a"));
+    }
+    let chat = prepare_request(json!({})).unwrap();
+    assert_eq!(chat.priority, 0);
+    assert!(chat.session_id.is_none());
+}
+
+#[test]
 fn json_object_selects_constrained_decoding_and_plain_text_does_not() {
     let plain = prepare_request(json!({"text":{"format":{"type":"text"}}})).unwrap();
     assert!(plain.sampling_params.structured_outputs.is_none());

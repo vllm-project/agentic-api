@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use agentic_core::executor::error::{ExecutorError, ExecutorResult};
@@ -9,15 +10,18 @@ use agentic_core::executor::inference::direct::{DirectInferenceBackend, EventStr
 use agentic_core::types::ServiceTier;
 use agentic_core::types::model_capabilities::{InputModalities, ModelCapabilities};
 use agentic_core::types::request_response::UpstreamRequest;
+use futures::TryStreamExt;
 use futures::future::BoxFuture;
 use http::StatusCode;
 use tokio::sync::watch;
-use vllm_chat::{ChatLlm, Error as ChatError, LoadModelBackendsOptions, load_model_backends};
+use vllm_chat::{ChatLlm, Error as ChatError, ErrorKind, LoadModelBackendsOptions, load_model_backends};
+use vllm_engine_core_client::protocol::kv_hints::KvHintsEnvelope;
 use vllm_engine_core_client::{EngineCoreClient, EngineCoreClientConfig};
 use vllm_llm::EngineCoreLlm;
-use vllm_text::{Error as TextError, TextLlm, TokenIdsError};
+use vllm_text::TextLlm;
 
-use crate::model_config::ModelConfig;
+use crate::model_config::{ModelConfig, model_registry};
+use crate::retention::RetentionUpdate;
 use crate::{Result, events, prepare};
 
 /// Shared tokenizer, renderer, output parsers, and engine client for one model.
@@ -49,10 +53,7 @@ impl VllmBackend {
     /// Returns tokenizer, renderer, or engine-handshake failures.
     pub async fn connect_recipe(engine: EngineCoreClientConfig, recipe: &ModelConfig) -> Result<Self> {
         recipe.validate().map_err(backend_error)?;
-        let chat = connect_model(&recipe.model, engine, recipe.frontend_options())
-            .await?
-            .with_tool_call_parser(recipe.tool_call_parser.clone())
-            .with_reasoning_parser(recipe.reasoning_parser.clone());
+        let chat = connect_model(&recipe.model, engine, recipe.frontend_options()).await?;
         Ok(Self::from_chat(chat))
     }
 
@@ -119,7 +120,9 @@ async fn connect_model(
     engine: EngineCoreClientConfig,
     model: LoadModelBackendsOptions,
 ) -> Result<ChatLlm> {
-    let loaded = load_model_backends(model_id, model).await.map_err(backend_error)?;
+    let loaded = load_model_backends(model_id, model, &model_registry())
+        .await
+        .map_err(backend_error)?;
     let served_model_name = engine.model_name.clone();
     let client = EngineCoreClient::connect(engine).await.map_err(backend_error)?;
     let chat = ChatLlm::new(
@@ -132,10 +135,21 @@ async fn connect_model(
 impl DirectInferenceBackend for VllmBackend {
     fn generate<'a>(
         &'a self,
-        request: UpstreamRequest<'a>,
+        mut request: UpstreamRequest<'a>,
         control: GenerationControl,
     ) -> BoxFuture<'a, ExecutorResult<EventStream>> {
         Box::pin(async move {
+            // The shared chat facade currently initializes TextRequest.kv_hints
+            // to None. Its public preparation API lets us attach the typed
+            // engine envelope without duplicating rendering or output parsing.
+            let mut kv_hints = request
+                .kv_hints
+                .as_ref()
+                .map(|hints| serde_json::to_value(hints).and_then(serde_json::from_value::<KvHintsEnvelope>))
+                .transpose()
+                .map_err(backend_error)?;
+            let retention = RetentionUpdate::prepare(&mut request, kv_hints.as_mut(), &control.request_id)
+                .map_err(|error| *error)?;
             let request = prepare::chat_request(
                 request,
                 &control.request_id,
@@ -148,9 +162,17 @@ impl DirectInferenceBackend for VllmBackend {
                 () = control.cancellation.cancelled() => {
                     return Err(ExecutorError::StreamError("direct inference cancelled".to_owned()));
                 }
-                result = self.chat.chat(request) => result.map_err(request_error)?,
+                result = async {
+                    let mut prepared = self.chat.request_processor()
+                        .prepare(request, NonZeroU32::MIN, self.chat.text().request_processor()).await?;
+                    prepared.text_request.kv_hints = kv_hints;
+                    let output = prepared.output_processors.pop()
+                        .expect("one output processor for one prepared sample");
+                    let decoded = self.chat.text().generate(prepared.text_request).await?;
+                    output.process(Box::pin(decoded.map_err(ChatError::from)))
+                } => result.map_err(request_error)?,
             };
-            Ok(events::convert(stream, control, Arc::clone(&self.chat)))
+            Ok(events::convert(stream, control, Arc::clone(&self.chat), retention))
         })
     }
 }
@@ -164,16 +186,11 @@ pub(crate) fn backend_error(error: impl std::error::Error + Send + Sync + 'stati
 }
 
 fn request_error(error: ChatError) -> ExecutorError {
-    let (status, param) = if error.is_request_validation_error() {
-        let param = match &error {
-            ChatError::Text(TextError::TokenIds(TokenIdsError::OutOfVocab { parameter, .. })) => Some(*parameter),
-            _ => error.param(),
-        };
-        (StatusCode::BAD_REQUEST, param)
-    } else if error.is_unavailable() {
-        (StatusCode::SERVICE_UNAVAILABLE, None)
-    } else {
-        return backend_error(error);
+    let (status, param) = match error.kind() {
+        ErrorKind::InvalidRequest { param } => (StatusCode::BAD_REQUEST, param),
+        ErrorKind::Unprocessable => (StatusCode::UNPROCESSABLE_ENTITY, None),
+        ErrorKind::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, None),
+        ErrorKind::Internal => return backend_error(error),
     };
     ExecutorError::DirectInference {
         status,

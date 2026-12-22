@@ -98,6 +98,10 @@ vllm serve Qwen/Qwen3-30B-A3B-FP8 \
 ```
 
 [NVIDIA Dynamo](docs/guides/dynamo-upstream.md) and [SGLang](docs/guides/sglang-upstream.md) upstreams work too.
+Responses requests can carry [serving hints](docs/guides/serving-hints.md) for priority,
+cache salt, and session identity on vLLM, with an opt-in lifecycle policy that
+derives KV retention priorities and TTLs from observed tool waits on compatible engines.
+Native deployments can refine retention using [per-tool wait history](docs/guides/serving-hints.md#per-tool-history).
 
 **2. Start Agentic API** in front of it. Web search is optional; pick a [provider](docs/guides/web-search.md) and set its key:
 

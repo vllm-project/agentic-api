@@ -1,6 +1,16 @@
-//! The mode/TTL subset of the upstream prompt-cache contract.
+//! Upstream prompt-cache options and legacy retention policy.
 
 use serde::{Deserialize, Deserializer, Serialize};
+
+/// Legacy upstream prompt-cache retention policy. Cache lifetime remains upstream-owned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum PromptCacheRetention {
+    #[serde(rename = "in_memory")]
+    InMemory,
+    #[serde(rename = "24h")]
+    TwentyFourHours,
+}
 
 /// Where the upstream selects prompt-cache breakpoints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

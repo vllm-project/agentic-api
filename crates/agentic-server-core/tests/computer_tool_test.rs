@@ -38,6 +38,7 @@ fn context() -> RequestContext {
     let request = request(true);
     RequestContext {
         multi_agent_tree: None,
+        serving_lifecycle: None,
         original_request: request.clone(),
         enriched_request: request,
         new_input_items: Vec::new(),

@@ -1,7 +1,11 @@
 //! Synthetic client discovery and custom-tool continuations; no recorded fixtures.
 use super::*;
 use crate::executor::ExecutorError;
+use crate::executor::rehydrate::rehydrate;
 use crate::tool::ToolError;
+use crate::types::model_capabilities::{ModelCapabilities, ModelOverride};
+use crate::types::serving_policy::{ServingHintPolicy, ServingWaitKind};
+use std::collections::BTreeMap;
 
 fn weather() -> Value {
     json!({"type":"function","name":"get_weather","defer_loading":true,
@@ -267,8 +271,22 @@ fn continuation(previous: &str, stream: bool, input: Value) -> RequestPayload {
 
 #[tokio::test]
 async fn client_tools_preserve_ownership_discovery_and_namespace_across_continuations() {
-    for stream in [false, true] {
+    for (stream, policy) in [
+        (false, None),
+        (true, None),
+        (false, Some(ServingHintPolicy::Lifecycle)),
+        (true, Some(ServingHintPolicy::Lifecycle)),
+    ] {
         let (exec, server) = setup().await;
+        let mut configured = (*exec).clone();
+        configured.model_capabilities = ModelCapabilities::new(BTreeMap::from([(
+            "test".into(),
+            ModelOverride {
+                serving_hint_policy: policy,
+                ..Default::default()
+            },
+        )]));
+        let exec = Arc::new(configured);
         let work = async {
             let first = response(RequestPayload {
                 model: "test".into(), store: true, stream,
@@ -295,6 +313,9 @@ async fn client_tools_preserve_ownership_discovery_and_namespace_across_continua
                 _ => None,
             }).collect();
             assert_eq!(outputs.len(), 4, "{:#?}", first.output);
+            if policy.is_some() {
+                assert_serving_wait(&first.id, &exec, 0, true).await;
+            }
             assert_invalid_batches_are_rejected(&exec, &first.id, &outputs).await;
             // Resolve outputs in a different order from the agents' calls.
             let second = response(
@@ -323,10 +344,16 @@ async fn client_tools_preserve_ownership_discovery_and_namespace_across_continua
                 })
                 .collect();
             assert_eq!(function_outputs.len(), 2);
+            if policy.is_some() {
+                assert_serving_wait(&second.id, &exec, 1, true).await;
+            }
             let final_request = continuation(&second.id, stream, json!(function_outputs));
             for request in [final_request.clone(), final_request] {
                 let last = response(request, exec.clone()).await;
                 assert_eq!(last.status, "completed");
+                if policy.is_some() {
+                    assert_serving_wait(&last.id, &exec, 2, false).await;
+                }
                 assert!(last.output.iter().any(|item| matches!(item,OutputItem::Message(message)
                     if message.agent.as_ref().unwrap().agent_name == "/root"
                     && message.content.iter().any(|content| content.text() == "all three jobs finished"))));
@@ -421,4 +448,28 @@ async fn root_discovery_is_inherited_by_children_without_repeating_execution() {
         server.abort();
         result.unwrap();
     }
+}
+
+/// Read the stored tree through the normal continuation path. Weather issues two
+/// synchronous search calls in its first round; they must count as one batch wait.
+async fn assert_serving_wait(previous: &str, exec: &ExecutionContext, samples: u32, waiting: bool) {
+    let ctx = rehydrate(continuation(previous, false, json!([])), exec, None)
+        .await
+        .unwrap();
+    let snapshot = ctx.multi_agent_tree.unwrap().into_snapshot();
+    let child = snapshot
+        .agents
+        .iter()
+        .find(|agent| agent.identity.to_string() == "/root/weather")
+        .unwrap();
+    let state = child
+        .serving_lifecycle
+        .as_ref()
+        .expect("opt-in lifecycle state persists");
+    assert_eq!(state.tool_wait_samples, samples);
+    assert_eq!(
+        state.wait.map(|wait| wait.kind),
+        waiting.then_some(ServingWaitKind::ClientTools)
+    );
+    assert_eq!(state.observed_tool_wait_ms.is_some(), samples > 0);
 }
