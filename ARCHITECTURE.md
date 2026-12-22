@@ -646,7 +646,9 @@ items, including tool status and error, are stored as their typed client-facing 
 item metadata retains only the input/output kind. Initial historical context remains available to
 inference; trailing user input becomes the first public session item. A conditional terminal
 transaction publishes pending items and completes the turn. Cancellation targets the turn
-active at admission and is retired in that terminal transaction. Deletion removes queued
+active at admission and is retired in that terminal transaction, together with queued tool
+results addressed to the finished turn. Queued messages retain their order for the next
+turn, and request keys remain available for idempotent retries. Deletion removes queued
 input and session history while retaining the resource tombstone needed for idempotent
 deletion and the provider's deleted-resource error.
 

@@ -11,6 +11,15 @@ fn test_claim() -> Claim<'static> {
     }
 }
 
+async fn finish(pool: &DbPool, completion: TurnCompletion<'_>) -> DbResult<bool> {
+    let mut tx = pool.begin().await?;
+    let finished = finish_in_tx(&mut tx, completion).await?;
+    if finished {
+        tx.commit().await?;
+    }
+    Ok(finished)
+}
+
 fn state(tenant: &str, revision: i64, status: &str) -> AgentSession {
     AgentSession {
         id: "sess_test".into(),
@@ -83,7 +92,7 @@ async fn admission_contract(pool: Arc<DbPool>) {
             expected
         );
     }
-    assert_eq!(pending(&pool, "sess_test").await.unwrap().len(), 1);
+    assert_eq!(pending(pool.as_ref(), "sess_test").await.unwrap().len(), 1);
     sqlx::query("INSERT INTO items (id, public_id, metadata, data, created_at, tenant_id, session_id, turn_id, agent_id, session_visibility, seq) VALUES ('row_test', 'msg_test', '{}', '{}', 1, 'owner', 'sess_test', 'turn_test', 'agent_test', 'pending', 0)")
         .execute(pool.as_ref()).await.unwrap();
     let idle = state("owner", 1, "idle");
@@ -181,7 +190,7 @@ async fn rollback_contract(pool: Arc<DbPool>) {
         .await
         .is_err()
     );
-    assert!(pending(&pool, "sess_test").await.unwrap().is_empty());
+    assert!(pending(pool.as_ref(), "sess_test").await.unwrap().is_empty());
     let session = agent_session::get(&pool, "sess_test", "owner").await.unwrap().unwrap();
     assert_eq!(session.revision, 1);
     assert_eq!(session.status, "idle");
@@ -214,7 +223,7 @@ async fn cancel_contract(pool: Arc<DbPool>) {
         Admission::Accepted
     );
     // The worker reads an empty queue; cancellation arrives before the terminal commit.
-    assert!(pending(&pool, "sess_test").await.unwrap().is_empty());
+    assert!(pending(pool.as_ref(), "sess_test").await.unwrap().is_empty());
     assert_eq!(
         admit(
             &pool,
@@ -247,7 +256,7 @@ async fn cancel_contract(pool: Arc<DbPool>) {
         .unwrap()
     );
     assert!(!cancel_requested(&pool, "sess_test", "turn_test").await.unwrap());
-    let queued = pending(&pool, "sess_test").await.unwrap();
+    let queued = pending(pool.as_ref(), "sess_test").await.unwrap();
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].payload.as_deref(), Some("followup"));
     assert!(queued[0].cancel_turn_id.is_none());
@@ -288,7 +297,7 @@ async fn cancel_contract(pool: Arc<DbPool>) {
     );
     assert!(!cancel_requested(&pool, "sess_test", "turn_next").await.unwrap());
     assert_eq!(
-        pending(&pool, "sess_test").await.unwrap()[0].payload.as_deref(),
+        pending(pool.as_ref(), "sess_test").await.unwrap()[0].payload.as_deref(),
         Some("next message")
     );
 }

@@ -247,8 +247,9 @@ impl AgentStore {
         turn: &SessionTurn,
         require_empty: bool,
     ) -> StoreResult<bool> {
-        Ok(agent_session_request::finish(
-            self.pool()?,
+        let mut tx = self.pool()?.begin().await?;
+        if !agent_session_request::finish_in_tx(
+            &mut tx,
             TurnCompletion {
                 state: &AgentSession::try_from((session, tenant, revision))?,
                 turn: &AgentSessionTurn::try_from(turn)?,
@@ -256,7 +257,29 @@ impl AgentStore {
                 owner: &self.owner,
             },
         )
-        .await?)
+        .await?
+        {
+            return Ok(false);
+        }
+        // Admission holds this same parent lock. Retire results addressed to the terminal
+        // turn, preserving queued messages and the request keys used for idempotency.
+        if !require_empty {
+            for row in agent_session_request::pending(&mut *tx, &session.id).await? {
+                let mut pending = PendingSessionRequest::try_from(row)?;
+                let before = pending.input.events.len();
+                pending.input.events.retain(
+                    |event| !matches!(event, SessionInputEvent::ToolResult { turn_id, .. } if turn_id == &turn.id),
+                );
+                if pending.input.events.len() != before {
+                    let payload = (!pending.input.events.is_empty())
+                        .then(|| String::try_from(&pending.input))
+                        .transpose()?;
+                    agent_session_request::set_payload_in_tx(&mut tx, &pending.id, payload.as_deref()).await?;
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     pub(crate) async fn admitted(&self, session: &str, key: &str) -> StoreResult<bool> {

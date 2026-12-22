@@ -3,6 +3,8 @@
 mod execution;
 mod input;
 mod runtime;
+#[cfg(test)]
+mod tests;
 
 use http::HeaderMap;
 use serde_json::Error as JsonError;

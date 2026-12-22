@@ -2,8 +2,9 @@
 
 use super::agent_session::{self, AgentSession, AgentSessionTurn};
 use super::background::Claim;
-use crate::storage::pool::{DbPool, DbResult};
+use crate::storage::pool::{DbPool, DbResult, DbTransaction};
 use crate::storage::types::agent_session::Admission;
+use sqlx::{Any, Executor};
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct AgentSessionRequest {
@@ -81,9 +82,21 @@ pub(crate) async fn admit(pool: &DbPool, request: RequestAdmission<'_>) -> DbRes
     })
 }
 
-pub(crate) async fn pending(pool: &DbPool, session: &str) -> DbResult<Vec<AgentSessionRequest>> {
+pub(crate) async fn pending<'e, E>(executor: E, session: &str) -> DbResult<Vec<AgentSessionRequest>>
+where
+    E: Executor<'e, Database = Any>,
+{
     sqlx::query_as("SELECT id, payload, cancel_turn_id FROM agent_session_requests WHERE session_id = $1 AND (payload IS NOT NULL OR cancel_turn_id IS NOT NULL) ORDER BY id LIMIT 128")
-        .bind(session).fetch_all(pool).await
+        .bind(session).fetch_all(executor).await
+}
+
+pub(crate) async fn set_payload_in_tx(tx: &mut DbTransaction<'_>, id: &str, payload: Option<&str>) -> DbResult<()> {
+    sqlx::query("UPDATE agent_session_requests SET payload = $1 WHERE id = $2")
+        .bind(payload)
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 pub(crate) async fn acknowledge(pool: &DbPool, id: &str, owner: &str) -> DbResult<()> {
@@ -116,16 +129,16 @@ pub(crate) struct TurnCompletion<'a> {
     pub owner: &'a str,
 }
 
-pub(crate) async fn finish(pool: &DbPool, completion: TurnCompletion<'_>) -> DbResult<bool> {
-    let mut tx = pool.begin().await?;
-    agent_session::hold_execution_in_tx(&mut tx, &completion.state.id, &completion.turn.id, completion.owner).await?;
+/// The caller commits together with typed queue cleanup, or rolls back on false/error.
+pub(crate) async fn finish_in_tx(tx: &mut DbTransaction<'_>, completion: TurnCompletion<'_>) -> DbResult<bool> {
+    agent_session::hold_execution_in_tx(tx, &completion.state.id, &completion.turn.id, completion.owner).await?;
     // Lock and compare revision before observing pending input. Admission takes this same lock.
-    if !agent_session::update_in_tx(&mut tx, completion.state).await? {
+    if !agent_session::update_in_tx(tx, completion.state).await? {
         return Ok(false);
     }
     if completion.require_empty {
         let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_session_requests WHERE session_id = $1 AND (payload IS NOT NULL OR cancel_turn_id IS NOT NULL)")
-            .bind(&completion.state.id).fetch_one(&mut *tx).await?;
+            .bind(&completion.state.id).fetch_one(&mut **tx).await?;
         if pending != 0 {
             return Ok(false);
         }
@@ -135,16 +148,15 @@ pub(crate) async fn finish(pool: &DbPool, completion: TurnCompletion<'_>) -> DbR
     )
     .bind(&completion.state.id)
     .bind(&completion.turn.id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     sqlx::query(
         "UPDATE items SET session_visibility = 'published' WHERE turn_id = $1 AND session_visibility = 'pending'",
     )
     .bind(&completion.turn.id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    agent_session::write_turn_in_tx(&mut tx, completion.turn).await?;
-    tx.commit().await?;
+    agent_session::write_turn_in_tx(tx, completion.turn).await?;
     Ok(true)
 }
 
