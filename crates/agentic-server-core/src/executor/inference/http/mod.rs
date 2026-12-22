@@ -6,6 +6,7 @@
 use crate::types::request_response::UpstreamRequest;
 use crate::utils::common::serialize_to_string;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_stream::stream;
@@ -22,6 +23,38 @@ use crate::proxy::processed_response_headers;
 pub(crate) enum UpstreamHeaders {
     Bearer(String),
     Forwarded(http::HeaderMap),
+}
+
+/// Map the gateway's session field to Dynamo's canonical header. An explicit
+/// incoming canonical header takes precedence; authentication remains intact.
+pub(in crate::executor) fn with_dynamo_session(
+    headers: Option<Arc<UpstreamHeaders>>,
+    session_id: Option<&str>,
+) -> ExecutorResult<Option<Arc<UpstreamHeaders>>> {
+    let Some(session_id) = session_id else {
+        return Ok(headers);
+    };
+    let mut forwarded = match headers.as_deref() {
+        Some(UpstreamHeaders::Forwarded(existing)) => {
+            if existing.contains_key("x-dynamo-session-id") {
+                return Ok(headers);
+            }
+            existing.clone()
+        }
+        Some(UpstreamHeaders::Bearer(key)) => {
+            let mut forwarded = http::HeaderMap::new();
+            let mut value = http::HeaderValue::from_str(&format!("Bearer {key}"))
+                .map_err(|_| ExecutorError::InvalidRequest("invalid upstream authorization header".into()))?;
+            value.set_sensitive(true);
+            forwarded.insert(http::header::AUTHORIZATION, value);
+            forwarded
+        }
+        None => http::HeaderMap::new(),
+    };
+    let value = http::HeaderValue::from_str(session_id)
+        .map_err(|_| ExecutorError::InvalidRequest("session_id must be a valid Dynamo HTTP header value".into()))?;
+    forwarded.insert("x-dynamo-session-id", value);
+    Ok(Some(Arc::new(UpstreamHeaders::Forwarded(forwarded))))
 }
 
 fn llm_transport_error(is_timeout: bool) -> ExecutorError {

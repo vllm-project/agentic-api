@@ -10,6 +10,7 @@ pub mod model_capabilities;
 mod parameters;
 pub use parameters::{ReasoningEffortLevel, RequestField, ServiceTier};
 pub mod request_response;
+pub mod serving_policy;
 pub mod tools;
 
 pub use conversations::{

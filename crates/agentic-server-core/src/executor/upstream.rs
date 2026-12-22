@@ -3,7 +3,7 @@ use futures::StreamExt;
 use crate::executor::accumulator::Validation;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::direct::{self, DirectInferenceBackend};
-use crate::executor::inference::http::encode_request;
+use crate::executor::inference::http::{encode_request, with_dynamo_session};
 use crate::executor::inference::{fetch_response_json, response_lines, send_request};
 use crate::executor::multi_agent::collaboration;
 use crate::executor::pipeline::AgentPipeline;
@@ -13,7 +13,8 @@ use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::TranslationContext;
 use crate::tool::{McpDiscoveryState, ToolRegistry, ToolSearchState};
 use crate::types::io::{AllowedTool, InputItem, InputMessage, MultiAgentAction, ToolChoice};
-use crate::types::request_response::{ResponsePayload, UpstreamRequest, UpstreamTool};
+use crate::types::request_response::{ResponsePayload, ServingHintsBackend, UpstreamRequest, UpstreamTool};
+use crate::types::serving_policy::ServingLifecycleState;
 use crate::utils::common::serialized_size_up_to;
 use std::sync::Arc;
 
@@ -79,7 +80,79 @@ pub async fn upstream_request(
 ) -> ExecutorResult<String> {
     // The split (llm-d) flow lowers here without the executor's preparation or MCP discovery.
     ctx.validate_function_tool_choice(McpDiscoveryState::Discovered)?;
-    encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld).await?)
+    encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld, &ctx.response_id).await?)
+}
+
+fn apply_serving_policy<'a>(
+    exec_ctx: &ExecutionContext,
+    ctx: &'a RequestContext,
+    request: &mut UpstreamRequest<'a>,
+    retention_owner: &'a str,
+) {
+    if let Some(policy) = exec_ctx
+        .model_capabilities
+        .for_model(request.model)
+        .and_then(|model| model.serving_hint_policy)
+    {
+        let empty = ServingLifecycleState::default();
+        let state = ctx.serving_lifecycle.as_ref().unwrap_or(&empty);
+        let offers_tools = request.tools.as_ref().is_some_and(|tools| !tools.is_empty())
+            && request.tool_choice.as_ref() != Some(&ToolChoice::None);
+        let backend = exec_ctx
+            .model_capabilities
+            .for_model(request.model)
+            .and_then(|model| model.serving_hints_backend);
+        // Dynamo needs the priority before generation, when only a forced function is known.
+        let decision = if backend == Some(ServingHintsBackend::Dynamo)
+            && offers_tools
+            && let Some(ToolChoice::Function { name, .. }) = &request.tool_choice
+        {
+            let history = state.tool_retention();
+            let timing = history.timing(name.as_str());
+            tracing::info!(target: "agentic_api::serving_hints", response_id = %ctx.response_id,
+                history_samples = timing.samples, median_ms = timing.median_ms,
+                "Dynamo function history");
+            history.decision(timing)
+        } else {
+            state.decision(offers_tools)
+        };
+        let native_priority = if backend == Some(ServingHintsBackend::Dynamo) {
+            request
+                .nvext
+                .as_ref()
+                .and_then(|value| value.agent_hints.as_ref())
+                .and_then(|hints| hints.priority)
+        } else {
+            None
+        };
+        let explicit = native_priority.or(request.priority);
+        // Only gateway-generated, bounded scores are translated. Explicit values
+        // already use the selected backend's native scheduling polarity.
+        let priority = if matches!(
+            backend,
+            Some(ServingHintsBackend::Vllm | ServingHintsBackend::VllmKvHints)
+        ) {
+            -decision.priority
+        } else {
+            decision.priority
+        };
+        if explicit.is_none() {
+            request.priority = Some(priority);
+            if backend == Some(ServingHintsBackend::VllmKvHints) {
+                let history = (offers_tools && exec_ctx.direct_inference.is_some()).then(|| state.tool_retention());
+                request.apply_vllm_retention_hints(decision, &ctx.response_id, retention_owner, history);
+            }
+        }
+        tracing::info!(target: "agentic_api::serving_hints", response_id = %ctx.response_id,
+            policy = ?policy, computed_priority = decision.priority, effective_priority = explicit.unwrap_or(priority),
+            expected_wait_ms = decision.expected_tool_wait_ms,
+            retention_intent_ms = (backend == Some(ServingHintsBackend::VllmKvHints)).then_some(decision.retention_duration_ms),
+            resumed = decision.resumed,
+            retention_update_sent = request.kv_hints.is_some() || request.extra.contains_key("kv_hints"),
+            "serving decision");
+    }
+    // Wire projection preserves caller values and applies legacy defaults only when unset.
+    request.apply_serving_hints(exec_ctx.model_capabilities.for_model(request.model));
 }
 
 async fn model_request<'a>(
@@ -88,6 +161,7 @@ async fn model_request<'a>(
     stream: bool,
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
+    retention_owner: &'a str,
 ) -> ExecutorResult<UpstreamRequest<'a>> {
     let files = exec_ctx.file_handler.resolve(&ctx.enriched_request.input).await?;
     let mut request = ctx.enriched_request.to_upstream_request(stream, &files)?;
@@ -116,6 +190,7 @@ async fn model_request<'a>(
     if withheld.is_some() {
         keep_offered_tool_choice(&mut request);
     }
+    apply_serving_policy(exec_ctx, ctx, &mut request, retention_owner);
     if let Some(guidance) = guidance {
         request.input.to_mut().push(InputItem::Message(guidance.clone()));
     }
@@ -171,6 +246,7 @@ fn round_model_request<'a>(
         stream,
         agent.agent_guidance(),
         withheld,
+        agent.retention_owner(),
     ))
 }
 
@@ -183,13 +259,14 @@ pub(super) async fn fetch_blocking_payload(
     if let Some(backend) = &exec_ctx.direct_inference {
         return fetch_direct_payload(agent, exec_ctx, backend, registry, 0, response_budget).await;
     }
-    let upstream_json = encode_request(&round_model_request(agent, exec_ctx, registry, false)?.await?)?;
-    let auth = agent.upstream_headers().map(Arc::as_ref);
+    let request = round_model_request(agent, exec_ctx, registry, false)?.await?;
+    let upstream_json = encode_request(&request)?;
+    let auth = with_dynamo_session(agent.upstream_headers().cloned(), request.dynamo_session_id)?;
     let (body, _) = fetch_response_json(
         upstream_json,
         &exec_ctx.responses_url(),
         &exec_ctx.client,
-        auth,
+        auth.as_deref(),
         exec_ctx.responses_config.max_upstream_json_bytes,
     )
     .await?;
@@ -250,8 +327,9 @@ pub(super) async fn fetch_stream_payload(
     if let Some(backend) = &exec_ctx.direct_inference {
         return fetch_direct_payload(agent, exec_ctx, backend, registry, output_offset, Some(response_budget)).await;
     }
-    let upstream_json = encode_request(&round_model_request(agent, exec_ctx, registry, true)?.await?)?;
-    let auth = agent.upstream_headers().cloned();
+    let request = round_model_request(agent, exec_ctx, registry, true)?.await?;
+    let upstream_json = encode_request(&request)?;
+    let auth = with_dynamo_session(agent.upstream_headers().cloned(), request.dynamo_session_id)?;
     // Keep sending lazy so the pipeline can cancel header waits at a steering boundary.
     let lines = async_stream::try_stream! {
         let resp = send_request(
@@ -682,6 +760,7 @@ pub(super) mod tests {
             ..Default::default()
         };
         RequestContext {
+            serving_lifecycle: None,
             multi_agent_tree: None,
             original_request: request.clone(),
             enriched_request: request,

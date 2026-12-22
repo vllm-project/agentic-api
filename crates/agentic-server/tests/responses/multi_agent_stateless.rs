@@ -198,6 +198,7 @@ async fn assert_reference_contract(mode: &str, actual_turns: &[Value]) {
             let stream: String = chunks.iter().map(|chunk| chunk.as_str().unwrap()).collect();
             let original_request: RequestPayload = deserialize_from_value(turn["request"]["body"].clone()).unwrap();
             let context = RequestContext {
+                serving_lifecycle: None,
                 enriched_request: original_request.clone(),
                 original_request,
                 multi_agent_tree: None,

@@ -22,6 +22,7 @@ fn request_context() -> RequestContext {
     }))
     .expect("valid request");
     RequestContext {
+        serving_lifecycle: None,
         multi_agent_tree: None,
         original_request: request.clone(),
         enriched_request: request,

@@ -403,12 +403,16 @@ retries, reject stale updates, and expire abandoned hints. A failed notification
 
 Each directive needs an idempotency ID, target incarnation/extent, expiry, and an accepted/deferred/rejected result with
 a reason and effective limits. Accepted intent is not proof of residency or completed transfer. The control plane must
-handle lost acknowledgements and expire stale directives. Retention during a tool pause requires a real control path
-that works without an active generation. A request-attached field alone cannot implement that behavior.
+handle lost acknowledgements and expire stale directives. Updating retention during an existing tool pause requires
+a control path that works without an active generation. A completion-time request directive can establish bounded
+retention before the pause, but cannot update it after the request has finished.
 
 The vLLM KV hints envelope currently carries versioned action identifiers with opaque payloads. Core should expose
-only agreed typed actions. The pinned chat preparation sets `kv_hints: None`; envelope availability does not establish
-chat propagation or retention support. The [Session Control experiment](https://github.com/llm-d/llm-d-router/issues/2003)
+only agreed typed actions. Chat preparation initializes `kv_hints: None`; the native adapter attaches the gateway's
+typed retention envelope to the prepared text request before EngineCore submission. The workspace uses
+`1d73d5fae37d0b126365d1712760407f6f23d809` from [vLLM PR #38514](https://github.com/vllm-project/vllm/pull/38514)
+for its completion-time retention action. This does not add an idle-session control channel.
+The [Session Control experiment](https://github.com/llm-d/llm-d-router/issues/2003)
 is a distinct worker-pinned profile, not evidence that vLLM soft retention is implemented.
 
 ### Representative sequences
@@ -487,7 +491,7 @@ records commands and the reference scenarios. This does not qualify a reasoning 
 slow consumer or engine-side cancellation/failure by itself.
 
 The follow-up CUDA qualification uses Qwen3-0.6B revision `c1899de289a04d12100db370d81485cdf75e47ca`, the
-Python vLLM wheel at the workspace's `f2f9edcac` pin, PyTorch 2.14.0/CUDA 13.0, Transformers 5.23.0 and
+Python vLLM wheel at the recorded `f2f9edcac` revision, PyTorch 2.14.0/CUDA 13.0, Transformers 5.23.0 and
 XGrammar 0.2.9 on an A800 80 GiB GPU. Native uses `qwen3_json`/`qwen3` parsers; HTTP uses `hermes`/`qwen3`.
 The [native qualification guide](https://github.com/vllm-project/agentic-api/blob/main/crates/agentic-server-native/tests/cassettes/README.md)
 records the model recipe, runner and capture format. Four captures cover the same ten exchanges per mode/transport:

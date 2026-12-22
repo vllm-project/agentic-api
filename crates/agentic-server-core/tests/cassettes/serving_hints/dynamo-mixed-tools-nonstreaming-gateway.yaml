@@ -1,0 +1,1847 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      cache_salt: recording-user
+      session_id: recording-team
+      tools:
+      - type: web_search
+        search_context_size: low
+      input: Search the web once for 'NVIDIA Dynamo agent hints priority'. Request
+        only one result, then report its URL. Do not open additional pages.
+      chat_template_kwargs:
+        enable_thinking: false
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f40-dfe5-7300-91cd-c707b4871e7a
+      object: response
+      created_at: 1796894418
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: web_search_call
+        id: ws_2d9c028a7c7544acbe6d61a2beb475ae
+        status: completed
+        action:
+          type: search
+          query: NVIDIA Dynamo agent hints priority
+          queries:
+          - NVIDIA Dynamo agent hints priority
+          sources:
+          - url: https://docs.nvidia.com/dynamo/dev/agents/priority-scheduling
+            title: Prioritize Requests
+      - type: message
+        id: msg_bd56eeede6ac451f95afdca82cd66009
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'The URL for the result is: [https://docs.nvidia.com/dynamo/dev/agents/priority-scheduling](https://docs.nvidia.com/dynamo/dev/agents/priority-scheduling)'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 1463
+        output_tokens: 72
+        total_tokens: 1535
+        input_tokens_details:
+          cached_tokens: 455
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: web_search_preview
+        search_context_size: low
+        filters: null
+        user_location: null
+      tool_choice: auto
+      completed_at: 1796894418
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      cache_salt: recording-user
+      session_id: recording-team
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a25f40-ddd8-7743-b089-b18f5b8a8b86
+        max_num_results: 1
+      input: Search the uploaded file for the release codeword and deployment owner.
+        Report both from the search result.
+      chat_template_kwargs:
+        enable_thinking: false
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      previous_response_id: resp_01a25f40-dfe5-7300-91cd-c707b4871e7a
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+      include:
+      - file_search_call.results
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f40-e620-7793-a419-bc39dd7ddbf5
+      object: response
+      created_at: 1796894419
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: file_search_call
+        id: fs_fc_2a99b8616f514d9f9d15d4e4ad9c8b19
+        status: completed
+        queries:
+        - release codeword
+        - deployment owner
+        results:
+        - file_id: file-01a25f40-dd84-77d3-871d-7ecc9f77b31a
+          filename: release-notes.md
+          score: 0.3652261267751422
+          attributes: {}
+          text: 'Release codeword: PAPAYA-7. Deployment owner: Avery. Inventory: 17
+            green widgets.
+
+            '
+      - type: message
+        id: msg_b3ddf59a5f864a66a15647fa11de8e55
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: The release codeword is 【file-01a25f40-dd84-77d3-871d-7ecc9f77b31a】PAPAYA-7,
+            and the deployment owner is 【file-01a25f40-dd84-77d3-871d-7ecc9f77b31a】Avery.
+          annotations:
+          - type: file_citation
+            file_id: file-01a25f40-dd84-77d3-871d-7ecc9f77b31a
+            filename: release-notes.md
+            index: 24
+          - type: file_citation
+            file_id: file-01a25f40-dd84-77d3-871d-7ecc9f77b31a
+            filename: release-notes.md
+            index: 105
+          logprobs: []
+      usage:
+        input_tokens: 1068
+        output_tokens: 121
+        total_tokens: 1189
+        input_tokens_details:
+          cached_tokens: 492
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f40-dfe5-7300-91cd-c707b4871e7a
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a25f40-ddd8-7743-b089-b18f5b8a8b86
+        max_num_results: 1
+      tool_choice: auto
+      completed_at: 1796894419
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      cache_salt: recording-user
+      session_id: recording-team
+      tools:
+      - type: code_interpreter
+        container:
+          type: auto
+      input: 'Use code interpreter to run this exact Python code once: print(sum(i*i
+        for i in range(1, 8))). Then report the actual stdout.'
+      chat_template_kwargs:
+        enable_thinking: false
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      previous_response_id: resp_01a25f40-e620-7793-a419-bc39dd7ddbf5
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f40-ec2a-7260-bb0c-3c2dc4354eb6
+      object: response
+      created_at: 1796894423
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: code_interpreter_call
+        id: ci_3fcd6a41c1d14aabadea650693baec05
+        container_id: cntr_3fcd6a41c1d14aabadea650693baec05
+        code: print(sum(i*i for i in range(1, 8)))
+        status: completed
+        outputs:
+        - type: logs
+          logs: '140
+
+            '
+      - type: message
+        id: msg_9ddec9f7b37445c4897409ebb481bba2
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'The actual stdout is: 140'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 1529
+        output_tokens: 44
+        total_tokens: 1573
+        input_tokens_details:
+          cached_tokens: 796
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f40-e620-7793-a419-bc39dd7ddbf5
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: code_interpreter
+        container:
+          type: auto
+      tool_choice: auto
+      completed_at: 1796894423
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      cache_salt: recording-user
+      session_id: recording-team
+      tools:
+      - type: shell
+        environment:
+          type: local
+      input: 'Use the local shell tool exactly once with this exact action, preserving
+        the two commands and the semicolon within the second command: {"commands":
+        ["printf ''SHELL_OK\\n''", "printf ''SHELL_ERROR\\n'' >&2; exit 7"], "timeout_ms":
+        1000, "max_output_length": 4096}'
+      chat_template_kwargs:
+        enable_thinking: false
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      previous_response_id: resp_01a25f40-ec2a-7260-bb0c-3c2dc4354eb6
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f40-fb4c-7a90-bfe6-57aaa2ef01ef
+      object: response
+      created_at: 1796894424
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: shell_call
+        id: sh_a52abc5cf431452ea51e4119d90cc2f0
+        call_id: call-eac0079b-b6c8-4ed1-9177-f37563a49e5b
+        action:
+          commands:
+          - printf 'SHELL_OK\n'
+          - printf 'SHELL_ERROR\n' >&2; exit 7
+          timeout_ms: 1000
+          max_output_length: 4096
+        status: completed
+      usage:
+        input_tokens: 954
+        output_tokens: 62
+        total_tokens: 1016
+        input_tokens_details:
+          cached_tokens: 66
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f40-ec2a-7260-bb0c-3c2dc4354eb6
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: shell
+        environment:
+          type: local
+      tool_choice: auto
+      completed_at: 1796894424
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      cache_salt: recording-user
+      session_id: recording-team
+      tools:
+      - type: shell
+        environment:
+          type: local
+      input:
+      - type: shell_call_output
+        call_id: call-eac0079b-b6c8-4ed1-9177-f37563a49e5b
+        output:
+        - stdout: 'SHELL_OK
+
+            '
+          stderr: ''
+          outcome:
+            type: exit
+            exit_code: 0
+        - stdout: ''
+          stderr: 'SHELL_ERROR
+
+            '
+          outcome:
+            type: exit
+            exit_code: 7
+        max_output_length: 4096
+      - role: user
+        content: Report both real stdout/stderr and exit codes. No more tools.
+      chat_template_kwargs:
+        enable_thinking: false
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      previous_response_id: resp_01a25f40-fb4c-7a90-bfe6-57aaa2ef01ef
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+      tool_choice: none
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f41-00ea-7742-86ff-e9ce8e723e85
+      object: response
+      created_at: 1796894425
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: message
+        id: msg_dd6f3b14280e4abe90b0e58b944bfe9f
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: The first command's stdout is `SHELL_OK` with exit code 0. The second
+            command's stderr is `SHELL_ERROR` with exit code 7.
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 847
+        output_tokens: 35
+        total_tokens: 882
+        input_tokens_details:
+          cached_tokens: 17
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f40-fb4c-7a90-bfe6-57aaa2ef01ef
+      instructions: Execute the requested tool exactly once, then answer briefly using
+        its actual output.
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: shell
+        environment:
+          type: local
+      tool_choice: none
+      completed_at: 1796894425
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      input: 'Spawn exactly two subagents, alpha and beta, with fork_turns=''none''.
+
+        Give each a distinct assignment: call cache_probe for its own branch at stages
+        1, 2,
+
+        3, 4, 5, and 6 in order. Each stage must wait for the actual client tool result
+        before the
+
+        next call. After stage 6, report all six values to the parent. Children must
+        not
+
+        spawn agents. You must not perform their probes yourself. While client results
+
+        are pending, reply PENDING_CLIENT_RESULTS and keep the children for continuation;
+
+        do not wait_agent for results that the client has not supplied. Once both
+        finish,
+
+        summarize their twelve observed values. Never invent a tool result.'
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      cache_salt: recording-user
+      session_id: recording-team
+      multi_agent:
+        enabled: true
+        max_concurrent_subagents: 2
+      chat_template_kwargs:
+        enable_thinking: false
+      tools:
+      - type: function
+        name: cache_probe
+        strict: false
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+      previous_response_id: resp_01a25f41-00ea-7742-86ff-e9ce8e723e85
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f41-037b-7d22-a564-cdddc0647e79
+      object: response
+      created_at: 1796894425
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: multi_agent_call
+        id: mac_01a25f41-0bd2-7a63-a16f-4bb628e2f8c1
+        call_id: call-1ff4accf-4682-488b-9b47-aa44a043c95e
+        action: spawn_agent
+        arguments: '{"task_name":"alpha","message":"enc_BouRkIwyuATPLqjoBh6Is4wNPc6hgWWoec-HkJjzARocKE214AxgdBphsD_8hCTU4bgOjo1CF_1mWAdI4Ev67Gf0rWi54mm4AuBF4dwuHvBXqFGSJzKdE1ERvf27nRyAl33QDOkoUqzKmshmNWHcHieAPbfZLeUcuFlfHa6e_P-NBKvSa4eOZrieZM06shUBk2WECH2OZGrhHPtX5OAOrUU3DqQitFUoSAUBek2ZptsbwZAmv97mtqXBZaEQM5EDRFgpAE3wrcONBuWDU03DsJfqqOhP6Z_aDjyEKSi0","fork_turns":"none"}'
+        agent:
+          agent_name: /root
+      - type: agent_message
+        id: amsg_01a25f41-0bd2-7a63-a16f-4bd742665b70
+        author: /root
+        recipient: /root/alpha
+        content:
+        - type: encrypted_content
+          encrypted_content: enc_Blc53YV_N2vJKAdAdW9rUPGZ4rsXw79G5gE-uQKnwo1VhKI9UWXsPPiUCdf2-WhK2q-JZbN_AeJVRht1MHxfZzMFIwaGcPaffbfJE1XD0fkqniSfge7Nc3DD2Y3m3p0zsf300BGJ7eb1Ze7JBirsEO3cUZLcgYsQXtpwjzkWmO49o1XqsBhMsSZyXStrOfkh7Fe_3cbkQgkemxTAqp0ukMfBL0a2Cnll1HlnNQtY0X4fvu5Us3aWuUYsQqGlWXbnXf5g9jSIqIoE1lgd1vhDDGsTlvJhEMtvk1FWNmVr
+        agent:
+          agent_name: /root/alpha
+      - type: multi_agent_call_output
+        id: maco_01a25f41-0bd2-7a63-a16f-4bfe05be741f
+        call_id: call-1ff4accf-4682-488b-9b47-aa44a043c95e
+        action: spawn_agent
+        output:
+        - type: output_text
+          text: '{"task_name":"/root/alpha"}'
+          annotations: []
+          logprobs: []
+        agent:
+          agent_name: /root
+      - type: multi_agent_call
+        id: mac_01a25f41-0bd2-7a63-a16f-4c0337815733
+        call_id: call-6aaf8427-af50-42b9-af22-d20fd18459a6
+        action: spawn_agent
+        arguments: '{"task_name":"beta","message":"enc_by1ANX-GG1Wr5FG_hlC4-IZ9CbnQomVdbNG4Q0x-FUSvCsjLScHipYPNk-b9Q0Q7fmuoevaUx53wVYVeq9i_eMIIoGXCt1wFanf01DipHm9CFn-I4XArZzi_dDHg8wpAGWA4HbmRfdPAKukcUsshAGNVWGzXsRguCUBUPbN-0Cbc-pZjUjfbmsyiboGhxVxr16RyT-Af_hJ4zH0ep86dcxKOrpO2d0bbpQE-JW5u5aijhQ6Xu0iM4sZGY3Vc3IJqgvJ6lJyr73-uLjg6kxFXtFDk29YQA_1lPbJqJHk","fork_turns":"none"}'
+        agent:
+          agent_name: /root
+      - type: agent_message
+        id: amsg_01a25f41-0bd2-7a63-a16f-4c2c5353bc54
+        author: /root
+        recipient: /root/beta
+        content:
+        - type: encrypted_content
+          encrypted_content: enc_xfrS4gSKKqF9UwsHIO6CIjPo26qGLywjLoLCxSSZSFdpGMkB2rqaOFsatB-MGNXHca55i4YT88bl0NZBJRczkvKOBxBeLKBe-5gzFngArn0KGAvu8dHxYUvmZXfU1IoKWyre4mYXWQRd-tphEDB4weTyS0YAT29KvBjXSGUU-JAquw9YcAnl5ilznBgcZSROO_txgB37RpeEHC-BDkOTCDMU6m2cVaQnUg91i3Xc7EQ8KbfFgFi9VZZ9cuSNNQPNDc7row-IbfDPl0JTMJQnzgWyyus0ylKcJUO1GVM
+        agent:
+          agent_name: /root/beta
+      - type: multi_agent_call_output
+        id: maco_01a25f41-0bd2-7a63-a16f-4c49df500f18
+        call_id: call-6aaf8427-af50-42b9-af22-d20fd18459a6
+        action: spawn_agent
+        output:
+        - type: output_text
+          text: '{"task_name":"/root/beta"}'
+          annotations: []
+          logprobs: []
+        agent:
+          agent_name: /root
+      - type: message
+        agent:
+          agent_name: /root
+        id: msg_5ac0d2c79a0046a98d482d87d0bdb37e
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+            '
+          annotations: []
+          logprobs: []
+      - type: message
+        agent:
+          agent_name: /root
+        id: msg_a953e5aed2094ee3810a44bac1b7ff47
+        role: assistant
+        phase: final_answer
+        status: completed
+        content:
+        - type: output_text
+          text: PENDING_CLIENT_RESULTS
+          annotations: []
+          logprobs: []
+      - type: function_call
+        agent:
+          agent_name: /root/beta
+        id: fc_6751d6aa27474a649dcf8ac839fb599b
+        call_id: call-b38728ac-6cc0-41ad-bae7-0ef35b958dcb
+        name: cache_probe
+        arguments: '{"branch": "beta", "stage": 1}'
+        status: completed
+      - type: function_call
+        agent:
+          agent_name: /root/alpha
+        id: fc_8a29533dd7154141bcf4da8eb6ee827a
+        call_id: call-3fd8672d-1a2c-4fef-ae53-cbc99f9c8e7c
+        name: cache_probe
+        arguments: '{"branch": "alpha", "stage": 1}'
+        status: completed
+      usage:
+        input_tokens: 9523
+        output_tokens: 211
+        total_tokens: 9734
+        input_tokens_details:
+          cached_tokens: 4020
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f41-00ea-7742-86ff-e9ce8e723e85
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: cache_probe
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+        strict: false
+      tool_choice: auto
+      completed_at: 1796894429
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t7
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      input:
+      - type: function_call_output
+        call_id: call-b38728ac-6cc0-41ad-bae7-0ef35b958dcb
+        output: BETA_1=201
+      - type: function_call_output
+        call_id: call-3fd8672d-1a2c-4fef-ae53-cbc99f9c8e7c
+        output: ALPHA_1=101
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      cache_salt: recording-user
+      session_id: recording-team
+      multi_agent:
+        enabled: true
+        max_concurrent_subagents: 2
+      chat_template_kwargs:
+        enable_thinking: false
+      tools:
+      - type: function
+        name: cache_probe
+        strict: false
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+      previous_response_id: resp_01a25f41-037b-7d22-a564-cdddc0647e79
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f41-123b-7492-860e-145d20cfa892
+      object: response
+      created_at: 1796894429
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: function_call
+        agent:
+          agent_name: /root/beta
+        id: fc_4838d32b2f8a43b2ba58431739443533
+        call_id: call-20ddf709-fe4b-4711-9261-e83adf29c5a8
+        name: cache_probe
+        arguments: '{"branch": "beta", "stage": 2}'
+        status: completed
+      - type: function_call
+        agent:
+          agent_name: /root/alpha
+        id: fc_22274a9510404fc9862961f728b3d31d
+        call_id: call-87a34289-7aa8-43a2-af26-ec928c729763
+        name: cache_probe
+        arguments: '{"branch": "alpha", "stage": 2}'
+        status: completed
+      usage:
+        input_tokens: 3928
+        output_tokens: 52
+        total_tokens: 3980
+        input_tokens_details:
+          cached_tokens: 2220
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f41-037b-7d22-a564-cdddc0647e79
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      max_tool_calls: null
+      service_tier: default
+      tools:
+      - type: function
+        name: cache_probe
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+        strict: false
+      tool_choice: auto
+      completed_at: 1796894430
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t8
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      input:
+      - type: function_call_output
+        call_id: call-20ddf709-fe4b-4711-9261-e83adf29c5a8
+        output: BETA_2=202
+      - type: function_call_output
+        call_id: call-87a34289-7aa8-43a2-af26-ec928c729763
+        output: ALPHA_2=102
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      cache_salt: recording-user
+      session_id: recording-team
+      multi_agent:
+        enabled: true
+        max_concurrent_subagents: 2
+      chat_template_kwargs:
+        enable_thinking: false
+      tools:
+      - type: function
+        name: cache_probe
+        strict: false
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+      previous_response_id: resp_01a25f41-123b-7492-860e-145d20cfa892
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f41-1b1d-73e2-8a6e-bb3a0c1eb327
+      object: response
+      created_at: 1796894432
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: function_call
+        agent:
+          agent_name: /root/alpha
+        id: fc_7517210ed6c14b1cb7998d0f523726e9
+        call_id: call-ec0d9e55-6b27-42e1-ae87-2b4746cc798e
+        name: cache_probe
+        arguments: '{"branch": "alpha", "stage": 3}'
+        status: completed
+      - type: function_call
+        agent:
+          agent_name: /root/beta
+        id: fc_5ad01a94a2d047db8157d9d8515628af
+        call_id: call-205d8288-03da-49ed-bb11-6f823214d1f8
+        name: cache_probe
+        arguments: '{"branch": "beta", "stage": 3}'
+        status: completed
+      usage:
+        input_tokens: 4022
+        output_tokens: 52
+        total_tokens: 4074
+        input_tokens_details:
+          cached_tokens: 2314
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f41-123b-7492-860e-145d20cfa892
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      max_tool_calls: null
+      service_tier: default
+      tools:
+      - type: function
+        name: cache_probe
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+        strict: false
+      tool_choice: auto
+      completed_at: 1796894433
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t9
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      input:
+      - type: function_call_output
+        call_id: call-ec0d9e55-6b27-42e1-ae87-2b4746cc798e
+        output: ALPHA_3=103
+      - type: function_call_output
+        call_id: call-205d8288-03da-49ed-bb11-6f823214d1f8
+        output: BETA_3=203
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      cache_salt: recording-user
+      session_id: recording-team
+      multi_agent:
+        enabled: true
+        max_concurrent_subagents: 2
+      chat_template_kwargs:
+        enable_thinking: false
+      tools:
+      - type: function
+        name: cache_probe
+        strict: false
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+      previous_response_id: resp_01a25f41-1b1d-73e2-8a6e-bb3a0c1eb327
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f41-2670-7b52-bf6f-fc2c81d5870d
+      object: response
+      created_at: 1796894434
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: function_call
+        agent:
+          agent_name: /root/alpha
+        id: fc_689a80e23b7e4b16abce3e9b59375865
+        call_id: call-a48593a1-f9e3-4197-ae19-25d43410216a
+        name: cache_probe
+        arguments: '{"branch": "alpha", "stage": 4}'
+        status: completed
+      - type: function_call
+        agent:
+          agent_name: /root/beta
+        id: fc_a41eaede41a0495c952ff9e1e5c88ce9
+        call_id: call-8f6b4e0a-4482-4d9f-b484-d5c72806f053
+        name: cache_probe
+        arguments: '{"branch": "beta", "stage": 4}'
+        status: completed
+      usage:
+        input_tokens: 4116
+        output_tokens: 52
+        total_tokens: 4168
+        input_tokens_details:
+          cached_tokens: 2408
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f41-1b1d-73e2-8a6e-bb3a0c1eb327
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      max_tool_calls: null
+      service_tier: default
+      tools:
+      - type: function
+        name: cache_probe
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+        strict: false
+      tool_choice: auto
+      completed_at: 1796894436
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t10
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      input:
+      - type: function_call_output
+        call_id: call-a48593a1-f9e3-4197-ae19-25d43410216a
+        output: ALPHA_4=104
+      - type: function_call_output
+        call_id: call-8f6b4e0a-4482-4d9f-b484-d5c72806f053
+        output: BETA_4=204
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      cache_salt: recording-user
+      session_id: recording-team
+      multi_agent:
+        enabled: true
+        max_concurrent_subagents: 2
+      chat_template_kwargs:
+        enable_thinking: false
+      tools:
+      - type: function
+        name: cache_probe
+        strict: false
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+      previous_response_id: resp_01a25f41-2670-7b52-bf6f-fc2c81d5870d
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f41-3480-72b3-9233-f743369254c4
+      object: response
+      created_at: 1796894438
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: function_call
+        agent:
+          agent_name: /root/beta
+        id: fc_d7e69d67c4114888a85c7faff79dfe56
+        call_id: call-32204d81-e9d8-4c36-a0f3-cafdc93abb3a
+        name: cache_probe
+        arguments: '{"branch": "beta", "stage": 5}'
+        status: completed
+      - type: function_call
+        agent:
+          agent_name: /root/alpha
+        id: fc_74768b4aaaa441079c591fac2177102e
+        call_id: call-ad6ba990-9576-414c-b3c0-425ebc8e2fb9
+        name: cache_probe
+        arguments: '{"branch": "alpha", "stage": 5}'
+        status: completed
+      usage:
+        input_tokens: 4210
+        output_tokens: 52
+        total_tokens: 4262
+        input_tokens_details:
+          cached_tokens: 2502
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f41-2670-7b52-bf6f-fc2c81d5870d
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      max_tool_calls: null
+      service_tier: default
+      tools:
+      - type: function
+        name: cache_probe
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+        strict: false
+      tool_choice: auto
+      completed_at: 1796894440
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t11
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      input:
+      - type: function_call_output
+        call_id: call-32204d81-e9d8-4c36-a0f3-cafdc93abb3a
+        output: BETA_5=205
+      - type: function_call_output
+        call_id: call-ad6ba990-9576-414c-b3c0-425ebc8e2fb9
+        output: ALPHA_5=105
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      cache_salt: recording-user
+      session_id: recording-team
+      multi_agent:
+        enabled: true
+        max_concurrent_subagents: 2
+      chat_template_kwargs:
+        enable_thinking: false
+      tools:
+      - type: function
+        name: cache_probe
+        strict: false
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+      previous_response_id: resp_01a25f41-3480-72b3-9233-f743369254c4
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f41-44f2-77a1-a273-528f308bdd12
+      object: response
+      created_at: 1796894442
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: function_call
+        agent:
+          agent_name: /root/beta
+        id: fc_815f03900f7c4bc29ba9adda8af46520
+        call_id: call-c8a90a2d-0d8d-4172-b1cb-ec1d3737f6f7
+        name: cache_probe
+        arguments: '{"branch": "beta", "stage": 6}'
+        status: completed
+      - type: function_call
+        agent:
+          agent_name: /root/alpha
+        id: fc_a990aa6bdd4c4cccb102c9db1cfb4758
+        call_id: call-60a99790-ec74-40bf-b488-c1f9e0c989e2
+        name: cache_probe
+        arguments: '{"branch": "alpha", "stage": 6}'
+        status: completed
+      usage:
+        input_tokens: 4304
+        output_tokens: 52
+        total_tokens: 4356
+        input_tokens_details:
+          cached_tokens: 2596
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f41-3480-72b3-9233-f743369254c4
+      instructions: Follow your assigned agent identity. /root must only delegate
+        alpha and beta, then return PENDING_CLIENT_RESULTS until they finish. /root
+        must NEVER call cache_probe. A child must issue exactly ONE cache_probe per
+        model response, wait for that result, then proceed to the next stage. Never
+        call two stages together. No wait_agent calls.
+      max_tool_calls: null
+      service_tier: default
+      tools:
+      - type: function
+        name: cache_probe
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+        strict: false
+      tool_choice: auto
+      completed_at: 1796894444
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t12
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      input:
+      - type: function_call_output
+        call_id: call-c8a90a2d-0d8d-4172-b1cb-ec1d3737f6f7
+        output: BETA_6=206
+      - type: function_call_output
+        call_id: call-60a99790-ec74-40bf-b488-c1f9e0c989e2
+        output: ALPHA_6=106
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      instructions: 'All six stages for each child have finished. Reply only in plain
+        text with your observed values. Do not call any function. There is no final_answer
+        tool. Children: report your six values; parent: summarize both reports. Do
+        not restart the task.'
+      cache_salt: recording-user
+      session_id: recording-team
+      multi_agent:
+        enabled: true
+        max_concurrent_subagents: 2
+      chat_template_kwargs:
+        enable_thinking: false
+      tools:
+      - type: function
+        name: cache_probe
+        strict: false
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+      previous_response_id: resp_01a25f41-44f2-77a1-a273-528f308bdd12
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+      tool_choice: none
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f41-58fa-75c2-92a2-223a4dcc2995
+      object: response
+      created_at: 1796894447
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: message
+        agent:
+          agent_name: /root/alpha
+        id: msg_315b29a04f4a42d697757fb44771d750
+        role: assistant
+        phase: final_answer
+        status: completed
+        content:
+        - type: output_text
+          text: ALPHA_1=101, ALPHA_2=102, ALPHA_3=103, ALPHA_4=104, ALPHA_5=105, ALPHA_6=106
+          annotations: []
+          logprobs: []
+      - type: agent_message
+        id: amsg_01a25f41-5eaa-7570-938f-c61bce60f02a
+        author: /root/alpha
+        recipient: /root
+        content:
+        - type: encrypted_content
+          encrypted_content: enc_1-s5yti35aE7-kvtZ3nh5TkNa3L3iXmMqm0Cnf9gBdkpFcahCtx2uBiickvaz1yYQL-jzIcbf4v75k9ZG3j9qxSSyyDFREtg3--C1qxTt95cHleushxYXOBVubB0bC21Lxo2AGQ1L0c
+        agent:
+          agent_name: /root
+      - type: message
+        agent:
+          agent_name: /root/beta
+        id: msg_1a73f292cb71416ba969e91a7d9a02a3
+        role: assistant
+        phase: final_answer
+        status: completed
+        content:
+        - type: output_text
+          text: BETA_1=201, BETA_2=202, BETA_3=203, BETA_4=204, BETA_5=205, BETA_6=206
+          annotations: []
+          logprobs: []
+      - type: agent_message
+        id: amsg_01a25f41-617a-7a31-8c18-330d42a63110
+        author: /root/beta
+        recipient: /root
+        content:
+        - type: encrypted_content
+          encrypted_content: enc_D0oHNBwyuELpi5btc5mgiuZ-oMKkF-wcB_zKb74P-e0nN5yq1d8JtfPhgACO4wn0H81aWza35YQerlBy76cQd7cpOrHiH2jGyAtYw5FWqTNmtXOoxp684UTLqKGanorE7H0
+        agent:
+          agent_name: /root
+      usage:
+        input_tokens: 2510
+        output_tokens: 103
+        total_tokens: 2613
+        input_tokens_details:
+          cached_tokens: 6
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f41-44f2-77a1-a273-528f308bdd12
+      instructions: 'All six stages for each child have finished. Reply only in plain
+        text with your observed values. Do not call any function. There is no final_answer
+        tool. Children: report your six values; parent: summarize both reports. Do
+        not restart the task.'
+      max_tool_calls: null
+      service_tier: default
+      tools:
+      - type: function
+        name: cache_probe
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+        strict: false
+      tool_choice: none
+      completed_at: 1796894450
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t13
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-8B
+      input: Give the final twelve values, grouped by alpha and beta, without further
+        tool calls.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 1024
+      parallel_tool_calls: false
+      instructions: 'All six stages for each child have finished. Reply only in plain
+        text with your observed values. Do not call any function. There is no final_answer
+        tool. Children: report your six values; parent: summarize both reports. Do
+        not restart the task.'
+      cache_salt: recording-user
+      session_id: recording-team
+      multi_agent:
+        enabled: true
+        max_concurrent_subagents: 2
+      chat_template_kwargs:
+        enable_thinking: false
+      tools:
+      - type: function
+        name: cache_probe
+        strict: false
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+      previous_response_id: resp_01a25f41-58fa-75c2-92a2-223a4dcc2995
+      nvext:
+        agent_hints:
+          osl: 128
+          speculative_prefill: false
+      tool_choice: none
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: responses_multi_agent=v1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a25f41-620e-77a1-8717-d3b75e8df3c2
+      object: response
+      created_at: 1796894450
+      model: Qwen/Qwen3-8B
+      status: completed
+      output:
+      - type: message
+        agent:
+          agent_name: /root
+        id: msg_e0f5ec685f284d4381dbcf45d7f66e67
+        role: assistant
+        phase: final_answer
+        status: completed
+        content:
+        - type: output_text
+          text: "Alpha's six values are: ALPHA_1=101, ALPHA_2=102, ALPHA_3=103, ALPHA_4=104,\
+            \ ALPHA_5=105, ALPHA_6=106.  \nBeta's six values are: BETA_1=201, BETA_2=202,\
+            \ BETA_3=203, BETA_4=204, BETA_5=205, BETA_6=206.  \nThe twelve observed\
+            \ values are: 101, 102, 103, 104, 105, 106, 201, 202, 203, 204, 205, 206."
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 2178
+        output_tokens: 183
+        total_tokens: 2361
+        input_tokens_details:
+          cached_tokens: 59
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a25f41-58fa-75c2-92a2-223a4dcc2995
+      instructions: 'All six stages for each child have finished. Reply only in plain
+        text with your observed values. Do not call any function. There is no final_answer
+        tool. Children: report your six values; parent: summarize both reports. Do
+        not restart the task.'
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: cache_probe
+        description: Read a branch's next stage. Wait for its actual result before
+          the next stage.
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            branch:
+              type: string
+              enum:
+              - alpha
+              - beta
+            stage:
+              type: integer
+              minimum: 1
+              maximum: 6
+          required:
+          - branch
+          - stage
+        strict: false
+      tool_choice: none
+      completed_at: 1796894453
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 
@@ -9,13 +9,17 @@ use super::*;
 use crate::events::WireEvent;
 use crate::executor::pipeline::AgentPipeline;
 use crate::executor::relay::StreamRelay;
+use crate::executor::request::ExecutionContext;
 use crate::executor::response_budget::test_support::test_budget;
 use crate::executor::response_events::ResponseEventSink;
 use crate::executor::upstream::{fetch_stream_payload, tests::request_context};
 use crate::executor::{ExecuteRequest, ResponseSession};
 use crate::test_support::TestContext;
 use crate::tool::ToolRegistry;
-use crate::types::request_response::RequestPayload;
+use crate::types::io::ToolChoice;
+use crate::types::model_capabilities::{ModelCapabilities, ModelOverride};
+use crate::types::request_response::{RequestPayload, ServingHintsBackend};
+use crate::types::serving_policy::ServingHintPolicy;
 
 #[derive(Debug)]
 struct PendingBackend {
@@ -324,4 +328,60 @@ async fn native_steering_waits_for_a_completed_item_and_cancels_the_generation()
         "unreceived terminal usage must not be fabricated"
     );
     assert!(backend.controls.lock().unwrap()[0].cancellation.is_cancelled());
+}
+
+async fn policy_context(backend: Arc<dyn DirectInferenceBackend>) -> Arc<ExecutionContext> {
+    let capabilities = ModelCapabilities::new(BTreeMap::from([(
+        "test".into(),
+        ModelOverride {
+            serving_hints_backend: Some(ServingHintsBackend::VllmKvHints),
+            serving_hint_policy: Some(ServingHintPolicy::Lifecycle),
+            ..Default::default()
+        },
+    )]));
+    Arc::new(
+        TestContext::new("invalid-http-url")
+            .model_capabilities(capabilities)
+            .build()
+            .await
+            .with_direct_inference(backend),
+    )
+}
+
+fn tool_request() -> RequestPayload {
+    serde_json::from_value(json!({
+        "model":"test","input":"run the tests","store":false, "cache_salt":"private-salt", "session_id":"owner",
+        "tools":[{"type":"function","name":"echo","description":"Runs a command"}],
+        "tool_choice":{"type":"function","name":"echo"}
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn per_tool_history_uses_one_generation_and_respects_explicit_controls() {
+    let backend = Arc::new(ConversationBackend::default());
+    let context = policy_context(backend.clone()).await;
+    let explicit = RequestPayload {
+        priority: Some(0),
+        ..tool_request()
+    };
+    let disabled = RequestPayload {
+        tool_choice: Some(ToolChoice::None),
+        ..tool_request()
+    };
+    for payload in [explicit, disabled, request(), tool_request()] {
+        ExecuteRequest::new(payload, Arc::clone(&context))
+            .run()
+            .await
+            .unwrap()
+            .left()
+            .unwrap();
+    }
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    for item in &requests[..3] {
+        assert!(item.get("kv_hints").is_none());
+        assert_eq!(item["priority"], 0);
+    }
+    assert!(requests[3].get("kv_hints").is_some());
 }
