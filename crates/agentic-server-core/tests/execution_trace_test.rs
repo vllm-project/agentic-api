@@ -38,6 +38,8 @@ mod compaction;
 mod messages_gateway_tools;
 #[path = "execution_trace/messages_tools.rs"]
 mod messages_tools;
+#[path = "execution_trace/multi_agent.rs"]
+mod multi_agent;
 #[path = "execution_trace/stages.rs"]
 mod stages;
 mod support;
