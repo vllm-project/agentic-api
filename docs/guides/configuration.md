@@ -135,6 +135,13 @@ max_request_body_size_bytes = 10485760
 # Optional per-caller request rate limit; unset disables it.
 # rate_limit_requests_per_minute = 600
 # rate_limit_burst = 600
+# "memory" limits each gateway process on its own; "database" shares one limit
+# per caller across every gateway on the persistence database.
+# rate_limit_backend = "memory"
+# When the database cannot charge a request, "fail_open" admits it, and limits
+# each gateway process on its own while a hung database is not being asked;
+# "fail_closed" rejects it.
+# rate_limit_failure_mode = "fail_open"
 
 [tools]
 # Upper bound for gateway-owned calls within one Responses or Messages round and for
@@ -250,19 +257,24 @@ file setting.
 
 `rate_limit_requests_per_minute` turns on a per-caller request rate limit on every API route and on each WebSocket
 `response.create`; it is off when unset. `rate_limit_burst` sets how many requests a caller may send at once
-and defaults to the per-minute rate. A caller over its limit receives `429` with `retry-after`. The limit is per
-process, so N replicas allow N times the rate. Order of precedence is `--rate-limit-requests-per-minute` and
-`--rate-limit-burst`, then `AGENTIC_RATE_LIMIT_REQUESTS_PER_MINUTE` and `AGENTIC_RATE_LIMIT_BURST`, then these file
-settings. Callers are told apart by their OIDC identity, otherwise by peer address, never by a credential the
-gateway does not verify. Behind a proxy every request shares the proxy's address, so enable OIDC for per-caller limits.
-See [Rate limits](../api/index.md#rate-limits) for how callers are identified.
+and defaults to the per-minute rate. A caller over its limit receives `429` with `retry-after`. With the default
+`rate_limit_backend = "memory"` the limit is per process, so N replicas allow N times the rate.
+`rate_limit_backend = "database"` keeps the buckets in the persistence database instead, so every gateway on that
+database enforces one limit per caller; `rate_limit_failure_mode` then decides requests the database cannot charge:
+`fail_open` (the default) admits them, falling back to each process's own bucket while a hung database is not being
+asked, and `fail_closed` rejects them. The memory backend ignores it. Order of precedence is the
+`--rate-limit-*` arguments, then the `AGENTIC_RATE_LIMIT_*` variables, then these file settings. Callers are told
+apart by their OIDC identity, otherwise by peer address, never by a credential the gateway does not verify. Behind a
+proxy every request shares the proxy's address, so enable OIDC for per-caller limits.
+See [Rate limits](../api/index.md#rate-limits) for how callers are identified and what the database backend needs.
 
 `api_key_env` names the process environment variable containing the web-search credential; it does not contain the
 credential itself. When it is unset, the selected provider's conventional variable is read (`YOU_API_KEY`,
 `BRAVE_API_KEY`, or `TAVILY_API_KEY`). Newly generated files leave `api_key_env` unset so changing providers also changes the default
 credential variable. `AGENTIC_WEB_SEARCH_PROVIDER`, `AGENTIC_WEB_SEARCH_BASE_URL`, `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES`,
 `AGENTIC_MCP_ALLOWED_HOSTS`, `AGENTIC_MAX_REQUEST_BODY_SIZE_BYTES`, `AGENTIC_RATE_LIMIT_REQUESTS_PER_MINUTE`,
-`AGENTIC_RATE_LIMIT_BURST`, and `AGENTIC_MAX_CONCURRENT_GATEWAY_CALLS` can override their typed file settings; `YOU_API_BASE_URL` is still honored as the endpoint override when the provider is
+`AGENTIC_RATE_LIMIT_BURST`, `AGENTIC_RATE_LIMIT_BACKEND`, `AGENTIC_RATE_LIMIT_FAILURE_MODE`, and
+`AGENTIC_MAX_CONCURRENT_GATEWAY_CALLS` can override their typed file settings; `YOU_API_BASE_URL` is still honored as the endpoint override when the provider is
 `you`. The concurrency values are sliding-window upper bounds; handlers may further serialize calls to the same tool
 name. The MCP allowlist is used only for request-declared remote MCP URLs; configured `[mcp_servers]` entries are trusted
 operator configuration.

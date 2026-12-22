@@ -1,11 +1,16 @@
-//! Opt-in, in-memory request rate limiting per caller.
+//! Opt-in request rate limiting per caller.
 //!
 //! Each caller has one bucket, enforced with the generic cell rate algorithm
 //! (GCRA, equivalent to a token bucket): a caller may send `burst` requests at
 //! once and then one request every `60 s / requests_per_minute`. A bucket is a
 //! single theoretical arrival time, so an idle caller holds no state and is
-//! pruned when the key map is full, at most once per sweep interval. The limit
-//! is per process.
+//! pruned when the key map is full, at most once per sweep interval.
+//!
+//! The `memory` backend keeps the buckets in this process, so the limit is per
+//! process. The `database` backend keeps them in the persistence database, so
+//! every gateway instance on it enforces one limit per caller; see [`shared`].
+
+mod shared;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
@@ -17,11 +22,15 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
+use clap::ValueEnum;
+use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use tracing::warn;
 
 use crate::auth::AuthenticatedPrincipal;
 use crate::error_response::{ErrorFormat, GatewayError};
+use agentic_core::executor::SharedRateLimits;
+use shared::SharedBuckets;
 
 /// Most distinct callers tracked at once before new ones share one bucket.
 const MAX_KEYS: usize = 100_000;
@@ -39,6 +48,34 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 pub struct RateLimitConfig {
     requests_per_minute: NonZeroU32,
     burst: NonZeroU32,
+    /// What the database backend does when the database cannot be reached;
+    /// `None` keeps the buckets in memory.
+    database: Option<RateLimitFailureMode>,
+}
+
+/// Where the buckets live.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ValueEnum)]
+#[serde(rename_all = "snake_case")]
+#[value(rename_all = "snake_case")]
+pub enum RateLimitBackend {
+    /// In this process: each gateway instance enforces its own limit.
+    #[default]
+    Memory,
+    /// In the persistence database: every instance on it enforces one limit.
+    Database,
+}
+
+/// How the database backend decides a request when the database fails or
+/// does not answer in time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ValueEnum)]
+#[serde(rename_all = "snake_case")]
+#[value(rename_all = "snake_case")]
+pub enum RateLimitFailureMode {
+    /// Admit the request, or charge this instance's own bucket while the database is not being asked.
+    #[default]
+    FailOpen,
+    /// Reject the request with `429`.
+    FailClosed,
 }
 
 /// Why a rate-limit configuration is invalid.
@@ -68,7 +105,32 @@ impl RateLimitConfig {
         Ok(Self {
             requests_per_minute,
             burst,
+            database: None,
         })
+    }
+
+    /// The same rate, with buckets in the persistence database and `failure_mode`
+    /// deciding requests the database cannot charge.
+    #[must_use]
+    pub const fn with_database(self, failure_mode: RateLimitFailureMode) -> Self {
+        Self {
+            database: Some(failure_mode),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub const fn backend(self) -> RateLimitBackend {
+        match self.database {
+            Some(_) => RateLimitBackend::Database,
+            None => RateLimitBackend::Memory,
+        }
+    }
+
+    /// The database backend's failure mode; `None` for the memory backend.
+    #[must_use]
+    pub const fn failure_mode(self) -> Option<RateLimitFailureMode> {
+        self.database
     }
 
     #[must_use]
@@ -140,7 +202,7 @@ pub(crate) enum Decision {
     },
 }
 
-/// Per-caller request buckets for one process.
+/// Per-caller request buckets.
 #[derive(Debug)]
 pub(crate) struct RateLimiter {
     config: RateLimitConfig,
@@ -148,11 +210,16 @@ pub(crate) struct RateLimiter {
     tolerance: Duration,
     max_keys: usize,
     state: Mutex<LimiterState>,
+    /// The database backend's buckets; `None` for the memory backend.
+    shared: Option<SharedBuckets>,
 }
 
 #[derive(Debug, Default)]
 struct LimiterState {
-    /// Each tracked caller's theoretical arrival time for its next request.
+    /// Each tracked caller's theoretical arrival time for its next request:
+    /// the bucket itself for the memory backend, and for the database backend
+    /// the last arrival time the database returned, advanced by what
+    /// `fail_open` charges to this instance.
     arrivals: HashMap<RateLimitKey, Instant>,
     /// When a full map may next be swept; a sweep is due when unset.
     next_sweep: Option<Instant>,
@@ -173,6 +240,27 @@ impl RateLimiter {
             tolerance: interval * (config.burst().get() - 1),
             max_keys,
             state: Mutex::default(),
+            shared: config
+                .failure_mode()
+                .map(|failure_mode| SharedBuckets::new(config, failure_mode)),
+        }
+    }
+
+    /// Charge the database backend's buckets to `buckets`. Until then, and when
+    /// storage is off, the failure mode decides every request it charges.
+    #[must_use]
+    pub(crate) fn with_shared_buckets(mut self, buckets: Option<SharedRateLimits>) -> Self {
+        if let Some(shared) = &mut self.shared {
+            shared.set_store(buckets);
+        }
+        self
+    }
+
+    /// Charge one request to `key`, in memory or in the database.
+    pub(crate) async fn charge(&self, key: RateLimitKey) -> Decision {
+        match &self.shared {
+            Some(shared) => self.charge_shared(shared, key).await,
+            None => self.check(key),
         }
     }
 
@@ -194,22 +282,11 @@ impl RateLimiter {
         Decision::Allowed
     }
 
-    /// `key` itself, unless it is new and the map is full.
-    ///
-    /// Sweeping a full map scans every caller under the lock, so it runs at
-    /// most once per [`SWEEP_INTERVAL`]; new callers in between share the
-    /// overflow bucket instead of each paying for a scan.
+    /// `key` itself, unless it is new and the map is full; new callers then
+    /// share the overflow bucket until a sweep frees room.
     fn admit_key(&self, state: &mut LimiterState, key: RateLimitKey, now: Instant) -> RateLimitKey {
-        if state.arrivals.len() < self.max_keys || state.arrivals.contains_key(&key) {
+        if state.arrivals.contains_key(&key) || self.make_room(state, now) {
             return key;
-        }
-        if state.next_sweep.is_none_or(|due| now >= due) {
-            state.next_sweep = Some(now + SWEEP_INTERVAL);
-            // An idle caller's bucket is full again, so forgetting it changes nothing.
-            state.arrivals.retain(|_, arrival| *arrival > now);
-            if state.arrivals.len() < self.max_keys {
-                return key;
-            }
         }
         if state
             .last_overflow_warning
@@ -223,6 +300,23 @@ impl RateLimiter {
         }
         RateLimitKey::Overflow
     }
+
+    /// Whether the map has room for a new caller, after forgetting idle ones
+    /// if it is full.
+    ///
+    /// Sweeping a full map scans every caller under the lock, so it runs at
+    /// most once per [`SWEEP_INTERVAL`] instead of once per new caller.
+    fn make_room(&self, state: &mut LimiterState, now: Instant) -> bool {
+        if state.arrivals.len() < self.max_keys {
+            return true;
+        }
+        if state.next_sweep.is_none_or(|due| now >= due) {
+            state.next_sweep = Some(now + SWEEP_INTERVAL);
+            // An idle caller's bucket is full again, so forgetting it changes nothing.
+            state.arrivals.retain(|_, arrival| *arrival > now);
+        }
+        state.arrivals.len() < self.max_keys
+    }
 }
 
 /// A caller's bucket, carried on an admitted request so a WebSocket can charge
@@ -235,8 +329,8 @@ pub(crate) struct RateLimitCharge {
 
 impl RateLimitCharge {
     /// Charge one more request to this caller.
-    pub(crate) fn check(&self) -> Decision {
-        self.limiter.check(self.key.clone())
+    pub(crate) async fn check(&self) -> Decision {
+        self.limiter.charge(self.key.clone()).await
     }
 }
 
@@ -254,7 +348,7 @@ pub(crate) async fn enforce_rate_limit(
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(peer)| *peer);
     let key = RateLimitKey::for_caller(request.extensions().get::<AuthenticatedPrincipal>(), peer);
-    match limiter.check(key.clone()) {
+    match limiter.charge(key.clone()).await {
         Decision::Allowed => {
             request.extensions_mut().insert(RateLimitCharge { limiter, key });
             next.run(request).await

@@ -7,18 +7,18 @@ use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::app::{
     AppState, ReadinessTracker, ServerConfig, WebSocketTracker, build_router_with_auth, gateway_listener,
 };
 use crate::auth::{OidcAuthError, OidcAuthenticator, OidcConfig};
-use crate::rate_limit::RateLimitConfig;
+use crate::rate_limit::{RateLimitBackend, RateLimitConfig};
 use crate::telemetry::TelemetryError;
 use agentic_core::config::Config;
 use agentic_core::error::Error as CoreError;
-use agentic_core::executor::ExecutionContext;
 use agentic_core::executor::inference::direct::DirectInferenceBackend;
+use agentic_core::executor::{ExecutionContext, SharedRateLimits};
 use agentic_core::proxy::ProxyState;
 use agentic_core::readiness::{llm_readiness_client, wait_llm_ready};
 use tokio::{net::TcpListener, task::JoinSet};
@@ -27,6 +27,11 @@ use tracing::{info, warn};
 
 const GATEWAY_DRAIN_TIMEOUT: Duration = Duration::from_secs(8);
 const FILE_BLOB_CLEANUP_INTERVAL: Duration = Duration::from_secs(30);
+/// How often each instance deletes the shared rate-limit buckets that are full again.
+const RATE_LIMIT_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
+/// How long a shared bucket stays after it is full again, so an instance whose clock runs ahead by less than this
+/// does not delete buckets the others still count.
+const RATE_LIMIT_PRUNE_GRACE: Duration = Duration::from_secs(60);
 
 /// Transport-level gateway settings resolved before the server starts.
 ///
@@ -107,6 +112,9 @@ async fn serve_gateway(
     let shutdown_on_error = shutdown_token.clone();
     let cleanup_service = state.exec_ctx.file_handler.service().cloned();
     let background_jobs = state.exec_ctx.background_jobs().clone();
+    let shared_rate_limits = rate_limit
+        .filter(|config| config.backend() == RateLimitBackend::Database)
+        .and_then(|_| state.exec_ctx.shared_rate_limits());
     let router = build_router_with_auth(state, &server_config, authenticator);
     let listener = TcpListener::bind(&addr).await?;
     let addr = listener.local_addr()?;
@@ -131,6 +139,9 @@ async fn serve_gateway(
                 }
             }
         });
+    }
+    if let Some(buckets) = shared_rate_limits {
+        cleanup_workers.spawn(prune_rate_limit_buckets(buckets, shutdown_token.clone()));
     }
     // Rate limiting tells callers apart by peer address when OIDC is off.
     let server = axum::serve(
@@ -164,13 +175,13 @@ async fn serve_gateway(
         shutdown_on_error.cancel();
     }
     // JoinSet aborts its tasks if this server future is dropped early. On a
-    // normal exit, abort and join the periodic worker before returning.
+    // normal exit, abort and join the periodic workers before returning.
     cleanup_workers.abort_all();
     while let Some(joined) = cleanup_workers.join_next().await {
         if let Err(error) = joined
             && !error.is_cancelled()
         {
-            warn!(%error, "file blob reconciliation worker failed");
+            warn!(%error, "periodic cleanup worker failed");
         }
     }
     websocket_tracker.wait_until_idle().await;
@@ -255,6 +266,28 @@ async fn wait_until_llm_ready(config: &Config) -> Result<(), ServerError> {
     wait_llm_ready(config).await?;
     info!("LLM ready: {}", config.llm_api_base);
     Ok(())
+}
+
+/// Delete the shared rate-limit buckets that have been full again for a while, until `shutdown`.
+async fn prune_rate_limit_buckets(buckets: SharedRateLimits, shutdown: CancellationToken) {
+    let mut interval = tokio::time::interval_at(
+        tokio::time::Instant::now() + RATE_LIMIT_PRUNE_INTERVAL,
+        RATE_LIMIT_PRUNE_INTERVAL,
+    );
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => break,
+            _ = interval.tick() => {
+                let Some(before) = SystemTime::now().checked_sub(RATE_LIMIT_PRUNE_GRACE) else {
+                    continue;
+                };
+                if let Err(error) = buckets.prune(before).await {
+                    warn!(%error, "rate-limit bucket pruning failed; will retry");
+                }
+            }
+        }
+    }
 }
 
 /// Start the gateway after the LLM becomes ready.

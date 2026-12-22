@@ -132,6 +132,7 @@ pub(super) async fn responses_ws_loop(
                             &mut multiplexer,
                             &mut draining,
                         )
+                        .await
                         {
                             client_disconnected = true;
                             break;

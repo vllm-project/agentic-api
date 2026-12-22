@@ -368,7 +368,7 @@ pub fn build_router_with_auth(
     // Layered before authentication, so it runs after it and sees the principal.
     let protected_routes = match server_config.rate_limit {
         Some(config) => protected_routes.route_layer(middleware::from_fn_with_state(
-            Arc::new(RateLimiter::new(config)),
+            Arc::new(RateLimiter::new(config).with_shared_buckets(state.exec_ctx.shared_rate_limits())),
             enforce_rate_limit,
         )),
         None => protected_routes,

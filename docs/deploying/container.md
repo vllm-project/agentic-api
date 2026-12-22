@@ -152,12 +152,15 @@ rejected by the transport, which closes the connection. The `--max-request-body-
 over this variable, which in turn overrides `server.max_request_body_size_bytes` in the configuration file.
 
 `AGENTIC_RATE_LIMIT_REQUESTS_PER_MINUTE` turns on a per-caller request rate limit, and `AGENTIC_RATE_LIMIT_BURST`
-(default: the per-minute rate) sets how many requests a caller may send at once. Both are off by default. The limit is
-kept in each container's memory, so with N replicas a caller can send up to N times the rate. Without OIDC, callers
-are told apart by the peer address the container sees, so behind a proxy or load balancer that does not preserve
-client addresses all callers share one bucket. The `--rate-limit-requests-per-minute` and `--rate-limit-burst`
-arguments take precedence over these variables, which in turn override `server.rate_limit_requests_per_minute` and
-`server.rate_limit_burst`. See [Rate limits](../api/index.md#rate-limits).
+(default: the per-minute rate) sets how many requests a caller may send at once. Both are off by default. By default
+the limit is kept in each container's memory, so with N replicas a caller can send up to N times the rate.
+`AGENTIC_RATE_LIMIT_BACKEND=database` keeps the buckets in the persistence database instead, so replicas sharing
+`DATABASE_URL` enforce one limit per caller, and `AGENTIC_RATE_LIMIT_FAILURE_MODE` (`fail_open` or `fail_closed`)
+decides requests while the database cannot be reached; see
+[One limit across gateway instances](../api/index.md#one-limit-across-gateway-instances). Without OIDC, callers are told apart by the peer address the container sees, so behind a proxy or
+load balancer that does not preserve client addresses all callers share one bucket. The `--rate-limit-*` arguments
+take precedence over these variables, which in turn override the matching `server.rate_limit_*` settings. See
+[Rate limits](../api/index.md#rate-limits).
 
 Size the pool across the whole deployment, not one process. Keep `replicas * POSTGRES_MAX_CONNECTIONS` below the managed database connection limit, with capacity reserved for migrations, administration, and failover. The acquire timeout bounds how long a request waits when the pool is exhausted. Lock and statement timeouts prevent a stalled transaction, slow query, or hot conversation from holding a connection indefinitely. Idle and lifetime recycling protect against stale connections and can be disabled with `0` only when the provider recommends it.
 
@@ -186,7 +189,7 @@ migrates normally; one below that cutoff with rows is handled as follows:
 
 To reset a deployment that meets this legacy-history condition and uses PostgreSQL or an explicit `DATABASE_URL`, stop every replica,
 then either point `DATABASE_URL` at a new empty database or drop all of the gateway's tables (`responses`, `items`,
-`conversations`, `message_threads`, the `file_search_*` tables, and `_sqlx_migrations`), according to the deployment's data-retention
+`conversations`, `message_threads`, the `file_search_*` tables, `rate_limit_buckets`, and `_sqlx_migrations`), according to the deployment's data-retention
 policy. Back up the database first if its contents must be kept.
 
 On a new PostgreSQL database, the first startup applies the migrations and then widens timestamp and sequence columns to
@@ -208,9 +211,10 @@ check and fails for populated databases below the migration-9 cutoff, if require
 nullability, primary/foreign-key/CHECK constraints, or the conversation sequence index are missing, or if persistence integer
 columns still need widening. Every startup requires `message_threads` from migration `0012_message_threads.sql`,
 including its state/checkpoint/lease CHECK constraints and SELECT/INSERT/UPDATE/DELETE privileges, even when clients
-send no thread requests. It also requires the `file_search_files.purpose` column from migration 0013 and the
-background-response columns from migration 0014. Apply the repository migrations through
-`0011_file_search_vec_map.sql` to an empty schema with a DDL-capable migration role, then apply migrations 0012–0014
+send no thread requests. It also requires the `file_search_files.purpose` column from migration 0013, the
+background-response columns from migration 0014, and the `rate_limit_buckets` table from migration 0015 with
+SELECT/INSERT/UPDATE/DELETE privileges, even when rate limits are off. Apply the repository migrations through
+`0011_file_search_vec_map.sql` to an empty schema with a DDL-capable migration role, then apply migrations 0012–0015
 in order and widen the integer columns in one transaction before starting the DML-only gateway role. For an existing
 compatible schema, apply only the migrations not already installed. Run the example below from the repository root with
 `psql -v ON_ERROR_STOP=1` so any statement failure stops the script:
@@ -220,6 +224,7 @@ BEGIN;
 \i crates/agentic-server-core/migrations/0012_message_threads.sql
 \i crates/agentic-server-core/migrations/0013_file_search_purpose.sql
 \i crates/agentic-server-core/migrations/0014_background_responses.sql
+\i crates/agentic-server-core/migrations/0015_rate_limit_buckets.sql
 ALTER TABLE conversations
     ALTER COLUMN created_at TYPE BIGINT USING created_at::BIGINT;
 ALTER TABLE items
@@ -232,7 +237,9 @@ COMMIT;
 
 Migration 0013 adds and backfills `file_search_files.purpose` as `TEXT NOT NULL`. Migration 0014 adds the nullable
 `responses.background_status`, `background_owner`, and `background_lease_expires_at` columns and a partial index.
-The compatibility check requires both migrations before rollout, even when background jobs are unused.
+Migration 0015 adds the `rate_limit_buckets` table that the `database` rate-limit backend shares across replicas.
+The compatibility check requires all three migrations before rollout, even when background jobs and the `database`
+rate-limit backend are unused.
 
 Enable automated backups and point-in-time recovery in the managed database service according to the deployment's recovery-point and recovery-time requirements. Test restores separately; gateway replicas do not create database backups.
 

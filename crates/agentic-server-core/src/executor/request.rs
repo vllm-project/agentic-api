@@ -13,7 +13,7 @@ use crate::executor::gateway::GatewaySchedulerPolicy;
 use crate::executor::inference::direct::DirectInferenceBackend;
 use crate::executor::messages_context::MessagesState;
 use crate::executor::messages_server_tools::sealing::MessagesResultKey;
-use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
+use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler, SharedRateLimits};
 use crate::executor::multi_agent::ValidatedTreeCheckpoint;
 use crate::executor::session::ResponseContinuation;
 use crate::executor::telemetry::ExecutorMetrics;
@@ -247,6 +247,13 @@ impl ExecutionContext {
     #[must_use]
     pub fn storage_pool(&self) -> Option<&crate::storage::DbPool> {
         self.storage_pool.as_deref()
+    }
+
+    /// The request-rate buckets shared by every gateway instance on the persistence database, if storage is
+    /// enabled.
+    #[must_use]
+    pub fn shared_rate_limits(&self) -> Option<SharedRateLimits> {
+        self.storage_pool.clone().map(SharedRateLimits::new)
     }
 
     /// Drops the persistence pool, so readiness no longer probes it.

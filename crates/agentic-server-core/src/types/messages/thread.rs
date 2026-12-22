@@ -7,8 +7,8 @@ use super::parameters::{
 };
 use super::request::{MessageParam, MessagesRequest, OutputConfig, SystemPrompt, ToolParam};
 use super::tool_choice::MessagesToolChoice;
+use crate::utils::common::tagged_digest;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 /// Required beta for Messages thread requests.
 pub const MESSAGE_THREADS_BETA: &str = "message-threads-2026-08-12";
@@ -23,14 +23,7 @@ pub struct MessagesThreadOwner(String);
 impl MessagesThreadOwner {
     #[must_use]
     pub fn from_components(components: &[&[u8]]) -> Self {
-        let mut hash = Sha256::new();
-        hash.update(b"agentic-messages-thread-owner-v1");
-        for component in components {
-            hash.update(component.len().to_string());
-            hash.update([0]);
-            hash.update(component);
-        }
-        Self(format!("{:x}", hash.finalize()))
+        Self(tagged_digest(b"agentic-messages-thread-owner-v1", components))
     }
 
     #[must_use]

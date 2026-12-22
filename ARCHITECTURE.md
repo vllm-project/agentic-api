@@ -176,7 +176,8 @@ Catalog display defaults do not become admission limits.
 - **`startup/server_settings.rs`** resolves the gateway admission settings from
   the `[server]` table: the request body size ceiling (`resolve_max_request_body_size`)
   and the per-caller rate limit (`resolve_rate_limit`, which returns `None` when no rate
-  is set and rejects a burst without a rate). Each setting resolves as CLI argument >
+  is set and rejects a burst, backend, or failure mode without a rate; the memory backend
+  ignores the failure mode). Each setting resolves as CLI argument >
   environment variable > configuration file > default, and an explicit CLI argument
   skips the lower sources, so a malformed inherited environment value cannot block
   startup. `generated_server_file_config` records the same environment variables when
@@ -585,11 +586,30 @@ outermost `track_request` layer still records 401 and 429 responses in HTTP metr
 
 ### `rate_limit.rs`
 
-Opt-in, per-process, in-memory rate limiting with one bucket per caller.
+Opt-in rate limiting with one bucket per caller, kept in process memory (the default
+`memory` backend) or in the persistence database (the `database` backend).
 
 - **Algorithm.** `RateLimiter` implements GCRA, which is equivalent to a token bucket.
   Each bucket is a single theoretical arrival time in a `Mutex`-guarded map
   (`LimiterState::arrivals`). The critical section contains no `.await`.
+- **Database backend.** `rate_limit/shared.rs` charges each request to the caller's own row
+  in `rate_limit_buckets` through `ExecutionContext::shared_rate_limits()`, one atomic
+  upsert per charge (plus a read when the bucket is full), so instances on one database
+  share each bucket. The key map caches the last arrival time the database returned and
+  rejects a caller it shows over the limit without a round trip; on the database path a
+  full map only stops caching, it never sends a caller to the overflow bucket. A database
+  error, or no answer within one second, is decided by `RateLimitFailureMode`, counted in
+  `agentic.rate_limit.store.failures`, and logged at most once a minute. For a second after
+  a timeout the gateway does not ask the database, then one request at a time asks again,
+  so after the first timeout a hung database keeps at most one request waiting. `FailClosed`
+  rejects every request the database did not charge. `FailOpen` admits one the database
+  failed or did not answer, and charges one the database was not asked about to the same
+  key map through the memory path (`RateLimiter::check`, overflow bucket included), so
+  during a hang an instance still limits the requests it does not ask about. Only requests
+  that did not wait are charged there: a charge dated after the wait could reject a caller
+  within its limit. The table holds
+  wall-clock microseconds, so instances need synchronized clocks. `serve_gateway` prunes
+  buckets that have been full again for a minute, once a minute.
 - **Keys.** `RateLimitKey::for_caller` uses the OIDC principal (`issuer` + `subject`)
   when there is one. Otherwise it uses the connection's peer address from
   `ConnectInfo`, with IPv6 grouped by /64. That address is why `server.rs` serves with
@@ -597,8 +617,8 @@ Opt-in, per-process, in-memory rate limiting with one bucket per caller.
 - **What never chooses a bucket.** A bearer token or `x-api-key` the gateway does not
   verify, and forwarded-for headers. A client could vary them on every request.
 - **Memory bound.** The key map holds at most `MAX_KEYS` callers. When it is full, idle
-  buckets are swept at most once per `SWEEP_INTERVAL`. Callers beyond the cap share the
-  `Overflow` bucket, which keeps memory bounded under key churn.
+  buckets are swept at most once per `SWEEP_INTERVAL`. With the memory backend, callers
+  beyond the cap share the `Overflow` bucket, which keeps memory bounded under key churn.
 - **Rejections.** A rejection carries `retry-after`, `retry-after-ms`, and
   `x-ratelimit-*-requests` hints, all rounded up.
 - **WebSocket.** The middleware charges the upgrade request. It also inserts a
@@ -2076,6 +2096,12 @@ Retrieval reads by response ID with no principal check, like every stored-respon
   itself and just verifies compatibility. The PostgreSQL column/constraint/index contract lives in
   `schema/postgres.rs`; readiness probes live in `schema/readiness.rs`.
   See [Schema, migrations, and where data goes](#schema-migrations-and-where-data-goes).
+- **`rate_limit.rs`** — `RateLimitStore`, the request-rate buckets the gateway's
+  `database` rate-limit backend shares across instances. A bucket is one row: a SHA-256
+  digest of the caller and rate, and the GCRA arrival time in wall-clock microseconds. `models/rate_limit.rs`
+  charges a request with one `INSERT ... ON CONFLICT DO UPDATE ... WHERE ... RETURNING`
+  statement, so concurrent instances cannot admit past the burst, and deletes buckets
+  that are full again. `executor/modes/rate_limits.rs` exposes it as `SharedRateLimits`.
 - **`file_search.rs`** — portable file, vector-store, attachment, and chunk
   persistence. Migration `0011_file_search_vec_map.sql` owns the portable
   sqlite-vec row map; `storage/file_search/sqlite_vec_index.rs` owns per-store

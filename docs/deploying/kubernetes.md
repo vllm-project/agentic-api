@@ -298,7 +298,9 @@ index to `responses`; migration 0013 adds and backfills the file-purpose column.
 rolling update only when the history-format conditions above do not apply. Until every pod runs the new release,
 the older pods reject `background: true`, answer `POST /v1/responses/{response_id}/cancel` as an unknown route, and
 continue from a running background response as if it had no history; finish the rollout before clients rely on
-background mode.
+background mode. The rate-limit migration (`0015_rate_limit_buckets.sql`) only adds a table, which older pods ignore;
+set `AGENTIC_RATE_LIMIT_BACKEND=database` only once every pod runs the new release, since older pods keep their own
+buckets.
 
 Background jobs run in the pod that admitted them. Stopping a pod stops its jobs: the bounded drain records each
 running or queued background response `failed`, so a rolling update or scale-down fails in-flight background
@@ -308,8 +310,9 @@ must agree to within a few seconds. See [background mode](../api/index.md#backgr
 
 For a supervisor-managed schema:
 
-1. apply all missing repository migrations in order through `0014_background_responses.sql`, including
-   `0013_file_search_purpose.sql`, in a release job before updating the Deployment;
+1. apply all missing repository migrations in order through `0015_rate_limit_buckets.sql`, including
+   `0013_file_search_purpose.sql`, in a release job before updating the Deployment, and grant the gateway role
+   `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the new `rate_limit_buckets` table;
 2. verify the target schema and any required compatibility upgrades;
 3. set `AGENTIC_API_SCHEMA_READY=1` in the gateway ConfigMap; and
 4. roll out the gateway only after the release job succeeds.
@@ -405,11 +408,14 @@ development cluster unschedulable. Use hard topology-spread constraints across n
 availability requires them. The PodDisruptionBudget only limits voluntary disruptions; it cannot prevent simultaneous
 loss of co-located replicas during a node failure.
 
-Per-caller rate limits (`AGENTIC_RATE_LIMIT_REQUESTS_PER_MINUTE`) are enforced by each replica separately, so with the
-base's two replicas a caller can send up to twice the configured rate. With OIDC enabled, a caller is identified by its
-token's issuer and subject. Without OIDC, callers are told apart by peer address: behind an Ingress or another proxy
-every request arrives from the proxy, so all callers share one bucket. Enable OIDC for per-caller limits. See
-[Rate limits](../api/index.md#rate-limits).
+Per-caller rate limits (`AGENTIC_RATE_LIMIT_REQUESTS_PER_MINUTE`) are enforced by each replica separately by default,
+so with the base's two replicas a caller can send up to twice the configured rate. Set
+`AGENTIC_RATE_LIMIT_BACKEND=database` to keep the buckets in the shared PostgreSQL database, so the replicas enforce
+one limit per caller between them; see [One limit across gateway instances](../api/index.md#one-limit-across-gateway-instances)
+for what that needs, including synchronized node clocks. With OIDC enabled, a caller is
+identified by its token's issuer and subject. Without OIDC, callers are told apart by peer address: behind an Ingress
+or another proxy every request arrives from the proxy, so all callers share one bucket. Enable OIDC for per-caller
+limits. See [Rate limits](../api/index.md#rate-limits).
 
 ## Verify persistence and transport
 
