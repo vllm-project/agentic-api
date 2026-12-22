@@ -4,27 +4,26 @@ use futures::FutureExt;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use http::HeaderMap;
 
-use super::execution::TurnContext;
+use super::execution::AgentRequestContext;
 use super::{AgentSessionHandler, SessionError, SessionResult};
 use crate::executor::ExecutionContext;
-use crate::types::DEFAULT_TENANT_ID;
-use crate::types::agent_sessions::items::{SessionFunctionStatus, SessionItemData};
+pub(super) use crate::executor::response_events::session::SessionChannel;
+pub use crate::executor::response_events::session::SessionSubscription;
 use crate::types::agent_sessions::{
-    RequiredAction, SessionEvent, SessionEventData, SessionItem, SessionResource, SessionStatus, SessionTurn,
-    TurnError, TurnStatus,
+    AgentsRequestPayload, RequiredAction, SessionEventData, SessionItem, SessionResource, SessionStatus, SessionTurn,
+    SessionTurnIdentity, TurnError, TurnStatus,
 };
-use crate::types::io::input::{FunctionToolResultMessage, ToolCallOutput};
-use crate::types::io::{InOutItem, InputItem, OutputItem, ResponseUsage};
-use crate::utils::common::{serialized_size_up_to, utcnow_str};
+use crate::types::io::{InOutItem, OutputItem, ResponseUsage};
+use crate::utils::common::utcnow_str;
 
-const EVENT_CAPACITY: usize = 16;
 const MAX_ACTIVE_TURNS: usize = 128;
 
 #[derive(Debug)]
@@ -54,72 +53,17 @@ impl Default for SessionRuntime {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct SessionChannel {
-    sender: broadcast::Sender<Arc<SessionEvent>>,
-    max_bytes: usize,
-    stop: CancellationToken,
-}
-
-pub struct SessionSubscription {
-    receiver: broadcast::Receiver<Arc<SessionEvent>>,
-    // A live subscriber keeps this session's shared channel discoverable between turns.
-    channel: Arc<SessionChannel>,
-    end_at_idle: bool,
-    finished: bool,
-}
-
-impl SessionSubscription {
-    /// Slow consumers terminate explicitly; callers recover through stored items and turns.
-    pub async fn next(&mut self) -> Option<Result<Arc<SessionEvent>, broadcast::error::RecvError>> {
-        if self.finished {
-            return None;
-        }
-        let received = tokio::select! {
-            () = self.channel.stop.cancelled() => return None,
-            received = self.receiver.recv() => received,
-        };
-        match received {
-            Ok(event) => {
-                if self.end_at_idle && matches!(event.data, SessionEventData::Idle { .. }) {
-                    self.finished = true;
-                }
-                Some(Ok(event))
-            }
-            Err(broadcast::error::RecvError::Closed) => None,
-            Err(error) => {
-                self.finished = true;
-                Some(Err(error))
-            }
-        }
-    }
-}
-
-impl SessionChannel {
-    pub(super) fn subscribe(self: &Arc<Self>, end_at_idle: bool) -> SessionSubscription {
-        SessionSubscription {
-            receiver: self.sender.subscribe(),
-            channel: Arc::clone(self),
-            end_at_idle,
-            finished: false,
-        }
-    }
-
-    pub(super) fn emit(&self, data: SessionEventData) -> SessionResult<()> {
-        let event = SessionEvent::new(data);
-        if serialized_size_up_to(&event, self.max_bytes)?.is_none() {
-            return Err(SessionError::Unavailable);
-        }
-        // No subscriber is a normal state. History persistence does not depend on a connection.
-        let _ = self.sender.send(Arc::new(event));
-        Ok(())
-    }
-}
-
 impl SessionRuntime {
     pub(super) fn reserve(&self) -> SessionResult<OwnedSemaphorePermit> {
         Arc::clone(&self.capacity)
             .try_acquire_owned()
+            .map_err(|_| SessionError::Unavailable)
+    }
+
+    pub(super) async fn acquire(&self) -> SessionResult<OwnedSemaphorePermit> {
+        Arc::clone(&self.capacity)
+            .acquire_owned()
+            .await
             .map_err(|_| SessionError::Unavailable)
     }
 
@@ -129,12 +73,7 @@ impl SessionRuntime {
         if let Some(channel) = channels.get(id).and_then(Weak::upgrade) {
             return channel;
         }
-        let (sender, _) = broadcast::channel(EVENT_CAPACITY);
-        let channel = Arc::new(SessionChannel {
-            sender,
-            max_bytes,
-            stop: self.stop.clone(),
-        });
+        let channel = Arc::new(SessionChannel::new(id.into(), max_bytes, self.stop.clone()));
         channels.insert(id.into(), Arc::downgrade(&channel));
         channel
     }
@@ -165,7 +104,7 @@ impl SessionRuntime {
 }
 
 pub(super) struct TurnTask {
-    pub permit: OwnedSemaphorePermit,
+    pub permit: Option<OwnedSemaphorePermit>,
     pub tenant: String,
     pub session: SessionResource,
     pub turn: SessionTurn,
@@ -214,27 +153,45 @@ impl AgentSessionHandler {
         }
         let handler = self.clone();
         self.runtime.tasks.spawn(async move {
-            let _permit = permit;
             let mut turn = turn;
-            let context = TurnContext {
-                tenant: &tenant,
-                initial: &session,
-                channel: &channel,
+            let context = AgentRequestContext {
+                identity: SessionTurnIdentity {
+                    tenant_id: tenant,
+                    session_id: session.id.clone(),
+                    turn_id: turn.id.clone(),
+                    agent_id: turn.agent_id.clone(),
+                },
+                request: AgentsRequestPayload::from(&session),
+                channel,
                 exec,
                 headers,
-                cancel: &cancel,
+                cancel,
             };
-            let result = AssertUnwindSafe(handler.run_turn(&context, &mut turn, items))
+            let execution = async {
+                let renew = async {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                        if !handler.store.renew(&context.identity.session_id).await? {
+                            return Err(SessionError::Conflict);
+                        }
+                    }
+                };
+                tokio::select! {
+                    result = handler.run_turn(&context, session, &mut turn, items, permit) => result,
+                    result = renew => result,
+                }
+            };
+            let result = AssertUnwindSafe(execution)
                 .catch_unwind()
                 .await
                 .unwrap_or(Err(SessionError::Unavailable));
             if let Err(error) = result {
-                tracing::warn!(session_id = %session.id, %error, "managed session turn failed");
+                tracing::warn!(session_id = %context.identity.session_id, %error, "managed session turn failed");
                 let failure = handler
                     .finish_turn(
-                        &tenant,
+                        &context.identity.tenant_id,
                         &mut turn,
-                        &channel,
+                        &context.channel,
                         TurnStatus::Failed,
                         Some(TurnError {
                             code: "server_error".into(),
@@ -251,7 +208,7 @@ impl AgentSessionHandler {
                 .runs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .remove(&session.id);
+                .remove(&context.identity.session_id);
             let _ = finished.send(true);
         });
         Ok(())
@@ -259,55 +216,19 @@ impl AgentSessionHandler {
 
     pub(super) async fn append_input(
         &self,
-        session: &str,
-        conversation: &str,
-        turn: &str,
+        tenant: &str,
+        turn: &SessionTurn,
         items: Vec<SessionItem>,
         channel: &SessionChannel,
     ) -> SessionResult<()> {
-        let mut pending = items.into_iter();
-        loop {
-            let originals: Vec<_> = pending.by_ref().take(20).collect();
-            let errors: Vec<_> = originals
-                .iter()
-                .map(|item| match &item.data {
-                    SessionItemData::FunctionCallOutput {
-                        status: SessionFunctionStatus::Failed,
-                        error,
-                        ..
-                    } => Some(error.clone()),
-                    _ => None,
-                })
-                .collect();
-            let batch = originals
-                .into_iter()
-                .map(|item| item.into_input().map(InOutItem::Input))
-                .collect::<Result<Vec<_>, _>>()?;
-            if batch.is_empty() {
-                break;
-            }
-            for (canonical, failure) in self
-                .history
-                .create_items(DEFAULT_TENANT_ID, conversation, batch)
-                .await?
-                .data
-                .into_iter()
-                .zip(errors)
-            {
-                let id = canonical.id().ok_or(SessionError::Unavailable)?.to_owned();
-                self.store.link_item(session, turn, &id, true).await?;
-                if let Some(mut item) = SessionItem::from_canonical(canonical, turn)? {
-                    if let Some(error) = failure {
-                        self.store.mark_failed(&id, error.as_deref()).await?;
-                        item.apply_tool_error(error);
-                    }
-                    channel.emit(SessionEventData::ItemAdded {
-                        session_id: session.into(),
-                        turn_id: turn.into(),
-                        output_index: None,
-                        item,
-                    })?;
-                }
+        for batch in items.chunks(20) {
+            for item in self.store.create_items(tenant, turn, batch).await? {
+                channel.emit(SessionEventData::ItemAdded {
+                    session_id: turn.session_id.clone(),
+                    turn_id: turn.id.clone(),
+                    output_index: None,
+                    item,
+                })?;
             }
         }
         Ok(())
@@ -327,7 +248,6 @@ impl AgentSessionHandler {
         turn.status = status;
         turn.completed_at = Some(utcnow_str());
         turn.error = error;
-        self.store.write_turn(turn).await?;
         let event = match status {
             TurnStatus::Completed => SessionEventData::TurnCompleted {
                 session_id: turn.session_id.clone(),
@@ -346,61 +266,53 @@ impl AgentSessionHandler {
                 turn: turn.clone(),
             },
         };
-        let session = self
-            .set_status(tenant, &turn.session_id, SessionStatus::Idle, Vec::new(), turn.usage)
-            .await?;
+        let session = loop {
+            let (mut session, revision) = self.current(tenant, &turn.session_id).await?;
+            session.status = SessionStatus::Idle;
+            session.required_actions.clear();
+            session.last_active_at = utcnow_str();
+            if let Some(usage) = turn.usage {
+                session.usage = Some(session.usage.unwrap_or_default().saturating_add(usage));
+            }
+            if self.store.finish(tenant, revision, &session, turn, false).await? {
+                break session;
+            }
+        };
         channel.emit(event)?;
-        channel.emit(SessionEventData::Idle { session })
+        Ok(channel.emit(SessionEventData::Idle { session })?)
     }
 
     async fn resolve_cancelled_calls(&self, tenant: &str, turn: &SessionTurn) -> SessionResult<()> {
         let session = self.retrieve(tenant, &turn.session_id).await?;
         if !session.required_actions.is_empty() {
-            let conversation = self
-                .store
-                .conversation(tenant, &session.id)
-                .await?
-                .ok_or(SessionError::Conflict)?;
             for reference in self
                 .store
                 .items(&session.id, true)
                 .await?
                 .into_iter()
-                .filter(|item| item.turn_id == turn.id)
+                .filter(|record| record.item.turn_id == turn.id)
             {
-                let canonical = self
-                    .history
-                    .retrieve_item(DEFAULT_TENANT_ID, &conversation, &reference.id)
-                    .await?;
-                if let InOutItem::Output(OutputItem::FunctionCall(call)) = canonical
-                    && session.required_actions.iter().any(|action| matches!(action, RequiredAction::FunctionCall { call_id, .. } if call_id.strip_prefix("exec_") == Some(call.call_id.as_str())))
+                if let InOutItem::Output(OutputItem::FunctionCall(call)) = reference.item.data
+                    && session.required_actions.iter().any(|action| matches!(action, RequiredAction::FunctionCall { call_id, .. } if call_id == &call.call_id))
                 {
-                    // The public call fails without a public output, as recorded from OpenAI.
-                    // Resolve it only in shared inference history so Responses continuation can proceed.
-                    self.history.create_items(DEFAULT_TENANT_ID, &conversation, vec![InOutItem::Input(InputItem::FunctionCallOutput(FunctionToolResultMessage {
-                        id: None,
-                        status: None,
-                        call_id: call.call_id,
-                        output: ToolCallOutput::Text("Function call cancelled by the user.".into()),
-                    }))]).await?;
+                    // OpenAI records the failed call without inventing a client tool result.
                     self.store.mark_failed(&reference.id, None).await?;
                 }
             }
         }
-        self.store.publish_turn_items(&turn.id).await?;
         Ok(())
     }
 
     pub(super) async fn set_status(
         &self,
         tenant: &str,
-        id: &str,
+        turn: &SessionTurn,
         status: SessionStatus,
         actions: Vec<RequiredAction>,
         usage: Option<ResponseUsage>,
     ) -> SessionResult<SessionResource> {
         for _ in 0..8 {
-            let (mut session, revision) = self.current(tenant, id).await?;
+            let (mut session, revision) = self.current(tenant, &turn.session_id).await?;
             session.status = status;
             session.required_actions.clone_from(&actions);
             if status == SessionStatus::Idle {
@@ -409,7 +321,7 @@ impl AgentSessionHandler {
             if let Some(usage) = usage {
                 session.usage = Some(session.usage.unwrap_or_default().saturating_add(usage));
             }
-            if self.store.update(tenant, revision, &session).await? {
+            if self.store.update_execution(tenant, revision, &session, turn).await? {
                 return Ok(session);
             }
         }
@@ -420,6 +332,7 @@ impl AgentSessionHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::executor::response_events::session::EVENT_CAPACITY;
 
     fn delta(text: &str) -> SessionEventData {
         SessionEventData::TextDelta {
@@ -433,6 +346,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn subscriber_retains_a_burst_in_order() {
+        let runtime = SessionRuntime::default();
+        let channel = runtime.channel("sess_test", 1024);
+        let mut subscriber = channel.subscribe(false);
+        for index in 0..120 {
+            channel.emit(delta(&index.to_string())).unwrap();
+        }
+        for index in 0..120 {
+            let event = subscriber.next().await.unwrap();
+            assert!(matches!(&event.data, SessionEventData::TextDelta { delta, .. } if delta == &index.to_string()));
+        }
+    }
+
+    #[tokio::test]
     async fn lagging_subscriber_closes_without_blocking_execution() {
         let runtime = SessionRuntime::default();
         let channel = runtime.channel("sess_test", 1024);
@@ -440,14 +367,22 @@ mod tests {
         for _ in 0..=EVENT_CAPACITY {
             channel.emit(delta("text")).unwrap();
         }
-        assert!(matches!(
-            slow.next().await,
-            Some(Err(broadcast::error::RecvError::Lagged(_)))
-        ));
+        let event = slow.next().await.unwrap();
+        assert!(matches!(&event.data, SessionEventData::Error { session_id, .. } if session_id == "sess_test"));
+        assert_eq!(event.data.event_type(), "error");
+        let wire = serde_json::to_value(event.as_ref()).unwrap();
+        assert_eq!(wire["type"], "error");
+        assert_eq!(wire["session_id"], "sess_test");
+        assert!(wire["event_id"].as_str().unwrap().starts_with("evt_"));
+        assert!(wire["error"]["code"].is_null());
+        assert!(wire["error"]["param"].is_null());
         assert!(slow.next().await.is_none());
         let mut current = channel.subscribe(false);
         channel.emit(delta("next")).unwrap();
-        assert!(current.next().await.unwrap().is_ok());
+        assert!(matches!(
+            current.next().await.unwrap().data,
+            SessionEventData::TextDelta { .. }
+        ));
         runtime.shutdown().await;
         assert!(current.next().await.is_none());
     }

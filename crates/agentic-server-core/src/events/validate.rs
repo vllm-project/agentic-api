@@ -48,7 +48,24 @@ pub(crate) fn validate_frame(frame: &EventFrame) -> Result<ValidatedFrame<'_>, E
         SSEEventType::OutputItemDone => {
             validate_output_item(frame, event_name, true).map(|item| ValidatedFrame { item: Some(item) })
         }
-        SSEEventType::Keepalive
+        SSEEventType::SessionCreated
+        | SSEEventType::SessionInProgress
+        | SSEEventType::SessionIdle
+        | SSEEventType::SessionRequiresAction
+        | SSEEventType::SessionTurnCreated
+        | SSEEventType::SessionTurnInProgress
+        | SSEEventType::SessionTurnCompleted
+        | SSEEventType::SessionTurnFailed
+        | SSEEventType::SessionTurnCancelled
+        | SSEEventType::SessionItemAdded
+        | SSEEventType::SessionItemDone => {
+            if !matches!(frame.payload, EventPayload::Session(_)) {
+                return Err(invalid("invalid session event envelope"));
+            }
+            Ok(ValidatedFrame { item: None })
+        }
+        SSEEventType::Error
+        | SSEEventType::Keepalive
         | SSEEventType::ResponseSteerAccepted
         | SSEEventType::ResponseSteerPending
         | SSEEventType::ResponseSteerFailed
@@ -136,7 +153,19 @@ pub(crate) fn expected_item_type(frame: &EventFrame) -> Option<SSEItemType> {
         | SSEEventType::ResponseSteerFailed
         | SSEEventType::OutputItemAdded
         | SSEEventType::OutputItemDone
+        | SSEEventType::Error
         | SSEEventType::Keepalive
+        | SSEEventType::SessionCreated
+        | SSEEventType::SessionInProgress
+        | SSEEventType::SessionIdle
+        | SSEEventType::SessionRequiresAction
+        | SSEEventType::SessionTurnCreated
+        | SSEEventType::SessionTurnInProgress
+        | SSEEventType::SessionTurnCompleted
+        | SSEEventType::SessionTurnFailed
+        | SSEEventType::SessionTurnCancelled
+        | SSEEventType::SessionItemAdded
+        | SSEEventType::SessionItemDone
         | SSEEventType::Other => None,
     }
 }
@@ -351,7 +380,19 @@ fn validate_event_fields(
         | SSEEventType::McpListToolsInProgress
         | SSEEventType::McpListToolsCompleted
         | SSEEventType::McpListToolsFailed
+        | SSEEventType::Error
         | SSEEventType::Keepalive
+        | SSEEventType::SessionCreated
+        | SSEEventType::SessionInProgress
+        | SSEEventType::SessionIdle
+        | SSEEventType::SessionRequiresAction
+        | SSEEventType::SessionTurnCreated
+        | SSEEventType::SessionTurnInProgress
+        | SSEEventType::SessionTurnCompleted
+        | SSEEventType::SessionTurnFailed
+        | SSEEventType::SessionTurnCancelled
+        | SSEEventType::SessionItemAdded
+        | SSEEventType::SessionItemDone
         | SSEEventType::Other => None,
     };
     if let Some(field) = required {

@@ -1,22 +1,25 @@
 //! Typed managed-session requests and their provider-established validation rules.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 
-use super::AgentConfiguration;
 use super::config::{AgentCompaction, AgentExperimental, AgentMultiAgent, AgentReasoning};
 use super::tools::AgentTool;
 use super::validation::{InvalidInputKind, UnknownFields};
-use crate::types::io::InputItem;
-use crate::types::request_response::{ResponseTextConfig, ResponseTextFormat};
+use super::{AgentConfiguration, SessionResource};
+use crate::types::conversations::ConversationMetadata;
+use crate::types::io::ResponsesInput;
+use crate::types::request_response::{ReasoningConfig, RequestPayload, ResponseTextConfig, ResponseTextFormat};
 use crate::types::{ReasoningEffortLevel, RequestField, ServiceTier};
 use crate::utils::common::uuid7_str;
 
-#[derive(Clone, Debug, Deserialize)]
+/// Agents Sessions request fields. Inference uses the shared Responses request after typed conversion.
+#[derive(Clone, Debug, Default, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct CreateSession {
+pub struct AgentsRequestPayload {
+    /// Internal history address for an admitted session turn; never accepted from request JSON.
+    #[serde(skip)]
+    pub session_id: Option<String>,
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<AgentParameters>))]
     pub agent: RequestField<AgentParameters>,
@@ -24,7 +27,8 @@ pub struct CreateSession {
     #[serde(default)]
     pub environment: SessionEnvironmentParameters,
     pub input: Option<SessionInput>,
-    pub metadata: Option<BTreeMap<String, String>>,
+    /// Custom metadata attached to this session; the shared alias contains only string key-value pairs.
+    pub metadata: Option<ConversationMetadata>,
     #[serde(default)]
     pub stream: bool,
     pub stream_options: Option<SessionStreamOptions>,
@@ -36,8 +40,7 @@ pub struct CreateSession {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 pub enum SessionInput {
-    Text(String),
-    Messages(Vec<InputItem>),
+    Valid(ResponsesInput),
     Invalid(InvalidInputKind),
 }
 
@@ -62,6 +65,7 @@ pub struct AgentParameters {
     pub text: Option<ResponseTextConfig>,
     pub service_tier: Option<ServiceTier>,
     pub tools: Option<Vec<AgentTool>>,
+    pub compaction: Option<AgentCompaction>,
     #[serde(flatten)]
     #[cfg_attr(feature = "openapi", schema(ignore))]
     pub extra: UnknownFields,
@@ -84,8 +88,8 @@ pub struct UpdateSession {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<AgentUpdate>))]
     pub agent: RequestField<AgentUpdate>,
     #[serde(default)]
-    #[cfg_attr(feature = "openapi", schema(value_type = Option<BTreeMap<String, String>>))]
-    pub metadata: RequestField<BTreeMap<String, String>>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<ConversationMetadata>))]
+    pub metadata: RequestField<ConversationMetadata>,
     #[serde(flatten)]
     #[cfg_attr(feature = "openapi", schema(ignore))]
     pub extra: UnknownFields,
@@ -128,7 +132,7 @@ pub struct ReasoningUpdate {
 pub struct SessionRequestError {
     #[serde(rename = "type")]
     pub kind: String,
-    pub code: String,
+    pub code: Option<String>,
     pub message: String,
     pub param: Option<String>,
 }
@@ -138,7 +142,7 @@ impl SessionRequestError {
     pub fn invalid(message: impl Into<String>, param: Option<&str>) -> Self {
         Self {
             kind: "invalid_request_error".into(),
-            code: "invalid_request_error".into(),
+            code: Some("invalid_request_error".into()),
             message: message.into(),
             param: param.map(str::to_owned),
         }
@@ -150,7 +154,7 @@ impl SessionRequestError {
         if let Some(name) = extra.0.first() {
             let name = format!("{prefix}{name}");
             let mut error = Self::invalid(format!("Unknown parameter: '{name}'."), Some(&name));
-            error.code = "unknown_parameter".into();
+            error.code = Some("unknown_parameter".into());
             Err(error)
         } else {
             Ok(())
@@ -163,7 +167,7 @@ impl SessionRequestError {
             format!("Invalid type for '{param}': expected an object, but got null instead."),
             Some(param),
         );
-        error.code = "invalid_type".into();
+        error.code = Some("invalid_type".into());
         error
     }
 }
@@ -187,7 +191,7 @@ impl Default for SessionEnvironmentParameters {
     }
 }
 
-impl CreateSession {
+impl AgentsRequestPayload {
     /// # Errors
     /// Returns an error for invalid or unsupported session parameters.
     pub fn validate(&self) -> Result<(), SessionRequestError> {
@@ -200,7 +204,7 @@ impl CreateSession {
                     "Session environments are not supported yet; use environment.type='none'.",
                     Some("environment.type"),
                 );
-                error.code = "unsupported_value".into();
+                error.code = Some("unsupported_value".into());
                 return Err(error);
             }
             value => {
@@ -210,7 +214,7 @@ impl CreateSession {
                     ),
                     Some("environment.type"),
                 );
-                error.code = "invalid_value".into();
+                error.code = Some("invalid_value".into());
                 return Err(error);
             }
         }
@@ -222,7 +226,7 @@ impl CreateSession {
                 ),
                 Some("input"),
             );
-            error.code = "invalid_type".into();
+            error.code = Some("invalid_type".into());
             return Err(error);
         }
 
@@ -255,6 +259,9 @@ impl CreateSession {
         if let Some(reasoning) = &agent.reasoning {
             SessionRequestError::reject_unknown(&reasoning.extra, "agent.reasoning.")?;
         }
+        if let Some(compaction) = &agent.compaction {
+            SessionRequestError::reject_unknown(&compaction.extra, "agent.compaction.")?;
+        }
         for (index, tool) in agent.tools.iter().flatten().enumerate() {
             tool.validate(index)?;
         }
@@ -269,38 +276,116 @@ impl CreateSession {
 }
 
 impl AgentParameters {
-    /// # Errors
-    /// Returns an error if the inline agent has no model.
-    pub fn into_configuration(self) -> Result<AgentConfiguration, SessionRequestError> {
-        let model = self
-            .model
-            .ok_or_else(|| SessionRequestError::invalid("agent.model is required when agent_id is omitted", None))?;
-        let reasoning = self.reasoning.unwrap_or_default();
-        let mut text = self.text.unwrap_or_default();
+    fn with_defaults(mut self) -> Self {
+        let reasoning = self.reasoning.get_or_insert_with(AgentReasoningParameters::default);
+        reasoning.effort.get_or_insert(ReasoningEffortLevel::Medium);
+        let text = self.text.get_or_insert_with(ResponseTextConfig::default);
         text.format
             .get_or_insert_with(|| ResponseTextFormat::Text { extra: Map::new() });
         text.verbosity.get_or_insert_with(|| "medium".into());
-        let tools = self
-            .tools
-            .unwrap_or_default()
-            .into_iter()
-            .map(AgentTool::with_defaults)
-            .collect();
+        self.service_tier.get_or_insert(ServiceTier::Auto);
+        self.tools = Some(
+            self.tools
+                .unwrap_or_default()
+                .into_iter()
+                .map(AgentTool::with_defaults)
+                .collect(),
+        );
+        self
+    }
+
+    /// # Errors
+    /// Returns an error if the inline agent has no model.
+    pub(crate) fn into_configuration(self) -> Result<AgentConfiguration, SessionRequestError> {
+        let parameters = self.with_defaults();
+        let model = parameters
+            .model
+            .ok_or_else(|| SessionRequestError::invalid("agent.model is required when agent_id is omitted", None))?;
+        let reasoning = parameters.reasoning.unwrap_or_default();
         Ok(AgentConfiguration {
             id: uuid7_str("agent_"),
-            name: self.name,
+            name: parameters.name,
             model,
-            instructions: self.instructions,
+            instructions: parameters.instructions,
             reasoning: AgentReasoning {
                 effort: reasoning.effort.unwrap_or(ReasoningEffortLevel::Medium),
                 summary: reasoning.summary,
             },
-            text,
-            service_tier: self.service_tier.unwrap_or(ServiceTier::Auto),
-            tools,
+            text: parameters.text.unwrap_or_default(),
+            service_tier: parameters.service_tier.unwrap_or(ServiceTier::Auto),
+            tools: parameters.tools.unwrap_or_default(),
             multi_agent: AgentMultiAgent::default(),
             compaction: AgentCompaction::default(),
             experimental: AgentExperimental::default(),
+        })
+    }
+}
+
+impl From<&SessionResource> for AgentsRequestPayload {
+    fn from(session: &SessionResource) -> Self {
+        let agent = &session.agent;
+        Self {
+            session_id: Some(session.id.clone()),
+            agent: RequestField::Value(AgentParameters {
+                model: Some(agent.model.clone()),
+                instructions: agent.instructions.clone(),
+                name: agent.name.clone(),
+                reasoning: Some(AgentReasoningParameters {
+                    effort: Some(agent.reasoning.effort),
+                    summary: agent.reasoning.summary.clone(),
+                    ..AgentReasoningParameters::default()
+                }),
+                text: Some(agent.text.clone()),
+                service_tier: Some(agent.service_tier),
+                tools: Some(agent.tools.clone()),
+                compaction: Some(agent.compaction.clone()),
+                ..AgentParameters::default()
+            }),
+            // The agent mode loads this round's input from session-owned items during rehydration.
+            input: Some(SessionInput::Valid(ResponsesInput::default())),
+            ..Self::default()
+        }
+    }
+}
+
+impl TryFrom<AgentsRequestPayload> for RequestPayload {
+    type Error = SessionRequestError;
+
+    fn try_from(request: AgentsRequestPayload) -> Result<Self, Self::Error> {
+        request.validate()?;
+        let agent = request
+            .agent
+            .into_option()
+            .ok_or_else(|| SessionRequestError::invalid("agent or agent_id must be provided", None))?
+            .with_defaults();
+        let Some(SessionInput::Valid(input)) = request.input else {
+            return Err(SessionRequestError::invalid("Invalid initial input.", Some("input")));
+        };
+        let reasoning = agent.reasoning.unwrap_or_default();
+        Ok(Self {
+            session_id: request.session_id,
+            model: agent.model.ok_or_else(|| {
+                SessionRequestError::invalid("agent.model is required when agent_id is omitted", None)
+            })?,
+            input,
+            instructions: agent.instructions,
+            tools: agent
+                .tools
+                .map(|tools| tools.iter().map(AgentTool::responses).collect()),
+            reasoning: Some(Box::new(ReasoningConfig {
+                effort: reasoning.effort,
+                summary: reasoning.summary,
+                context: None,
+                generate_summary: None,
+                mode: None,
+            })),
+            text: agent.text.map(Box::new),
+            service_tier: agent.service_tier,
+            // The shared engine streams inference; the Sessions transport owns the client's stream option.
+            stream: true,
+            // Session persistence is owned by AgentStore, independently of Responses storage.
+            store: false,
+            ..Self::default()
         })
     }
 }

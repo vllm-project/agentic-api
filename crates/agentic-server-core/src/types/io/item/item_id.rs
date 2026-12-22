@@ -104,6 +104,7 @@ impl InputItem {
             Self::McpCall(item) => Some(&item.id),
             Self::CustomToolCallOutput(item) => item.id.as_deref(),
             Self::FunctionCallOutput(item) => item.id.as_deref(),
+            Self::ItemReference { id } => Some(id),
             Self::CompactionTrigger => None,
         }
     }
@@ -174,7 +175,7 @@ impl InOutItem {
                 InputItem::McpCall(_) => Some(&["mcp_"]),
                 InputItem::ShellCallOutput(_) => Some(&["sho_"]),
                 InputItem::CustomToolCallOutput(_) => Some(&["ctco_"]),
-                InputItem::CompactionTrigger => None,
+                InputItem::CompactionTrigger | InputItem::ItemReference { .. } => None,
             },
             Self::Output(output) => match output {
                 OutputItem::MultiAgentCall(_) => Some(&["mac_"]),
@@ -293,6 +294,7 @@ impl InOutItem {
                 InputItem::WebSearchCall(item) => item.id = id,
                 InputItem::McpCall(item) => item.id = id,
                 InputItem::FunctionCallOutput(item) => item.id = Some(id),
+                InputItem::ItemReference { id: reference } => *reference = id,
                 InputItem::CompactionTrigger => {}
             },
             Self::Output(item) => match item {

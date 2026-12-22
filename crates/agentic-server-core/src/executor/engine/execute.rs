@@ -18,15 +18,14 @@ use crate::executor::RunningResponse;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::BoxStream;
 use crate::executor::multi_agent::RunControlReceiver;
-use crate::executor::prepare::prepare_request_tools;
+use crate::executor::prepare::prepare_execution;
 use crate::executor::rehydrate::rehydrate_with_continuation;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::session::{ResponseCheckpointPin, ResponseContinuation, ResponseSession, SteeringQueue};
 use crate::executor::telemetry::{Api, ExecutionSpan, Route};
-use crate::tool::{McpDiscoveryState, ToolSearchState};
+use crate::tool::ToolSearchState;
 use crate::types::io::ResponsesInput;
 use crate::types::request_response::{RequestPayload, ResponsePayload};
-use crate::types::tools::ResponsesTool;
 
 /// Builder for a stateful conversation turn.
 ///
@@ -438,36 +437,7 @@ pub(super) async fn prepare(
     controlled: bool,
 ) -> ExecutorResult<(RequestContext, Option<ToolSearchState>)> {
     let ctx = rehydrate_with_continuation(payload, exec, continuation).await?;
-    if controlled
-        && (!ctx.original_request.stream
-            || !ctx.enriched_request.multi_agent_enabled()
-            || ctx.original_request.input.has_compaction_trigger())
-    {
-        return Err(ExecutorError::InvalidRequest(
-            "run control requires streaming multi-agent inference".into(),
-        ));
-    }
-    // Fail before any tool preparation or response event if the model can't be given this input:
-    // a missing referenced file returns its JSON 404 and a mismatched file type its 400 first.
-    let files = exec.file_handler.resolve(&ctx.enriched_request.input).await?;
-    ctx.enriched_request.input.normalized_model_input(&[], &files)?;
-    let (ctx, tools) = prepare_request_tools(ctx)?;
-    // Fails before a stream reports success or a background job is queued; MCP names are checked once a turn
-    // discovers them. A multi-agent run checks each agent once its searched tools are loaded, before its first event;
-    // a compaction turn runs no agent, so it is checked here.
-    if ctx.original_request.input.has_compaction_trigger() || !ctx.enriched_request.multi_agent_enabled() {
-        ctx.validate_function_tool_choice(McpDiscoveryState::PreDiscovery)?;
-    } else {
-        // An MCP server label needs no agent's tools, so it is checked before any MCP listing here too.
-        ctx.enriched_request.validate_mcp_tool_choice_servers()?;
-    }
-    // Resolve file-search resources before a streaming response can report success.
-    for tool in ctx.enriched_request.tools.iter().flatten() {
-        if let ResponsesTool::FileSearch(params) = tool {
-            exec.gateway_executors.file_search_handler().prepare(params).await?;
-        }
-    }
-    Ok((ctx, tools))
+    prepare_execution(ctx, exec, controlled).await
 }
 
 #[cfg(test)]

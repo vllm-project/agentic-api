@@ -71,7 +71,7 @@ pub(crate) struct WebSearchToolOutput<'a, M = ()> {
 impl From<&WebSearchCall> for InputFunctionToolCall {
     fn from(call: &WebSearchCall) -> Self {
         let arguments = match &call.action {
-            WebSearchAction::Search(search) if search.queries.is_empty() => {
+            WebSearchAction::Search(search) if search.queries.as_ref().is_none_or(Vec::is_empty) => {
                 serde_json::json!({ "queries": [search.query] })
             }
             WebSearchAction::Search(search) => serde_json::json!({ "queries": search.queries }),
@@ -97,10 +97,9 @@ impl From<&WebSearchCall> for FunctionToolResultMessage {
     fn from(call: &WebSearchCall) -> Self {
         let output = match &call.action {
             WebSearchAction::Search(search) => {
-                let queries = if search.queries.is_empty() {
-                    Cow::Owned(vec![search.query.clone()])
-                } else {
-                    Cow::Borrowed(search.queries.as_slice())
+                let queries = match search.queries.as_deref() {
+                    Some(queries) if !queries.is_empty() => Cow::Borrowed(queries),
+                    Some(_) | None => Cow::Owned(vec![search.query.clone()]),
                 };
                 let web = search
                     .sources

@@ -2,26 +2,25 @@
 
 mod execution;
 mod input;
-mod projection;
 mod runtime;
 
 use http::HeaderMap;
 use serde_json::Error as JsonError;
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::ConversationHandler;
+use crate::executor::ExecutorResult;
+use crate::executor::request::RequestContext;
 use crate::executor::{ExecutionContext, ExecutorError};
-use crate::storage::agent_sessions::AgentSessionStore;
-use crate::storage::{DbPool, StorageError};
-use crate::types::DEFAULT_TENANT_ID;
+use crate::storage::{AgentStore, ResponseCheckpoint, ResponseMetadata, StorageError};
+use crate::types::agent_sessions::SessionTurnIdentity;
 use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::agent_sessions::tools::AgentTool;
 use crate::types::agent_sessions::{
-    CreateSession, ReviewMode, SessionEnvironment, SessionEventData, SessionItem, SessionResource, SessionStatus,
-    SessionTurn, SpendControl, UpdateSession,
+    AgentsRequestPayload, ReviewMode, SessionEnvironment, SessionEventData, SessionItem, SessionResource,
+    SessionStatus, SessionTurn, SpendControl, UpdateSession,
 };
-use crate::types::io::InOutItem;
+use crate::types::io::{FunctionToolResultMessage, InOutItem, InputItem, OutputItem};
 use crate::types::{ReasoningEffortLevel, RequestField, ServiceTier};
 use crate::utils::common::{utcnow_str, uuid7_str};
 
@@ -56,17 +55,15 @@ impl From<ExecutorError> for SessionError {
 
 #[derive(Clone, Debug)]
 pub struct AgentSessionHandler {
-    store: AgentSessionStore,
-    history: ConversationHandler,
+    store: AgentStore,
     runtime: Arc<runtime::SessionRuntime>,
 }
 
 impl AgentSessionHandler {
     #[must_use]
-    pub fn new(pool: Arc<DbPool>, history: ConversationHandler) -> Self {
+    pub fn new(store: AgentStore) -> Self {
         Self {
-            store: AgentSessionStore::new(pool),
-            history,
+            store,
             runtime: Arc::new(runtime::SessionRuntime::default()),
         }
     }
@@ -78,6 +75,7 @@ impl AgentSessionHandler {
     }
 
     async fn current(&self, tenant: &str, id: &str) -> SessionResult<(SessionResource, i64)> {
+        self.store.recover_session(tenant, id).await?;
         match self.store.get(tenant, id).await? {
             Some((session, revision, false)) => Ok((session, revision)),
             Some((_, _, true)) => Err(SessionError::NotFound {
@@ -102,7 +100,7 @@ impl AgentSessionHandler {
     pub async fn create(
         &self,
         tenant: String,
-        request: CreateSession,
+        request: AgentsRequestPayload,
         exec: Arc<ExecutionContext>,
         headers: HeaderMap,
     ) -> SessionResult<(SessionResource, Option<SessionSubscription>)> {
@@ -140,44 +138,27 @@ impl AgentSessionHandler {
             .channel(&session.id, exec.responses_config.max_stream_event_bytes);
         let subscription = request.stream.then(|| channel.subscribe(true));
         let permit = self.runtime.reserve()?;
-        let conversation = self.initialize_history(context).await?;
-        self.store.create(&tenant, &conversation, &session).await?;
-        self.store.write_turn(&turn).await?;
         channel.emit(SessionEventData::Created {
             session: session.clone(),
         })?;
-        self.start_turn(TurnTask {
-            permit,
-            tenant,
-            session: session.clone(),
-            turn,
-            items,
-            channel,
-            exec,
-            headers,
-        })
-        .await?;
-        Ok((session, subscription))
-    }
-
-    async fn initialize_history(&self, context: Vec<InOutItem>) -> SessionResult<String> {
-        let conversation = self.history.create(DEFAULT_TENANT_ID, &BTreeMap::new(), &[]).await?;
-        let mut items = context.into_iter();
-        loop {
-            let batch: Vec<_> = items.by_ref().take(20).collect();
-            if batch.is_empty() {
-                break;
-            }
-            if let Err(error) = self
-                .history
-                .create_items(DEFAULT_TENANT_ID, &conversation.id, batch)
-                .await
-            {
-                self.history.delete(DEFAULT_TENANT_ID, &conversation.id).await?;
-                return Err(error.into());
-            }
+        self.store.create(&tenant, &session, &turn, &context).await?;
+        if let Err(error) = self
+            .start_turn(TurnTask {
+                permit: Some(permit),
+                tenant: tenant.clone(),
+                session: session.clone(),
+                turn,
+                items,
+                channel,
+                exec,
+                headers,
+            })
+            .await
+        {
+            self.store.discard(&tenant, &session.id).await?;
+            return Err(error);
         }
-        Ok(conversation.id)
+        Ok((session, subscription))
     }
 
     /// # Errors
@@ -258,11 +239,7 @@ impl AgentSessionHandler {
             });
         }
         self.runtime.cancel(id).await;
-        let conversation = self.store.conversation(tenant, id).await?;
         self.store.delete(tenant, id).await?;
-        if let Some(conversation) = conversation {
-            self.history.delete(DEFAULT_TENANT_ID, &conversation).await?;
-        }
         Ok(())
     }
 
@@ -277,26 +254,13 @@ impl AgentSessionHandler {
     /// Returns an error for an unknown session, unavailable history, or a persistence failure.
     pub async fn items(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionItem>> {
         self.retrieve(tenant, id).await?;
-        let conversation = self
+        Ok(self
             .store
-            .conversation(tenant, id)
+            .items(id, false)
             .await?
-            .ok_or(SessionError::Conflict)?;
-        let references = self.store.items(id, false).await?;
-        let mut items = Vec::new();
-        for reference in references {
-            let canonical = self
-                .history
-                .retrieve_item(DEFAULT_TENANT_ID, &conversation, &reference.id)
-                .await?;
-            if let Some(mut item) = SessionItem::from_canonical(canonical, &reference.turn_id)? {
-                if reference.failed {
-                    item.apply_tool_error(reference.tool_error);
-                }
-                items.push(item);
-            }
-        }
-        Ok(items)
+            .into_iter()
+            .map(|record| record.item)
+            .collect())
     }
 
     /// # Errors
@@ -310,7 +274,84 @@ impl AgentSessionHandler {
         self.runtime.begin_shutdown();
     }
 
+    /// Recover interrupted turns whose gateway owner stopped renewing its lease.
+    /// Waiting client calls retain their required actions and resume on client input.
+    /// # Errors
+    /// Returns an error if recovery cannot read or update session storage.
+    pub async fn recover(&self) -> SessionResult<usize> {
+        Ok(self.store.recover().await?)
+    }
+
     pub async fn shutdown(&self) {
         self.runtime.shutdown().await;
+    }
+}
+
+impl AgentSessionHandler {
+    pub(crate) async fn rehydrate(&self, ctx: &RequestContext) -> ExecutorResult<ResponseCheckpoint> {
+        let session_id = ctx
+            .original_request
+            .session_id
+            .as_deref()
+            .ok_or_else(|| ExecutorError::InvalidRequest("session_id is required for agent rehydration".into()))?;
+        let (mut checkpoint, items) = self.store.rehydrate(session_id).await?;
+        let answered: HashSet<_> = items
+            .iter()
+            .filter_map(|item| match &item.data {
+                InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(output.call_id.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut history = Vec::with_capacity(items.len());
+        for item in items {
+            let result = match &item.data {
+                InOutItem::Output(OutputItem::FunctionCall(call))
+                    if item.failed && !answered.contains(&call.call_id) =>
+                {
+                    Some(InputItem::FunctionCallOutput(FunctionToolResultMessage {
+                        id: None,
+                        status: None,
+                        call_id: call.call_id.clone(),
+                        output: item
+                            .tool_error
+                            .clone()
+                            .unwrap_or_else(|| "Function call ended without a result.".into())
+                            .into(),
+                    }))
+                }
+                _ => None,
+            };
+            history.push(item.data);
+            // Resolve unanswered failed calls only in the inference copy; no fabricated tool output is stored.
+            history.extend(result.map(InOutItem::Input));
+        }
+        checkpoint.history = InOutItem::into_input_items(history);
+        Ok(checkpoint)
+    }
+
+    pub(crate) async fn persist(
+        &self,
+        identity: &SessionTurnIdentity,
+        items: &[InOutItem],
+        metadata: &ResponseMetadata,
+    ) -> ExecutorResult<()> {
+        let turn = self.execution_turn(identity).await?;
+        self.store.persist(&identity.tenant_id, &turn, items, metadata).await?;
+        Ok(())
+    }
+
+    async fn execution_turn(&self, identity: &SessionTurnIdentity) -> ExecutorResult<SessionTurn> {
+        let owner = self.store.get(&identity.tenant_id, &identity.session_id).await?;
+        if !owner.is_some_and(|(session, _, deleted)| !deleted && session.agent.id == identity.agent_id) {
+            return Err(StorageError::not_found("Session", &identity.session_id).into());
+        }
+        self.store
+            .turns(&identity.session_id)
+            .await?
+            .into_iter()
+            .find(|turn| {
+                turn.id == identity.turn_id && turn.agent_id == identity.agent_id && turn.completed_at.is_none()
+            })
+            .ok_or_else(|| ExecutorError::Conflict("session turn is no longer active".into()))
     }
 }

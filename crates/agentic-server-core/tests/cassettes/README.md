@@ -1612,8 +1612,8 @@ record_compaction followup followup
 
 `record_agent_sessions.py` records conversation-only Agents sessions through this same
 proxy. Streaming creation returns 201; streaming GET subscriptions use `Accept` or the
-`stream` query parameter. The recorder retains `Idempotency-Key` and keeps failed captures
-as `.yaml.tmp`. Successful captures atomically replace their named scenario within a group,
+`stream` query parameter. The recorder retains `Idempotency-Key` and holds each scenario in
+memory until it completes, without creating temporary files. Successful captures replace their named scenario within a group,
 preserving the group's other scenarios. Each turn carries a `scenario` label alongside its
 captured request and response; `filename: tN` numbers requests within the combined file.
 
@@ -1621,9 +1621,9 @@ There are four groups, each with an OpenAI and gateway YAML:
 
 | Group | Scenarios |
 | --- | --- |
-| `lifecycle` | lifecycle, history, initial-input, controls |
+| `lifecycle` | lifecycle, history, initial-input, controls, cross-api-history, compaction |
 | `streaming` | stream, disconnect, stream-options, reasoning |
-| `tools` | tools, tools-stream, tool-error, tools-cancel, web-search, mcp |
+| `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
 | `validation` | validation |
 
 ```bash
@@ -1633,13 +1633,18 @@ python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
   --provider gateway --base-url http://localhost:9026 --model Qwen/Qwen2.5-7B-Instruct --scenario all
 ```
 
-`--scenario all` records all fifteen scenarios. Use `--group tools` to refresh all tool
+`--scenario all` records all twenty scenarios. Use `--group tools` to refresh all tool
 cases or `--scenario mcp` to refresh only MCP within `sessions-tools-PROVIDER.yaml`.
 Web search requires the gateway's configured search
-provider credentials; MCP uses the public OpenAI developer documentation server; start the test gateway with
-`AGENTIC_MCP_ALLOWED_HOSTS=developers.openai.com`. The
+provider credentials; MCP uses the public OpenAI developer documentation server and the tiktoken server from the
+Responses mixed-tool fixture. Start the test gateway with `AGENTIC_MCP_ALLOWED_HOSTS=developers.openai.com,gitmcp.io`. The
 recorder polls asynchronous status directly without adding polling noise to fixtures.
 Every created session is deleted in a `finally` block. Use one writer per provider and
 output directory; use `--proxy-port` to record different providers concurrently. These fixtures are real captures, not
 hand-authored expectations. The HTTP regression tests consume OpenAI validation and
 client-tool/history fixtures while executing against a mock Responses upstream.
+
+`cross-api-history` compares item references with copying complete messages between Sessions,
+Conversations, and Responses. `compaction` records compatibility settings, the rejected public
+threshold parameter, and continuation/history for each accepted setting. These short turns
+verify settings; they do not establish that automatic context compaction occurred.

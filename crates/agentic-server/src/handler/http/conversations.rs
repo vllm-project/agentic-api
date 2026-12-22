@@ -3,9 +3,10 @@ use axum::response::{IntoResponse, Response};
 
 use agentic_core::executor::ExecutorError;
 use agentic_core::types::conversations::ConversationMetadata;
+use agentic_core::types::request_response::{RejectedValue, UnsupportedParameterError};
 #[cfg(feature = "openapi")]
 use agentic_core::types::{ConversationResponse, CreateConversationRequest};
-use agentic_core::types::{DEFAULT_TENANT_ID, DeletedResponse, InOutItem, UpdateConversationRequest};
+use agentic_core::types::{DEFAULT_TENANT_ID, DeletedResponse, InOutItem, RequestField, UpdateConversationRequest};
 
 use super::super::common::{executor_error_response, extract_json, read_bytes, read_json};
 use crate::app::AppState;
@@ -15,6 +16,9 @@ use crate::app::AppState;
 /// `store` to the public `OpenAPI` `CreateConversationRequest` schema.
 #[derive(Default, serde::Deserialize)]
 struct CreateConversationPayload {
+    /// Detection only: Sessions history cannot be selected through conversation creation.
+    #[serde(default)]
+    session_id: RequestField<RejectedValue>,
     #[serde(default)]
     store: Option<serde_json::Value>,
     #[serde(default)]
@@ -51,6 +55,9 @@ pub async fn create_conversation(State(state): State<AppState>, req: Request) ->
         }
     };
 
+    if !payload.session_id.is_missing() {
+        return executor_error_response(UnsupportedParameterError::UnknownParameter("session_id").into());
+    }
     if payload.store.as_ref().and_then(serde_json::Value::as_bool) == Some(false) {
         return executor_error_response(ExecutorError::InvalidRequest("conversations require store=true".into()));
     }

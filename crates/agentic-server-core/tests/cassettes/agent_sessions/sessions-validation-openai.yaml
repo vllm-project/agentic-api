@@ -284,6 +284,227 @@ turns:
 - scenario: validation
   filename: t10
   request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+      response_id: foreign_resource
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: session-with-response_id
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''response_id''.'
+        param: response_id
+- scenario: validation
+  filename: t11
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+      previous_response_id: foreign_resource
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: session-with-previous_response_id
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''previous_response_id''.'
+        param: previous_response_id
+- scenario: validation
+  filename: t12
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+      conversation_id: foreign_resource
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: session-with-conversation_id
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''conversation_id''.'
+        param: conversation_id
+- scenario: validation
+  filename: t13
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+      conversation: foreign_resource
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: session-with-conversation
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''conversation''.'
+        param: conversation
+- scenario: validation
+  filename: t14
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+      session_id: foreign_resource
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: session-with-session_id
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''session_id''.'
+        param: session_id
+- scenario: validation
+  filename: t15
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6-astra
+      input: Reply OK.
+      max_output_tokens: 64
+      session_id: sess_foreign
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: session-id-in-responses
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Unknown parameter: ''session_id''.'
+        type: invalid_request_error
+        param: session_id
+        code: unknown_parameter
+- scenario: validation
+  filename: t16
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body:
+      session_id: sess_foreign
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: session-id-in-conversations
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Unknown parameter: ''session_id''.'
+        type: invalid_request_error
+        param: session_id
+        code: unknown_parameter
+- scenario: validation
+  filename: t17
+  request:
     method: GET
     path: /v1/agents/sessions
     query_params:
@@ -307,7 +528,7 @@ turns:
           >= 1, but got 0 instead.'
         param: limit
 - scenario: validation
-  filename: t11
+  filename: t18
   request:
     method: GET
     path: /v1/agents/sessions
@@ -332,7 +553,7 @@ turns:
           <= 100, but got 101 instead.'
         param: limit
 - scenario: validation
-  filename: t12
+  filename: t19
   request:
     method: GET
     path: /v1/agents/sessions
@@ -356,7 +577,7 @@ turns:
         message: 'Invalid value: ''invalid''. Supported values are: ''asc'' and ''desc''.'
         param: order
 - scenario: validation
-  filename: t13
+  filename: t20
   request:
     method: GET
     path: /v1/agents/sessions
@@ -380,7 +601,7 @@ turns:
         message: 'No managed agent session found: sess_missing'
         param: null
 - scenario: validation
-  filename: t14
+  filename: t21
   request:
     method: GET
     path: /v1/agents/sessions/sess_missing
@@ -403,7 +624,7 @@ turns:
         message: 'No managed agent resource found: sess_missing'
         param: null
 - scenario: validation
-  filename: t15
+  filename: t22
   request:
     method: GET
     path: /v1/agents/sessions/sess_missing/turns
@@ -426,7 +647,7 @@ turns:
         message: 'No managed agent resource found: sess_missing'
         param: null
 - scenario: validation
-  filename: t16
+  filename: t23
   request:
     method: GET
     path: /v1/agents/sessions/sess_missing/items

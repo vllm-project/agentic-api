@@ -214,6 +214,7 @@ impl InputTokenEstimate {
             | InputItem::MultiAgentCallOutput(_)
             | InputItem::AgentMessage(_)
             | InputItem::McpListTools(_)
+            | InputItem::ItemReference { .. }
             | InputItem::CompactionTrigger => {}
         }
     }

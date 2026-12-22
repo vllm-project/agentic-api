@@ -3,8 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::tools::AgentTool;
+use super::validation::UnknownFields;
 use crate::types::parameters::{ReasoningEffortLevel, ServiceTier};
-use crate::types::request_response::{ReasoningConfig, RequestPayload, ResponseTextConfig};
+use crate::types::request_response::ResponseTextConfig;
+use crate::utils::common::null_as_default;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -39,8 +41,12 @@ pub struct AgentMultiAgent {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AgentCompaction {
-    #[serde(rename = "async")]
+    /// Accepted for compatibility on input; effective settings always report blocking compaction.
+    #[serde(default, rename = "async", deserialize_with = "null_as_default")]
     pub asynchronous: bool,
+    #[serde(flatten, skip_serializing)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub extra: UnknownFields,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -55,29 +61,4 @@ pub struct AgentExperimental {
 pub enum SessionEnvironment {
     #[default]
     None,
-}
-
-impl AgentConfiguration {
-    /// The existing Responses executor owns inference, tools, and model-facing lowering.
-    /// Session history is supplied separately by the session owner.
-    #[must_use]
-    pub fn request(&self) -> RequestPayload {
-        RequestPayload {
-            model: self.model.clone(),
-            instructions: self.instructions.clone(),
-            tools: Some(self.tools.iter().map(AgentTool::responses).collect()),
-            reasoning: Some(Box::new(ReasoningConfig {
-                effort: Some(self.reasoning.effort),
-                summary: self.reasoning.summary.clone(),
-                context: None,
-                generate_summary: None,
-                mode: None,
-            })),
-            text: Some(Box::new(self.text.clone())),
-            service_tier: Some(self.service_tier),
-            stream: true,
-            store: false,
-            ..RequestPayload::default()
-        }
-    }
 }

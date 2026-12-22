@@ -8,18 +8,21 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Any>,
 {
     sqlx::query_scalar(
-        "SELECT EXISTS ( \
+        "WITH required(index_name, columns) AS (VALUES \
+             ('idx_items_conversation_id', '%(conversation_id, seq)'), \
+             ('idx_items_session_sequence', '%(session_id, seq)') \
+         ) SELECT COUNT(*) = 2 FROM required WHERE EXISTS ( \
              SELECT 1 \
              FROM pg_index index_metadata \
              JOIN pg_class index_relation ON index_relation.oid = index_metadata.indexrelid \
              JOIN pg_class table_relation ON table_relation.oid = index_metadata.indrelid \
              WHERE table_relation.relname = 'items' \
              AND pg_table_is_visible(table_relation.oid) \
-             AND index_relation.relname = 'idx_items_conversation_id' \
+             AND index_relation.relname = required.index_name \
              AND index_metadata.indisvalid \
              AND index_metadata.indisready \
              AND index_metadata.indisunique \
-             AND pg_get_indexdef(index_metadata.indexrelid) LIKE '%(conversation_id, seq)' \
+             AND pg_get_indexdef(index_metadata.indexrelid) LIKE required.columns \
          )",
     )
     .fetch_one(executor)
@@ -51,6 +54,10 @@ pub(crate) async fn verify_persistence_writable(pool: &DbPool) -> DbResult<()> {
                 created_at,
                 conversation_id: None,
                 seq: None,
+                session_id: None,
+                turn_id: None,
+                agent_id: None,
+                session_visibility: None,
                 tenant_id: None,
             }],
             Some(&conversation_id),
@@ -109,13 +116,12 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
                 return Err(sqlx::Error::Configuration("SQLite persistence is read-only".into()));
             }
             for statement in [
-                "SELECT id, tenant_id, conversation_id, created_at, revision, deleted, snapshot FROM agent_sessions LIMIT 0",
-                "SELECT id, session_id, created_at, snapshot FROM agent_session_turns LIMIT 0",
-                "SELECT id, session_id, turn_id, seq, published, failed, tool_error FROM agent_session_items LIMIT 0",
-                "SELECT id, session_id, request_key, payload, cancel_requested FROM agent_session_requests LIMIT 0",
+                "SELECT id, tenant_id, agent_id, agent_settings, created_at, last_active_at, revision, deleted, status, metadata, required_actions, error, usage, execution_owner, lease_expires_at FROM agent_sessions LIMIT 0",
+                "SELECT id, session_id, agent_id, created_at, started_at, completed_at, status, error, usage, execution_metadata FROM agent_session_turns LIMIT 0",
+                "SELECT id, session_id, request_key, payload, cancel_turn_id FROM agent_session_requests LIMIT 0",
                 "SELECT message_id, owner_hash, checkpoint, state, lease_token, lease_until, expires_at FROM message_threads LIMIT 0",
                 "SELECT id FROM conversations LIMIT 0",
-                "SELECT id FROM items LIMIT 0",
+                "SELECT id, session_id, turn_id, agent_id, session_visibility FROM items LIMIT 0",
                 "SELECT id, background_status, background_owner, background_lease_expires_at FROM responses LIMIT 0",
                 "SELECT id, created_at, data, content_type, content_base64, purpose FROM file_search_files LIMIT 0",
                 "SELECT file_id, owner_token, intent, lease_expires_at FROM file_search_blob_cleanup LIMIT 0",
@@ -144,10 +150,6 @@ const REQUIRED_PRIVILEGES_QUERY: &str = "WITH required(table_name, privilege) AS
                          ('agent_session_turns', 'INSERT'), \
                          ('agent_session_turns', 'UPDATE'), \
                          ('agent_session_turns', 'DELETE'), \
-                         ('agent_session_items', 'SELECT'), \
-                         ('agent_session_items', 'INSERT'), \
-                         ('agent_session_items', 'UPDATE'), \
-                         ('agent_session_items', 'DELETE'), \
                          ('agent_session_requests', 'SELECT'), \
                          ('agent_session_requests', 'INSERT'), \
                          ('agent_session_requests', 'UPDATE'), \
@@ -161,6 +163,8 @@ const REQUIRED_PRIVILEGES_QUERY: &str = "WITH required(table_name, privilege) AS
                          ('conversations', 'UPDATE'), \
                          ('items', 'SELECT'), \
                          ('items', 'INSERT'), \
+                         ('items', 'UPDATE'), \
+                         ('items', 'DELETE'), \
                          ('responses', 'SELECT'), \
                          ('responses', 'INSERT'), \
                          ('responses', 'UPDATE'), \
@@ -185,7 +189,7 @@ const REQUIRED_PRIVILEGES_QUERY: &str = "WITH required(table_name, privilege) AS
                          ('file_search_vec_map', 'DELETE') \
                  ) \
                  SELECT current_setting('transaction_read_only') = 'off' \
-                    AND COUNT(table_relation.oid) = 47 \
+                    AND COUNT(table_relation.oid) = 45 \
                     AND COALESCE(BOOL_AND( \
                         has_table_privilege(current_user, table_relation.oid, required.privilege) \
                     ), false) \

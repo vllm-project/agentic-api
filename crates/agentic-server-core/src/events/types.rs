@@ -1,212 +1,13 @@
 mod item;
 pub use item::SSEItemType;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, ser::Error as _};
 use serde_json::{Map, Value};
 
+use crate::types::agent_sessions::SessionEventData;
 use crate::types::io::{AgentAttribution, AgentMessageContent, OutputItem, ResponseUsage};
-use crate::types::websocket::SteeringEvent;
-
-/// Classification of SSE event types from the Responses API.
-///
-/// Covers both the `OpenAI` and vLLM wire formats (e.g. `response.done` vs
-/// `response.completed`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum SSEEventType {
-    // Response lifecycle
-    ResponseCreated,
-    ResponseInProgress,
-    ResponseCompleted,
-    ResponseFailed,
-    ResponseIncomplete,
-    /// Response-level liveness, with no output-item or agent lifecycle transition.
-    Keepalive,
-
-    // Local steering controls; no response or output-item lifecycle transition.
-    ResponseSteerAccepted,
-    ResponseSteerPending,
-    ResponseSteerFailed,
-
-    // Output item lifecycle
-    OutputItemAdded,
-    OutputItemDone,
-
-    // Text content
-    OutputTextDelta,
-    OutputTextDone,
-    ContentPartAdded,
-    ContentPartDone,
-
-    // Function calls
-    FunctionCallArgumentsDelta,
-    FunctionCallArgumentsDone,
-    CustomToolCallInputDelta,
-    CustomToolCallInputDone,
-    ShellCallCommandAdded,
-    ShellCallCommandDelta,
-    ShellCallCommandDone,
-
-    // Reasoning
-    ReasoningTextDelta,
-    ReasoningTextDone,
-    ReasoningPartAdded,
-    ReasoningPartDone,
-    ReasoningSummaryPartAdded,
-    ReasoningSummaryPartDone,
-    ReasoningSummaryTextDelta,
-    ReasoningSummaryTextDone,
-
-    // Built-in tool calls
-    FileSearchCallInProgress,
-    FileSearchCallSearching,
-    FileSearchCallCompleted,
-    WebSearchCallInProgress,
-    WebSearchCallSearching,
-    WebSearchCallCompleted,
-    CodeInterpreterCallInProgress,
-    CodeInterpreterCallCodeDelta,
-    CodeInterpreterCallCodeDone,
-    CodeInterpreterCallInterpreting,
-    CodeInterpreterCallCompleted,
-    McpCallInProgress,
-    McpCallArgumentsDelta,
-    McpCallArgumentsDone,
-    McpCallCompleted,
-    McpCallFailed,
-    McpListToolsInProgress,
-    McpListToolsCompleted,
-    McpListToolsFailed,
-
-    // Catch-all for unrecognized events
-    Other,
-}
-
-impl From<&SteeringEvent> for SSEEventType {
-    fn from(event: &SteeringEvent) -> Self {
-        match event {
-            SteeringEvent::Accepted { .. } => Self::ResponseSteerAccepted,
-            SteeringEvent::Pending { .. } => Self::ResponseSteerPending,
-            SteeringEvent::Failed { .. } => Self::ResponseSteerFailed,
-        }
-    }
-}
-
-impl From<&str> for SSEEventType {
-    fn from(value: &str) -> Self {
-        match value {
-            "response.created" => Self::ResponseCreated,
-            "response.in_progress" => Self::ResponseInProgress,
-            "response.completed" | "response.done" => Self::ResponseCompleted,
-            "response.failed" => Self::ResponseFailed,
-            "response.incomplete" => Self::ResponseIncomplete,
-            "keepalive" => Self::Keepalive,
-            "response.steer.accepted" => Self::ResponseSteerAccepted,
-            "response.steer.pending" => Self::ResponseSteerPending,
-            "response.steer.failed" => Self::ResponseSteerFailed,
-            "response.output_item.added" => Self::OutputItemAdded,
-            "response.output_item.done" => Self::OutputItemDone,
-            "response.output_text.delta" => Self::OutputTextDelta,
-            "response.output_text.done" => Self::OutputTextDone,
-            "response.content_part.added" => Self::ContentPartAdded,
-            "response.content_part.done" => Self::ContentPartDone,
-            "response.function_call_arguments.delta" => Self::FunctionCallArgumentsDelta,
-            "response.function_call_arguments.done" => Self::FunctionCallArgumentsDone,
-            "response.custom_tool_call_input.delta" => Self::CustomToolCallInputDelta,
-            "response.custom_tool_call_input.done" => Self::CustomToolCallInputDone,
-            "response.shell_call_command.added" => Self::ShellCallCommandAdded,
-            "response.shell_call_command.delta" => Self::ShellCallCommandDelta,
-            "response.shell_call_command.done" => Self::ShellCallCommandDone,
-            "response.reasoning_text.delta" => Self::ReasoningTextDelta,
-            "response.reasoning_text.done" => Self::ReasoningTextDone,
-            "response.reasoning_summary_part.added" => Self::ReasoningSummaryPartAdded,
-            "response.reasoning_summary_part.done" => Self::ReasoningSummaryPartDone,
-            "response.reasoning_part.added" => Self::ReasoningPartAdded,
-            "response.reasoning_part.done" => Self::ReasoningPartDone,
-            "response.reasoning_summary_text.delta" => Self::ReasoningSummaryTextDelta,
-            "response.reasoning_summary_text.done" => Self::ReasoningSummaryTextDone,
-            "response.file_search_call.in_progress" => Self::FileSearchCallInProgress,
-            "response.file_search_call.searching" => Self::FileSearchCallSearching,
-            "response.file_search_call.completed" => Self::FileSearchCallCompleted,
-            "response.web_search_call.in_progress" => Self::WebSearchCallInProgress,
-            "response.web_search_call.searching" => Self::WebSearchCallSearching,
-            "response.web_search_call.completed" => Self::WebSearchCallCompleted,
-            "response.code_interpreter_call.in_progress" => Self::CodeInterpreterCallInProgress,
-            "response.code_interpreter_call_code.delta" => Self::CodeInterpreterCallCodeDelta,
-            "response.code_interpreter_call_code.done" => Self::CodeInterpreterCallCodeDone,
-            "response.code_interpreter_call.interpreting" => Self::CodeInterpreterCallInterpreting,
-            "response.code_interpreter_call.completed" => Self::CodeInterpreterCallCompleted,
-            "response.mcp_call.in_progress" => SSEEventType::McpCallInProgress,
-            "response.mcp_call_arguments.delta" => SSEEventType::McpCallArgumentsDelta,
-            "response.mcp_call_arguments.done" => SSEEventType::McpCallArgumentsDone,
-            "response.mcp_call.completed" => SSEEventType::McpCallCompleted,
-            "response.mcp_call.failed" => SSEEventType::McpCallFailed,
-            "response.mcp_list_tools.in_progress" => SSEEventType::McpListToolsInProgress,
-            "response.mcp_list_tools.completed" => SSEEventType::McpListToolsCompleted,
-            "response.mcp_list_tools.failed" => SSEEventType::McpListToolsFailed,
-            _ => Self::Other,
-        }
-    }
-}
-
-impl TryFrom<SSEEventType> for &'static str {
-    type Error = ();
-
-    fn try_from(value: SSEEventType) -> Result<Self, Self::Error> {
-        match value {
-            SSEEventType::ResponseCreated => Ok("response.created"),
-            SSEEventType::ResponseInProgress => Ok("response.in_progress"),
-            SSEEventType::ResponseCompleted => Ok("response.completed"),
-            SSEEventType::ResponseFailed => Ok("response.failed"),
-            SSEEventType::ResponseIncomplete => Ok("response.incomplete"),
-            SSEEventType::Keepalive => Ok("keepalive"),
-            SSEEventType::ResponseSteerAccepted => Ok("response.steer.accepted"),
-            SSEEventType::ResponseSteerPending => Ok("response.steer.pending"),
-            SSEEventType::ResponseSteerFailed => Ok("response.steer.failed"),
-            SSEEventType::OutputItemAdded => Ok("response.output_item.added"),
-            SSEEventType::OutputItemDone => Ok("response.output_item.done"),
-            SSEEventType::OutputTextDelta => Ok("response.output_text.delta"),
-            SSEEventType::OutputTextDone => Ok("response.output_text.done"),
-            SSEEventType::ContentPartAdded => Ok("response.content_part.added"),
-            SSEEventType::ContentPartDone => Ok("response.content_part.done"),
-            SSEEventType::FunctionCallArgumentsDelta => Ok("response.function_call_arguments.delta"),
-            SSEEventType::FunctionCallArgumentsDone => Ok("response.function_call_arguments.done"),
-            SSEEventType::CustomToolCallInputDelta => Ok("response.custom_tool_call_input.delta"),
-            SSEEventType::CustomToolCallInputDone => Ok("response.custom_tool_call_input.done"),
-            SSEEventType::ShellCallCommandAdded => Ok("response.shell_call_command.added"),
-            SSEEventType::ShellCallCommandDelta => Ok("response.shell_call_command.delta"),
-            SSEEventType::ShellCallCommandDone => Ok("response.shell_call_command.done"),
-            SSEEventType::ReasoningTextDelta => Ok("response.reasoning_text.delta"),
-            SSEEventType::ReasoningTextDone => Ok("response.reasoning_text.done"),
-            SSEEventType::ReasoningSummaryPartAdded => Ok("response.reasoning_summary_part.added"),
-            SSEEventType::ReasoningSummaryPartDone => Ok("response.reasoning_summary_part.done"),
-            SSEEventType::ReasoningPartAdded => Ok("response.reasoning_part.added"),
-            SSEEventType::ReasoningPartDone => Ok("response.reasoning_part.done"),
-            SSEEventType::ReasoningSummaryTextDelta => Ok("response.reasoning_summary_text.delta"),
-            SSEEventType::ReasoningSummaryTextDone => Ok("response.reasoning_summary_text.done"),
-            SSEEventType::FileSearchCallInProgress => Ok("response.file_search_call.in_progress"),
-            SSEEventType::FileSearchCallSearching => Ok("response.file_search_call.searching"),
-            SSEEventType::FileSearchCallCompleted => Ok("response.file_search_call.completed"),
-            SSEEventType::WebSearchCallInProgress => Ok("response.web_search_call.in_progress"),
-            SSEEventType::WebSearchCallSearching => Ok("response.web_search_call.searching"),
-            SSEEventType::WebSearchCallCompleted => Ok("response.web_search_call.completed"),
-            SSEEventType::CodeInterpreterCallInProgress => Ok("response.code_interpreter_call.in_progress"),
-            SSEEventType::CodeInterpreterCallCodeDelta => Ok("response.code_interpreter_call_code.delta"),
-            SSEEventType::CodeInterpreterCallCodeDone => Ok("response.code_interpreter_call_code.done"),
-            SSEEventType::CodeInterpreterCallInterpreting => Ok("response.code_interpreter_call.interpreting"),
-            SSEEventType::CodeInterpreterCallCompleted => Ok("response.code_interpreter_call.completed"),
-            SSEEventType::McpCallInProgress => Ok("response.mcp_call.in_progress"),
-            SSEEventType::McpCallArgumentsDelta => Ok("response.mcp_call_arguments.delta"),
-            SSEEventType::McpCallArgumentsDone => Ok("response.mcp_call_arguments.done"),
-            SSEEventType::McpCallCompleted => Ok("response.mcp_call.completed"),
-            SSEEventType::McpCallFailed => Ok("response.mcp_call.failed"),
-            SSEEventType::McpListToolsInProgress => Ok("response.mcp_list_tools.in_progress"),
-            SSEEventType::McpListToolsCompleted => Ok("response.mcp_list_tools.completed"),
-            SSEEventType::McpListToolsFailed => Ok("response.mcp_list_tools.failed"),
-            SSEEventType::Other => Err(()),
-        }
-    }
-}
+mod event;
+pub use event::SSEEventType;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WireEvent {
@@ -262,6 +63,9 @@ pub enum ShellCommandUpdate {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum EventPayload {
+    /// Typed session envelopes; text/content events reuse the payloads below.
+    Session(Box<SessionEventData>),
+
     /// `response.created` / `response.completed` / `response.failed` /
     /// `response.incomplete` / `response.in_progress`
     Response {
@@ -404,6 +208,45 @@ pub struct EventFrame {
 }
 
 impl EventFrame {
+    /// Build a local item-added event from its canonical item, without reparsing serialized data.
+    /// Protocol-specific incremental fields are formatted only when delivering the event.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown item or a serialization failure.
+    pub(crate) fn output_item_added(item: &OutputItem, output_index: u32) -> Result<Self, serde_json::Error> {
+        let item_type = SSEItemType::try_from(item)
+            .map_err(|()| serde_json::Error::custom("cannot present an unknown output item"))?;
+        let (name, namespace, call_id) = match item {
+            OutputItem::FunctionCall(call) => (
+                Some(call.name.clone()),
+                call.namespace.clone(),
+                Some(call.call_id.clone()),
+            ),
+            OutputItem::CustomToolCall(call) => (Some(call.name.clone()), None, Some(call.call_id.clone())),
+            OutputItem::McpCall(call) => (Some(call.name.clone()), None, None),
+            OutputItem::ToolSearchCall(call) => (None, None, call.call_id.clone()),
+            OutputItem::ToolSearchOutput(output) => (None, None, output.call_id.clone()),
+            OutputItem::ShellCall(call) => (None, None, Some(call.call_id.clone())),
+            OutputItem::ComputerCall(call) => (None, None, Some(call.call_id.clone())),
+            _ => (None, None, None),
+        };
+        let mut fields = Map::new();
+        fields.insert("item".into(), serde_json::to_value(item)?);
+        let mut frame = Self::synthetic(SSEEventType::OutputItemAdded, fields)
+            .ok_or_else(|| serde_json::Error::custom("item-added event has no wire representation"))?;
+        frame.wire.output_index = Some(u64::from(output_index));
+        frame.payload = EventPayload::OutputItemAdded {
+            item_id: item.id().unwrap_or_default().to_owned(),
+            item_type,
+            output_index: Some(output_index),
+            name,
+            namespace,
+            call_id,
+            initial_item: Some(Box::new(item.clone())),
+        };
+        Ok(frame)
+    }
+
     /// The supplied item index, retaining absence until ingestion resolves it.
     pub(crate) fn output_index(&self) -> Option<u32> {
         match &self.payload {

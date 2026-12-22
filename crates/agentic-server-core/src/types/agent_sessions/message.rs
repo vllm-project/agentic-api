@@ -28,7 +28,7 @@ impl SessionMessage {
             RequestField::Missing => {
                 return Err(SessionRequestError {
                     kind: "invalid_request_error".into(),
-                    code: "missing_required_parameter".into(),
+                    code: Some("missing_required_parameter".into()),
                     message: format!("Missing required parameter: '{role_param}'."),
                     param: Some(role_param),
                 });
@@ -45,7 +45,7 @@ impl SessionMessage {
             let param = format!("events[{event_index}].input[{message_index}].content");
             return Err(SessionRequestError {
                 kind: "invalid_request_error".into(),
-                code: "invalid_type".into(),
+                code: Some("invalid_type".into()),
                 message: format!("Invalid type for '{param}': expected an array of objects, but got a string instead."),
                 param: Some(param),
             });

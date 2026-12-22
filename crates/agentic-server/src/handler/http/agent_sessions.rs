@@ -18,7 +18,7 @@ use agentic_core::executor::modes::agent_sessions::{SessionError, SessionSubscri
 use agentic_core::proxy::{ProxyAuth, upstream_request_headers};
 use agentic_core::types::agent_sessions::events::CreateSessionEvents;
 use agentic_core::types::agent_sessions::requests::SessionRequestError;
-use agentic_core::types::agent_sessions::{CreateSession, SessionEvent, UpdateSession};
+use agentic_core::types::agent_sessions::{AgentsRequestPayload, SessionEvent, UpdateSession};
 use agentic_core::types::session_id::ScopedSessionId;
 
 use super::super::common::{read_bytes, sse_response};
@@ -43,7 +43,7 @@ fn error_response(error: SessionError) -> Response {
             StatusCode::NOT_FOUND,
             SessionRequestError {
                 kind: "not_found_error".into(),
-                code: "not_found_error".into(),
+                code: Some("not_found_error".into()),
                 message: error.to_string(),
                 param: None,
             },
@@ -58,7 +58,7 @@ fn error_response(error: SessionError) -> Response {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 SessionRequestError {
                     kind: "server_error".into(),
-                    code: "server_error".into(),
+                    code: Some("server_error".into()),
                     message: "Session request failed.".into(),
                     param: None,
                 },
@@ -86,12 +86,12 @@ async fn read<T: DeserializeOwned>(req: Request, state: &AppState) -> Result<(Pa
             };
             SessionRequestError {
                 kind: "invalid_request_error".into(),
-                code: "missing_required_parameter".into(),
+                code: Some("missing_required_parameter".into()),
                 message: format!("Missing required parameter: '{param}'."),
                 param: Some(param),
             }
         } else {
-            SessionRequestError::invalid(message, None)
+            invalid_tool_kind(&path, &message).unwrap_or_else(|| SessionRequestError::invalid(message, None))
         };
         Box::new(error_response(rejection.into()))
     })?;
@@ -101,6 +101,44 @@ async fn read<T: DeserializeOwned>(req: Request, state: &AppState) -> Result<(Pa
         ))
     })?;
     Ok((parts, value))
+}
+
+fn invalid_tool_kind(path: &str, message: &str) -> Option<SessionRequestError> {
+    let (index, field) = path.strip_prefix("agent.tools[")?.split_once(']')?;
+    if !matches!(field, "" | ".type") {
+        return None;
+    }
+    index.parse::<usize>().ok()?;
+    let kind = message.strip_prefix("unknown variant `")?.split('`').next()?;
+    // The provider's wire kinds include capabilities outside this environment-free implementation.
+    let supported = [
+        "function",
+        "tool_search",
+        "programmatic_tool_calling",
+        "mcp",
+        "web_search",
+        "computer_use",
+        "automations",
+        "memory",
+        "history",
+    ];
+    let param = format!("agent.tools[{index}].type");
+    if supported.contains(&kind) {
+        return Some(SessionRequestError {
+            kind: "invalid_request_error".into(),
+            code: Some("unsupported_value".into()),
+            message: format!("Session tool '{kind}' is not supported yet."),
+            param: Some(param),
+        });
+    }
+    Some(SessionRequestError {
+        kind: "invalid_request_error".into(),
+        code: Some("invalid_value".into()),
+        message: format!(
+            "Invalid value: '{kind}'. Supported values are: 'function', 'tool_search', 'programmatic_tool_calling', 'mcp', 'web_search', 'computer_use', 'automations', 'memory', and 'history'."
+        ),
+        param: Some(param),
+    })
 }
 
 #[derive(Serialize)]
@@ -130,22 +168,19 @@ fn encode_event(event: &SessionEvent, obfuscate: bool) -> Result<String, JsonErr
 fn stream(mut subscription: SessionSubscription, obfuscate: bool) -> Response {
     sse_response(Box::pin(async_stream::stream! {
         while let Some(event) = subscription.next().await {
-            match event {
-                Ok(event) => match encode_event(event.as_ref(), obfuscate) {
-                    Ok(json) => yield format!("event: {}\ndata: {json}\n\n", event.data.event_type()),
-                    Err(error) => { tracing::warn!(%error, "cannot serialize session event"); break; }
-                },
-                Err(error) => { tracing::warn!(%error, "session event subscriber fell behind"); break; }
+            match encode_event(event.as_ref(), obfuscate) {
+                Ok(json) => yield format!("event: {}\ndata: {json}\n\n", event.data.event_type()),
+                Err(error) => { tracing::warn!(%error, "cannot serialize session event"); break; }
             }
         }
     }))
 }
 
-#[cfg_attr(feature = "openapi", utoipa::path(post, path = "/v1/agents/sessions", tag = "Agents sessions", request_body = CreateSession,
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = "/v1/agents/sessions", tag = "Agents sessions", request_body = AgentsRequestPayload,
     responses((status = 201, description = "Create a session with no execution environment. Set stream=true for SSE.", body = SessionResource)), security(("bearer_auth" = []))
 ))]
 pub(crate) async fn create(State(state): State<AppState>, req: Request) -> Response {
-    let (parts, request) = match read::<CreateSession>(req, &state).await {
+    let (parts, request) = match read::<AgentsRequestPayload>(req, &state).await {
         Ok(value) => value,
         Err(error) => return *error,
     };

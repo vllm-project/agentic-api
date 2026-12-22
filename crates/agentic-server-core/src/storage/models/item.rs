@@ -1,4 +1,4 @@
-//! Conversation history item stored in the database.
+//! Canonical history items shared by Responses, Conversations, and agent sessions.
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -13,12 +13,29 @@ const SEQUENCE_COLUMN_INDEX: usize = 5;
 const MAX_BIND_PARAMETERS: usize = 999;
 const MAX_ITEMS_PER_INSERT: usize = (MAX_BIND_PARAMETERS - 3) / (ITEM_COLUMN_COUNT + 1);
 
-/// Conversation history item stored in the database.
+/// Canonical history item stored in the database.
 ///
 /// Maps to the `items` table and represents a single message/event
-/// in a conversation timeline.
+/// in response history, a conversation, or an agent session.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Item {
+    /// Optional session owner, mutually exclusive with `conversation_id`.
+    /// History-store membership must not change this ownership or the public item ID.
+    #[sqlx(default)]
+    pub session_id: Option<String>,
+    /// Session turn that produced or received this item; absent outside agent sessions.
+    /// The existing `seq` supplies ordering, including across inference continuations.
+    #[sqlx(default)]
+    pub turn_id: Option<String>,
+    /// Agent responsible for the session item, independently of its session owner.
+    /// Absent outside agent sessions; preserves root/subagent attribution.
+    #[sqlx(default)]
+    pub agent_id: Option<String>,
+    /// Session-only publication state: `context`, `pending`, or `published`.
+    /// Pending output participates in rehydration and is published atomically with
+    /// turn completion. Initial context is retained without becoming new public output.
+    #[sqlx(default)]
+    pub session_visibility: Option<String>,
     /// Unique database identity of this history entry.
     pub id: String,
 
@@ -37,7 +54,7 @@ pub struct Item {
     /// Optional conversation ID for grouping items.
     pub conversation_id: Option<String>,
 
-    /// Optional sequence number within conversation.
+    /// Optional sequence number within the owning conversation or agent session.
     pub seq: Option<i64>,
 
     /// Tenant identifier for multi-tenancy isolation.
@@ -171,6 +188,7 @@ async fn create_in_tx_with_next_conversation_seq(
              FROM incoming CROSS JOIN owner JOIN items source \
                  ON source.public_id = incoming.id \
                 AND source.tenant_id = owner.tenant_id \
+                AND source.session_id IS NULL \
                 AND (CAST($2 AS BIGINT) IS NULL OR source.conversation_id IS NULL \
                      OR source.conversation_id <> $1 OR source.seq < $2) \
              GROUP BY incoming.seq \
@@ -223,7 +241,7 @@ async fn create_in_tx_with_next_conversation_seq(
     Ok(rows)
 }
 
-/// The public IDs among `ids` that the tenant has stored.
+/// The Responses and Conversations public IDs among `ids` that the tenant has stored.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
@@ -232,7 +250,10 @@ pub async fn stored_public_ids(pool: &DbPool, tenant_id: &str, ids: &[String]) -
         .map(|index| format!("${index}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let sql = format!("SELECT DISTINCT public_id FROM items WHERE tenant_id = $1 AND public_id IN ({placeholders})");
+    let sql = format!(
+        "SELECT DISTINCT public_id FROM items WHERE tenant_id = $1 AND session_id IS NULL \
+         AND public_id IN ({placeholders})"
+    );
     let mut query = sqlx::query_scalar::<_, String>(&sql).bind(tenant_id);
     for id in ids {
         query = query.bind(id);
@@ -264,7 +285,7 @@ pub async fn get_items(pool: &DbPool, ids: &[String]) -> DbResult<Vec<Item>> {
     Ok(rows)
 }
 
-/// Resolve each public ID to its original stored row, ordered by creation time and then row ID.
+/// Resolve each Responses or Conversations public ID to its original row, ordered by creation time and row ID.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
@@ -278,7 +299,8 @@ pub async fn get_items_by_public_id(pool: &DbPool, ids: &[String]) -> DbResult<V
         let sql = format!(
             "WITH requested (public_id) AS (VALUES {placeholders}) \
              SELECT items.* FROM requested JOIN items ON items.id = \
-             (SELECT id FROM items WHERE public_id = requested.public_id ORDER BY created_at, id LIMIT 1)"
+             (SELECT id FROM items WHERE public_id = requested.public_id AND session_id IS NULL \
+              ORDER BY created_at, id LIMIT 1)"
         );
         let mut query = sqlx::query_as::<_, Item>(&sql);
         for id in batch {
@@ -388,6 +410,40 @@ pub async fn detach_from_conversation_in_tx(
     Ok(result.rows_affected())
 }
 
+/// Assign session ownership after inserting through the shared canonical item path.
+pub(crate) async fn attach_session_in_tx(tx: &mut DbTransaction<'_>, row: &Item) -> DbResult<()> {
+    sqlx::query("UPDATE items SET session_id = $1, turn_id = $2, agent_id = $3, session_visibility = $4, tenant_id = $5, seq = (SELECT COALESCE(MAX(seq), -1) + 1 FROM items WHERE session_id = $1) WHERE id = $6 AND conversation_id IS NULL")
+        .bind(&row.session_id).bind(&row.turn_id).bind(&row.agent_id).bind(&row.session_visibility)
+        .bind(&row.tenant_id).bind(&row.id).execute(&mut **tx).await?;
+    Ok(())
+}
+
+pub(crate) async fn session_items(pool: &DbPool, session: &str, include_pending: bool) -> DbResult<Vec<Item>> {
+    sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND (session_visibility = 'published' OR ($2 = 1 AND session_visibility = 'pending')) ORDER BY seq")
+        .bind(session).bind(i64::from(include_pending)).fetch_all(pool).await
+}
+
+pub(crate) async fn set_data_in_tx(tx: &mut DbTransaction<'_>, id: &str, data: &str) -> DbResult<()> {
+    sqlx::query("UPDATE items SET data = $1 WHERE id = $2")
+        .bind(data)
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn session_turn_items_in_tx(
+    tx: &mut DbTransaction<'_>,
+    session: &str,
+    turn: &str,
+) -> DbResult<Vec<Item>> {
+    sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND turn_id = $2 ORDER BY seq")
+        .bind(session)
+        .bind(turn)
+        .fetch_all(&mut **tx)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::conversation;
@@ -404,6 +460,10 @@ mod tests {
             created_at: utcnow_str(),
             conversation_id: None,
             seq: None,
+            session_id: None,
+            turn_id: None,
+            agent_id: None,
+            session_visibility: None,
             tenant_id: None,
         }
     }

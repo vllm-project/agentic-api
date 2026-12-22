@@ -12,14 +12,15 @@ CORE = "crates/agentic-server-core/src/"
 STORAGE = CORE + "storage/"
 STORE_OWNERS = {
     CORE + "executor/modes/response.rs", CORE + "executor/modes/conversation.rs",
+    CORE + "executor/modes/agent_sessions.rs",
     CORE + "lib.rs", CORE + "executor/request.rs",  # Public exports and dependency construction.
     CORE + "test_support.rs",  # Shared test fixture, not a production request path.
 }
 # #617 moved the SQL out of these service/provider files, not just into a different storage file.
 FILE_SEARCH_SERVICE = STORAGE + "file_search.rs"
-HISTORY_STORE_MODULES = (STORAGE + "response", STORAGE + "conversation")
+HISTORY_STORE_MODULES = (STORAGE + "response", STORAGE + "conversation", STORAGE + "agent")
 HISTORY_CODEC_MODULES = HISTORY_STORE_MODULES + tuple(
-    STORAGE + name for name in ("models/response", "models/conversation", "models/item")
+    STORAGE + name for name in ("models/response", "models/conversation", "models/item", "models/agent_session", "models/agent_session_request")
 )
 TENANT_OWNER = CORE + "types/conversations.rs"
 RUST_BACKUP = re.compile(r"\.rs(?:\.(?:bak[0-9]*|orig|rej)|~)$")
@@ -68,8 +69,8 @@ def violations(path, source):
         row = node.start_point.row + 1
         if node.type in {"identifier", "type_identifier"}:
             text = node.text.decode()
-            if text in {"ResponseStore", "ConversationStore"} and not (path.startswith(STORAGE) or path in STORE_OWNERS):
-                errors.add(f"{row}: use executor handlers; response/conversation stores belong to executor/modes")
+            if text in {"ResponseStore", "ConversationStore", "AgentStore"} and not (path.startswith(STORAGE) or path in STORE_OWNERS):
+                errors.add(f"{row}: use executor handlers; history stores belong to executor/modes")
             if text in JSON_READERS and check_history_codec:
                 errors.add(f"{row}: stored JSON conversions belong in storage/types")
         if node.type in {"use_declaration", "scoped_identifier", "scoped_type_identifier"} and (

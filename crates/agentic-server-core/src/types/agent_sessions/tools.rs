@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use super::requests::SessionRequestError;
 use crate::types::tools::{
     DomainFilters, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpResultFormat, McpToolParam, ResponsesTool,
-    WebSearchContextSize, WebSearchToolParam, WebSearchUserLocation,
+    ToolSearchExecution, ToolSearchToolParam, WebSearchContextSize, WebSearchToolParam, WebSearchUserLocation,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -17,6 +17,7 @@ pub enum AgentTool {
     Function(FunctionToolParam),
     WebSearch(AgentWebSearch),
     Mcp(AgentMcp),
+    ToolSearch,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -96,21 +97,19 @@ pub enum AgentMcpTransport {
 impl AgentTool {
     /// # Errors
     /// Returns an error when the tool requires an unsupported execution capability.
-    pub fn validate(&self, index: usize) -> Result<(), SessionRequestError> {
+    pub(crate) fn validate(&self, index: usize) -> Result<(), SessionRequestError> {
         if matches!(self, Self::Function(function) if function.description.is_none()) {
             let param = format!("agent.tools[{index}].description");
             return Err(SessionRequestError {
                 kind: "invalid_request_error".into(),
-                code: "missing_required_parameter".into(),
+                code: Some("missing_required_parameter".into()),
                 message: format!("Missing required parameter: '{param}'."),
                 param: Some(param),
             });
         }
         let unsupported = match self {
-            Self::Function(function)
-                if function.async_execution == Some(true) || function.defer_loading == Some(true) =>
-            {
-                Some("Deferred and asynchronous session functions are not supported yet.")
+            Self::Function(function) if function.async_execution == Some(true) => {
+                Some("Asynchronous session functions are not supported yet.")
             }
             Self::WebSearch(search) if search.mode != WebSearchMode::Live => {
                 Some("Session web search currently supports mode='live' only.")
@@ -125,12 +124,11 @@ impl AgentTool {
             Self::Mcp(mcp) if matches!(&mcp.transport, AgentMcpTransport::Http { authorization, headers, .. } if authorization.is_some() || headers.is_some()) => {
                 Some("Session MCP inline credentials are not supported yet.")
             }
-            Self::Mcp(mcp) if !mcp.required => Some("Session MCP currently requires required=true."),
             _ => None,
         };
         if let Some(message) = unsupported {
             let mut error = SessionRequestError::invalid(message, Some("agent.tools"));
-            error.code = "unsupported_value".into();
+            error.code = Some("unsupported_value".into());
             Err(error)
         } else {
             Ok(())
@@ -138,7 +136,7 @@ impl AgentTool {
     }
 
     #[must_use]
-    pub fn with_defaults(mut self) -> Self {
+    pub(crate) fn with_defaults(mut self) -> Self {
         if let Self::Function(function) = &mut self {
             function.defer_loading.get_or_insert(false);
             function.async_execution.get_or_insert(false);
@@ -147,9 +145,15 @@ impl AgentTool {
     }
 
     #[must_use]
-    pub fn responses(&self) -> ResponsesTool {
+    pub(super) fn responses(&self) -> ResponsesTool {
         match self {
             Self::Function(function) => ResponsesTool::Function(function.clone()),
+            Self::ToolSearch => ResponsesTool::ToolSearch(ToolSearchToolParam {
+                execution: ToolSearchExecution::Server,
+                description: None,
+                parameters: None,
+                unsupported_async: None,
+            }),
             Self::WebSearch(search) => ResponsesTool::WebSearch(WebSearchToolParam {
                 search_context_size: Some(search.context_size),
                 filters: search.allowed_domains.as_ref().map(|domains| DomainFilters {

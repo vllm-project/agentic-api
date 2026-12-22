@@ -1,241 +1,84 @@
-//! Session history and its conversion to the shared inference input types.
+//! Sessions add ownership and wire presentation to the shared canonical history item.
 
-use crate::types::io::InputImageContent;
-use crate::types::io::input::ToolOutputContent;
-use crate::types::io::output::{McpCall, McpCallError};
-
-use super::server_items::{SessionMcpResult, SessionWebSearchAction};
-use crate::types::io::output::{McpCallStatus, WebSearchCallStatus};
-use crate::types::io::reasoning::{ReasoningStatus, ReasoningSummaryContent};
-use rmcp::model::CallToolResult;
-use serde::ser::Error as _;
-
-use serde::{Deserialize, Serialize};
+use rmcp::model::{CallToolResult, Content};
+use serde::{Deserialize, Serialize, Serializer, ser::Error as SerError};
 use serde_json::{Error as JsonError, Map, Value};
 
 use super::requests::SessionRequestError;
 use crate::types::event::MessageStatus;
-use crate::types::io::input::{FunctionToolResultMessage, InputFunctionToolCall, InputMessageContent, ToolCallOutput};
-use crate::types::io::output::{MessagePhase, OutputMessageContent};
+use crate::types::io::input::{
+    FunctionToolResultMessage, InputFunctionToolCall, InputMessageContent, ToolCallOutput, ToolOutputContent,
+};
+use crate::types::io::output::{
+    McpCall, McpCallError, McpCallStatus, MessagePhase, ReasoningOutput, WebSearchAction, WebSearchCall,
+    WebSearchCallStatus,
+};
+use crate::types::io::{GatewayCallStatus, ReasoningStatus, ReasoningSummaryContent};
 use crate::types::io::{InOutItem, InputContent, InputItem, InputMessage, InputTextContent, OutputItem};
 use crate::utils::common::{deserialize_from_str, serialize_to_string, uuid7_str};
+#[cfg(feature = "openapi")]
+use utoipa::{
+    PartialSchema, ToSchema,
+    openapi::{RefOr, schema::Schema},
+};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum SessionContent {
-    InputText { text: String },
-    OutputText { text: String },
-    InputImage { image_url: String },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(try_from = "SessionItemWire")]
 pub struct SessionItem {
     pub id: String,
     pub turn_id: String,
-    #[serde(flatten)]
-    pub data: SessionItemData,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum SessionFunctionStatus {
-    InProgress,
-    Completed,
-    Failed,
-}
-
-impl From<MessageStatus> for SessionFunctionStatus {
-    fn from(status: MessageStatus) -> Self {
-        match status {
-            MessageStatus::InProgress => Self::InProgress,
-            MessageStatus::Completed => Self::Completed,
-        }
-    }
-}
-
-impl From<SessionFunctionStatus> for MessageStatus {
-    fn from(status: SessionFunctionStatus) -> Self {
-        match status {
-            SessionFunctionStatus::InProgress => Self::InProgress,
-            SessionFunctionStatus::Completed | SessionFunctionStatus::Failed => Self::Completed,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum SessionItemData {
-    WebSearchCall {
-        status: WebSearchCallStatus,
-        action: SessionWebSearchAction,
-    },
-    McpCall {
-        server_label: String,
-        name: String,
-        arguments: Map<String, Value>,
-        status: McpCallStatus,
-        output: Option<SessionMcpResult>,
-        error: Option<String>,
-    },
-    Reasoning {
-        summary: Vec<ReasoningSummaryContent>,
-        status: ReasoningStatus,
-    },
-    Message {
-        role: String,
-        content: Vec<SessionContent>,
-        status: MessageStatus,
-        phase: Option<MessagePhase>,
-    },
-    FunctionCall {
-        call_id: String,
-        name: String,
-        arguments: Map<String, Value>,
-        status: SessionFunctionStatus,
-    },
-    FunctionCallOutput {
-        call_id: String,
-        status: SessionFunctionStatus,
-        output: Option<Vec<SessionContent>>,
-        error: Option<String>,
-    },
-}
-
-impl SessionContent {
-    /// # Errors
-    /// Returns an error for server-owned items or unserializable arguments.
-    #[must_use]
-    pub fn into_input(self) -> InputContent {
-        match self {
-            Self::InputText { text } | Self::OutputText { text } => {
-                InputContent::InputText(InputTextContent::new(text))
-            }
-            Self::InputImage { image_url } => InputContent::InputImage(InputImageContent {
-                image_url: Some(image_url),
-                ..Default::default()
-            }),
-        }
-    }
-
-    /// # Errors
-    /// Returns an error for unsupported content or an image without a URL.
-    pub fn from_input(content: InputContent) -> Result<Self, SessionRequestError> {
-        match content {
-            InputContent::InputText(text) => Ok(Self::InputText { text: text.text }),
-            InputContent::InputImage(image) => image
-                .image_url
-                .map(|image_url| Self::InputImage { image_url })
-                .ok_or_else(|| SessionRequestError::invalid("Session image input requires image_url.", Some("input"))),
-            _ => Err(SessionRequestError::invalid(
-                "This session input content is not supported.",
-                Some("input"),
-            )),
-        }
-    }
+    pub data: InOutItem,
+    /// Session tool failures are retained separately from the shared public item.
+    pub failed: bool,
+    pub tool_error: Option<String>,
 }
 
 impl SessionItem {
-    /// Apply session-specific client tool failure metadata to shared history.
-    pub fn apply_tool_error(&mut self, error: Option<String>) {
-        match &mut self.data {
-            SessionItemData::FunctionCall { status, .. } => *status = SessionFunctionStatus::Failed,
-            SessionItemData::FunctionCallOutput {
-                status,
-                output,
-                error: target,
-                ..
-            } => {
-                *status = SessionFunctionStatus::Failed;
-                *output = None;
-                *target = error;
-            }
-            _ => {}
-        }
-    }
-
     /// # Errors
     /// Returns an error for unsupported message content.
-    pub fn from_message(message: InputMessage, turn_id: &str) -> Result<Self, SessionRequestError> {
-        let content = match message.content {
-            InputMessageContent::Text(text) => vec![SessionContent::InputText { text }],
-            InputMessageContent::Parts(parts) => parts
-                .into_iter()
-                .map(SessionContent::from_input)
-                .collect::<Result<_, _>>()?,
-        };
+    pub(crate) fn from_message(mut message: InputMessage, turn_id: &str) -> Result<Self, SessionRequestError> {
+        if let InputMessageContent::Text(text) = &mut message.content {
+            message.content = InputMessageContent::Parts(vec![InputContent::InputText(InputTextContent::new(
+                std::mem::take(text),
+            ))]);
+        }
+        if let InputMessageContent::Parts(parts) = &message.content {
+            for part in parts {
+                match part {
+                    InputContent::InputText(_) => {}
+                    InputContent::InputImage(image) if image.image_url.is_some() => {}
+                    _ => {
+                        return Err(SessionRequestError::invalid(
+                            "This session input content is not supported.",
+                            Some("input"),
+                        ));
+                    }
+                }
+            }
+        }
+        let id = message.id.get_or_insert_with(|| uuid7_str("msg_")).clone();
+        message.status = Some(MessageStatus::Completed);
         Ok(Self {
-            id: message.id.unwrap_or_else(|| uuid7_str("msg_")),
+            id,
             turn_id: turn_id.into(),
-            data: SessionItemData::Message {
-                role: message.role,
-                content,
-                status: MessageStatus::Completed,
-                phase: message.phase,
-            },
+            data: InOutItem::Input(InputItem::Message(message)),
+            failed: false,
+            tool_error: None,
         })
     }
 
     /// # Errors
-    /// Returns an error for unsupported output or malformed tool data.
-    pub fn from_output(output: OutputItem, turn_id: &str) -> Result<Option<Self>, SessionRequestError> {
-        let (id, data) = match output {
-            OutputItem::Message(message) => {
-                let content = message
-                    .content
-                    .into_iter()
-                    .map(|part| match part {
-                        OutputMessageContent::InputText(part) => SessionContent::InputText { text: part.text },
-                        OutputMessageContent::OutputText(part) => SessionContent::OutputText { text: part.text },
-                    })
-                    .collect();
-                (
-                    message.id,
-                    SessionItemData::Message {
-                        role: message.role,
-                        content,
-                        status: message.status,
-                        phase: message.phase.or(Some(MessagePhase::FinalAnswer)),
-                    },
-                )
+    /// Returns an error for unsupported output or malformed tool arguments.
+    pub(crate) fn from_output(output: OutputItem, turn_id: &str) -> Result<Option<Self>, SessionRequestError> {
+        let id = match &output {
+            OutputItem::Message(item) => item.id.clone(),
+            OutputItem::FunctionCall(call) => execution_id(&call.call_id),
+            OutputItem::WebSearchCall(call) => execution_id(&call.id),
+            OutputItem::McpCall(call) => execution_id(&call.id),
+            OutputItem::Reasoning(item) => item.id.clone(),
+            OutputItem::McpListTools(_) | OutputItem::ToolSearchCall(_) | OutputItem::ToolSearchOutput(_) => {
+                return Ok(None);
             }
-            OutputItem::FunctionCall(call) => {
-                let arguments = if call.arguments.is_empty() {
-                    Map::new()
-                } else {
-                    deserialize_from_str(&call.arguments)
-                        .map_err(|_| SessionRequestError::invalid("Function arguments must be a JSON object.", None))?
-                };
-                let call_id = format!("exec_{}", call.call_id);
-                (
-                    call_id.clone(),
-                    SessionItemData::FunctionCall {
-                        call_id,
-                        name: call.name,
-                        arguments,
-                        status: call.status.into(),
-                    },
-                )
-            }
-            OutputItem::WebSearchCall(call) => (
-                format!("exec_{}", call.id),
-                SessionItemData::WebSearchCall {
-                    status: call.status,
-                    action: call.action.into(),
-                },
-            ),
-            OutputItem::McpCall(call) => mcp_item(call)?,
-            OutputItem::McpListTools(_) => return Ok(None),
-            OutputItem::Reasoning(reasoning) => (
-                reasoning.id,
-                SessionItemData::Reasoning {
-                    summary: reasoning.summary,
-                    status: reasoning.status.unwrap_or(ReasoningStatus::Completed),
-                },
-            ),
             _ => {
                 return Err(SessionRequestError::invalid(
                     "This output item is not supported by managed sessions.",
@@ -243,120 +86,45 @@ impl SessionItem {
                 ));
             }
         };
+        let mut data = InOutItem::Output(output);
+        data.set_id(id.clone());
+        if let InOutItem::Output(OutputItem::FunctionCall(call)) = &mut data {
+            call.call_id.clone_from(&id);
+        }
         Ok(Some(Self {
             id,
             turn_id: turn_id.into(),
             data,
+            failed: false,
+            tool_error: None,
         }))
     }
 
     /// # Errors
-    /// Returns an error for server-owned items or unserializable arguments.
-    pub fn into_input(self) -> Result<InputItem, JsonError> {
+    /// Returns an error for items that cannot be used as inference input.
+    fn into_input(self) -> Result<InputItem, JsonError> {
         match self.data {
-            SessionItemData::WebSearchCall { .. }
-            | SessionItemData::McpCall { .. }
-            | SessionItemData::Reasoning { .. } => {
-                Err(JsonError::custom("server output cannot be submitted as session input"))
-            }
-            SessionItemData::Message {
-                role,
-                content,
-                status,
-                phase,
-            } => Ok(InputItem::Message(InputMessage {
-                id: Some(self.id),
-                role,
-                content: InputMessageContent::Parts(content.into_iter().map(SessionContent::into_input).collect()),
-                status: Some(status),
-                phase,
-                ..InputMessage::default()
-            })),
-            SessionItemData::FunctionCall {
-                call_id,
-                name,
-                arguments,
-                status,
-            } => Ok(InputItem::FunctionCall(InputFunctionToolCall {
-                id: Some(self.id),
-                call_id: call_id.strip_prefix("exec_").unwrap_or(&call_id).to_owned(),
-                name,
-                arguments: serialize_to_string(&arguments)?,
-                status: Some(status.into()),
-                namespace: None,
-                agent: None,
-                async_execution: false,
-            })),
-            SessionItemData::FunctionCallOutput {
-                call_id,
-                status,
-                output,
-                error,
-            } => {
-                let output = if let Some(error) = error {
-                    ToolCallOutput::Text(error)
-                } else {
-                    ToolCallOutput::Content(
-                        output
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|part| match part {
-                                SessionContent::InputText { text } | SessionContent::OutputText { text } => {
-                                    ToolOutputContent::InputText(InputTextContent::new(text))
-                                }
-                                SessionContent::InputImage { image_url } => {
-                                    ToolOutputContent::InputImage(InputImageContent {
-                                        image_url: Some(image_url),
-                                        ..Default::default()
-                                    })
-                                }
-                            })
-                            .collect(),
-                    )
-                };
-                Ok(InputItem::FunctionCallOutput(FunctionToolResultMessage {
-                    id: Some(self.id),
-                    call_id: call_id.strip_prefix("exec_").unwrap_or(&call_id).to_owned(),
-                    status: Some(status.into()),
-                    output,
-                }))
-            }
+            InOutItem::Input(item) => Ok(item),
+            InOutItem::Output(item) => item
+                .to_input_item()
+                .ok_or_else(|| <JsonError as SerError>::custom("item cannot be used as input")),
         }
     }
 
     /// # Errors
-    /// Returns an error for unsupported or malformed stored items.
-    pub fn from_canonical(item: InOutItem, turn_id: &str) -> Result<Option<Self>, SessionRequestError> {
+    /// Returns an error for unsupported stored content.
+    pub(crate) fn from_canonical(item: InOutItem, turn_id: &str) -> Result<Option<Self>, SessionRequestError> {
         match item {
             InOutItem::Output(output) => Self::from_output(output, turn_id),
             InOutItem::Input(InputItem::Message(message)) => Self::from_message(message, turn_id).map(Some),
-            InOutItem::Input(InputItem::FunctionCallOutput(result)) => {
-                let output = match result.output {
-                    ToolCallOutput::Text(text) => vec![SessionContent::InputText { text }],
-                    ToolCallOutput::Content(parts) => parts
-                        .into_iter()
-                        .map(|part| match part {
-                            ToolOutputContent::InputText(text) => Ok(SessionContent::InputText { text: text.text }),
-                            ToolOutputContent::InputImage(image) => image
-                                .image_url
-                                .map(|image_url| SessionContent::InputImage { image_url })
-                                .ok_or_else(|| SessionRequestError::invalid("Missing image URL.", None)),
-                            ToolOutputContent::InputFile(_) => {
-                                Err(SessionRequestError::invalid("Unsupported session tool output.", None))
-                            }
-                        })
-                        .collect::<Result<_, _>>()?,
-                };
-                let source_id = result.id.unwrap_or_else(|| uuid7_str("fco_"));
+            InOutItem::Input(InputItem::FunctionCallOutput(mut result)) => {
+                let id = result.id.get_or_insert_with(|| uuid7_str("fco_")).clone();
                 Ok(Some(Self {
-                    id: format!("fco_{source_id}"),
+                    id,
                     turn_id: turn_id.into(),
-                    data: SessionItemData::FunctionCallOutput {
-                        call_id: format!("exec_{}", result.call_id),
-                        status: result.status.unwrap_or(MessageStatus::Completed).into(),
-                        output: Some(output),
-                        error: None,
-                    },
+                    data: InOutItem::Input(InputItem::FunctionCallOutput(result)),
+                    failed: false,
+                    tool_error: None,
                 }))
             }
             InOutItem::Input(_) => Ok(None),
@@ -364,39 +132,319 @@ impl SessionItem {
     }
 }
 
-fn mcp_item(call: McpCall) -> Result<(String, SessionItemData), SessionRequestError> {
-    let arguments = if call.arguments.is_empty() {
-        Map::new()
+// These private serde adapters describe only the Sessions wire differences. The mode
+// handler, storage, ingestion, and tools all use the shared InOutItem above.
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+struct SessionItemWire {
+    id: String,
+    turn_id: String,
+    #[serde(flatten)]
+    data: ItemWire,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ItemWire {
+    Message {
+        role: String,
+        content: Vec<InputContent>,
+        status: MessageStatus,
+        phase: Option<MessagePhase>,
+    },
+    FunctionCall {
+        call_id: String,
+        name: String,
+        arguments: Map<String, Value>,
+        status: GatewayCallStatus,
+    },
+    FunctionCallOutput {
+        call_id: String,
+        status: GatewayCallStatus,
+        output: Option<Vec<ToolOutputContent>>,
+        error: Option<String>,
+    },
+    McpCall {
+        server_label: String,
+        name: String,
+        arguments: Map<String, Value>,
+        status: McpCallStatus,
+        output: Option<McpResult>,
+        error: Option<String>,
+    },
+    WebSearchCall {
+        status: WebSearchCallStatus,
+        action: WebSearchAction,
+    },
+    Reasoning {
+        summary: Vec<ReasoningSummaryContent>,
+        status: ReasoningStatus,
+    },
+}
+
+impl Serialize for SessionItem {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        SessionItemWire::try_from(self)
+            .map_err(S::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+#[cfg(feature = "openapi")]
+impl PartialSchema for SessionItem {
+    fn schema() -> RefOr<Schema> {
+        SessionItemWire::schema()
+    }
+}
+#[cfg(feature = "openapi")]
+impl ToSchema for SessionItem {
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        SessionItemWire::schemas(schemas);
+    }
+}
+
+impl TryFrom<&SessionItem> for SessionItemWire {
+    type Error = JsonError;
+    fn try_from(item: &SessionItem) -> Result<Self, Self::Error> {
+        let data = match item.clone().into_input()? {
+            InputItem::Message(message) => {
+                let content = match message.content {
+                    InputMessageContent::Text(text) => vec![InputContent::InputText(InputTextContent::new(text))],
+                    InputMessageContent::Parts(mut parts) => {
+                        for part in &mut parts {
+                            match part {
+                                InputContent::InputText(text) | InputContent::OutputText(text) => text.extra.clear(),
+                                InputContent::InputImage(image) => {
+                                    image.detail = None;
+                                    image.file_id = None;
+                                    image.extra.clear();
+                                }
+                                _ => {}
+                            }
+                        }
+                        parts
+                    }
+                };
+                ItemWire::Message {
+                    role: message.role,
+                    content,
+                    status: message.status.unwrap_or(MessageStatus::Completed),
+                    phase: message
+                        .phase
+                        .or_else(|| matches!(item.data, InOutItem::Output(_)).then_some(MessagePhase::FinalAnswer)),
+                }
+            }
+            InputItem::FunctionCall(call) => ItemWire::FunctionCall {
+                call_id: execution_id(&call.call_id),
+                name: call.name,
+                arguments: arguments(&call.arguments)?,
+                status: tool_status(call.status, item.failed),
+            },
+            InputItem::FunctionCallOutput(result) => ItemWire::FunctionCallOutput {
+                call_id: execution_id(&result.call_id),
+                status: tool_status(result.status, item.failed),
+                output: (!item.failed).then(|| match result.output {
+                    ToolCallOutput::Text(text) => vec![ToolOutputContent::InputText(InputTextContent::new(text))],
+                    ToolCallOutput::Content(parts) => parts,
+                }),
+                error: item.tool_error.clone(),
+            },
+            InputItem::McpCall(call) => ItemWire::McpCall {
+                server_label: call.server_label,
+                name: call.name,
+                arguments: arguments(&call.arguments)?,
+                status: call.status.unwrap_or(McpCallStatus::Completed),
+                output: call
+                    .output
+                    .as_deref()
+                    .map(deserialize_from_str::<CallToolResult>)
+                    .transpose()?
+                    .map(McpResult::from),
+                error: call.error.map(|error| match error {
+                    McpCallError::Text(text) => text,
+                    McpCallError::ToolExecution(error) => error
+                        .content
+                        .into_iter()
+                        .map(|part| part.text)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    McpCallError::Unknown(error) => error.to_string(),
+                }),
+            },
+            InputItem::WebSearchCall(mut call) => {
+                if let WebSearchAction::Search(search) = &mut call.action {
+                    // Sessions lists `queries` only for a group of searches and has no sources field.
+                    if search.queries.as_ref().is_some_and(|queries| queries.len() <= 1) {
+                        search.queries = None;
+                    }
+                    search.sources.clear();
+                }
+                ItemWire::WebSearchCall {
+                    status: call.status,
+                    action: call.action,
+                }
+            }
+            InputItem::Reasoning(reasoning) => ItemWire::Reasoning {
+                summary: reasoning.summary,
+                status: reasoning.status.unwrap_or(ReasoningStatus::Completed),
+            },
+            _ => return Err(<JsonError as SerError>::custom("unsupported session item")),
+        };
+        Ok(Self {
+            id: item.id.clone(),
+            turn_id: item.turn_id.clone(),
+            data,
+        })
+    }
+}
+
+impl TryFrom<SessionItemWire> for SessionItem {
+    type Error = JsonError;
+    fn try_from(item: SessionItemWire) -> Result<Self, Self::Error> {
+        let mut failed = false;
+        let mut tool_error = None;
+        let input = match item.data {
+            ItemWire::Message {
+                role,
+                content,
+                status,
+                phase,
+            } => InputItem::Message(InputMessage {
+                id: Some(item.id.clone()),
+                role,
+                content: InputMessageContent::Parts(content),
+                status: Some(status),
+                phase,
+                ..InputMessage::default()
+            }),
+            ItemWire::FunctionCall {
+                call_id,
+                name,
+                arguments,
+                status,
+            } => {
+                failed = status == GatewayCallStatus::Failed;
+                InputItem::FunctionCall(InputFunctionToolCall {
+                    id: Some(item.id.clone()),
+                    call_id,
+                    name,
+                    arguments: serialize_to_string(&arguments)?,
+                    status: Some(message_status(status)),
+                    agent: None,
+                    namespace: None,
+                    async_execution: false,
+                })
+            }
+            ItemWire::FunctionCallOutput {
+                call_id,
+                status,
+                output,
+                error,
+            } => {
+                failed = status == GatewayCallStatus::Failed;
+                let output = if failed {
+                    ToolCallOutput::Text(error.clone().unwrap_or_default())
+                } else {
+                    ToolCallOutput::Content(output.unwrap_or_default())
+                };
+                tool_error = error;
+                InputItem::FunctionCallOutput(FunctionToolResultMessage {
+                    id: Some(item.id.clone()),
+                    call_id,
+                    status: Some(message_status(status)),
+                    output,
+                })
+            }
+            ItemWire::McpCall {
+                server_label,
+                name,
+                arguments,
+                status,
+                output,
+                error,
+            } => InputItem::McpCall(McpCall::new(
+                item.id.clone(),
+                server_label,
+                name,
+                serialize_to_string(&arguments)?,
+                status,
+                output.as_ref().map(serialize_to_string).transpose()?,
+                error.map(McpCallError::Text),
+            )),
+            ItemWire::WebSearchCall { status, action } => InputItem::WebSearchCall(WebSearchCall {
+                id: item.id.clone(),
+                agent: None,
+                status,
+                action,
+            }),
+            ItemWire::Reasoning { summary, status } => InputItem::Reasoning(ReasoningOutput {
+                summary,
+                status: Some(status),
+                ..ReasoningOutput::new(item.id.clone())
+            }),
+        };
+        Ok(Self {
+            id: item.id,
+            turn_id: item.turn_id,
+            data: InOutItem::Input(input),
+            failed,
+            tool_error,
+        })
+    }
+}
+
+fn arguments(text: &str) -> Result<Map<String, Value>, JsonError> {
+    if text.is_empty() {
+        Ok(Map::new())
     } else {
-        deserialize_from_str(&call.arguments)
-            .map_err(|_| SessionRequestError::invalid("MCP arguments must be an object.", None))?
-    };
-    let output = call
-        .output
-        .as_deref()
-        .map(deserialize_from_str::<CallToolResult>)
-        .transpose()
-        .map_err(|_| SessionRequestError::invalid("MCP output is missing its structured result.", None))?
-        .map(SessionMcpResult::from);
-    let error = call.error.map(|error| match error {
-        McpCallError::Text(text) => text,
-        McpCallError::ToolExecution(error) => error
-            .content
-            .into_iter()
-            .map(|content| content.text)
-            .collect::<Vec<_>>()
-            .join("\n"),
-        McpCallError::Unknown(error) => error.to_string(),
-    });
-    Ok((
-        format!("exec_{}", call.id),
-        SessionItemData::McpCall {
-            server_label: call.server_label,
-            name: call.name,
-            arguments,
-            status: call.status.unwrap_or(McpCallStatus::Completed),
-            output,
-            error,
-        },
-    ))
+        deserialize_from_str(text)
+    }
+}
+
+fn tool_status(status: Option<MessageStatus>, failed: bool) -> GatewayCallStatus {
+    if failed {
+        GatewayCallStatus::Failed
+    } else {
+        match status {
+            Some(MessageStatus::InProgress) => GatewayCallStatus::InProgress,
+            Some(MessageStatus::Completed) | None => GatewayCallStatus::Completed,
+        }
+    }
+}
+
+fn message_status(status: GatewayCallStatus) -> MessageStatus {
+    match status {
+        GatewayCallStatus::InProgress => MessageStatus::InProgress,
+        GatewayCallStatus::Completed | GatewayCallStatus::Failed => MessageStatus::Completed,
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+struct McpResult {
+    #[serde(rename = "_meta")]
+    meta: Option<Map<String, Value>>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<Object>))]
+    content: Vec<Content>,
+    #[serde(rename = "structuredContent")]
+    structured_content: Option<Value>,
+}
+
+impl From<CallToolResult> for McpResult {
+    fn from(result: CallToolResult) -> Self {
+        Self {
+            meta: result.meta.map(|meta| meta.0),
+            content: result.content,
+            structured_content: result.structured_content,
+        }
+    }
+}
+
+fn execution_id(id: &str) -> String {
+    if id.starts_with("exec_") {
+        id.to_owned()
+    } else {
+        format!("exec_{id}")
+    }
 }

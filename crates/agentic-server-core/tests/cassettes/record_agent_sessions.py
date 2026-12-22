@@ -20,16 +20,16 @@ import record_cassette as recorder
 
 PATH = "/v1/agents/sessions"
 GROUPS = {
-    "lifecycle": ("lifecycle", "history", "initial-input", "controls"),
+    "lifecycle": ("lifecycle", "history", "initial-input", "controls", "cross-api-history", "compaction"),
     "streaming": ("stream", "disconnect", "stream-options", "reasoning"),
-    "tools": ("tools", "tools-stream", "tool-error", "tools-cancel", "web-search", "mcp"),
+    "tools": ("tools", "tools-stream", "tool-error", "tools-cancel", "tools-validation", "tools-reconnect", "responses-tools", "web-search", "mcp"),
     "validation": ("validation",),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
 
 def save_scenario(output, name, capture):
-    """Atomically replace one named scenario without changing other recorded exchanges."""
+    """Replace one complete scenario without changing other recorded exchanges."""
     if not capture or not capture.get("turns") or any("transport_error" in turn["response"] for turn in capture["turns"]):
         raise RuntimeError(f"Incomplete capture for {name}")
     existing = yaml.safe_load(output.read_text()) if output.exists() else {"turns": []}
@@ -42,9 +42,7 @@ def save_scenario(output, name, capture):
     for index, turn in enumerate(turns, 1):
         turn["filename"] = f"t{index}"
     output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output.with_suffix(".yaml.merge.tmp")
-    temporary.write_text(yaml.safe_dump({"turns": turns}, allow_unicode=True, sort_keys=False))
-    temporary.replace(output)
+    output.write_text(yaml.safe_dump({"turns": turns}, allow_unicode=True, sort_keys=False))
 
 
 def request_headers(client, step):
@@ -55,7 +53,10 @@ def request_headers(client, step):
 def send(client, step, method, path=PATH, **kwargs):
     headers = request_headers(client, step)
     headers.update(kwargs.pop("headers", {}))
-    response = client.request(method, path, headers=headers, **kwargs)
+    request = client.build_request(method, path, headers=headers, **kwargs)
+    if not path.startswith("/v1/agents/"):
+        request.headers.pop("OpenAI-Beta", None)
+    response = client.send(request)
     print(f"{step}: HTTP {response.status_code}", flush=True)
     return response
 
@@ -85,6 +86,92 @@ def creation(model, stream=False):
     if stream:
         body["stream_options"] = {"include_obfuscation": False}
     return body
+
+
+def cross_api_history(client, direct, model, _stream=False):
+    """Observe cross-API references separately from copying message content."""
+    sessions = []
+    conversation = None
+    try:
+        body = creation(model)
+        body["input"] = "Remember the marker session-cobalt. Reply OK."
+        session = send(client, "session-create", "POST", json=body).json()
+        sessions.append(session["id"])
+        wait_idle(direct, session["id"])
+        items = send(client, "session-items", "GET", f"{PATH}/{session['id']}/items", params={"order": "asc"}).json()["data"]
+        session_item = next(item for item in items if item.get("role") == "user")
+        conversation = send(client, "conversation-create", "POST", "/v1/conversations", json={"items": [{
+            "type": "message", "role": "user", "content": [{"type": "input_text", "text": "Remember the marker conversation-amber."}],
+        }]}).json()["id"]
+        conversation_path = f"/v1/conversations/{conversation}/items"
+        conversation_item = send(client, "conversation-items", "GET", conversation_path).json()["data"][0]
+        send(client, "session-reference-in-conversation", "POST", conversation_path,
+             json={"items": [{"type": "item_reference", "id": session_item["id"]}]})
+        send(client, "session-message-id-in-conversation", "POST", conversation_path,
+             json={"items": [{key: session_item[key] for key in ("id", "type", "role", "content")} ]})
+        response = send(client, "session-reference-in-responses", "POST", "/v1/responses", json={
+            "model": model, "input": [{"type": "item_reference", "id": session_item["id"]}], "max_output_tokens": 64,
+        })
+        if response.is_success:
+            send(client, "delete-response", "DELETE", f"/v1/responses/{response.json()['id']}")
+        send(client, "existing-conversation-reference", "POST", conversation_path,
+             json={"items": [{"type": "item_reference", "id": conversation_item["id"]}]})
+        response = send(client, "conversation-reference-in-responses", "POST", "/v1/responses", json={
+            "model": model, "input": [{"type": "item_reference", "id": conversation_item["id"]}], "max_output_tokens": 64,
+        })
+        if response.is_success:
+            send(client, "delete-reference-response", "DELETE", f"/v1/responses/{response.json()['id']}")
+        for name, history in [
+            ("conversation-reference-in-session", {"type": "item_reference", "id": conversation_item["id"]}),
+            ("conversation-message-id-in-session", {key: conversation_item[key] for key in ("id", "type", "role", "content")}),
+        ]:
+            body = creation(model)
+            body["input"] = [history, {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "What marker was mentioned?"}]}]
+            response = send(client, name, "POST", json=body)
+            if response.is_success:
+                child = response.json()["id"]
+                sessions.append(child)
+                wait_idle(direct, child)
+                send(client, name + "-items", "GET", f"{PATH}/{child}/items", params={"order": "asc"})
+    finally:
+        for session_id in sessions:
+            send(client, "delete-session", "DELETE", f"{PATH}/{session_id}")
+        if conversation:
+            send(client, "delete-conversation", "DELETE", f"/v1/conversations/{conversation}")
+
+
+def compaction(client, direct, model, _stream=False):
+    """Capture compaction settings and continuation without inventing a Sessions threshold parameter."""
+    cases = {
+        "blocking": {"async": False},
+        "async-compatibility": {"async": True},
+        "null-async": {"async": None},
+        "null-compaction": None,
+        "threshold": {"compact_threshold": 1024},
+    }
+    for name, settings in cases.items():
+        body = creation(model)
+        body["agent"]["compaction"] = settings
+        response = send(client, name + "-create", "POST", json=body)
+        if not response.is_success:
+            continue
+        session_id = response.json()["id"]
+        path = f"{PATH}/{session_id}"
+        try:
+            wait_idle(direct, session_id)
+            send(client, name + "-effective", "GET", path).raise_for_status()
+            send(client, name + "-items", "GET", path + "/items", params={"order": "asc"}).raise_for_status()
+            previous = direct.get(path + "/turns", params={"order": "desc", "limit": 1}).json()["data"][0]["id"]
+            send(client, name + "-followup", "POST", path + "/events", json={"events": [{
+                "type": "agent.session.input.message", "input": [{"role": "user", "content": [{
+                    "type": "input_text", "text": "What word did I ask you to remember? Answer with that word only.",
+                }]}],
+            }]}).raise_for_status()
+            finish_session_tools(client, direct, path, name, after_turn=previous)
+            send(client, name + "-followup-items", "GET", path + "/items", params={"order": "asc"}).raise_for_status()
+            send(client, name + "-turns", "GET", path + "/turns", params={"order": "asc"}).raise_for_status()
+        finally:
+            send(client, name + "-delete", "DELETE", path).raise_for_status()
 
 
 def lifecycle(client, direct, model, stream):
@@ -151,17 +238,28 @@ def validation(client, _direct, model, _stream):
         "null-input": {**creation(model), "input": None},
         "function-missing-description": {**creation(model), "agent": {"model": model, "tools": [{"type": "function", "name": "get_weather", "parameters": {"type": "object", "properties": {}}}]}},
     }
+    for field in ("response_id", "previous_response_id", "conversation_id", "conversation", "session_id"):
+        cases[f"session-with-{field}"] = {**creation(model), field: "foreign_resource"}
     for name, body in cases.items():
         response = send(client, name, "POST", json=body)
         if response.is_success:
             send(client, name + "/cleanup", "DELETE", PATH + "/" + response.json()["id"]).raise_for_status()
+    for resource, body in (
+        ("responses", {"model": model, "input": "Reply OK.", "max_output_tokens": 64}),
+        ("conversations", {}),
+    ):
+        name = f"session-id-in-{resource}"
+        path = f"/v1/{resource}"
+        response = send(client, name, "POST", path, json={**body, "session_id": "sess_foreign"})
+        if response.is_success:
+            send(client, name + "/cleanup", "DELETE", path + "/" + response.json()["id"]).raise_for_status()
     for name, params in [("limit-zero", {"limit": 0}), ("limit-large", {"limit": 101}), ("order-invalid", {"order": "invalid"}), ("after-missing", {"after": "sess_missing"})]:
         send(client, name, "GET", params=params)
     for suffix in ["", "/turns", "/items"]:
         send(client, "missing" + suffix, "GET", PATH + "/sess_missing" + suffix)
 
 
-def tools(client, direct, model, failure=False, cancel=False):
+def tools(client, direct, model, failure=False, cancel=False, result_case=None):
     body = creation(model)
     body["agent"]["tools"] = [{"type": "function", "name": "get_weather", "description": "Get weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}}]
     body["input"] = "Call get_weather for Paris. Then report the result in one sentence."
@@ -191,10 +289,20 @@ def tools(client, direct, model, failure=False, cancel=False):
             send(client, "cancelled-turns", "GET", path + "/turns").raise_for_status()
             send(client, "followup", "POST", path + "/events", json={"events": [{"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Do not call any tools. Reply with OK."}]}]}]}).raise_for_status()
         else:
-            send(client, "tool-result", "POST", path + "/events", json={"events": [{
+            result = {
                 "type": "agent.session.input.tool_result", "turn_id": action["turn_id"],
-                "call_id": action["call_id"], **({"success": False, "error": "weather service unavailable"} if failure else {"success": True, "output": "Paris is sunny, 20 C."}),
-            }]}).raise_for_status()
+                "call_id": action["call_id"],
+            }
+            accepted = False
+            if result_case:
+                name, fields = result_case
+                attempted = send(client, name, "POST", path + "/events", json={"events": [{**result, **fields}]})
+                if attempted.status_code not in (202, 400):
+                    attempted.raise_for_status()
+                accepted = attempted.is_success
+            if not accepted:
+                fields = {"success": False, "error": "weather service unavailable"} if failure else {"success": True, "output": "Paris is sunny, 20 C."}
+                send(client, "tool-result", "POST", path + "/events", json={"events": [{**result, **fields}]}).raise_for_status()
         deadline = time.monotonic() + 180
         while time.monotonic() < deadline:
             state = direct.get(path).json()["status"]
@@ -212,6 +320,43 @@ def tools(client, direct, model, failure=False, cancel=False):
             raise RuntimeError("Latest function-tool turn did not complete")
     finally:
         send(client, "delete", "DELETE", path).raise_for_status()
+
+
+def tools_reconnect(client, direct, model, _stream):
+    """Leave a required action unanswered, reconnect, and finish the same turn."""
+    body = creation(model)
+    body["agent"]["tools"] = [{"type": "function", "name": "get_weather", "description": "Get weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}}]
+    body["input"] = "Call get_weather for Paris. Then report the result in one sentence."
+    session_id = None
+    try:
+        with httpx.Client(base_url=client.base_url, headers=client.headers, timeout=300) as first:
+            created = send(first, "create", "POST", json=body)
+            created.raise_for_status()
+            session_id = created.json()["id"]
+            path = f"{PATH}/{session_id}"
+            deadline = time.monotonic() + 180
+            while time.monotonic() < deadline:
+                state = direct.get(path)
+                state.raise_for_status()
+                if state.json()["status"] == "requires_action":
+                    break
+                time.sleep(0.3)
+            else:
+                raise TimeoutError("Function call not received")
+            before = send(first, "before-disconnect", "GET", path).json()
+            client.recording_turn = first.recording_turn
+        time.sleep(2)
+        after = send(client, "after-reconnect", "GET", path).json()
+        if after["status"] != "requires_action" or after["required_actions"] != before["required_actions"]:
+            raise RuntimeError("Unanswered tool call changed after reconnect")
+        finish_session_tools(client, direct, path, "resumed")
+        send(client, "completed-items", "GET", path + "/items", params={"order": "asc"}).raise_for_status()
+        turns = send(client, "completed-turns", "GET", path + "/turns").json()["data"]
+        if len(turns) != 1 or turns[0]["status"] != "completed":
+            raise RuntimeError("Reconnected tool call did not complete its original turn")
+    finally:
+        if session_id is not None:
+            send(client, "delete", "DELETE", f"{PATH}/{session_id}").raise_for_status()
 
 
 def tools_stream(client, direct, model, _stream):
@@ -443,6 +588,84 @@ def reasoning(client, _direct, model, _stream):
         send(client, "delete", "DELETE", path).raise_for_status()
 
 
+def finish_session_tools(client, direct, path, step, outputs=None, after_turn=None):
+    deadline = time.monotonic() + 240
+    submitted = set()
+    while time.monotonic() < deadline:
+        state = direct.get(path)
+        state.raise_for_status()
+        session = state.json()
+        if session["status"] in ["idle", "failed"]:
+            if after_turn is not None:
+                turns = direct.get(path + "/turns", params={"order": "desc", "limit": 1})
+                turns.raise_for_status()
+                latest = turns.json()["data"]
+                if not latest or latest[0]["id"] == after_turn or latest[0]["completed_at"] is None:
+                    time.sleep(0.3)
+                    continue
+            if session["status"] == "failed":
+                raise RuntimeError(f"{step} failed")
+            return session
+        actions = [action for action in session["required_actions"] if action["call_id"] not in submitted]
+        if actions:
+            send(client, step + "-required", "GET", path).raise_for_status()
+        for action in actions:
+            output = "Paris is sunny, 20 C."
+            if outputs is not None:
+                output = json.dumps(getattr(outputs, action["name"])(**action["arguments"]))
+            send(client, step + "-result", "POST", path + "/events", json={"events": [{"type": "agent.session.input.tool_result", "call_id": action["call_id"], "turn_id": action["turn_id"], "success": True, "output": output}]}).raise_for_status()
+            submitted.add(action["call_id"])
+        time.sleep(0.3)
+    raise TimeoutError(f"{step} did not finish")
+
+
+def responses_tools(client, direct, model, _stream):
+    """Reuse Responses fixtures, capturing both accepted tools and provider rejections."""
+    fixtures = Path(__file__).parent
+    mixed = json.loads((fixtures / "parallel_tool_calls/tools-mixed.json").read_text())
+    builtin = json.loads((fixtures / "parallel_tool_calls/tools-builtin-only.json").read_text())
+    deferred = json.loads((fixtures / "hosted_tool_search/inputs/tools-query.json").read_text())
+    file_history = yaml.safe_load((fixtures / "text_files/responses/files-api-search-history-openai-gpt-4o.yaml").read_text())
+    file_tools = next(turn["request"]["body"]["tools"] for turn in file_history["turns"] if turn["request"].get("body", {}).get("tools"))
+    mcp = next(tool for tool in builtin if tool["type"] == "mcp")
+    session_mcp = {"type": "mcp", "server_label": mcp["server_label"], "transport": {"type": "http", "server_url": mcp["server_url"]}, "allowed_tools": mcp["allowed_tools"]}
+    function = next(tool for tool in mixed if tool["type"] == "function")
+    # Function strictness is a Responses-only declaration field; use the documented agent fields.
+    function = {key: value for key, value in function.items() if key != "strict"}
+    search_function = {key: value for key, value in deferred[1].items() if key != "strict"}
+    cases = {
+        "file-search": (file_tools, "Use file search to find the release codeword."),
+        "code-interpreter": (json.loads((fixtures / "code_interpreter/openai_tools.json").read_text()), "Use Python to calculate 17 * 19."),
+        "custom": ([tool for tool in mixed if tool["type"] == "custom"], "Call set_temperature_unit with fahrenheit."),
+        "responses-mixed": (mixed, "Search the web for Paris, get its weather, and set the unit to fahrenheit."),
+        "tool-search": ([{"type": "tool_search"}, search_function], "Discover get_weather and call it for Paris. Report its result."),
+        "web-function-mcp": ([{"type": "web_search"}, function, session_mcp], "Use all three tools: get_weather for Paris; web search for serde_json documentation; and MCP search_tiktoken_documentation for tokenizer encoding. Summarize their results briefly."),
+    }
+    for name, (declarations, prompt) in cases.items():
+        body = creation(model)
+        body["agent"]["tools"] = declarations
+        body["input"] = prompt
+        response = send(client, name + "-create", "POST", json=body)
+        if response.status_code == 400:
+            continue
+        response.raise_for_status()
+        session_id = response.json()["id"]
+        path = f"{PATH}/{session_id}"
+        try:
+            session = finish_session_tools(client, direct, path, name)
+            for suffix in ["", "/items", "/turns"]:
+                send(client, name + "-completed" + suffix, "GET", path + suffix).raise_for_status()
+            if session["status"] == "idle":
+                latest = direct.get(path + "/turns", params={"order": "desc", "limit": 1})
+                latest.raise_for_status()
+                previous_turn = latest.json()["data"][0]["id"]
+                send(client, name + "-followup", "POST", path + "/events", json={"events": [{"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Using the previous results, summarize what you found. Do not call tools again."}]}]}]}).raise_for_status()
+                finish_session_tools(client, direct, path, name + "-followup", after_turn=previous_turn)
+                send(client, name + "-followup-items", "GET", path + "/items").raise_for_status()
+        finally:
+            send(client, name + "-delete", "DELETE", path).raise_for_status()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", choices=["openai", "gateway"], default="openai")
@@ -467,13 +690,26 @@ def main():
     scenarios = GROUPS[args.group] if args.group else (list(SCENARIO_GROUP) if args.scenario in [None, "all"] else [args.scenario])
     for name in scenarios:
         output = args.output_dir / f"sessions-{SCENARIO_GROUP[name]}-{args.provider}.yaml"
-        temporary = args.output_dir / f".{name}-{args.provider}.yaml.tmp"
-        server = recorder._start_proxy(temporary, base.rstrip("/"), args.proxy_port)
+        capture = {"turns": []}
+        server = recorder._start_proxy(output, base.rstrip("/"), args.proxy_port, capture=capture)
         try:
             with httpx.Client(base_url=f"http://127.0.0.1:{args.proxy_port}", headers=headers, timeout=300) as client, httpx.Client(base_url=base, headers=headers, timeout=300) as direct:
-                scenario = {"validation": validation, "tools": tools, "tools-stream": tools_stream, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning}.get(name, lifecycle)
+                scenario = {"validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
                 if name == "tools-cancel":
                     tools(client, direct, model, cancel=True)
+                elif name == "tools-validation":
+                    cases = {
+                        "success-missing-output": {"success": True},
+                        "success-null-output": {"success": True, "output": None},
+                        "success-with-error": {"success": True, "output": "Sunny", "error": "unexpected"},
+                        "success-null-error": {"success": True, "output": "Sunny", "error": None},
+                        "failure-missing-error": {"success": False},
+                        "failure-null-error": {"success": False, "error": None},
+                        "failure-with-output": {"success": False, "error": "Unavailable", "output": "unexpected"},
+                        "failure-null-output": {"success": False, "error": "Unavailable", "output": None},
+                    }
+                    for result_case in cases.items():
+                        tools(client, direct, model, result_case=result_case)
                 elif name == "tool-error":
                     tools(client, direct, model, True)
                 elif name in ["web-search", "mcp"]:
@@ -482,9 +718,7 @@ def main():
                     scenario(client, direct, model, name == "stream")
         finally:
             recorder._stop_proxy(server)
-        capture = yaml.safe_load(temporary.read_text())
         save_scenario(output, name, capture)
-        temporary.unlink()
         print(f"Saved {name} in {output}", flush=True)
 
 

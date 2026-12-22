@@ -21,7 +21,8 @@ use crate::executor::telemetry::ExecutorMetrics;
 use crate::storage::backend::redact_database_urls;
 use crate::storage::schema::verify_persistence_ready;
 use crate::storage::{
-    ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore, create_pool_with_schema_and_configs,
+    AgentStore, ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore,
+    create_pool_with_schema_and_configs,
 };
 use crate::tool::{
     GatewayExecutorRegistration, GatewayExecutors, McpDiscoveryState, SelectedNames, ToolError,
@@ -314,7 +315,12 @@ impl ExecutionContext {
             .map_err(|error| database_open_error(database_backend, &error))?;
 
         let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
-        let agent_sessions = AgentSessionHandler::new(Arc::clone(&pool), conv_handler.clone());
+        let agent_sessions = AgentSessionHandler::new(AgentStore::new(Arc::clone(&pool)));
+        match agent_sessions.recover().await {
+            Ok(0) => {}
+            Ok(failed) => tracing::info!(failed, "failed interrupted agent session turns"),
+            Err(error) => tracing::warn!(%error, "cannot recover agent session turns at startup"),
+        }
         let resp_handler = ResponseHandler::new(ResponseStore::new(pool.clone()));
         let background = BackgroundJobs::new(resp_handler.clone(), cfg.responses.background);
         // Rows whose owner stopped renewing are failed now; live instances keep theirs.

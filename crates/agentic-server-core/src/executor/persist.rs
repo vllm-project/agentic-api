@@ -13,6 +13,7 @@ use crate::executor::telemetry::metrics::Stage;
 use crate::storage::models::background::Claim;
 use crate::storage::{BackgroundStatus, FinishedTurn, QueuedTurn, ResponseMetadata, StorageError};
 use crate::tool::{ToolSearchMetadata, ToolSearchState};
+use crate::types::agent_sessions::SessionTurnIdentity;
 use crate::types::event::ResponseStatus;
 use crate::types::io::InOutItem;
 use crate::types::io::OutputItem;
@@ -23,6 +24,8 @@ use tracing::error;
 pub(crate) enum TurnOutput<'a> {
     /// A generated response: its public output, and its snapshot when the request is stored.
     Response(&'a ResponsePayload),
+    /// A session turn uses its agent identity and item history, without creating a Response resource.
+    AgentSession(&'a ResponsePayload, &'a SessionTurnIdentity),
     /// A turn that generated no output, such as an empty session turn.
     Empty,
     /// A standalone compaction's window: stored whatever `store` says, so `previous_response_id` can continue it.
@@ -54,10 +57,11 @@ pub(crate) async fn persist(
     tool_search_metadata: Option<ToolSearchMetadata>,
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<()> {
-    if !matches!(output, TurnOutput::Compaction) && !should_persist(&ctx) {
+    if !matches!(output, TurnOutput::Compaction | TurnOutput::AgentSession(..)) && !should_persist(&ctx) {
         return Ok(());
     }
-    if let TurnOutput::Response(payload) | TurnOutput::Background(payload, _) = output
+    if let TurnOutput::Response(payload) | TurnOutput::Background(payload, _) | TurnOutput::AgentSession(payload, _) =
+        output
         && (payload.id.is_empty()
             || !matches!(
                 payload.status.parse::<ResponseStatus>().unwrap_or_default(),
@@ -67,7 +71,10 @@ pub(crate) async fn persist(
         return Ok(());
     }
     let compaction = matches!(output, TurnOutput::Compaction);
-    let generated = matches!(output, TurnOutput::Response(_) | TurnOutput::Background(..));
+    let generated = matches!(
+        output,
+        TurnOutput::Response(_) | TurnOutput::Background(..) | TurnOutput::AgentSession(..)
+    );
     let timer = exec_ctx.metrics.stage(Stage::Persist);
     let persisted = Box::pin(write_turn(ctx, output, tool_search_metadata, exec_ctx)).await;
     match &persisted {
@@ -117,12 +124,23 @@ async fn write_turn(
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<()> {
     let metadata = prepare_metadata(&mut ctx, tool_search_metadata);
+    if let TurnOutput::AgentSession(payload, identity) = output {
+        if ctx.original_request.session_id.as_deref() != Some(identity.session_id.as_str()) {
+            return Err(ExecutorError::InvalidRequest(
+                "session persistence identity does not match the request".into(),
+            ));
+        }
+        let items = turn_items(&mut ctx, &payload.output, None);
+        return exec_ctx.agent_sessions.persist(identity, &items, &metadata).await;
+    }
     if let TurnOutput::Background(payload, run) = output {
         return finish_background(ctx, payload, run, &metadata, exec_ctx).await;
     }
     let (output_items, snapshot) = match output {
         TurnOutput::Response(payload) => (payload.output.as_slice(), ctx.original_request.store.then_some(payload)),
-        TurnOutput::Empty | TurnOutput::Compaction | TurnOutput::Background(..) => (&[][..], None),
+        TurnOutput::Empty | TurnOutput::Compaction | TurnOutput::Background(..) | TurnOutput::AgentSession(..) => {
+            (&[][..], None)
+        }
     };
     // A standalone compaction stores the window it built.
     if !matches!(output, TurnOutput::Compaction) {

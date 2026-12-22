@@ -122,7 +122,7 @@ pub(crate) async fn pin_postgres_persistence_schema(connection: &mut sqlx::AnyCo
          AND table_relation.relname IN ('_sqlx_migrations', 'conversations', 'items', 'responses', \
               'file_search_files', 'file_search_blob_cleanup', 'file_search_stores', \
               'file_search_attachments', 'file_search_chunks', 'file_search_vec_map', 'message_threads', \
-              'agent_sessions', 'agent_session_turns', 'agent_session_items', 'agent_session_requests') \
+              'agent_sessions', 'agent_session_turns', 'agent_session_requests') \
          ORDER BY table_namespace.nspname::text",
     )
     .fetch_all(&mut *connection)

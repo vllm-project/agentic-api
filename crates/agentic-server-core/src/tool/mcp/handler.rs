@@ -63,7 +63,7 @@ pub(crate) fn started_output_item(call: &FunctionToolCall, server_label: &str, t
         call_output_id(call),
         server_label.to_owned(),
         tool_name.to_owned(),
-        "",
+        call.arguments.clone(),
         McpCallStatus::InProgress,
         None,
         None,

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::storage::models::Item as StorageDbItem;
 use crate::storage::{StorageError, StoreResult};
+use crate::types::agent_sessions::SessionItem;
 use crate::types::io::{ApplyInclude, InOutItem, InputItem, ItemInclude, OutputItem};
 use crate::utils::common::{utcnow_str, uuid7_str};
 
@@ -24,6 +25,13 @@ pub enum ItemKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemMetadata {
     pub kind: ItemKind,
+}
+
+impl TryFrom<&str> for ItemMetadata {
+    type Error = StorageError;
+    fn try_from(value: &str) -> StoreResult<Self> {
+        serde_json::from_str(value).map_err(|_| StorageError::Validation("invalid item metadata".into()))
+    }
 }
 
 /// Decode a stored row. A row whose metadata or data does not decode is invalid history; errors never include
@@ -91,8 +99,66 @@ pub(in crate::storage) fn encode(item: &InOutItem) -> StoreResult<StorageDbItem>
         created_at: utcnow_str(),
         conversation_id: None,
         seq: None,
+        session_id: None,
+        turn_id: None,
+        agent_id: None,
+        session_visibility: None,
         tenant_id: None,
     })
+}
+
+/// Store the Sessions client-facing item, including its public status and error.
+pub(in crate::storage) fn encode_session(item: &SessionItem) -> StoreResult<StorageDbItem> {
+    let mut row = encode(&item.data)?;
+    row.data = String::try_from(item)?;
+    row.public_id.clone_from(&item.id);
+    row.session_visibility = Some(
+        if matches!(item.data, InOutItem::Output(_)) {
+            "pending"
+        } else {
+            "published"
+        }
+        .into(),
+    );
+    Ok(row)
+}
+
+impl TryFrom<&SessionItem> for String {
+    type Error = StorageError;
+
+    fn try_from(item: &SessionItem) -> StoreResult<Self> {
+        Ok(serde_json::to_string(item)?)
+    }
+}
+
+impl TryFrom<&StorageDbItem> for SessionItem {
+    type Error = StorageError;
+    fn try_from(row: &StorageDbItem) -> StoreResult<Self> {
+        let invalid = || StorageError::InvalidHistoryItem {
+            item_id: row.id.clone(),
+        };
+        let turn = row.turn_id.as_deref().ok_or_else(invalid)?;
+        if row.session_visibility.as_deref() == Some("context") {
+            return Ok(Self {
+                id: row.public_id.clone(),
+                turn_id: turn.into(),
+                data: decode_public(row)?,
+                failed: false,
+                tool_error: None,
+            });
+        }
+        let mut item: Self = serde_json::from_str(&row.data).map_err(|_| invalid())?;
+        if item.id != row.public_id || item.turn_id != turn {
+            return Err(invalid());
+        }
+        // Sessions decoding accepts client history as input. Retain the stored direction
+        // for output ordering and call completion, just as the shared item codec does.
+        if ItemMetadata::try_from(row.metadata.as_str())?.kind == ItemKind::Output {
+            item.data =
+                InOutItem::Output(serde_json::from_value(serde_json::to_value(&item.data)?).map_err(|_| invalid())?);
+        }
+        Ok(item)
+    }
 }
 
 #[cfg(test)]

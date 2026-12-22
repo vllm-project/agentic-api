@@ -94,7 +94,6 @@ pub(super) struct GatewayEventPlan {
     completed_output: Option<OutputItem>,
     /// Complete at planning time; emitted after `completed_output` at the next index.
     follow_up_output: Option<OutputItem>,
-    arguments: Option<String>,
 }
 
 #[derive(Clone)]
@@ -238,7 +237,6 @@ impl GatewayScheduler {
                         started_output,
                         completed_output,
                         follow_up_output,
-                        arguments: Some(call.arguments.clone()),
                     },
                 })
             })
@@ -1589,7 +1587,6 @@ mod tests {
                 output_index: u32::try_from(item_index).expect("test item index fits in u32"),
                 started_output: None,
                 completed_output: None,
-                arguments: Some(call.arguments.clone()),
             },
             call,
             execution: GatewayExecutionPlan::Bound(binding),
@@ -1867,7 +1864,6 @@ mod tests {
                 outputs: None,
             })),
             completed_output: None,
-            arguments: None,
         }];
         let final_item = OutputItem::CodeInterpreterCall(CodeInterpreterCall {
             agent: None,
@@ -1947,7 +1943,7 @@ mod tests {
             "mcp_1",
             "counter",
             "increment",
-            "",
+            call.arguments.clone(),
             McpCallStatus::InProgress,
             None,
             None,
@@ -1957,7 +1953,6 @@ mod tests {
             output_index: 0,
             started_output: Some(started),
             completed_output: None,
-            arguments: Some(call.arguments.clone()),
         }];
         let (sender, mut receiver) = mpsc::channel(32);
         let mut relay = StreamRelay::client(sender, RelayLimits::default());
@@ -2048,13 +2043,12 @@ mod tests {
                 "mcp_1",
                 "counter",
                 "increment",
-                "",
+                call.arguments.clone(),
                 McpCallStatus::InProgress,
                 None,
                 None,
             ))),
             completed_output: None,
-            arguments: Some(call.arguments.clone()),
         }];
         let results = vec![GatewayCallResult {
             item_index: 0,

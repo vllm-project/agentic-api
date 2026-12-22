@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from record_agent_sessions import save_scenario
+from record_cassette import _append_turn
 
 
 def capture(marker):
@@ -32,6 +33,22 @@ def test_refresh_keeps_other_scenarios_and_wire_payloads(tmp_path):
     for field in ["request", "response"]:
         assert turns[2][field] == mcp["turns"][0][field]
     assert mcp == original
+    assert list(tmp_path.iterdir()) == [output]
+
+
+def test_in_memory_capture_preserves_send_order_without_writing_files(tmp_path):
+    output = tmp_path / "sessions-streaming-gateway.yaml"
+    recorded = {"turns": []}
+    second = capture("second")["turns"][0]
+    second["filename"] = "t2"
+    first = capture("first")["turns"][0]
+    _append_turn(output, second, ordered=True, capture=recorded)
+    _append_turn(output, first, ordered=True, capture=recorded)
+    assert recorded["turns"] == [first, second]
+    assert not list(tmp_path.iterdir())
+    save_scenario(output, "stream", recorded)
+    assert list(tmp_path.iterdir()) == [output]
+    assert [turn["filename"] for turn in yaml.safe_load(output.read_text())["turns"]] == ["t1", "t2"]
 
 
 @pytest.mark.parametrize("invalid", [None, {"turns": []}, {"turns": [{"response": {"transport_error": "offline"}}]}])

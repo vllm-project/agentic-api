@@ -234,6 +234,20 @@ fn finalize_loop(
     ctx.inject_ids(payload);
 }
 
+/// Shared inference, ingestion, and tool loop. The API mode owns persistence of the returned turn.
+pub(super) async fn execute_prepared(
+    ctx: RequestContext,
+    tool_search_state: Option<ToolSearchState>,
+    exec_ctx: &ExecutionContext,
+    auth: Option<Arc<UpstreamHeaders>>,
+    relay: StreamRelay,
+) -> ExecutorResult<(RequestContext, ResponsePayload, Option<ToolSearchMetadata>)> {
+    let mut agent = AgentPipeline::new(ctx, tool_search_state, relay, auth);
+    let (payload, metadata) = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx)).await?;
+    let (ctx, _) = agent.into_parts();
+    Ok((ctx, payload, metadata))
+}
+
 /// Run a turn to its terminal payload and persist it. A background turn keeps
 /// its admission identity and completes the row its job owns instead of inserting one.
 async fn run_blocking(
@@ -243,9 +257,8 @@ async fn run_blocking(
     auth: Option<Arc<UpstreamHeaders>>,
     background: Option<&BackgroundRun>,
 ) -> ExecutorResult<ResponsePayload> {
-    let mut agent = AgentPipeline::new(ctx, tool_search_state, StreamRelay::detached(), auth);
-    let (mut payload, tool_search_metadata) = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx)).await?;
-    let (ctx, _) = agent.into_parts();
+    let (ctx, mut payload, tool_search_metadata) =
+        execute_prepared(ctx, tool_search_state, exec_ctx, auth, StreamRelay::detached()).await?;
 
     let output = match background {
         Some(run) => {

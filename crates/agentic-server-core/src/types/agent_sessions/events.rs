@@ -3,10 +3,11 @@
 use serde::{Deserialize, Serialize};
 
 use super::message::SessionMessage;
-use super::{SessionContent, SessionItem, SessionResource, SessionTurn};
-use crate::types::io::ResponseUsage;
+use super::requests::SessionRequestError;
+use super::{SessionItem, SessionResource, SessionTurn};
 use crate::types::io::input::ToolCallOutput;
 use crate::types::io::reasoning::ReasoningSummaryContent;
+use crate::types::io::{InputContent, ResponseUsage};
 use crate::utils::common::uuid7_str;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -21,6 +22,11 @@ pub struct SessionEvent {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type")]
 pub enum SessionEventData {
+    #[serde(rename = "error")]
+    Error {
+        session_id: String,
+        error: SessionRequestError,
+    },
     #[serde(rename = "agent.session.created")]
     Created { session: SessionResource },
     #[serde(rename = "agent.session.in_progress")]
@@ -81,7 +87,7 @@ pub enum SessionEventData {
         item_id: String,
         output_index: u32,
         content_index: u32,
-        part: SessionContent,
+        part: InputContent,
     },
     #[serde(rename = "agent.session.turn.content_part.done")]
     ContentDone {
@@ -90,7 +96,7 @@ pub enum SessionEventData {
         item_id: String,
         output_index: u32,
         content_index: u32,
-        part: SessionContent,
+        part: InputContent,
     },
     #[serde(rename = "agent.session.turn.reasoning_summary_text.delta")]
     SummaryDelta {
@@ -180,31 +186,4 @@ pub enum SessionInputEvent {
         output: Option<ToolCallOutput>,
         error: Option<String>,
     },
-}
-
-impl SessionEventData {
-    #[must_use]
-    pub fn event_type(&self) -> &'static str {
-        match self {
-            Self::SummaryDelta { .. } => "agent.session.turn.reasoning_summary_text.delta",
-            Self::SummaryDone { .. } => "agent.session.turn.reasoning_summary_text.done",
-            Self::SummaryPartAdded { .. } => "agent.session.turn.reasoning_summary_part.added",
-            Self::SummaryPartDone { .. } => "agent.session.turn.reasoning_summary_part.done",
-            Self::Created { .. } => "agent.session.created",
-            Self::InProgress { .. } => "agent.session.in_progress",
-            Self::Idle { .. } => "agent.session.idle",
-            Self::RequiresAction { .. } => "agent.session.requires_action",
-            Self::TurnCreated { .. } => "agent.session.turn.created",
-            Self::TurnInProgress { .. } => "agent.session.turn.in_progress",
-            Self::TurnCompleted { .. } => "agent.session.turn.completed",
-            Self::TurnFailed { .. } => "agent.session.turn.failed",
-            Self::TurnCancelled { .. } => "agent.session.turn.cancelled",
-            Self::ItemAdded { .. } => "agent.session.turn.item.added",
-            Self::ItemDone { .. } => "agent.session.turn.item.done",
-            Self::ContentAdded { .. } => "agent.session.turn.content_part.added",
-            Self::ContentDone { .. } => "agent.session.turn.content_part.done",
-            Self::TextDelta { .. } => "agent.session.turn.output_text.delta",
-            Self::TextDone { .. } => "agent.session.turn.output_text.done",
-        }
-    }
 }

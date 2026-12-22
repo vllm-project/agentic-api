@@ -77,6 +77,9 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     pub previous_response_id: Option<String>,
     #[serde(default, alias = "conversation_id", deserialize_with = "deserialize_conversation")]
     pub conversation: Option<String>,
+    /// Internal Agents history address, set after session authorization. Not a Responses API parameter.
+    #[serde(skip)]
+    pub session_id: Option<String>,
     pub tools: Option<Vec<ResponsesTool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
@@ -315,6 +318,7 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             instructions: self.instructions,
             previous_response_id: self.previous_response_id,
             conversation: self.conversation,
+            session_id: self.session_id,
             tools: self.tools,
             tool_choice: self.tool_choice,
             stream: self.stream,

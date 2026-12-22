@@ -2,7 +2,7 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 86;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 97;
 pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 32;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
@@ -28,15 +28,15 @@ where
                  ('message_threads', 'c', 'CHECK ((((state = ''in_flight''::text) AND (lease_token IS NOT NULL)) OR ((state <> ''in_flight''::text) AND (lease_token IS NULL))))'), \
                  ('agent_sessions', 'p', 'PRIMARY KEY (id)'), \
                  ('agent_session_turns', 'p', 'PRIMARY KEY (id)'), \
-                 ('agent_session_items', 'p', 'PRIMARY KEY (id)'), \
-                 ('agent_session_requests', 'p', 'PRIMARY KEY (id)'), \
-                 ('agent_sessions', 'f', 'FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL'), \
                  ('agent_session_turns', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
-                 ('agent_session_items', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
-                 ('agent_session_items', 'f', 'FOREIGN KEY (turn_id) REFERENCES agent_session_turns(id) ON DELETE CASCADE'), \
-                 ('agent_session_items', 'u', 'UNIQUE (session_id, seq)'), \
+                 ('agent_session_requests', 'p', 'PRIMARY KEY (id)'), \
                  ('agent_session_requests', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
+                 ('agent_session_requests', 'f', 'FOREIGN KEY (cancel_turn_id) REFERENCES agent_session_turns(id) ON DELETE CASCADE'), \
                  ('agent_session_requests', 'u', 'UNIQUE (session_id, request_key)'), \
+                 ('items', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
+                 ('items', 'f', 'FOREIGN KEY (turn_id) REFERENCES agent_session_turns(id) ON DELETE CASCADE'), \
+                 ('items', 'c', 'CHECK (((session_id IS NULL) OR (conversation_id IS NULL)))'), \
+                 ('items', 'c', 'CHECK ((session_visibility = ANY (ARRAY[''context''::text, ''pending''::text, ''published''::text])))'), \
                  ('conversations', 'p', 'PRIMARY KEY (id)'), \
                  ('items', 'p', 'PRIMARY KEY (id)'), \
                  ('responses', 'p', 'PRIMARY KEY (id)'), \
@@ -140,27 +140,38 @@ const REQUIRED_COLUMN_QUERY: &str = "WITH required(table_name, column_name, data
              VALUES \
                  ('agent_sessions', 'id', 'text', 'NO'), \
                  ('agent_sessions', 'tenant_id', 'text', 'NO'), \
-                 ('agent_sessions', 'conversation_id', 'text', 'YES'), \
                  ('agent_sessions', 'created_at', 'bigint', 'NO'), \
                  ('agent_sessions', 'revision', 'bigint', 'NO'), \
                  ('agent_sessions', 'deleted', 'bigint', 'NO'), \
-                 ('agent_sessions', 'snapshot', 'text', 'NO'), \
+                 ('agent_sessions', 'agent_id', 'text', 'NO'), \
+                 ('agent_sessions', 'agent_settings', 'text', 'NO'), \
+                 ('agent_sessions', 'last_active_at', 'bigint', 'NO'), \
+                 ('agent_sessions', 'status', 'text', 'NO'), \
+                 ('agent_sessions', 'metadata', 'text', 'NO'), \
+                 ('agent_sessions', 'required_actions', 'text', 'NO'), \
+                 ('agent_sessions', 'error', 'text', 'YES'), \
+                 ('agent_sessions', 'usage', 'text', 'YES'), \
+                 ('agent_sessions', 'execution_owner', 'text', 'YES'), \
+                 ('agent_sessions', 'lease_expires_at', 'bigint', 'YES'), \
                  ('agent_session_turns', 'id', 'text', 'NO'), \
                  ('agent_session_turns', 'session_id', 'text', 'NO'), \
                  ('agent_session_turns', 'created_at', 'bigint', 'NO'), \
-                 ('agent_session_turns', 'snapshot', 'text', 'NO'), \
-                 ('agent_session_items', 'id', 'text', 'NO'), \
-                 ('agent_session_items', 'session_id', 'text', 'NO'), \
-                 ('agent_session_items', 'turn_id', 'text', 'NO'), \
-                 ('agent_session_items', 'seq', 'bigint', 'NO'), \
-                 ('agent_session_items', 'published', 'bigint', 'NO'), \
-                 ('agent_session_items', 'failed', 'bigint', 'NO'), \
-                 ('agent_session_items', 'tool_error', 'text', 'YES'), \
+                 ('agent_session_turns', 'agent_id', 'text', 'NO'), \
+                 ('agent_session_turns', 'status', 'text', 'NO'), \
+                 ('agent_session_turns', 'started_at', 'bigint', 'YES'), \
+                 ('agent_session_turns', 'completed_at', 'bigint', 'YES'), \
+                 ('agent_session_turns', 'error', 'text', 'YES'), \
+                 ('agent_session_turns', 'usage', 'text', 'YES'), \
+                 ('agent_session_turns', 'execution_metadata', 'text', 'YES'), \
                  ('agent_session_requests', 'id', 'text', 'NO'), \
                  ('agent_session_requests', 'session_id', 'text', 'NO'), \
                  ('agent_session_requests', 'request_key', 'text', 'NO'), \
                  ('agent_session_requests', 'payload', 'text', 'YES'), \
-                 ('agent_session_requests', 'cancel_requested', 'bigint', 'NO'), \
+                 ('agent_session_requests', 'cancel_turn_id', 'text', 'YES'), \
+                 ('items', 'session_id', 'text', 'YES'), \
+                 ('items', 'turn_id', 'text', 'YES'), \
+                 ('items', 'agent_id', 'text', 'YES'), \
+                 ('items', 'session_visibility', 'text', 'YES'), \
                  ('conversations', 'id', 'text', 'NO'), \
                  ('conversations', 'created_at', 'integer', 'NO'), \
                  ('conversations', 'tenant_id', 'text', 'YES'), \

@@ -8,7 +8,6 @@ pub mod message;
 #[cfg(feature = "openapi")]
 mod openapi;
 pub mod requests;
-pub mod server_items;
 pub mod tools;
 mod validation;
 
@@ -19,11 +18,12 @@ use std::collections::BTreeMap;
 use crate::types::io::ResponseUsage;
 use crate::types::request_response::PromptCacheOptions;
 use crate::utils::common::{utcnow_str, uuid7_str};
+use requests::SessionRequestError;
 
 pub use config::{AgentConfiguration, SessionEnvironment};
 pub use events::{SessionEvent, SessionEventData};
-pub use items::{SessionContent, SessionItem};
-pub use requests::{CreateSession, SessionInput, UpdateSession};
+pub use items::SessionItem;
+pub use requests::{AgentsRequestPayload, SessionInput, UpdateSession};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -144,4 +144,69 @@ impl SessionTurn {
             prompt_cache_options: None,
         }
     }
+}
+
+impl SessionStatus {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::InProgress => "in_progress",
+            Self::RequiresAction => "requires_action",
+            Self::Failed => "failed",
+            Self::BudgetReached => "budget_reached",
+        }
+    }
+}
+
+impl std::str::FromStr for SessionStatus {
+    type Err = SessionRequestError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "idle" => Ok(Self::Idle),
+            "in_progress" => Ok(Self::InProgress),
+            "requires_action" => Ok(Self::RequiresAction),
+            "failed" => Ok(Self::Failed),
+            "budget_reached" => Ok(Self::BudgetReached),
+            _ => Err(SessionRequestError::invalid("Invalid session status.", None)),
+        }
+    }
+}
+
+impl TurnStatus {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::InProgress => "in_progress",
+            Self::Waiting => "waiting",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+impl std::str::FromStr for TurnStatus {
+    type Err = SessionRequestError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "queued" => Ok(Self::Queued),
+            "in_progress" => Ok(Self::InProgress),
+            "waiting" => Ok(Self::Waiting),
+            "completed" => Ok(Self::Completed),
+            "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
+            _ => Err(SessionRequestError::invalid("Invalid session status.", None)),
+        }
+    }
+}
+
+/// Address of one admitted session turn. Execution never uses a response or conversation ID to continue it.
+#[derive(Clone, Debug)]
+pub struct SessionTurnIdentity {
+    pub tenant_id: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub agent_id: String,
 }

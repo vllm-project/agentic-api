@@ -101,34 +101,120 @@ For the documentation-server recorder scenario, use `AGENTIC_MCP_ALLOWED_HOSTS=d
 Gateway web search supports the Agents `web_search` declaration with `mode: "live"`
 and uses the configured [search provider](../guides/web-search.md). HTTP MCP uses
 the shared MCP discovery/execution path, preserves the structured MCP result, and
-currently requires `required: true`, `connection_origin: "service"`, and an
-unauthenticated transport. Deferred/asynchronous functions, optional MCP discovery,
-inline MCP credentials, vault credentials, cached search, saved agents, multi-agent
-configuration, budgets, and execution environments are not enabled by this first
-implementation. Requests that enable these capabilities receive validation errors.
+supports `connection_origin: "service"` with an unauthenticated transport.
+`tool_search` uses the shared registry to discover deferred functions. Mixed requests
+can use web search, MCP, and client functions through the same execution loop.
+Asynchronous functions, inline MCP credentials, vault credentials, cached search,
+saved agents, multi-agent configuration, budgets, and execution environments are not
+enabled by this first implementation. Requests that enable these capabilities receive validation errors.
 
 ## Execution and deployment
 
-Sessions reuse Responses rehydration, inference, tools, and conversation item
-storage. The session tables hold lifecycle snapshots, input admission, and references
-to those items. Completed turn state and public-history visibility commit together.
+Sessions reuse Responses rehydration, inference, tools, and canonical item storage.
+The shared `items` table carries session, turn, and agent identifiers. Session and turn
+tables hold typed lifecycle fields; checkpoints are reconstructed in memory from items
+and typed execution metadata. Completed turn state and public-history visibility commit together.
 OIDC principals own their sessions; API-key-only and unauthenticated deployments use
 the gateway's existing default-tenant convention.
 
 Use one gateway process for a session's live execution and event subscribers.
-Execution survives client disconnects, but active turns are not recovered after a
-process crash and live events are not distributed across gateway processes. Normal
-shutdown cancels owned tasks and closes subscribers. Completed history persists in
-the configured database. Slow subscribers are disconnected when the bounded delivery
-buffer fills; clients can retrieve saved items and turns afterward.
+Execution survives client disconnects. A renewable owner lease protects active work
+from another gateway instance. After the lease expires, startup and session retrieval
+recover interrupted execution as a failed turn and leave the session idle for a new
+turn; tools are not automatically replayed. Unanswered client-tool calls remain in
+`requires_action` and resume the same turn when their results arrive. If a crash
+interrupts processing already queued input, recovery fails that turn rather than
+reapplying partially committed input. Live events are not distributed across gateway
+processes. Normal shutdown cancels owned tasks and closes subscribers. Completed
+history persists in the configured database. Slow subscribers are disconnected when the bounded delivery
+buffer fills, after an `error` event identifies the interrupted delivery; clients can
+retrieve saved items and turns afterward. Waiting for client tool results releases
+the inference slot until execution resumes.
+
+## Memory and history extension plan
+
+Memory and history APIs are tracked in [#689](https://github.com/vllm-project/agentic-api/issues/689)
+and [#690](https://github.com/vllm-project/agentic-api/issues/690), including their tool integration.
+The current session schema keeps
+their future ownership independent of session history. The contracts below come from the
+[OpenAI memory and history guide](https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history)
+and API references; table names and indexes are implementation proposals, not OpenAI requirements.
+
+| Resource | Proposed persistence | Existing data reused |
+| --- | --- | --- |
+| Memory store | `agent_memory_stores`: tenant, ID, creation time, nullable name and typed metadata | Common store management types and pagination infrastructure |
+| History store | `agent_history_stores`: the same management fields | Common store management types and pagination infrastructure |
+| Memory note | `agent_memory_notes`: store, ID, path, content, revision, creation/update times | Existing storage transaction and typed codec conventions |
+| History membership | `agent_history_store_sessions`: tenant, store and session identifiers | Session resources and the canonical `items` rows |
+
+Store management will support creation, listing, retrieval, and name/metadata updates
+for both resource types. History also has a documented store deletion operation.
+The reference currently does not document memory-store deletion; do not infer that route
+from symmetry. Store metadata updates replace the supplied map. Omitted fields remain
+unchanged. Store lists and history-store session lists use `page`/`next` with `has_more`,
+including possibly empty intermediate pages; they must not reuse the session list's
+`after` cursor contract. Both resource types can share their typed management fields
+while retaining distinct resource identities and endpoint contracts.
+
+History membership groups existing sessions without copying their messages. Removing
+a store removes membership and derived search data, never the source sessions. Session
+deletion must prevent subsequent history retrieval of its removed items. Search references
+use the stable public pair `{session_id, item_id}`, independently of database occurrence
+IDs, output indexes, or inference response IDs. A future index must read canonical public
+history and preserve those references; it must not become a second rehydration source.
+Store membership and source reads must enforce the same tenant boundary. Membership
+cardinality, attachment changes, indexing visibility, and deletion edge cases require
+provider recordings before implementation.
+
+Memory notes are separate from conversation and session items. Note listing
+returns metadata, while retrieval includes content. Updates and deletion require
+`expected_revision`; use a transactional compare-and-set so stale edits cannot overwrite
+newer notes. Note pagination uses `after`/`last_id`, unlike store pagination. Path collision,
+revision conflict, and retry behavior need paired provider/gateway recordings. In particular,
+the guide warns that an edit can take effect before a `503` response; read the note before
+retrying such an edit.
+
+The future `memory` and `history` tool declarations resolve `store_id` within the same
+tenant. Omitting the ID requests a new store; omitting the tool enables no store. Each
+tool can be configured independently. Saved-agent inheritance and per-session replacement
+of `agent.tools` must resolve the effective store attachments at session creation, using
+the existing typed agent settings. Memory instructions belong to the tool configuration,
+not to the store resource. Do not add guessed store fields to current session rows.
+
+Execution will register the hosted memory/history functions through the existing tool
+registry and engine. Their public calls and results use the same canonical function-call
+items, persistence, streaming, and multi-agent attribution as other tools. The follow-up
+PR must record store management, cross-session retrieval, note revision conflicts, tenant
+isolation, empty-page continuation, deletion independence, and stable search references
+against both OpenAI and the gateway before claiming parity.
+
+Reference contracts: [memory stores](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/memory_stores/methods/retrieve),
+[history stores](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/history_stores/methods/retrieve),
+[note updates](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/memory_stores/subresources/notes/methods/update),
+and [history-store deletion](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/history_stores/methods/delete).
 
 ## Parity evidence
 
 The recorder in `crates/agentic-server-core/tests/cassettes/record_agent_sessions.py`
 records the same scenarios against OpenAI and the gateway. Eight YAML files group the
-fifteen scenarios into lifecycle, streaming, tools, and validation for each provider.
-The tools group includes function calls and failures, web search, and MCP. Fixtures cover lifecycle,
+twenty scenarios into lifecycle, streaming, tools, and validation for each provider.
+The tools group includes function calls and failures, optional result fields, tool search,
+reconnection while awaiting a tool result, and mixed web search/MCP/function scenarios
+reused from Responses fixtures. Fixtures cover lifecycle,
 streaming, continuation, historical input, client-tool success/failure, web search,
 MCP, cancellation, steering, idempotency, disconnects, and stream options. Inference
 text, token usage, model-specific reasoning, identifiers, timestamps, and pricing
 vary by provider; protocol behavior is checked independently of those values.
+
+The compaction scenario covers accepted settings and continuation; it has not yet
+triggered automatic context compaction. Cross-API history captures distinguish copying
+a complete message from resolving an item reference. Sessions own their items independently
+of Conversations and Responses. References to session items in Responses or Conversations
+return the recorded 404; conversation references in Sessions return the recorded 400
+missing-role error. Copy complete messages when transferring history between these APIs.
+
+The reconnect cassette verifies OpenAI preserves an unanswered tool call after a client
+disconnect and accepts its result in the same turn, consistent with the
+[required-action guide](https://developers.openai.com/api/docs/guides/agents-api/sessions/manage#handle-required-actions).
+Gateway process recovery is tested locally; these recordings do not simulate a crash
+of OpenAI's backend.

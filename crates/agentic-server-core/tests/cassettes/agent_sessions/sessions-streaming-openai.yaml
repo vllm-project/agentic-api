@@ -32,7 +32,7 @@ turns:
     - 'event: agent.session.created
 
       '
-    - 'data: {"type":"agent.session.created","event_id":"evt_2a8e5f2916b343298b5ad7795915a236c368181c4436460d83","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","object":"agent.session","created_at":1797853834,"last_active_at":1797853834,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.created","event_id":"evt_ef1ce0e4880744d99baafecf85e16a662433dc7bb5d64b298c","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","object":"agent.session","created_at":1797933553,"last_active_at":1797933553,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
 
       '
@@ -42,7 +42,7 @@ turns:
     - 'event: agent.session.turn.created
 
       '
-    - 'data: {"type":"agent.session.turn.created","event_id":"evt_17e0cfe247e35977d36a6854d5da7d130a91a302ab170fc9b0","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","turn":{"prompt_cache_options":null,"id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","object":"agent.session.turn","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","agent_id":"agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a","subagent_id":null,"status":"queued","created_at":1797853834,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_a943d7b2dacd4e3d4e8b2ce25befd6629d4fc49608ff185bd1","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","turn":{"prompt_cache_options":null,"id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","object":"agent.session.turn","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","agent_id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","subagent_id":null,"status":"queued","created_at":1797933553,"started_at":null,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -51,7 +51,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_a24609de8fad21dda729ef1c90357b57e0931a0bf5853d2144","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","output_index":null,"item":{"type":"message","id":"msg_fa27bd89cbb6e97337ea70a919c0d54ab87ab350928ab923ff","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","role":"user","content":[{"type":"input_text","text":"Remember
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_1eebf36f0a07e688218e97f89b85158d2f64fbc21064ffcca4","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","output_index":null,"item":{"type":"message","id":"msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","role":"user","content":[{"type":"input_text","text":"Remember
       the word violet. Reply with OK."}],"status":"completed","phase":null}}
 
       '
@@ -61,7 +61,7 @@ turns:
     - 'event: agent.session.in_progress
 
       '
-    - 'data: {"type":"agent.session.in_progress","event_id":"evt_ee7c3389ec633ceb16dbd630291a549babcad673173c27a343","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","object":"agent.session","created_at":1797853834,"last_active_at":1797853834,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_8b765cc6e1d7ebadc6645de09675f297261ae5480f5717cfa2","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","object":"agent.session","created_at":1797933553,"last_active_at":1797933553,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
 
       '
@@ -71,7 +71,7 @@ turns:
     - 'event: agent.session.turn.in_progress
 
       '
-    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_be798587b9474c37727e22f77e982f58d3e1cad187fd81c060","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","turn":{"prompt_cache_options":null,"id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","object":"agent.session.turn","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","agent_id":"agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a","subagent_id":null,"status":"in_progress","created_at":1797853834,"started_at":1797853835,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_93e1d6ecee964f29536f07702494efecb954f2aefa642e228e","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","turn":{"prompt_cache_options":null,"id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","object":"agent.session.turn","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","agent_id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","subagent_id":null,"status":"in_progress","created_at":1797933553,"started_at":1797933556,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -80,7 +80,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_b16bfa66d7fcc69508503005d4356628b116ed2fe59dd5f305","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","output_index":0,"item":{"type":"message","id":"msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_d6a33162054f7e0c5054cbd884b8ae19b8ebb6aa0e8885e14c","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","output_index":0,"item":{"type":"message","id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
 
       '
     - '
@@ -89,7 +89,7 @@ turns:
     - 'event: agent.session.turn.content_part.added
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_63b4ae34df4083c8ad41382aaaeb11c6a8a377da76cb7695be","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","item_id":"msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_6649e40b6668f12fadf42418bd14bed37712dbe2aa21e5c294","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","item_id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
 
       '
     - '
@@ -98,7 +98,7 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_fc52b3fe75e59226de142dd0d84b8ca84502607263ea15ce1b","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","item_id":"msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616","output_index":0,"content_index":0,"delta":"OK"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_c3d63d09be9d742df5f51175efb815a976434ad8f58711e467","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","item_id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","output_index":0,"content_index":0,"delta":"OK"}
 
       '
     - '
@@ -107,7 +107,7 @@ turns:
     - 'event: agent.session.turn.output_text.done
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_6d4fe3f65620976f24a7424363924deb2c3b689dc9ba993152","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","item_id":"msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616","output_index":0,"content_index":0,"text":"OK"}
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_78dc3f1912dae39f3d9bb9e2adb655e71a94a1ca1f59d12c40","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","item_id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","output_index":0,"content_index":0,"text":"OK"}
 
       '
     - '
@@ -116,7 +116,7 @@ turns:
     - 'event: agent.session.turn.content_part.done
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_60d4edf2d6bf7e10f59e02d776a6166022f3baab47ca85157f","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","item_id":"msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"}}
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_8f46441ae7e63d5daf650db9d048a539fad07c65f7cabb549e","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","item_id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"}}
 
       '
     - '
@@ -125,7 +125,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_1f011a2635717d31318f7bf10052413b812dfd7ca2b2bba0a3","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","output_index":0,"item":{"type":"message","id":"msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_d32c6f4123d6d03ca5bd534936f81f23d0df38d1ef67226915","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","output_index":0,"item":{"type":"message","id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"}}
 
       '
     - '
@@ -134,7 +134,7 @@ turns:
     - 'event: agent.session.turn.completed
 
       '
-    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_bb993c9bf0f2a7ca9a6bf53b24db3b655b5c8fd0a623245432","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","turn_id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","turn":{"prompt_cache_options":null,"id":"turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd","object":"agent.session.turn","session_id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","agent_id":"agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a","subagent_id":null,"status":"completed","created_at":1797853834,"started_at":1797853835,"completed_at":1797853838,"error":null,"usage":null},"usage":null}
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_499b2fd0088c6bb9f5d9666c5c734552f7680c4438ea360a1a","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","turn":{"prompt_cache_options":null,"id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","object":"agent.session.turn","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","agent_id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","subagent_id":null,"status":"completed","created_at":1797933553,"started_at":1797933556,"completed_at":1797933557,"error":null,"usage":null},"usage":null}
 
       '
     - '
@@ -143,7 +143,7 @@ turns:
     - 'event: agent.session.idle
 
       '
-    - 'data: {"type":"agent.session.idle","event_id":"evt_0a1e736e109a50ed6630669b7d47b03c6a7ec5482d685f8126","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c","object":"agent.session","created_at":1797853834,"last_active_at":1797853838,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.idle","event_id":"evt_58ccec2d63d2cf4c4045dce3e6b2fca7215b566283d1c73648","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","object":"agent.session","created_at":1797933553,"last_active_at":1797933557,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
 
       '
@@ -154,7 +154,7 @@ turns:
   filename: t2
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body: {}
     headers:
@@ -173,16 +173,16 @@ turns:
         consumed: 0
       metadata:
         suite: agentic-api-sessions-parity
-      id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
       object: agent.session
-      created_at: 1797853834
-      last_active_at: 1797853838
+      created_at: 1797933553
+      last_active_at: 1797933557
       expires_after: null
       status: idle
       required_actions: []
       error: null
       agent:
-        id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
         name: null
         model: gpt-6-astra
         reasoning:
@@ -241,16 +241,16 @@ turns:
           consumed: null
         metadata:
           suite: agentic-api-sessions-parity
-        id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+        id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
         object: agent.session
-        created_at: 1797853834
-        last_active_at: 1797853838
+        created_at: 1797933553
+        last_active_at: 1797933557
         expires_after: null
         status: idle
         required_actions: []
         error: null
         agent:
-          id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+          id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
           name: null
           model: gpt-6-astra
           reasoning:
@@ -282,14 +282,14 @@ turns:
             reasoning_tokens: 0
           total_tokens: 7639
         review: none
-      first_id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
-      last_id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+      first_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      last_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
       has_more: false
 - scenario: stream
   filename: t4
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c/turns
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/turns
     query_params: {}
     body: {}
     headers:
@@ -306,15 +306,15 @@ turns:
       object: list
       data:
       - prompt_cache_options: null
-        id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+        id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
         object: agent.session.turn
-        session_id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
-        agent_id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+        session_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+        agent_id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
         subagent_id: null
         status: completed
-        created_at: 1797853834
-        started_at: 1797853835
-        completed_at: 1797853838
+        created_at: 1797933553
+        started_at: 1797933556
+        completed_at: 1797933557
         error: null
         usage:
           input_tokens: 7634
@@ -324,14 +324,14 @@ turns:
           output_tokens_details:
             reasoning_tokens: 0
           total_tokens: 7639
-      first_id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
-      last_id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+      first_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+      last_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
       has_more: false
 - scenario: stream
   filename: t5
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c/items
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/items
     query_params:
       order: asc
     body: {}
@@ -349,8 +349,8 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_fa27bd89cbb6e97337ea70a919c0d54ab87ab350928ab923ff
-        turn_id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+        id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
         role: user
         content:
         - type: input_text
@@ -358,22 +358,22 @@ turns:
         status: completed
         phase: null
       - type: message
-        id: msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616
-        turn_id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+        id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
         role: assistant
         content:
         - type: output_text
           text: OK
         status: completed
         phase: final_answer
-      first_id: msg_fa27bd89cbb6e97337ea70a919c0d54ab87ab350928ab923ff
-      last_id: msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616
+      first_id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+      last_id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
       has_more: false
 - scenario: stream
   filename: t6
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c/turns/turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/turns/turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
     query_params: {}
     body: {}
     headers:
@@ -388,15 +388,15 @@ turns:
       content-type: application/json
     body:
       prompt_cache_options: null
-      id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+      id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
       object: agent.session.turn
-      session_id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
-      agent_id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+      session_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      agent_id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
       subagent_id: null
       status: completed
-      created_at: 1797853834
-      started_at: 1797853835
-      completed_at: 1797853838
+      created_at: 1797933553
+      started_at: 1797933556
+      completed_at: 1797933557
       error: null
       usage:
         input_tokens: 7634
@@ -410,7 +410,7 @@ turns:
   filename: t7
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c/turns/turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd/items
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/turns/turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6/items
     query_params: {}
     body: {}
     headers:
@@ -427,8 +427,8 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616
-        turn_id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+        id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
         role: assistant
         content:
         - type: output_text
@@ -436,22 +436,22 @@ turns:
         status: completed
         phase: final_answer
       - type: message
-        id: msg_fa27bd89cbb6e97337ea70a919c0d54ab87ab350928ab923ff
-        turn_id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+        id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
         role: user
         content:
         - type: input_text
           text: Remember the word violet. Reply with OK.
         status: completed
         phase: null
-      first_id: msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616
-      last_id: msg_fa27bd89cbb6e97337ea70a919c0d54ab87ab350928ab923ff
+      first_id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
+      last_id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
       has_more: false
 - scenario: stream
   filename: t8
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body:
       metadata:
@@ -476,16 +476,16 @@ turns:
         consumed: 0
       metadata:
         updated: 'yes'
-      id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
       object: agent.session
-      created_at: 1797853834
-      last_active_at: 1797853838
+      created_at: 1797933553
+      last_active_at: 1797933557
       expires_after: null
       status: idle
       required_actions: []
       error: null
       agent:
-        id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
         name: null
         model: gpt-6-astra
         reasoning:
@@ -521,7 +521,7 @@ turns:
   filename: t9
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body: {}
     headers:
@@ -540,16 +540,16 @@ turns:
         consumed: 0
       metadata:
         updated: 'yes'
-      id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
       object: agent.session
-      created_at: 1797853834
-      last_active_at: 1797853838
+      created_at: 1797933553
+      last_active_at: 1797933557
       expires_after: null
       status: idle
       required_actions: []
       error: null
       agent:
-        id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
         name: null
         model: gpt-6-astra
         reasoning:
@@ -585,7 +585,7 @@ turns:
   filename: t10
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c/events
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/events
     query_params: {}
     body:
       events:
@@ -611,7 +611,7 @@ turns:
   filename: t11
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c/items
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/items
     query_params:
       order: asc
     body: {}
@@ -629,8 +629,8 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_fa27bd89cbb6e97337ea70a919c0d54ab87ab350928ab923ff
-        turn_id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+        id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
         role: user
         content:
         - type: input_text
@@ -638,8 +638,8 @@ turns:
         status: completed
         phase: null
       - type: message
-        id: msg_00549cce0224ffcb016b29128dd8d487d2a670d473822d3616
-        turn_id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+        id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
         role: assistant
         content:
         - type: output_text
@@ -647,8 +647,8 @@ turns:
         status: completed
         phase: final_answer
       - type: message
-        id: msg_7abd6631088fbb530c5ecfecddfa118b2f4e77d3ee79500c39
-        turn_id: turn_0dc4f42537d90c65806b291295af8c819fa307e95e26515baf
+        id: msg_03da3391fa682a602c1398176b2ec02682f1bcde71834011cc
+        turn_id: turn_03162d44a5241990806b2a49fd8dac81a283b74a015895f8e0
         role: user
         content:
         - type: input_text
@@ -656,22 +656,22 @@ turns:
         status: completed
         phase: null
       - type: message
-        id: msg_00549cce0224ffcb016b291297ad8c87d28fb7be7bf9d990c5
-        turn_id: turn_0dc4f42537d90c65806b291295af8c819fa307e95e26515baf
+        id: msg_07bdc6129c76516e016b2a49ff770087d29f5f1712084def1a
+        turn_id: turn_03162d44a5241990806b2a49fd8dac81a283b74a015895f8e0
         role: assistant
         content:
         - type: output_text
           text: violet
         status: completed
         phase: final_answer
-      first_id: msg_fa27bd89cbb6e97337ea70a919c0d54ab87ab350928ab923ff
-      last_id: msg_00549cce0224ffcb016b291297ad8c87d28fb7be7bf9d990c5
+      first_id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+      last_id: msg_07bdc6129c76516e016b2a49ff770087d29f5f1712084def1a
       has_more: false
 - scenario: stream
   filename: t12
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c/turns
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/turns
     query_params: {}
     body: {}
     headers:
@@ -688,15 +688,15 @@ turns:
       object: list
       data:
       - prompt_cache_options: null
-        id: turn_0dc4f42537d90c65806b291295af8c819fa307e95e26515baf
+        id: turn_03162d44a5241990806b2a49fd8dac81a283b74a015895f8e0
         object: agent.session.turn
-        session_id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
-        agent_id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+        session_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+        agent_id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
         subagent_id: null
         status: completed
-        created_at: 1797853845
-        started_at: 1797853846
-        completed_at: 1797853848
+        created_at: 1797933565
+        started_at: 1797933566
+        completed_at: 1797933567
         error: null
         usage:
           input_tokens: 7654
@@ -707,15 +707,15 @@ turns:
             reasoning_tokens: 0
           total_tokens: 7660
       - prompt_cache_options: null
-        id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+        id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
         object: agent.session.turn
-        session_id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
-        agent_id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+        session_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+        agent_id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
         subagent_id: null
         status: completed
-        created_at: 1797853834
-        started_at: 1797853835
-        completed_at: 1797853838
+        created_at: 1797933553
+        started_at: 1797933556
+        completed_at: 1797933557
         error: null
         usage:
           input_tokens: 7634
@@ -725,14 +725,14 @@ turns:
           output_tokens_details:
             reasoning_tokens: 0
           total_tokens: 7639
-      first_id: turn_0dc4f42537d90c65806b291295af8c819fa307e95e26515baf
-      last_id: turn_0dc4f42537d90c65806b29128a5cdc819fa219d97f1e48a0dd
+      first_id: turn_03162d44a5241990806b2a49fd8dac81a283b74a015895f8e0
+      last_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
       has_more: false
 - scenario: stream
   filename: t13
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body:
       metadata: null
@@ -752,16 +752,16 @@ turns:
         limit: null
         consumed: 1
       metadata: {}
-      id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
       object: agent.session
-      created_at: 1797853834
-      last_active_at: 1797853848
+      created_at: 1797933553
+      last_active_at: 1797933567
       expires_after: null
       status: idle
       required_actions: []
       error: null
       agent:
-        id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
         name: null
         model: gpt-6-astra
         reasoning:
@@ -797,7 +797,7 @@ turns:
   filename: t14
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body:
       agent:
@@ -829,7 +829,7 @@ turns:
   filename: t15
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body:
       agent:
@@ -857,16 +857,16 @@ turns:
         limit: null
         consumed: 1
       metadata: {}
-      id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
       object: agent.session
-      created_at: 1797853834
-      last_active_at: 1797853848
+      created_at: 1797933553
+      last_active_at: 1797933567
       expires_after: null
       status: idle
       required_actions: []
       error: null
       agent:
-        id: agent_93eb02489f814f8bbb1dde7e83b5bdb07a73f56fd55043758a
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
         name: null
         model: gpt-6-astra
         reasoning:
@@ -911,7 +911,7 @@ turns:
   filename: t16
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body:
       unexpected: true
@@ -936,7 +936,7 @@ turns:
   filename: t17
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body:
       agent:
@@ -962,7 +962,7 @@ turns:
   filename: t18
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c/events
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/events
     query_params: {}
     body:
       events:
@@ -983,7 +983,7 @@ turns:
   filename: t19
   request:
     method: DELETE
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body: {}
     headers:
@@ -997,14 +997,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
       object: agent.session.deleted
       deleted: true
 - scenario: stream
   filename: t20
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body: {}
     headers:
@@ -1021,13 +1021,13 @@ turns:
       error:
         type: not_found_error
         code: not_found_error
-        message: 'No managed agent session found: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c'
+        message: 'No managed agent session found: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22'
         param: null
 - scenario: stream
   filename: t21
   request:
     method: DELETE
-    path: /v1/agents/sessions/sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
     query_params: {}
     body: {}
     headers:
@@ -1041,7 +1041,7 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_0dc4f42537d90c65806b29128a5cd0819fa84e81294b42827c
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
       object: agent.session.deleted
       deleted: true
 - scenario: disconnect
@@ -1077,7 +1077,7 @@ turns:
     - 'event: agent.session.created
 
       '
-    - 'data: {"type":"agent.session.created","event_id":"evt_c2b394edde25485aab3133aa0d30010bdd1484288e5d4f018d","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9","object":"agent.session","created_at":1797849315,"last_active_at":1797849315,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_22f68f3233984b9fb9491ddeeb8852883f1d1278d52149fb8e","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.created","event_id":"evt_e427496e1e384315bf31f3244d967e558719914287894d7dab","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","object":"agent.session","created_at":1797933580,"last_active_at":1797933580,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
 
       '
@@ -1087,7 +1087,7 @@ turns:
     - 'event: agent.session.turn.created
 
       '
-    - 'data: {"type":"agent.session.turn.created","event_id":"evt_541465c936f4ed1427ff5392e08258bb593016af71d1048515","session_id":"sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9","turn_id":"turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb","turn":{"prompt_cache_options":null,"id":"turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb","object":"agent.session.turn","session_id":"sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9","agent_id":"agent_22f68f3233984b9fb9491ddeeb8852883f1d1278d52149fb8e","subagent_id":null,"status":"queued","created_at":1797849315,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_536fb55c6b33878a4ae83a82436fcf24f3eaa303ac257d3574","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","turn_id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","turn":{"prompt_cache_options":null,"id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","object":"agent.session.turn","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","agent_id":"agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf","subagent_id":null,"status":"queued","created_at":1797933580,"started_at":null,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -1096,7 +1096,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_fd70ca775221d78b4c2859c85147ea22515eaaa80d0640cb51","session_id":"sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9","turn_id":"turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb","output_index":null,"item":{"type":"message","id":"msg_3f6d78fc2ccff7bf29c9dbaa7529fc5224d41b9d3fceb5162d","turn_id":"turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb","role":"user","content":[{"type":"input_text","text":"Write
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_c7b322ef4cd64ec97c5e0e224a1e85f6ddd65063c935bc6df6","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","turn_id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","output_index":null,"item":{"type":"message","id":"msg_5f647562765525465e9de16a08329266c1b06dbd26929bd90d","turn_id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","role":"user","content":[{"type":"input_text","text":"Write
       the numbers 1 through 40, one per line."}],"status":"completed","phase":null}}
 
       '
@@ -1106,7 +1106,7 @@ turns:
     - 'event: agent.session.in_progress
 
       '
-    - 'data: {"type":"agent.session.in_progress","event_id":"evt_aa56cde8dfe6286dd6540b35550b8b7e79fd799a9085b3d374","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9","object":"agent.session","created_at":1797849315,"last_active_at":1797849315,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_22f68f3233984b9fb9491ddeeb8852883f1d1278d52149fb8e","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_482d734117f26fdf25de1b9884fd1d3c1ebed0c3bbb4d13e0f","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","object":"agent.session","created_at":1797933580,"last_active_at":1797933580,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
 
       '
@@ -1116,7 +1116,7 @@ turns:
     - 'event: agent.session.turn.in_progress
 
       '
-    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_136dae29eef63155e31a5b8a1cb5b40e3e563f7c1be68d398e","session_id":"sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9","turn_id":"turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb","turn":{"prompt_cache_options":null,"id":"turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb","object":"agent.session.turn","session_id":"sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9","agent_id":"agent_22f68f3233984b9fb9491ddeeb8852883f1d1278d52149fb8e","subagent_id":null,"status":"in_progress","created_at":1797849315,"started_at":1797849316,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_9607cc8263bd6e328e09c24cfe3ffe646bcaa25d0c1ae03d43","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","turn_id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","turn":{"prompt_cache_options":null,"id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","object":"agent.session.turn","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","agent_id":"agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf","subagent_id":null,"status":"in_progress","created_at":1797933580,"started_at":1797933582,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -1127,7 +1127,7 @@ turns:
   filename: t23
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9
+    path: /v1/agents/sessions/sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
     query_params: {}
     body: {}
     headers:
@@ -1146,16 +1146,16 @@ turns:
         consumed: 1
       metadata:
         suite: agentic-api-sessions-parity
-      id: sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9
+      id: sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
       object: agent.session
-      created_at: 1797849315
-      last_active_at: 1797849319
+      created_at: 1797933580
+      last_active_at: 1797933584
       expires_after: null
       status: idle
       required_actions: []
       error: null
       agent:
-        id: agent_22f68f3233984b9fb9491ddeeb8852883f1d1278d52149fb8e
+        id: agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf
         name: null
         model: gpt-6-astra
         reasoning:
@@ -1191,7 +1191,7 @@ turns:
   filename: t24
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9/items
+    path: /v1/agents/sessions/sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268/items
     query_params:
       order: asc
     body: {}
@@ -1209,8 +1209,8 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_3f6d78fc2ccff7bf29c9dbaa7529fc5224d41b9d3fceb5162d
-        turn_id: turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb
+        id: msg_5f647562765525465e9de16a08329266c1b06dbd26929bd90d
+        turn_id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
         role: user
         content:
         - type: input_text
@@ -1218,8 +1218,8 @@ turns:
         status: completed
         phase: null
       - type: message
-        id: msg_0839e41b421146db016b2900e684e487d2903451a3b25c4d8d
-        turn_id: turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb
+        id: msg_000e6384149f294e016b2a4a0fcd5887d28281e4ee3b156a55
+        turn_id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
         role: assistant
         content:
         - type: output_text
@@ -1304,14 +1304,14 @@ turns:
             40'
         status: completed
         phase: final_answer
-      first_id: msg_3f6d78fc2ccff7bf29c9dbaa7529fc5224d41b9d3fceb5162d
-      last_id: msg_0839e41b421146db016b2900e684e487d2903451a3b25c4d8d
+      first_id: msg_5f647562765525465e9de16a08329266c1b06dbd26929bd90d
+      last_id: msg_000e6384149f294e016b2a4a0fcd5887d28281e4ee3b156a55
       has_more: false
 - scenario: disconnect
   filename: t25
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9/turns
+    path: /v1/agents/sessions/sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268/turns
     query_params: {}
     body: {}
     headers:
@@ -1328,15 +1328,15 @@ turns:
       object: list
       data:
       - prompt_cache_options: null
-        id: turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb
+        id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
         object: agent.session.turn
-        session_id: sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9
-        agent_id: agent_22f68f3233984b9fb9491ddeeb8852883f1d1278d52149fb8e
+        session_id: sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
+        agent_id: agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf
         subagent_id: null
         status: completed
-        created_at: 1797849315
-        started_at: 1797849316
-        completed_at: 1797849319
+        created_at: 1797933580
+        started_at: 1797933582
+        completed_at: 1797933584
         error: null
         usage:
           input_tokens: 7638
@@ -1346,14 +1346,14 @@ turns:
           output_tokens_details:
             reasoning_tokens: 0
           total_tokens: 7721
-      first_id: turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb
-      last_id: turn_0caab0283ffafef3806b2900e32de4819fb39bcf358f7eedbb
+      first_id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
+      last_id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
       has_more: false
 - scenario: disconnect
   filename: t26
   request:
     method: DELETE
-    path: /v1/agents/sessions/sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9
+    path: /v1/agents/sessions/sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
     query_params: {}
     body: {}
     headers:
@@ -1367,7 +1367,7 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_0caab0283ffafef3806b2900e32dd4819f8b8a891e4f2e56d9
+      id: sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
       object: agent.session.deleted
       deleted: true
 - scenario: stream-options
@@ -1401,8 +1401,8 @@ turns:
     - 'event: agent.session.created
 
       '
-    - 'data: {"type":"agent.session.created","event_id":"evt_503dac8e1d50431b9bf7c27ecb939fc42d3b164c22a4411bbc","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","object":"agent.session","created_at":1797851610,"last_active_at":1797851610,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_51e20ac94bcf4d16a917ae9d9e30d6680d1e4b3b7cc34f5eb1","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
-      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"},"obfuscation":"jsBZ3MhAzJZm0lv"}
+    - 'data: {"type":"agent.session.created","event_id":"evt_d45bc131296948bd9a2cb76016f0c3278f1d47c43b524f568e","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","object":"agent.session","created_at":1797933591,"last_active_at":1797933591,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"},"obfuscation":"0KtQyhFVGifdsSe"}
 
       '
     - '
@@ -1411,7 +1411,7 @@ turns:
     - 'event: agent.session.turn.created
 
       '
-    - 'data: {"type":"agent.session.turn.created","event_id":"evt_d8e8f63ab94ed5eb0a38cbb20aef9fc708a90ebc41fff526d5","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","turn":{"prompt_cache_options":null,"id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","object":"agent.session.turn","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","agent_id":"agent_51e20ac94bcf4d16a917ae9d9e30d6680d1e4b3b7cc34f5eb1","subagent_id":null,"status":"queued","created_at":1797851610,"started_at":null,"completed_at":null,"error":null,"usage":null},"obfuscation":"BKfY7KSTRmOZyvH"}
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_fed3a729467f697e9d23f5e3cea408e24d8c48f72573a5b5b9","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","turn":{"prompt_cache_options":null,"id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","object":"agent.session.turn","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","agent_id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","subagent_id":null,"status":"queued","created_at":1797933591,"started_at":null,"completed_at":null,"error":null,"usage":null},"obfuscation":"DK7xikqeD5Zlx2q"}
 
       '
     - '
@@ -1420,8 +1420,8 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_f23bc048a465c7f4c4502453dadfd771d557a83c50f0c63366","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","output_index":null,"item":{"type":"message","id":"msg_10ff71ac2e6645f6b393c680b902c650c02d1e03c18f9db5ff","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","role":"user","content":[{"type":"input_text","text":"Remember
-      the word violet. Reply with OK."}],"status":"completed","phase":null},"obfuscation":"dr17"}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_63d5a8a2ece72fb6d1fe42bf63b801b67e44c9ba0a0687ba84","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","output_index":null,"item":{"type":"message","id":"msg_f5370ae96ba37d9dae54895eb6ae5993bf2af82bb30f5c0f43","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","role":"user","content":[{"type":"input_text","text":"Remember
+      the word violet. Reply with OK."}],"status":"completed","phase":null},"obfuscation":"swAU"}
 
       '
     - '
@@ -1430,8 +1430,8 @@ turns:
     - 'event: agent.session.in_progress
 
       '
-    - 'data: {"type":"agent.session.in_progress","event_id":"evt_c8adc516fc5c067775e4be350db8bd97440fad8c7eec9b16a7","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","object":"agent.session","created_at":1797851610,"last_active_at":1797851610,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_51e20ac94bcf4d16a917ae9d9e30d6680d1e4b3b7cc34f5eb1","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
-      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"uRmgSCjmXWM"}
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_3c810eabd3a0b621f09d5f7899c3dd7f10f0864313f8cc92fe","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","object":"agent.session","created_at":1797933591,"last_active_at":1797933591,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"X6hvvKRYQKg"}
 
       '
     - '
@@ -1440,7 +1440,7 @@ turns:
     - 'event: agent.session.turn.in_progress
 
       '
-    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_ff60c2b711cf4ec0dd730b5b5e7cd24ef3006aa8186815477b","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","turn":{"prompt_cache_options":null,"id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","object":"agent.session.turn","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","agent_id":"agent_51e20ac94bcf4d16a917ae9d9e30d6680d1e4b3b7cc34f5eb1","subagent_id":null,"status":"in_progress","created_at":1797851610,"started_at":1797851612,"completed_at":null,"error":null,"usage":null},"obfuscation":""}
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_59b497bf0aa1322257ae4f6d5fd7cf7f88f99e28b67dd1b07a","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","turn":{"prompt_cache_options":null,"id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","object":"agent.session.turn","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","agent_id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","subagent_id":null,"status":"in_progress","created_at":1797933591,"started_at":1797933593,"completed_at":null,"error":null,"usage":null},"obfuscation":""}
 
       '
     - '
@@ -1449,7 +1449,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_8b40bb686807646b6479ee77e99cce62c31c9728e5b099ce97","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","output_index":0,"item":{"type":"message","id":"msg_0ed8a6ce53a440a0016b2909ddec1887d2b754ea264801b391","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"},"obfuscation":"CMczC3kc4eq65"}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_80f290adfd16b11f65ef75f0f7588b41d7fdbf7390049666de","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","output_index":0,"item":{"type":"message","id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"},"obfuscation":"gc3KDwCMVRx39"}
 
       '
     - '
@@ -1458,7 +1458,7 @@ turns:
     - 'event: agent.session.turn.content_part.added
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_7614ec90a43dbe9855261965033ce582d3537412dfa954218a","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","item_id":"msg_0ed8a6ce53a440a0016b2909ddec1887d2b754ea264801b391","output_index":0,"content_index":0,"part":{"type":"output_text","text":""},"obfuscation":"0q"}
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_081a0b36a10166425cedeeeac61944794aa67dab6bbac6df33","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","item_id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","output_index":0,"content_index":0,"part":{"type":"output_text","text":""},"obfuscation":"Bi"}
 
       '
     - '
@@ -1467,7 +1467,7 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_37da83dc5cdd163664a8559cc2b5031048f80625c9076c7447","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","item_id":"msg_0ed8a6ce53a440a0016b2909ddec1887d2b754ea264801b391","output_index":0,"content_index":0,"delta":"OK","obfuscation":"svXKiq6sQaIuEd"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_08067e2ad4b30d5f002df6cbf5b3fc0b042f1e691f33feedd3","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","item_id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","output_index":0,"content_index":0,"delta":"OK","obfuscation":"1qb4TWzJ0rSjlJ"}
 
       '
     - '
@@ -1476,7 +1476,7 @@ turns:
     - 'event: agent.session.turn.output_text.done
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_cf1e49ece901fcb1dc5df3d048e2242588797f2d3035ef5493","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","item_id":"msg_0ed8a6ce53a440a0016b2909ddec1887d2b754ea264801b391","output_index":0,"content_index":0,"text":"OK","obfuscation":""}
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_662d0a0c36ff09ec370b5ee648e58c8ad5764a3352964415a9","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","item_id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","output_index":0,"content_index":0,"text":"OK","obfuscation":""}
 
       '
     - '
@@ -1485,7 +1485,7 @@ turns:
     - 'event: agent.session.turn.content_part.done
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_d3359a2da275c86eec281cb991bc9cae8e875218d4baef474c","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","item_id":"msg_0ed8a6ce53a440a0016b2909ddec1887d2b754ea264801b391","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"},"obfuscation":"B"}
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_8420babb0dc36535f062e7795b4f7155a067887a8797b44e53","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","item_id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"},"obfuscation":"c"}
 
       '
     - '
@@ -1494,7 +1494,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_69212804b707886b7cd7354ffca59b059e9632b781d303234e","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","output_index":0,"item":{"type":"message","id":"msg_0ed8a6ce53a440a0016b2909ddec1887d2b754ea264801b391","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"},"obfuscation":"6keEFW0RJeqEiv"}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_4cde03d4db7f2eaabfbc8f3a0b4d01c1aa3e7891fcc9d31b3a","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","output_index":0,"item":{"type":"message","id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"},"obfuscation":"mOSeVQ8bDKMpsT"}
 
       '
     - '
@@ -1503,7 +1503,7 @@ turns:
     - 'event: agent.session.turn.completed
 
       '
-    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_1ad0d76a456986acc300b6eb8457a8f1e08631622a7fed596a","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","turn_id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","turn":{"prompt_cache_options":null,"id":"turn_0cc54b3067f9286d806b2909dadcd0819e817bbdb42f996934","object":"agent.session.turn","session_id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","agent_id":"agent_51e20ac94bcf4d16a917ae9d9e30d6680d1e4b3b7cc34f5eb1","subagent_id":null,"status":"completed","created_at":1797851610,"started_at":1797851612,"completed_at":1797851614,"error":null,"usage":null},"usage":null,"obfuscation":"q"}
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_08c05e3adbf6d927d8b1fc4081df232d7638dcb6eb71fd2974","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","turn":{"prompt_cache_options":null,"id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","object":"agent.session.turn","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","agent_id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","subagent_id":null,"status":"completed","created_at":1797933591,"started_at":1797933593,"completed_at":1797933595,"error":null,"usage":null},"usage":null,"obfuscation":"8"}
 
       '
     - '
@@ -1512,8 +1512,8 @@ turns:
     - 'event: agent.session.idle
 
       '
-    - 'data: {"type":"agent.session.idle","event_id":"evt_25c82f7ab0ee90eeef2dcbb4bf13d3e9882ed52054436c018e","session":{"spend_control":{"limit":null,"consumed":9},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428","object":"agent.session","created_at":1797851610,"last_active_at":1797851614,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_51e20ac94bcf4d16a917ae9d9e30d6680d1e4b3b7cc34f5eb1","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
-      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"J6uUOxmInwAc"}
+    - 'data: {"type":"agent.session.idle","event_id":"evt_ffcb9337289afdad4bae849713634c4289b5458c87bfb8529d","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","object":"agent.session","created_at":1797933591,"last_active_at":1797933595,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"ZXf4WXaFMVg7"}
 
       '
     - '
@@ -1523,7 +1523,7 @@ turns:
   filename: t28
   request:
     method: DELETE
-    path: /v1/agents/sessions/sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428
+    path: /v1/agents/sessions/sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225
     query_params: {}
     body: {}
     headers:
@@ -1537,7 +1537,7 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_0cc54b3067f9286d806b2909dadcc4819e8a7b84a42a8ff428
+      id: sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225
       object: agent.session.deleted
       deleted: true
 - scenario: stream-options
@@ -1573,8 +1573,8 @@ turns:
     - 'event: agent.session.created
 
       '
-    - 'data: {"type":"agent.session.created","event_id":"evt_00d43fe3a03749b4a6d9f61801fe3a4062661dec466b4c089d","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","object":"agent.session","created_at":1797851616,"last_active_at":1797851616,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_268698945f5c48cab24de2bbf83e445775c4c662afe044af97","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
-      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"},"obfuscation":"BZ41bolh0a3V38T"}
+    - 'data: {"type":"agent.session.created","event_id":"evt_2890b07142534686a28c4a2f03c2ea0df05375b622604be4b1","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","object":"agent.session","created_at":1797933598,"last_active_at":1797933598,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"},"obfuscation":"Cl1qKgcvkMHpSgW"}
 
       '
     - '
@@ -1583,7 +1583,7 @@ turns:
     - 'event: agent.session.turn.created
 
       '
-    - 'data: {"type":"agent.session.turn.created","event_id":"evt_a90efa2b328ceff4e5fcfebd759dbc748a890d3b62d355fa83","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","turn":{"prompt_cache_options":null,"id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","object":"agent.session.turn","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","agent_id":"agent_268698945f5c48cab24de2bbf83e445775c4c662afe044af97","subagent_id":null,"status":"queued","created_at":1797851616,"started_at":null,"completed_at":null,"error":null,"usage":null},"obfuscation":"ohTcfSzjc8419wq"}
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_6c0a5d20271e885f962bffdf267e8d5673726becb3e62d72cd","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","turn":{"prompt_cache_options":null,"id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","object":"agent.session.turn","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","agent_id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","subagent_id":null,"status":"queued","created_at":1797933598,"started_at":null,"completed_at":null,"error":null,"usage":null},"obfuscation":"uP57dVdFvUCBoxu"}
 
       '
     - '
@@ -1592,8 +1592,8 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_8cea8701f2184439bf1c292a4475b2907e231ed29754f3c95c","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","output_index":null,"item":{"type":"message","id":"msg_9f8781fc19a92c9a6d9d5e1e3ef8ba34a50f647124cbe98621","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","role":"user","content":[{"type":"input_text","text":"Remember
-      the word violet. Reply with OK."}],"status":"completed","phase":null},"obfuscation":"hOv7"}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_2e9cdd1b65c85e3696fb042e6d6e81f699a68c47e293861b25","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","output_index":null,"item":{"type":"message","id":"msg_0be2ff7139127d7962d9bec238d76e51fa0223d10b4c6ed954","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","role":"user","content":[{"type":"input_text","text":"Remember
+      the word violet. Reply with OK."}],"status":"completed","phase":null},"obfuscation":"LwUI"}
 
       '
     - '
@@ -1602,8 +1602,8 @@ turns:
     - 'event: agent.session.in_progress
 
       '
-    - 'data: {"type":"agent.session.in_progress","event_id":"evt_2148dcb740cb0b3bfca5d3f530942852e17247b0f615186e1a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","object":"agent.session","created_at":1797851616,"last_active_at":1797851616,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_268698945f5c48cab24de2bbf83e445775c4c662afe044af97","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
-      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"CyEqYk6FrjF"}
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_3b5660386eec0375392473b93f108d9d776026cd3e22419e5a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","object":"agent.session","created_at":1797933598,"last_active_at":1797933598,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"V4UzYm6Wmm8"}
 
       '
     - '
@@ -1612,7 +1612,7 @@ turns:
     - 'event: agent.session.turn.in_progress
 
       '
-    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_c467ad24eb74d2811a6705e435c088c2ecdbe34a11e8e92a8e","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","turn":{"prompt_cache_options":null,"id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","object":"agent.session.turn","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","agent_id":"agent_268698945f5c48cab24de2bbf83e445775c4c662afe044af97","subagent_id":null,"status":"in_progress","created_at":1797851616,"started_at":1797851618,"completed_at":null,"error":null,"usage":null},"obfuscation":""}
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_2a9b81c6cd0c9d47e92e3e98cab927a1046074de457e5d5b2c","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","turn":{"prompt_cache_options":null,"id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","object":"agent.session.turn","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","agent_id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","subagent_id":null,"status":"in_progress","created_at":1797933598,"started_at":1797933599,"completed_at":null,"error":null,"usage":null},"obfuscation":""}
 
       '
     - '
@@ -1621,7 +1621,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_c1c945ff5a083a7ff331767b329f22278215547a55dc468834","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","output_index":0,"item":{"type":"message","id":"msg_05203b8410fa2477016b2909e4e67c87d2b264fa910241ddd8","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"},"obfuscation":"ly5eKy82SAfC6"}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_27b780f64817baf65025df42a4730e9c8ace47daf3199abdd2","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","output_index":0,"item":{"type":"message","id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"},"obfuscation":"yYBCkFikcqw79"}
 
       '
     - '
@@ -1630,7 +1630,7 @@ turns:
     - 'event: agent.session.turn.content_part.added
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_53c51334456ab90817f1e55a79f39ad999fcf5970a0e092a3b","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","item_id":"msg_05203b8410fa2477016b2909e4e67c87d2b264fa910241ddd8","output_index":0,"content_index":0,"part":{"type":"output_text","text":""},"obfuscation":"QY"}
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_e551e93b23d8d37474c157570bb46854be7cbf50fcb6601001","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","item_id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","output_index":0,"content_index":0,"part":{"type":"output_text","text":""},"obfuscation":"6Z"}
 
       '
     - '
@@ -1639,7 +1639,7 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_d45d8d15665a0f8f53b6b1b200dff526a71e4c5d49e06246e8","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","item_id":"msg_05203b8410fa2477016b2909e4e67c87d2b264fa910241ddd8","output_index":0,"content_index":0,"delta":"OK","obfuscation":"2kVE4pkgQBo1fr"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_ed6648858511e2d5a1d23998826dc54d44e238eb3dbd1523c5","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","item_id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","output_index":0,"content_index":0,"delta":"OK","obfuscation":"Qgu2CF207G7Gcn"}
 
       '
     - '
@@ -1648,7 +1648,7 @@ turns:
     - 'event: agent.session.turn.output_text.done
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_586fdcca2e404ad693a3fced29551a5f426648ba584bafd215","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","item_id":"msg_05203b8410fa2477016b2909e4e67c87d2b264fa910241ddd8","output_index":0,"content_index":0,"text":"OK","obfuscation":""}
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_272592d69e75ddb225c853c695be6807b61b8ad58fe9535097","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","item_id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","output_index":0,"content_index":0,"text":"OK","obfuscation":""}
 
       '
     - '
@@ -1657,7 +1657,7 @@ turns:
     - 'event: agent.session.turn.content_part.done
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_489dbc8abf7cd9c047d2d9f3ff9d58885f0018ff69235b8472","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","item_id":"msg_05203b8410fa2477016b2909e4e67c87d2b264fa910241ddd8","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"},"obfuscation":"T"}
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_6b8cd963add8527c36fd4dceaedff5f437b2ad3eae3c39eed2","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","item_id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"},"obfuscation":"I"}
 
       '
     - '
@@ -1666,7 +1666,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_d331ac1b72b7a41dda682f07fc52a92f4b89767a8ed91161b1","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","output_index":0,"item":{"type":"message","id":"msg_05203b8410fa2477016b2909e4e67c87d2b264fa910241ddd8","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"},"obfuscation":"oPpzwClirtV3jV"}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_78e62a221f872cc9d2511e3de5840ab9018de9159d837118fa","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","output_index":0,"item":{"type":"message","id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"},"obfuscation":"aocPLZpnEpknmd"}
 
       '
     - '
@@ -1675,7 +1675,7 @@ turns:
     - 'event: agent.session.turn.completed
 
       '
-    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_1a327b7be2919728051aaca432a0f18f2f695bb2dd09346f1e","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","turn_id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","turn":{"prompt_cache_options":null,"id":"turn_0ff19f40cdef1743806b2909e0e9fc8192a0b74365d5c94284","object":"agent.session.turn","session_id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","agent_id":"agent_268698945f5c48cab24de2bbf83e445775c4c662afe044af97","subagent_id":null,"status":"completed","created_at":1797851616,"started_at":1797851618,"completed_at":1797851621,"error":null,"usage":null},"usage":null,"obfuscation":"Z"}
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_526022050d1f0a5cc8ecb2336857f90b92857f366f7938362d","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","turn":{"prompt_cache_options":null,"id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","object":"agent.session.turn","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","agent_id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","subagent_id":null,"status":"completed","created_at":1797933598,"started_at":1797933599,"completed_at":1797933601,"error":null,"usage":null},"usage":null,"obfuscation":"c"}
 
       '
     - '
@@ -1684,8 +1684,8 @@ turns:
     - 'event: agent.session.idle
 
       '
-    - 'data: {"type":"agent.session.idle","event_id":"evt_171915b6131387eaf4288fd5bda5411076949ab5c1bdcad3b4","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942","object":"agent.session","created_at":1797851616,"last_active_at":1797851621,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_268698945f5c48cab24de2bbf83e445775c4c662afe044af97","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
-      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"UDxlqhmEKDi6"}
+    - 'data: {"type":"agent.session.idle","event_id":"evt_bca0dba63ae5069090a980a6794667f179f7bc112329431272","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","object":"agent.session","created_at":1797933598,"last_active_at":1797933601,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"4frCHrwbgEMU"}
 
       '
     - '
@@ -1695,7 +1695,7 @@ turns:
   filename: t30
   request:
     method: DELETE
-    path: /v1/agents/sessions/sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942
+    path: /v1/agents/sessions/sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b
     query_params: {}
     body: {}
     headers:
@@ -1709,7 +1709,7 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_0ff19f40cdef1743806b2909e0e9f081928424bb51add23942
+      id: sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b
       object: agent.session.deleted
       deleted: true
 - scenario: stream-options
@@ -1745,7 +1745,7 @@ turns:
     - 'event: agent.session.created
 
       '
-    - 'data: {"type":"agent.session.created","event_id":"evt_2586ee048b3c40f1bd7c333f6ea4aa15ae813db7a583475284","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","object":"agent.session","created_at":1797851623,"last_active_at":1797851623,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_8bf7554439b2421f9e22ec0d8dc0d015192ae5cd07a04e3bae","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.created","event_id":"evt_4343bbdf8fe945ceb84da35241f0f9f8babedb9cc0a94faab9","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","object":"agent.session","created_at":1797933603,"last_active_at":1797933603,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
 
       '
@@ -1755,7 +1755,7 @@ turns:
     - 'event: agent.session.turn.created
 
       '
-    - 'data: {"type":"agent.session.turn.created","event_id":"evt_522b35bf66d256f25e570328653e5cf7974ed21186a0111f21","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","turn":{"prompt_cache_options":null,"id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","object":"agent.session.turn","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","agent_id":"agent_8bf7554439b2421f9e22ec0d8dc0d015192ae5cd07a04e3bae","subagent_id":null,"status":"queued","created_at":1797851623,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_89b8f647899726d1ce9be94bc3148d7422bdd6ecc520ffa328","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","turn":{"prompt_cache_options":null,"id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","object":"agent.session.turn","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","agent_id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","subagent_id":null,"status":"queued","created_at":1797933603,"started_at":null,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -1764,7 +1764,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_1156f8c73cd4925cc484af5a08f12dbe572b1a4c9e728e8cfb","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","output_index":null,"item":{"type":"message","id":"msg_52050922ec47f6cb6ff4ece17aa59d9502a4604dc9b42f7728","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","role":"user","content":[{"type":"input_text","text":"Remember
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_a7839a9b96df6f829c11718a1bb20709c63896a99e49ec0fe5","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","output_index":null,"item":{"type":"message","id":"msg_a0de165bcf88613073ef8ce8141234155fa98436dd24102442","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","role":"user","content":[{"type":"input_text","text":"Remember
       the word violet. Reply with OK."}],"status":"completed","phase":null}}
 
       '
@@ -1774,7 +1774,7 @@ turns:
     - 'event: agent.session.in_progress
 
       '
-    - 'data: {"type":"agent.session.in_progress","event_id":"evt_479d15421f7c6fa19f7b088545cd61b4bb1c78889c99bb40b1","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","object":"agent.session","created_at":1797851623,"last_active_at":1797851623,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_8bf7554439b2421f9e22ec0d8dc0d015192ae5cd07a04e3bae","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_629ed9d9c5e3a80d8353498a8cc10ed3cbea35d08e5e3f103a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","object":"agent.session","created_at":1797933603,"last_active_at":1797933603,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
 
       '
@@ -1784,7 +1784,7 @@ turns:
     - 'event: agent.session.turn.in_progress
 
       '
-    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_34f7da27847afb780c3008f707eb771c78e7bc56eec5316a6a","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","turn":{"prompt_cache_options":null,"id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","object":"agent.session.turn","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","agent_id":"agent_8bf7554439b2421f9e22ec0d8dc0d015192ae5cd07a04e3bae","subagent_id":null,"status":"in_progress","created_at":1797851623,"started_at":1797851625,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_e64fa1e035aae8a54e972db58d8ab6907efdf3f6046d598dbc","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","turn":{"prompt_cache_options":null,"id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","object":"agent.session.turn","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","agent_id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","subagent_id":null,"status":"in_progress","created_at":1797933603,"started_at":1797933605,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -1793,7 +1793,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_afe950862d58f233a21d1bdf7a125ac7c7afe04231422d43d4","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","output_index":0,"item":{"type":"message","id":"msg_0cb238373d20339e016b2909eb3a8487d2b940d2b1ccc36f88","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_01c495f9f52e0ddecc57434253daafe6415e4d2d8a62cc2137","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","output_index":0,"item":{"type":"message","id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
 
       '
     - '
@@ -1802,7 +1802,7 @@ turns:
     - 'event: agent.session.turn.content_part.added
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_fee1baf6396e747fdfa0dd7dd0178f9fa0ab89545c79ead983","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","item_id":"msg_0cb238373d20339e016b2909eb3a8487d2b940d2b1ccc36f88","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_92d4a1a2268d98029d21a124e9d65bbc619d277f523d4b4983","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","item_id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
 
       '
     - '
@@ -1811,7 +1811,7 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_b87f054a7fce6642c8c035a1a9d5d251babf19dad6862f9e70","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","item_id":"msg_0cb238373d20339e016b2909eb3a8487d2b940d2b1ccc36f88","output_index":0,"content_index":0,"delta":"OK"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_0b8e43ca0a8af6800ddb6754ba0e8553d617794a9cfa4b452d","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","item_id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","output_index":0,"content_index":0,"delta":"OK"}
 
       '
     - '
@@ -1820,7 +1820,7 @@ turns:
     - 'event: agent.session.turn.output_text.done
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_ce55701f0720c17ff2ac5e89b66ec491ee7395ce9b43b56743","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","item_id":"msg_0cb238373d20339e016b2909eb3a8487d2b940d2b1ccc36f88","output_index":0,"content_index":0,"text":"OK"}
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_e8bd34703a9d5c488ced6fc9d7b8e7becc77f69b1c52a01fb5","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","item_id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","output_index":0,"content_index":0,"text":"OK"}
 
       '
     - '
@@ -1829,7 +1829,7 @@ turns:
     - 'event: agent.session.turn.content_part.done
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_c5c8d08614cc1c4a93a92dac5614baf8accaa450381a7fd004","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","item_id":"msg_0cb238373d20339e016b2909eb3a8487d2b940d2b1ccc36f88","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"}}
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_664e714d583374f25e785719191f306cad3509046fc3ab830a","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","item_id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"}}
 
       '
     - '
@@ -1838,7 +1838,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_9c16ef4fd381718ab58e71fcbd82cb7faf210a6ad5d6d03050","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","output_index":0,"item":{"type":"message","id":"msg_0cb238373d20339e016b2909eb3a8487d2b940d2b1ccc36f88","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_8427e04ff3bd73465b2dfd589351833b121d87eb1b644c0972","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","output_index":0,"item":{"type":"message","id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"}}
 
       '
     - '
@@ -1847,7 +1847,7 @@ turns:
     - 'event: agent.session.turn.completed
 
       '
-    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_8daeaab61c0e02979d34aab892edb193caa15f1e4050c3a34f","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","turn_id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","turn":{"prompt_cache_options":null,"id":"turn_03b19d68c987e3fd806b2909e7871c819e8550386301d93ecd","object":"agent.session.turn","session_id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","agent_id":"agent_8bf7554439b2421f9e22ec0d8dc0d015192ae5cd07a04e3bae","subagent_id":null,"status":"completed","created_at":1797851623,"started_at":1797851625,"completed_at":1797851627,"error":null,"usage":null},"usage":null}
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_72ad9286d36088542bc83c3aca483c087ab7700d60d3064915","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","turn":{"prompt_cache_options":null,"id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","object":"agent.session.turn","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","agent_id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","subagent_id":null,"status":"completed","created_at":1797933603,"started_at":1797933605,"completed_at":1797933607,"error":null,"usage":null},"usage":null}
 
       '
     - '
@@ -1856,7 +1856,7 @@ turns:
     - 'event: agent.session.idle
 
       '
-    - 'data: {"type":"agent.session.idle","event_id":"evt_753df138169f39bb28fb1ce171778673f3b9b595ecbed1588b","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d","object":"agent.session","created_at":1797851623,"last_active_at":1797851627,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_8bf7554439b2421f9e22ec0d8dc0d015192ae5cd07a04e3bae","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.idle","event_id":"evt_57fb4776e038aa8499a831631bbdff101391a607694c738ada","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","object":"agent.session","created_at":1797933603,"last_active_at":1797933607,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
 
       '
@@ -1867,7 +1867,7 @@ turns:
   filename: t32
   request:
     method: DELETE
-    path: /v1/agents/sessions/sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d
+    path: /v1/agents/sessions/sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f
     query_params: {}
     body: {}
     headers:
@@ -1881,7 +1881,7 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_03b19d68c987e3fd806b2909e7870c819e8e9459dbadf8358d
+      id: sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f
       object: agent.session.deleted
       deleted: true
 - scenario: reasoning
@@ -1921,7 +1921,7 @@ turns:
     - 'event: agent.session.created
 
       '
-    - 'data: {"type":"agent.session.created","event_id":"evt_efd3cf97ba4c469094b14a01a3d7515f92ed4d286f6f49b0a9","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","object":"agent.session","created_at":1797852186,"last_active_at":1797852186,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_de37bd8def8946e7a82fd952504b22285f64f51beb5b4b9aa9","name":null,"model":"gpt-6-astra","reasoning":{"effort":"high","summary":"detailed"},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.created","event_id":"evt_67d90fdc3e514759bbf5be77b385ad673e1243d598834e1ba5","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","object":"agent.session","created_at":1797933610,"last_active_at":1797933610,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","name":null,"model":"gpt-6-astra","reasoning":{"effort":"high","summary":"detailed"},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
 
       '
@@ -1931,7 +1931,7 @@ turns:
     - 'event: agent.session.turn.created
 
       '
-    - 'data: {"type":"agent.session.turn.created","event_id":"evt_bd766422ead2669911cad4fa36a3f35ac07871657ec5136d00","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","turn":{"prompt_cache_options":null,"id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","object":"agent.session.turn","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","agent_id":"agent_de37bd8def8946e7a82fd952504b22285f64f51beb5b4b9aa9","subagent_id":null,"status":"queued","created_at":1797852186,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_41e7e4b217a4107e84790db768b902ce205952a5414ec3bb0e","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","turn":{"prompt_cache_options":null,"id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","object":"agent.session.turn","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","agent_id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","subagent_id":null,"status":"queued","created_at":1797933610,"started_at":null,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -1940,7 +1940,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_d2993bd8bab28062dcbae4bf4305b775d26ffd81e7b6e7392c","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","output_index":null,"item":{"type":"message","id":"msg_cd3abd3e0b9af162012bd0dc2d23915e4356185638d898b1e1","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","role":"user","content":[{"type":"input_text","text":"Calculate
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_9098bd047723c93b227b260440fcec7d0572da170e29fcbe1b","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":null,"item":{"type":"message","id":"msg_57b636dcfb9c6e2d1d96d033b145f8c10a63d920dbea36c624","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","role":"user","content":[{"type":"input_text","text":"Calculate
       (17 * 23) + (19 * 31). Check the arithmetic, then give the number."}],"status":"completed","phase":null}}
 
       '
@@ -1950,7 +1950,7 @@ turns:
     - 'event: agent.session.in_progress
 
       '
-    - 'data: {"type":"agent.session.in_progress","event_id":"evt_fe70b4eba8197f3db3a0bca2152c9ec92411238afd5defb09f","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","object":"agent.session","created_at":1797852186,"last_active_at":1797852186,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_de37bd8def8946e7a82fd952504b22285f64f51beb5b4b9aa9","name":null,"model":"gpt-6-astra","reasoning":{"effort":"high","summary":"detailed"},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_15287e42b95e5f1dceda68b27bf96badbb71c1a52c6ed5523a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","object":"agent.session","created_at":1797933610,"last_active_at":1797933610,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","name":null,"model":"gpt-6-astra","reasoning":{"effort":"high","summary":"detailed"},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
 
       '
@@ -1960,7 +1960,7 @@ turns:
     - 'event: agent.session.turn.in_progress
 
       '
-    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_e8f0c31c867de9e3c07a941a194ad618bf7cc285c4d153b6f4","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","turn":{"prompt_cache_options":null,"id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","object":"agent.session.turn","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","agent_id":"agent_de37bd8def8946e7a82fd952504b22285f64f51beb5b4b9aa9","subagent_id":null,"status":"in_progress","created_at":1797852186,"started_at":1797852188,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_0db9f4650a3b76d2ffb2c14b07f3fd9b4f79f7ed2efe835ec0","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","turn":{"prompt_cache_options":null,"id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","object":"agent.session.turn","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","agent_id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","subagent_id":null,"status":"in_progress","created_at":1797933610,"started_at":1797933612,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -1969,7 +1969,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_2c146539d3c67ecbc3eeb72215ca286da5e25b5e20cd4fac9a","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","output_index":0,"item":{"type":"reasoning","id":"rs_0fe3815544af2454016b290c1e9e0887d2bd3469663b31d4ff","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","summary":[],"status":"in_progress"}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_5ca202e729247317b0f776a835095538eeed235156106281eb","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":0,"item":{"type":"reasoning","id":"rs_07b10bc09fe7eb07016b2a4a2d69c487d2836c554c9955b0a1","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","summary":[],"status":"in_progress"}}
 
       '
     - '
@@ -1978,7 +1978,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_33ca06f4e1164f7f44754b47c9e9d64c7b63c2e74b628f7a78","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","output_index":0,"item":{"type":"reasoning","id":"rs_0fe3815544af2454016b290c1e9e0887d2bd3469663b31d4ff","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","summary":[],"status":"completed"}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_97ab40ffb159d50cfb79750979c42c29421e402eb7dd0ca64a","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":0,"item":{"type":"reasoning","id":"rs_07b10bc09fe7eb07016b2a4a2d69c487d2836c554c9955b0a1","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","summary":[],"status":"completed"}}
 
       '
     - '
@@ -1987,7 +1987,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_556012a18f43144a19733c2665d3923cdb1937abcb4537c972","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","output_index":1,"item":{"type":"message","id":"msg_0fe3815544af2454016b290c1f1c3887d290e420dbcec0c47e","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_473d4da861d3b6335e00d42bdb4fb25048ab74bbaa82eea883","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":1,"item":{"type":"message","id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
 
       '
     - '
@@ -1996,7 +1996,7 @@ turns:
     - 'event: agent.session.turn.content_part.added
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_a9620eec6671d39f94113bb4baed310bcec5933cb206b19d6a","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","item_id":"msg_0fe3815544af2454016b290c1f1c3887d290e420dbcec0c47e","output_index":1,"content_index":0,"part":{"type":"output_text","text":""}}
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_116a4160dd596d9b9a8418546524e5536aba28a53192063de9","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","item_id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","output_index":1,"content_index":0,"part":{"type":"output_text","text":""}}
 
       '
     - '
@@ -2005,7 +2005,7 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_dec2a9f34197e6d17534bcb0b19dbd126bb6b17710f99ee1a6","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","item_id":"msg_0fe3815544af2454016b290c1f1c3887d290e420dbcec0c47e","output_index":1,"content_index":0,"delta":"980"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_2af67d27a29638fd7e0f7b23d505cd29153b9d84eaba3ae9f8","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","item_id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","output_index":1,"content_index":0,"delta":"980"}
 
       '
     - '
@@ -2014,7 +2014,7 @@ turns:
     - 'event: agent.session.turn.output_text.done
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_624e6e343cd34b134daa224cbbe3f1787670f6d7db40766c29","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","item_id":"msg_0fe3815544af2454016b290c1f1c3887d290e420dbcec0c47e","output_index":1,"content_index":0,"text":"980"}
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_25137545f80896d6b32512f91c491210a29733e0310e93225f","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","item_id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","output_index":1,"content_index":0,"text":"980"}
 
       '
     - '
@@ -2023,7 +2023,7 @@ turns:
     - 'event: agent.session.turn.content_part.done
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_b4c9a3299f9938ae2f18efb8f246adecf2176a489377547c24","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","item_id":"msg_0fe3815544af2454016b290c1f1c3887d290e420dbcec0c47e","output_index":1,"content_index":0,"part":{"type":"output_text","text":"980"}}
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_51ae9f9d545bb6953b9a2ee617d2014ef94c1f47a3ca7ef362","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","item_id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","output_index":1,"content_index":0,"part":{"type":"output_text","text":"980"}}
 
       '
     - '
@@ -2032,7 +2032,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_12b5bd7bf3b0c7fc3eb2950e9dce0deac5763a44ac24a7ac7c","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","output_index":1,"item":{"type":"message","id":"msg_0fe3815544af2454016b290c1f1c3887d290e420dbcec0c47e","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","role":"assistant","status":"completed","content":[{"type":"output_text","text":"980"}],"phase":"final_answer"}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_b343fdd407d8a2e1d305e2fbdf59023a8ff894b3136f2cd7fd","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":1,"item":{"type":"message","id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","role":"assistant","status":"completed","content":[{"type":"output_text","text":"980"}],"phase":"final_answer"}}
 
       '
     - '
@@ -2041,7 +2041,7 @@ turns:
     - 'event: agent.session.turn.completed
 
       '
-    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_98afd9b61294c21dfa41efc4f2b0b950de77199dd6a642042d","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","turn_id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","turn":{"prompt_cache_options":null,"id":"turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52","object":"agent.session.turn","session_id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","agent_id":"agent_de37bd8def8946e7a82fd952504b22285f64f51beb5b4b9aa9","subagent_id":null,"status":"completed","created_at":1797852186,"started_at":1797852188,"completed_at":1797852191,"error":null,"usage":null},"usage":null}
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_e415fcea5bb0c459aa8b5d5fd5f90427cd7729bd2bc48dc1a9","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","turn":{"prompt_cache_options":null,"id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","object":"agent.session.turn","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","agent_id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","subagent_id":null,"status":"completed","created_at":1797933610,"started_at":1797933612,"completed_at":1797933613,"error":null,"usage":null},"usage":null}
 
       '
     - '
@@ -2050,7 +2050,7 @@ turns:
     - 'event: agent.session.idle
 
       '
-    - 'data: {"type":"agent.session.idle","event_id":"evt_360c2d13970749763f6243f2b704d346b0edbea7781c3e2f3d","session":{"spend_control":{"limit":null,"consumed":9},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7","object":"agent.session","created_at":1797852186,"last_active_at":1797852191,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_de37bd8def8946e7a82fd952504b22285f64f51beb5b4b9aa9","name":null,"model":"gpt-6-astra","reasoning":{"effort":"high","summary":"detailed"},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+    - 'data: {"type":"agent.session.idle","event_id":"evt_c3e16f031aba5f25777ca402e9505d710ea749580f8c43ca9b","session":{"spend_control":{"limit":null,"consumed":9},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","object":"agent.session","created_at":1797933610,"last_active_at":1797933613,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","name":null,"model":"gpt-6-astra","reasoning":{"effort":"high","summary":"detailed"},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
       briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
 
       '
@@ -2061,7 +2061,7 @@ turns:
   filename: t34
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7/items
+    path: /v1/agents/sessions/sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917/items
     query_params:
       order: asc
     body: {}
@@ -2079,8 +2079,8 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_cd3abd3e0b9af162012bd0dc2d23915e4356185638d898b1e1
-        turn_id: turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52
+        id: msg_57b636dcfb9c6e2d1d96d033b145f8c10a63d920dbea36c624
+        turn_id: turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31
         role: user
         content:
         - type: input_text
@@ -2089,27 +2089,27 @@ turns:
         status: completed
         phase: null
       - type: reasoning
-        id: rs_0fe3815544af2454016b290c1e9e0887d2bd3469663b31d4ff
-        turn_id: turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52
+        id: rs_07b10bc09fe7eb07016b2a4a2d69c487d2836c554c9955b0a1
+        turn_id: turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31
         summary: []
         status: completed
       - type: message
-        id: msg_0fe3815544af2454016b290c1f1c3887d290e420dbcec0c47e
-        turn_id: turn_0baa8d9636f71119806b290c1afb7c819c8c790b1a1b731d52
+        id: msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488
+        turn_id: turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31
         role: assistant
         content:
         - type: output_text
           text: '980'
         status: completed
         phase: final_answer
-      first_id: msg_cd3abd3e0b9af162012bd0dc2d23915e4356185638d898b1e1
-      last_id: msg_0fe3815544af2454016b290c1f1c3887d290e420dbcec0c47e
+      first_id: msg_57b636dcfb9c6e2d1d96d033b145f8c10a63d920dbea36c624
+      last_id: msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488
       has_more: false
 - scenario: reasoning
   filename: t35
   request:
     method: DELETE
-    path: /v1/agents/sessions/sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7
+    path: /v1/agents/sessions/sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917
     query_params: {}
     body: {}
     headers:
@@ -2123,6 +2123,6 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_0baa8d9636f71119806b290c1afb6c819cb39c72fc7a0151a7
+      id: sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917
       object: agent.session.deleted
       deleted: true
