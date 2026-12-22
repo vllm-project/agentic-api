@@ -6,9 +6,15 @@ use crate::types::agent_sessions::events::CreateSessionEvents;
 use crate::storage::models::agent_session::{AgentSession, AgentSessionTurn};
 use crate::storage::types::StorageError;
 use crate::types::agent_sessions::{
-    AgentConfiguration, ReviewMode, SessionEnvironment, SessionItem, SessionResource, SessionTurn, SpendControl,
+    AgentConfiguration, RequiredAction, ReviewMode, SessionEnvironment, SessionItem, SessionResource, SessionTurn,
+    SpendControl,
 };
 use crate::utils::common::{deserialize_from_str, serialize_to_string};
+
+/// The `agent_sessions.required_actions` column.
+pub(crate) fn encode_required_actions(actions: &[RequiredAction]) -> Result<String, StorageError> {
+    Ok(serialize_to_string(&actions)?)
+}
 
 impl TryFrom<AgentSession> for SessionResource {
     type Error = StorageError;
@@ -61,7 +67,7 @@ impl TryFrom<(&SessionResource, &str, i64)> for AgentSession {
             agent_settings: serialize_to_string(&session.agent)?,
             status: session.status.as_str().into(),
             metadata: serialize_to_string(&session.metadata)?,
-            required_actions: serialize_to_string(&session.required_actions)?,
+            required_actions: encode_required_actions(&session.required_actions)?,
             error: session.error.clone(),
             usage: session.usage.as_ref().map(serialize_to_string).transpose()?,
         })
@@ -137,6 +143,8 @@ pub struct SessionItemRecord {
 pub struct PendingSessionRequest {
     pub id: String,
     pub input: CreateSessionEvents,
+    /// The request holds only user messages, waiting for the turn's tool results.
+    pub held: bool,
     pub cancel_turn_id: Option<String>,
 }
 
@@ -152,6 +160,7 @@ impl TryFrom<AgentSessionRequest> for PendingSessionRequest {
                 .transpose()
                 .map_err(StorageError::Serialization)?
                 .unwrap_or(CreateSessionEvents { events: Vec::new() }),
+            held: row.held != 0,
             cancel_turn_id: row.cancel_turn_id,
         })
     }

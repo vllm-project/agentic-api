@@ -405,7 +405,8 @@ impl GatewayScheduler {
             ),
         };
         enforce_gateway_tool_output_size(output.output.len())?;
-        response_budget.consume(output.output.len())?;
+        // The turn keeps both the model's text and the public result.
+        response_budget.consume(output.output.len() + output.public_output.as_ref().map_or(0, String::len))?;
         let public_output = binding.public_output(&call, &output, status);
         let result = GatewayCallResult::new(
             item_index,

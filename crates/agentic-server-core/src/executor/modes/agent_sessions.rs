@@ -8,7 +8,6 @@ mod tests;
 
 use http::HeaderMap;
 use serde_json::Error as JsonError;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::executor::ExecutorResult;
@@ -22,9 +21,11 @@ use crate::types::agent_sessions::{
     AgentsRequestPayload, ReviewMode, SessionEnvironment, SessionEventData, SessionItem, SessionResource,
     SessionStatus, SessionTurn, SpendControl, UpdateSession,
 };
-use crate::types::io::{FunctionToolResultMessage, InOutItem, InputItem, OutputItem};
+use crate::types::io::{FunctionToolResultMessage, InOutItem, InputItem, McpCall, OutputItem};
+use crate::types::tools::mcp_result_text;
 use crate::types::{ReasoningEffortLevel, RequestField, ServiceTier};
-use crate::utils::common::{utcnow_str, uuid7_str};
+use crate::utils::common::{deserialize_from_str, utcnow_str, uuid7_str};
+use rmcp::model::CallToolResult;
 
 pub use runtime::SessionSubscription;
 use runtime::TurnTask;
@@ -297,16 +298,21 @@ impl AgentSessionHandler {
             .as_deref()
             .ok_or_else(|| ExecutorError::InvalidRequest("session_id is required for agent rehydration".into()))?;
         let (mut checkpoint, items) = self.store.rehydrate(session_id).await?;
-        let answered: HashSet<_> = items
-            .iter()
-            .filter_map(|item| match &item.data {
-                InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(output.call_id.clone()),
-                _ => None,
-            })
-            .collect();
+        let answered = SessionItem::answered_calls(&items);
         let mut history = Vec::with_capacity(items.len());
-        for item in items {
-            let result = match &item.data {
+        for mut item in items {
+            let result = match &mut item.data {
+                // Session MCP results are structured; the model reads their text, as Responses gives it.
+                InOutItem::Output(OutputItem::McpCall(McpCall {
+                    output: Some(output), ..
+                })) => {
+                    if let Ok(text) =
+                        deserialize_from_str::<CallToolResult>(output).and_then(|result| mcp_result_text(&result))
+                    {
+                        *output = text;
+                    }
+                    None
+                }
                 InOutItem::Output(OutputItem::FunctionCall(call))
                     if item.failed && !answered.contains(&call.call_id) =>
                 {
@@ -324,7 +330,7 @@ impl AgentSessionHandler {
                 _ => None,
             };
             history.push(item.data);
-            // Resolve unanswered failed calls only in the inference copy; no fabricated tool output is stored.
+            // Lower results only in the inference copy; no fabricated tool output is stored.
             history.extend(result.map(InOutItem::Input));
         }
         checkpoint.history = InOutItem::into_input_items(history);

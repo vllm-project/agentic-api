@@ -167,6 +167,7 @@ const REQUIRED_COLUMN_QUERY: &str = "WITH required(table_name, column_name, data
                  ('agent_session_requests', 'session_id', 'text', 'NO'), \
                  ('agent_session_requests', 'request_key', 'text', 'NO'), \
                  ('agent_session_requests', 'payload', 'text', 'YES'), \
+                 ('agent_session_requests', 'held', 'bigint', 'NO'), \
                  ('agent_session_requests', 'cancel_turn_id', 'text', 'YES'), \
                  ('items', 'session_id', 'text', 'YES'), \
                  ('items', 'turn_id', 'text', 'YES'), \

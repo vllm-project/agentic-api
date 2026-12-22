@@ -241,26 +241,6 @@ async fn create_in_tx_with_next_conversation_seq(
     Ok(rows)
 }
 
-/// The Responses and Conversations public IDs among `ids` that the tenant has stored.
-///
-/// # Errors
-/// Returns `DbResult::Err` if the database query fails.
-pub async fn stored_public_ids(pool: &DbPool, tenant_id: &str, ids: &[String]) -> DbResult<HashSet<String>> {
-    let placeholders = (2..ids.len() + 2)
-        .map(|index| format!("${index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let sql = format!(
-        "SELECT DISTINCT public_id FROM items WHERE tenant_id = $1 AND session_id IS NULL \
-         AND public_id IN ({placeholders})"
-    );
-    let mut query = sqlx::query_scalar::<_, String>(&sql).bind(tenant_id);
-    for id in ids {
-        query = query.bind(id);
-    }
-    Ok(query.fetch_all(pool).await?.into_iter().collect())
-}
-
 /// Get items by IDs.
 ///
 /// # Errors
@@ -303,6 +283,32 @@ pub async fn get_items_by_public_id(pool: &DbPool, ids: &[String]) -> DbResult<V
               ORDER BY created_at, id LIMIT 1)"
         );
         let mut query = sqlx::query_as::<_, Item>(&sql);
+        for id in batch {
+            query = query.bind(id);
+        }
+        rows.extend(query.fetch_all(pool).await?);
+    }
+    Ok(rows)
+}
+
+/// Resolve each public ID to the tenant's original Conversations or Responses row, ordered by creation time and row ID.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database query fails.
+pub async fn get_tenant_items_by_public_id(pool: &DbPool, tenant_id: &str, ids: &[String]) -> DbResult<Vec<Item>> {
+    let mut rows = Vec::with_capacity(ids.len());
+    for batch in ids.chunks(MAX_BIND_PARAMETERS - 1) {
+        let placeholders = (2..=batch.len() + 1)
+            .map(|index| format!("(${index})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "WITH requested (public_id) AS (VALUES {placeholders}) \
+             SELECT items.* FROM requested JOIN items ON items.id = \
+             (SELECT id FROM items WHERE public_id = requested.public_id AND tenant_id = $1 \
+              AND session_id IS NULL ORDER BY created_at, id LIMIT 1)"
+        );
+        let mut query = sqlx::query_as::<_, Item>(&sql).bind(tenant_id);
         for id in batch {
             query = query.bind(id);
         }
@@ -423,9 +429,9 @@ pub(crate) async fn session_items(pool: &DbPool, session: &str, include_pending:
         .bind(session).bind(i64::from(include_pending)).fetch_all(pool).await
 }
 
-pub(crate) async fn set_data_in_tx(tx: &mut DbTransaction<'_>, id: &str, data: &str) -> DbResult<()> {
-    sqlx::query("UPDATE items SET data = $1 WHERE id = $2")
-        .bind(data)
+pub(crate) async fn set_metadata_in_tx(tx: &mut DbTransaction<'_>, id: &str, metadata: &str) -> DbResult<()> {
+    sqlx::query("UPDATE items SET metadata = $1 WHERE id = $2")
+        .bind(metadata)
         .bind(id)
         .execute(&mut **tx)
         .await?;

@@ -24,6 +24,7 @@ GROUPS = {
     "streaming": ("stream", "disconnect", "stream-options", "reasoning"),
     "tools": ("tools", "tools-stream", "tool-error", "tools-cancel", "tools-validation", "tools-reconnect", "responses-tools", "web-search", "mcp"),
     "validation": ("validation",),
+    "requires-action": ("tools-message",),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -359,7 +360,8 @@ def tools_reconnect(client, direct, model, _stream):
             send(client, "delete", "DELETE", f"{PATH}/{session_id}").raise_for_status()
 
 
-def tools_stream(client, direct, model, _stream):
+def tools_stream(client, direct, model, _stream=False, message=False):
+    """Answer streamed required actions; with message, first send user input while the turn waits."""
     body = creation(model, True)
     body["agent"]["tools"] = [{"type": "function", "name": "get_weather", "description": "Get weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}}]
     body["input"] = "Call get_weather for Paris. Then report the result in one sentence."
@@ -374,6 +376,8 @@ def tools_stream(client, direct, model, _stream):
                 if event["type"] == "agent.session.created":
                     session_id = event["session"]["id"]
                 elif event["type"] == "agent.session.requires_action":
+                    if message:
+                        send(client, "message-while-waiting", "POST", f"{PATH}/{session_id}/events", json={"events": [{"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Also say which city you checked."}]}]}]})
                     for action in event["session"]["required_actions"]:
                         send(client, "tool-result", "POST", f"{PATH}/{session_id}/events", json={"events": [{"type": "agent.session.input.tool_result", "turn_id": action["turn_id"], "call_id": action["call_id"], "success": True, "output": "Paris is sunny, 20 C."}]}).raise_for_status()
                 elif event["type"] == "agent.session.idle":
@@ -381,6 +385,8 @@ def tools_stream(client, direct, model, _stream):
         if session_id is None:
             raise RuntimeError("Creation stream provided no session ID")
         send(client, "completed-items", "GET", f"{PATH}/{session_id}/items", params={"order": "asc"}).raise_for_status()
+        if message:
+            send(client, "completed-turns", "GET", f"{PATH}/{session_id}/turns", params={"order": "asc"}).raise_for_status()
     finally:
         if session_id:
             send(client, "delete", "DELETE", f"{PATH}/{session_id}").raise_for_status()
@@ -710,6 +716,8 @@ def main():
                     }
                     for result_case in cases.items():
                         tools(client, direct, model, result_case=result_case)
+                elif name == "tools-message":
+                    tools_stream(client, direct, model, message=True)
                 elif name == "tool-error":
                     tools(client, direct, model, True)
                 elif name in ["web-search", "mcp"]:

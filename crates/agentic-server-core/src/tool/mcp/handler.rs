@@ -10,7 +10,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use rmcp::model::{Tool, ToolAnnotations};
+use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use serde_json::{Map, Value};
 
 use crate::tool::declaration::ToolDeclaration;
@@ -44,7 +44,8 @@ pub(crate) fn output_item(
     } else {
         None
     };
-    let successful_output = (status == GatewayCallStatus::Completed).then(|| output.output.clone());
+    let successful_output = (status == GatewayCallStatus::Completed)
+        .then(|| output.public_output.as_ref().unwrap_or(&output.output).clone());
 
     OutputItem::McpCall(McpCall::new(
         call_output_id(call),
@@ -345,9 +346,8 @@ impl GatewayExecutor for McpHandler {
 
         Box::pin(async move {
             let client = self.connection.client(&server_label).await?;
-            let output = execute_tool_call(client, &server_label, &tool_name, &arguments, result_format).await?;
-
-            Ok(ToolOutput::success(call_id, output))
+            let result = execute_tool_call(client, &server_label, &tool_name, &arguments).await?;
+            format_result(call_id, &result, result_format)
         })
     }
 
@@ -381,16 +381,13 @@ async fn execute_tool_call(
     server_label: &str,
     mcp_tool_name: &str,
     arguments: &str,
-    result_format: McpResultFormat,
-) -> Result<String, ToolError> {
+) -> Result<CallToolResult, ToolError> {
     let args = parse_tool_arguments(arguments)?;
 
-    let result = client
+    client
         .call_tool(mcp_tool_name, Some(args))
         .await
-        .map_err(|error| ToolError::Execution(format!("tools/call failed for MCP server '{server_label}': {error}")))?;
-
-    format_result(&result, result_format)
+        .map_err(|error| ToolError::Execution(format!("tools/call failed for MCP server '{server_label}': {error}")))
 }
 
 fn parse_tool_arguments(arguments: &str) -> Result<Map<String, Value>, ToolError> {

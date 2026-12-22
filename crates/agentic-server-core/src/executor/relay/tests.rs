@@ -3,12 +3,14 @@ use crate::events::{EventPayload, WireEvent, normalize_sse_line};
 use crate::executor::gateway_accumulator::STREAM_EVENT_BUFFER;
 use crate::executor::upstream::tests::request_context;
 use crate::types::agent::AgentIdentity;
+use crate::types::agent_sessions::SessionEventData;
 use crate::types::io::OutputItem;
 use crate::utils::common::serialize_to_string;
 use futures::poll;
 use serde_json::json;
 use std::task::Poll;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 fn item_added(output_index: u64, id: &str) -> EventFrame {
     let mut wire = WireEvent::new("response.output_item.added");
@@ -745,4 +747,32 @@ async fn a_response_sink_owns_the_sequence_for_both_origins() {
     let frames = delivered(&mut receiver);
     assert_eq!(sequence(&frames), [Some(0), Some(1)]);
     assert_eq!(indexes(&frames), [None, Some(3)]);
+}
+
+#[tokio::test]
+async fn a_session_never_presents_raw_reasoning_content_parts() {
+    let channel = Arc::new(SessionChannel::new(
+        "sess".into(),
+        DEFAULT_MAX_STREAM_EVENT_BYTES,
+        CancellationToken::new(),
+    ));
+    let mut subscription = channel.subscribe(false);
+    let identity = SessionTurnIdentity {
+        tenant_id: "tenant".into(),
+        session_id: "sess".into(),
+        turn_id: "turn".into(),
+        agent_id: "agent".into(),
+    };
+    let mut presentation = SessionPresentation::new(identity, Arc::clone(&channel), 0);
+    for line in [
+        r#"data: {"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[],"content":[]}}"#,
+        r#"data: {"type":"response.content_part.added","output_index":0,"item_id":"rs_1","content_index":0,"part":{"type":"reasoning_text","text":""}}"#,
+        r#"data: {"type":"response.content_part.done","output_index":0,"item_id":"rs_1","content_index":0,"part":{"type":"reasoning_text","text":"raw"}}"#,
+    ] {
+        presentation.present(&normalize_sse_line(line).unwrap()).unwrap();
+    }
+
+    let added = subscription.next().await.expect("reasoning item added");
+    assert!(matches!(added.data, SessionEventData::ItemAdded { .. }));
+    assert!(poll!(Box::pin(subscription.next())).is_pending());
 }

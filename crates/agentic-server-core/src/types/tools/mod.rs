@@ -2,6 +2,8 @@
 //!
 //! Behavioral logic (registry, handler trait, normalization) lives in [`crate::tool`].
 
+use crate::utils::common::serialize_to_string;
+use rmcp::model::CallToolResult;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -41,6 +43,28 @@ pub enum McpResultFormat {
     #[default]
     Text,
     Structured,
+}
+
+/// The text the model reads from an MCP tool result: its text parts joined by newlines, else its structured
+/// content, else its content, as JSON.
+///
+/// # Errors
+/// Returns a failure to serialize the structured content or content.
+pub(crate) fn mcp_result_text(result: &CallToolResult) -> serde_json::Result<String> {
+    let mut text = String::new();
+    for part in result.content.iter().filter_map(|content| content.as_text()) {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&part.text);
+    }
+    if !text.is_empty() {
+        Ok(text)
+    } else if let Some(structured_content) = &result.structured_content {
+        serialize_to_string(structured_content)
+    } else {
+        serialize_to_string(&result.content)
+    }
 }
 
 #[derive(Debug, Error)]

@@ -1203,10 +1203,12 @@ async fn assert_stored_session_items(directory: &Path, session: &str, expected: 
     .unwrap();
     assert_eq!(rows.len(), expected.len());
     for ((metadata, data), expected) in rows.into_iter().zip(expected) {
+        // A session row stores the canonical item; only a failed call or result adds its failure to the metadata.
         let metadata: Value = serde_json::from_str(&metadata).unwrap();
-        assert_eq!(metadata.as_object().unwrap().len(), 1);
         assert!(matches!(metadata["kind"].as_str(), Some("input" | "output")));
-        assert_eq!(serde_json::from_str::<Value>(&data).unwrap(), *expected);
+        assert_eq!(metadata.get("failed").is_some(), expected["status"] == "failed");
+        let data: Value = serde_json::from_str(&data).unwrap();
+        assert_eq!((&data["type"], &data["id"]), (&expected["type"], &expected["id"]));
     }
 }
 

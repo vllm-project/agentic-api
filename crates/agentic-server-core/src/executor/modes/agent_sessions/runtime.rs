@@ -6,7 +6,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -21,7 +21,7 @@ use crate::types::agent_sessions::{
     AgentsRequestPayload, RequiredAction, SessionEventData, SessionItem, SessionResource, SessionStatus, SessionTurn,
     SessionTurnIdentity, TurnError, TurnStatus,
 };
-use crate::types::io::{InOutItem, OutputItem, ResponseUsage};
+use crate::types::io::ResponseUsage;
 use crate::utils::common::utcnow_str;
 
 const MAX_ACTIVE_TURNS: usize = 128;
@@ -38,6 +38,8 @@ pub(super) struct SessionRuntime {
 #[derive(Debug, Clone)]
 struct LiveRun {
     cancel: CancellationToken,
+    /// Wakes the turn when this process admits input for it.
+    input: Arc<Notify>,
     finished: watch::Receiver<bool>,
 }
 
@@ -91,9 +93,16 @@ impl SessionRuntime {
         }
     }
 
+    pub(super) fn wake(&self, id: &str) {
+        if let Some(run) = self.runs.lock().unwrap_or_else(PoisonError::into_inner).get(id) {
+            run.input.notify_one();
+        }
+    }
+
+    /// Stops turns before closing capacity, so a turn waiting for a permit stops instead of failing.
     pub(super) fn begin_shutdown(&self) {
-        self.capacity.close();
         self.stop.cancel();
+        self.capacity.close();
         self.tasks.close();
     }
 
@@ -136,7 +145,8 @@ impl AgentSessionHandler {
         if let Some(mut previous) = previous {
             let _ = previous.finished.wait_for(|done| *done).await;
         }
-        let cancel = self.runtime.stop.child_token();
+        let cancel = CancellationToken::new();
+        let input = Arc::new(Notify::new());
         let (finished, receiver) = watch::channel(false);
         {
             let mut runs = self.runtime.runs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -147,6 +157,7 @@ impl AgentSessionHandler {
                 session.id.clone(),
                 LiveRun {
                     cancel: cancel.clone(),
+                    input: Arc::clone(&input),
                     finished: receiver,
                 },
             );
@@ -166,42 +177,40 @@ impl AgentSessionHandler {
                 exec,
                 headers,
                 cancel,
+                input,
             };
-            let execution = async {
-                let renew = async {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(10)).await;
-                        if !handler.store.renew(&context.identity.session_id).await? {
-                            return Err(SessionError::Conflict);
-                        }
+            let execution = handler.run_leased(&context, session, &mut turn, items, permit);
+            let result = tokio::select! {
+                biased;
+                () = handler.runtime.stop.cancelled() => None,
+                result = AssertUnwindSafe(execution).catch_unwind() => Some(result.unwrap_or(Err(SessionError::Unavailable))),
+            };
+            match result {
+                // Shutdown is not a client cancel. The turn keeps its state for recovery or resume by the next owner.
+                None => {
+                    if let Err(error) = handler.store.release(&context.identity.session_id).await {
+                        tracing::warn!(session_id = %context.identity.session_id, %error, "cannot release session lease");
                     }
-                };
-                tokio::select! {
-                    result = handler.run_turn(&context, session, &mut turn, items, permit) => result,
-                    result = renew => result,
                 }
-            };
-            let result = AssertUnwindSafe(execution)
-                .catch_unwind()
-                .await
-                .unwrap_or(Err(SessionError::Unavailable));
-            if let Err(error) = result {
-                tracing::warn!(session_id = %context.identity.session_id, %error, "managed session turn failed");
-                let failure = handler
-                    .finish_turn(
-                        &context.identity.tenant_id,
-                        &mut turn,
-                        &context.channel,
-                        TurnStatus::Failed,
-                        Some(TurnError {
-                            code: "server_error".into(),
-                            message: "Session execution failed.".into(),
-                        }),
-                    )
-                    .await;
-                if let Err(error) = failure {
-                    tracing::warn!(%error, "cannot persist failed session turn");
+                Some(Err(error)) => {
+                    tracing::warn!(session_id = %context.identity.session_id, %error, "managed session turn failed");
+                    let failure = handler
+                        .finish_turn(
+                            &context.identity.tenant_id,
+                            &mut turn,
+                            &context.channel,
+                            TurnStatus::Failed,
+                            Some(TurnError {
+                                code: "server_error".into(),
+                                message: "Session execution failed.".into(),
+                            }),
+                        )
+                        .await;
+                    if let Err(error) = failure {
+                        tracing::warn!(%error, "cannot persist failed session turn");
+                    }
                 }
+                Some(Ok(())) => {}
             }
             handler
                 .runtime
@@ -212,6 +221,29 @@ impl AgentSessionHandler {
             let _ = finished.send(true);
         });
         Ok(())
+    }
+
+    /// Runs the turn while renewing its execution lease. A lost lease stops the turn.
+    async fn run_leased(
+        &self,
+        context: &AgentRequestContext,
+        session: SessionResource,
+        turn: &mut SessionTurn,
+        items: Vec<SessionItem>,
+        permit: Option<OwnedSemaphorePermit>,
+    ) -> SessionResult<()> {
+        let renew = async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                if !self.store.renew(&context.identity.session_id).await? {
+                    return Err(SessionError::Conflict);
+                }
+            }
+        };
+        tokio::select! {
+            result = self.run_turn(context, session, turn, items, permit) => result,
+            result = renew => result,
+        }
     }
 
     pub(super) async fn append_input(
@@ -242,8 +274,8 @@ impl AgentSessionHandler {
         status: TurnStatus,
         error: Option<TurnError>,
     ) -> SessionResult<()> {
-        if status == TurnStatus::Cancelled {
-            self.resolve_cancelled_calls(tenant, turn).await?;
+        if status != TurnStatus::Completed {
+            self.fail_unanswered_calls(turn).await?;
         }
         turn.status = status;
         turn.completed_at = Some(utcnow_str());
@@ -282,22 +314,19 @@ impl AgentSessionHandler {
         Ok(channel.emit(SessionEventData::Idle { session })?)
     }
 
-    async fn resolve_cancelled_calls(&self, tenant: &str, turn: &SessionTurn) -> SessionResult<()> {
-        let session = self.retrieve(tenant, &turn.session_id).await?;
-        if !session.required_actions.is_empty() {
-            for reference in self
-                .store
-                .items(&session.id, true)
-                .await?
-                .into_iter()
-                .filter(|record| record.item.turn_id == turn.id)
-            {
-                if let InOutItem::Output(OutputItem::FunctionCall(call)) = reference.item.data
-                    && session.required_actions.iter().any(|action| matches!(action, RequiredAction::FunctionCall { call_id, .. } if call_id == &call.call_id))
-                {
-                    // OpenAI records the failed call without inventing a client tool result.
-                    self.store.mark_failed(&reference.id, None).await?;
-                }
+    async fn fail_unanswered_calls(&self, turn: &SessionTurn) -> SessionResult<()> {
+        let records: Vec<_> = self
+            .store
+            .items(&turn.session_id, true)
+            .await?
+            .into_iter()
+            .filter(|record| record.item.turn_id == turn.id)
+            .collect();
+        let answered = SessionItem::answered_calls(records.iter().map(|record| &record.item));
+        for record in records {
+            if !record.item.failed && record.item.is_unanswered_call(&answered) {
+                // OpenAI records the failed call without inventing a client tool result.
+                self.store.mark_failed(&record.id, None).await?;
             }
         }
         Ok(())

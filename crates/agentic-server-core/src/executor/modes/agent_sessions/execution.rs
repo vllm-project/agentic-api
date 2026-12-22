@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{Notify, OwnedSemaphorePermit};
 use tokio_util::sync::CancellationToken;
 
 use super::runtime::SessionChannel;
@@ -11,22 +11,23 @@ use http::HeaderMap;
 
 use super::{AgentSessionHandler, SessionError, SessionResult};
 use crate::executor::ExecutionContext;
-use crate::executor::engine::execute_prepared;
+use crate::executor::engine::{MAX_GATEWAY_TOOL_ROUNDS, execute_prepared};
 use crate::executor::inference::UpstreamHeaders;
 use crate::executor::persist::{TurnOutput, persist};
 use crate::executor::prepare::prepare_execution;
 use crate::executor::rehydrate::rehydrate;
 use crate::executor::relay::{RelayLimits, StreamRelay};
 use crate::types::agent_sessions::{
-    AgentsRequestPayload, RequiredAction, SessionEventData, SessionItem, SessionResource, SessionStatus, SessionTurn,
+    AgentsRequestPayload, SessionEventData, SessionItem, SessionResource, SessionStatus, SessionTurn,
     SessionTurnIdentity, TurnStatus,
 };
-use crate::types::io::OutputItem;
 use crate::types::request_response::{RequestPayload, ResponsePayload};
-use crate::utils::common::deserialize_from_str;
 use crate::utils::common::utcnow_str;
 
+/// Input admitted by this process wakes the turn at once. Input admitted by another process is observed by polling,
+/// which backs off to the maximum interval while the turn waits.
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const MAX_INPUT_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) struct AgentRequestContext {
     pub identity: SessionTurnIdentity,
@@ -35,6 +36,7 @@ pub(super) struct AgentRequestContext {
     pub exec: Arc<ExecutionContext>,
     pub headers: HeaderMap,
     pub cancel: CancellationToken,
+    pub input: Arc<Notify>,
 }
 
 impl AgentSessionHandler {
@@ -79,6 +81,7 @@ impl AgentSessionHandler {
             })?;
         }
         let mut permit = permit;
+        let mut repair_rounds = 0;
         loop {
             let response = self.execute_round(&session, turn, context, permit.take()).await?;
             let Some(response) = response else {
@@ -90,19 +93,19 @@ impl AgentSessionHandler {
             if let Some(usage) = response.usage {
                 turn.usage = Some(turn.usage.unwrap_or_default().saturating_add(usage));
             }
+            let mut failed_calls = false;
             for output in response.output {
-                if let OutputItem::FunctionCall(call) = output {
-                    session.required_actions.push(RequiredAction::FunctionCall {
-                        call_id: if call.call_id.starts_with("exec_") {
-                            call.call_id
-                        } else {
-                            format!("exec_{}", call.call_id)
-                        },
-                        turn_id: turn.id.clone(),
-                        name: call.name,
-                        arguments: deserialize_from_str(&call.arguments)?,
-                    });
+                if let Some(item) = SessionItem::from_output(output, &turn.id)? {
+                    match item.required_action() {
+                        Some(action) => session.required_actions.push(action),
+                        None => failed_calls |= item.failed,
+                    }
                 }
+            }
+            // A failed call's error is in history. The model gets the gateway tool round budget to repair it.
+            if failed_calls && session.required_actions.is_empty() && repair_rounds < MAX_GATEWAY_TOOL_ROUNDS.get() {
+                repair_rounds += 1;
+                continue;
             }
             if !session.required_actions.is_empty() {
                 turn.status = TurnStatus::Waiting;
@@ -135,9 +138,11 @@ impl AgentSessionHandler {
             identity,
             channel,
             cancel,
+            input,
             ..
         } = context;
         let tenant = &identity.tenant_id;
+        let mut interval = INPUT_POLL_INTERVAL;
         loop {
             let pending = self.apply_pending(tenant, session, turn, channel).await?;
             if pending.cancel || cancel.is_cancelled() {
@@ -161,7 +166,11 @@ impl AgentSessionHandler {
                     return Ok(true);
                 }
             }
-            tokio::select! { () = cancel.cancelled() => {}, () = tokio::time::sleep(INPUT_POLL_INTERVAL) => {} }
+            tokio::select! {
+                () = cancel.cancelled() => {}
+                () = input.notified() => {}
+                () = tokio::time::sleep(interval) => interval = (interval * 2).min(MAX_INPUT_POLL_INTERVAL),
+            }
         }
     }
 
@@ -192,11 +201,16 @@ impl AgentSessionHandler {
         };
         tokio::pin!(execution);
         let cancellation = async {
+            let mut interval = INPUT_POLL_INTERVAL;
             loop {
                 if self.store.cancel_requested(&session.id, &turn.id).await? {
                     return SessionResult::Ok(());
                 }
-                tokio::select! { () = cancel.cancelled() => return Ok(()), () = tokio::time::sleep(INPUT_POLL_INTERVAL) => {} }
+                tokio::select! {
+                    () = cancel.cancelled() => return Ok(()),
+                    () = context.input.notified() => {}
+                    () = tokio::time::sleep(interval) => interval = (interval * 2).min(MAX_INPUT_POLL_INTERVAL),
+                }
             }
         };
         tokio::pin!(cancellation);

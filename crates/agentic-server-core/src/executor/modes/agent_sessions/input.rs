@@ -1,7 +1,7 @@
 //! Durable session input admission and conversion to shared conversation input.
 
 use crate::types::event::MessageStatus;
-use crate::types::io::{InOutItem, InputItem, OutputItem};
+use crate::types::io::{InOutItem, OutputItem};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -10,13 +10,12 @@ use http::HeaderMap;
 
 use super::{AgentSessionHandler, SessionError, SessionResult};
 use crate::executor::ExecutionContext;
-use crate::storage::types::agent_session::Admission;
+use crate::storage::types::agent_session::{Admission, PendingSessionRequest};
 use crate::types::agent_sessions::events::{CreateSessionEvents, SessionInputEvent};
 use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::agent_sessions::{
     RequiredAction, SessionEventData, SessionItem, SessionResource, SessionStatus, SessionTurn,
 };
-use crate::types::io::input::{FunctionToolResultMessage, ToolCallOutput, ToolOutputContent};
 use crate::utils::common::uuid7_str;
 
 pub(super) struct AppliedInput {
@@ -85,6 +84,7 @@ impl AgentSessionHandler {
                 Admission::Retry => {}
                 Admission::Full => return Err(SessionError::Unavailable),
                 Admission::Accepted => {
+                    self.runtime.wake(id);
                     if let Some((turn, permit)) = slot {
                         let channel = self.runtime.channel(id, exec.responses_config.max_stream_event_bytes);
                         self.start_turn(TurnTask {
@@ -165,14 +165,18 @@ impl AgentSessionHandler {
                     turn_id,
                     success,
                     output,
-                    ..
+                    error,
                 } => {
                     if !received.insert(call_id.clone()) || !session.required_actions.iter().any(|action| matches!(action, RequiredAction::FunctionCall { call_id: expected, turn_id: expected_turn, .. } if call_id == expected && turn_id == expected_turn)) {
                         return Err(SessionRequestError::invalid("No matching required function call.", Some("events")).into());
                     }
-                    if *success {
-                        tool_output(output.clone())?;
-                    }
+                    SessionItem::from_tool_result(
+                        call_id.clone(),
+                        turn_id.clone(),
+                        output.clone(),
+                        *success,
+                        error.clone(),
+                    )?;
                 }
                 SessionInputEvent::Cancel => {}
             }
@@ -180,6 +184,9 @@ impl AgentSessionHandler {
         Ok(())
     }
 
+    /// Applies every queued request in one transaction and presents its input once stored. `OpenAI` adds messages
+    /// sent while calls wait after their results (requires-action cassette): results apply first, then every queued
+    /// message in arrival order once no call is outstanding. Until then the messages stay queued as held.
     pub(super) async fn apply_pending(
         &self,
         tenant: &str,
@@ -187,26 +194,18 @@ impl AgentSessionHandler {
         turn: &SessionTurn,
         channel: &SessionChannel,
     ) -> SessionResult<AppliedInput> {
-        let mut applied = AppliedInput {
-            cancel: false,
-            received: false,
-        };
+        let mut cancel = false;
+        // Each item is paired with the completed call it answers.
+        let mut items = Vec::new();
+        let mut answered = Vec::new();
+        let mut queued = Vec::new();
         for request in self.store.pending(&session.id).await? {
-            applied.cancel |= request.cancel_turn_id.as_deref() == Some(turn.id.as_str());
+            cancel |= request.cancel_turn_id.as_deref() == Some(turn.id.as_str());
+            let mut messages = Vec::new();
             for (event_index, event) in request.input.events.into_iter().enumerate() {
                 match event {
                     SessionInputEvent::Cancel => {}
-                    SessionInputEvent::Message { input } => {
-                        let items = input
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, message)| {
-                                SessionItem::from_message(message.into_input(event_index, index)?, &turn.id)
-                            })
-                            .collect::<Result<Vec<_>, _>>()?;
-                        self.append_input(tenant, turn, items, channel).await?;
-                        applied.received = true;
-                    }
+                    SessionInputEvent::Message { input } => messages.push((event_index, input)),
                     SessionInputEvent::ToolResult {
                         call_id,
                         turn_id,
@@ -214,55 +213,93 @@ impl AgentSessionHandler {
                         success,
                         error,
                     } => {
-                        let source = self.complete_call(session, turn, &call_id, success, channel).await?;
+                        let (source, done) = self.complete_call(session, turn, &call_id, success).await?;
                         if !success {
                             self.store.mark_failed(&source, None).await?;
                         }
-                        let error = (!success).then(|| error.unwrap_or_else(|| "Tool call failed.".into()));
-                        let output = if success {
-                            tool_output(output)?
-                        } else {
-                            ToolCallOutput::Text(error.clone().unwrap_or_default())
-                        };
                         session.required_actions.retain(|action| !matches!(action, RequiredAction::FunctionCall { call_id: expected, .. } if expected == &call_id));
-                        let id = uuid7_str("fco_");
-                        let item = SessionItem {
-                            id: id.clone(),
-                            turn_id,
-                            data: InOutItem::Input(InputItem::FunctionCallOutput(FunctionToolResultMessage {
-                                id: Some(id),
-                                call_id,
-                                status: Some(MessageStatus::Completed),
-                                output,
-                            })),
-                            failed: !success,
-                            tool_error: error,
-                        };
-                        self.append_input(tenant, turn, vec![item], channel).await?;
-                        self.set_status(
-                            tenant,
-                            turn,
-                            SessionStatus::RequiresAction,
-                            session.required_actions.clone(),
-                            None,
-                        )
-                        .await?;
-                        applied.received = true;
+                        items.push(SessionItem::from_tool_result(call_id, turn_id, output, success, error)?);
+                        answered.push(Some(done));
                     }
                 }
             }
-            self.store.acknowledge(&request.id).await?;
+            queued.push((request.id, messages));
         }
-        Ok(applied)
+        let release = session.required_actions.is_empty();
+        if release {
+            // Held messages arrived before every request still queued.
+            let held = self.store.held(&session.id).await?.into_iter().map(|request| {
+                let messages = request
+                    .input
+                    .events
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(index, event)| match event {
+                        SessionInputEvent::Message { input } => Some((index, input)),
+                        SessionInputEvent::ToolResult { .. } | SessionInputEvent::Cancel => None,
+                    });
+                (request.id, messages.collect())
+            });
+            queued.splice(0..0, held);
+        }
+        let mut acknowledged = Vec::new();
+        for (id, messages) in queued {
+            let mut events = Vec::new();
+            for (event_index, input) in messages {
+                if !release {
+                    events.push(SessionInputEvent::Message { input });
+                    continue;
+                }
+                for (index, message) in input.into_iter().enumerate() {
+                    items.push(SessionItem::from_message(
+                        message.into_input(event_index, index)?,
+                        &turn.id,
+                    )?);
+                    answered.push(None);
+                }
+            }
+            acknowledged.push(PendingSessionRequest {
+                id,
+                held: !events.is_empty(),
+                input: CreateSessionEvents { events },
+                cancel_turn_id: None,
+            });
+        }
+        if acknowledged.is_empty() {
+            return Ok(AppliedInput {
+                cancel,
+                received: false,
+            });
+        }
+        let results = answered.iter().any(Option::is_some);
+        let required_actions = results.then_some(session.required_actions.as_slice());
+        let created = self
+            .store
+            .apply_requests(tenant, turn, &items, &acknowledged, required_actions)
+            .await?;
+        let received = !created.is_empty();
+        for (done, item) in answered.into_iter().zip(created) {
+            if let Some(done) = done {
+                channel.emit(done)?;
+            }
+            channel.emit(SessionEventData::ItemAdded {
+                session_id: turn.session_id.clone(),
+                turn_id: turn.id.clone(),
+                output_index: None,
+                item,
+            })?;
+        }
+        Ok(AppliedInput { cancel, received })
     }
+
+    /// The stored call a tool result answers, and the event that presents it completed.
     async fn complete_call(
         &self,
         session: &SessionResource,
         turn: &SessionTurn,
         call_id: &str,
         success: bool,
-        channel: &SessionChannel,
-    ) -> SessionResult<String> {
+    ) -> SessionResult<(String, SessionEventData)> {
         for reference in self
             .store
             .items(&session.id, true)
@@ -276,35 +313,15 @@ impl AgentSessionHandler {
             {
                 call.status = MessageStatus::Completed;
                 item.failed = !success;
-                channel.emit(SessionEventData::ItemDone {
+                let done = SessionEventData::ItemDone {
                     session_id: session.id.clone(),
                     turn_id: turn.id.clone(),
                     output_index: reference.output_index,
                     item,
-                })?;
-                return Ok(reference.id);
+                };
+                return Ok((reference.id, done));
             }
         }
         Err(SessionError::Unavailable)
     }
-}
-
-fn tool_output(output: Option<ToolCallOutput>) -> SessionResult<ToolCallOutput> {
-    let output = output.unwrap_or_else(|| ToolCallOutput::Content(Vec::new()));
-    if let ToolCallOutput::Content(parts) = &output {
-        for part in parts {
-            match part {
-                ToolOutputContent::InputText(_) => {}
-                ToolOutputContent::InputImage(image) if image.image_url.is_some() => {}
-                _ => {
-                    return Err(SessionRequestError::invalid(
-                        "Unsupported session tool result content.",
-                        Some("events"),
-                    )
-                    .into());
-                }
-            }
-        }
-    }
-    Ok(output)
 }

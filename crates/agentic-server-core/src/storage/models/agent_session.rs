@@ -195,6 +195,20 @@ pub(crate) async fn claim_in_tx(
     Ok(())
 }
 
+/// Writes the required actions left after a request's tool results. The caller holds execution of the session in `tx`.
+pub(crate) async fn set_required_actions_in_tx(
+    tx: &mut DbTransaction<'_>,
+    session: &str,
+    actions: &str,
+) -> DbResult<()> {
+    sqlx::query("UPDATE agent_sessions SET required_actions = $1, revision = revision + 1 WHERE id = $2")
+        .bind(actions)
+        .bind(session)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn hold_execution_in_tx(
     tx: &mut DbTransaction<'_>,
     session: &str,
@@ -225,6 +239,16 @@ pub(crate) async fn renew(pool: &DbPool, session: &str, claim: super::background
     Ok(updated.rows_affected() == 1)
 }
 
+/// Hand a stopped owner's lease to recovery or resume without changing the session or its turn.
+pub(crate) async fn release(pool: &DbPool, session: &str, owner: &str) -> DbResult<()> {
+    sqlx::query("UPDATE agent_sessions SET lease_expires_at = NULL WHERE id = $1 AND execution_owner = $2")
+        .bind(session)
+        .bind(owner)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn needs_resume(pool: &DbPool, tenant: &str, session: &str) -> DbResult<bool> {
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_sessions WHERE id = $1 AND tenant_id = $2 AND status = 'requires_action' AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $3)")
         .bind(session).bind(tenant).bind(chrono::Utc::now().timestamp_millis()).fetch_one(pool).await?;
@@ -236,7 +260,7 @@ pub(crate) async fn claim_waiting_in_tx(
     session: &str,
     claim: super::background::Claim<'_>,
 ) -> DbResult<bool> {
-    let updated = sqlx::query("UPDATE agent_sessions SET execution_owner = $1, lease_expires_at = $2 WHERE id = $3 AND status = 'requires_action' AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $4) AND NOT EXISTS (SELECT 1 FROM agent_session_requests WHERE session_id = $3 AND (payload IS NOT NULL OR cancel_turn_id IS NOT NULL))")
+    let updated = sqlx::query("UPDATE agent_sessions SET execution_owner = $1, lease_expires_at = $2 WHERE id = $3 AND status = 'requires_action' AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $4) AND NOT EXISTS (SELECT 1 FROM agent_session_requests WHERE session_id = $3 AND ((payload IS NOT NULL AND held = 0) OR cancel_turn_id IS NOT NULL))")
         .bind(claim.owner).bind(claim.lease_expires_at).bind(session).bind(chrono::Utc::now().timestamp_millis()).execute(&mut **tx).await?;
     Ok(updated.rows_affected() == 1)
 }
@@ -246,7 +270,7 @@ pub(crate) async fn lock_interrupted_in_tx(
     tenant: &str,
     session: &str,
 ) -> DbResult<Option<AgentSession>> {
-    let locked = sqlx::query("UPDATE agent_sessions SET revision = revision WHERE id = $1 AND tenant_id = $2 AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $3) AND (status = 'in_progress' OR (status = 'requires_action' AND (EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND completed_at IS NULL AND status <> 'waiting') OR EXISTS (SELECT 1 FROM agent_session_requests WHERE session_id = $1 AND (payload IS NOT NULL OR cancel_turn_id IS NOT NULL)) OR required_actions = '[]')))")
+    let locked = sqlx::query("UPDATE agent_sessions SET revision = revision WHERE id = $1 AND tenant_id = $2 AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $3) AND (status = 'in_progress' OR (status = 'requires_action' AND (EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND completed_at IS NULL AND status <> 'waiting') OR EXISTS (SELECT 1 FROM agent_session_requests WHERE session_id = $1 AND ((payload IS NOT NULL AND held = 0) OR cancel_turn_id IS NOT NULL)) OR required_actions = '[]')))")
         .bind(session).bind(tenant).bind(chrono::Utc::now().timestamp_millis()).execute(&mut **tx).await?;
     if locked.rows_affected() == 0 {
         return Ok(None);
@@ -268,7 +292,7 @@ pub(crate) async fn recoverable(pool: &DbPool, after: &str) -> DbResult<Vec<(Str
 }
 
 pub(crate) async fn finish_interrupted_in_tx(tx: &mut DbTransaction<'_>, session: &str, turn: &str) -> DbResult<()> {
-    sqlx::query("UPDATE agent_session_requests SET payload = NULL, cancel_turn_id = NULL WHERE session_id = $1")
+    sqlx::query("UPDATE agent_session_requests SET payload = CASE WHEN held = 0 THEN NULL ELSE payload END, cancel_turn_id = NULL WHERE session_id = $1")
         .bind(session)
         .execute(&mut **tx)
         .await?;

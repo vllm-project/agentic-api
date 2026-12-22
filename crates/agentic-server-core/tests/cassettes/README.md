@@ -1617,7 +1617,7 @@ memory until it completes, without creating temporary files. Successful captures
 preserving the group's other scenarios. Each turn carries a `scenario` label alongside its
 captured request and response; `filename: tN` numbers requests within the combined file.
 
-There are four groups, each with an OpenAI and gateway YAML:
+There are five groups, each with an OpenAI and gateway YAML:
 
 | Group | Scenarios |
 | --- | --- |
@@ -1625,6 +1625,7 @@ There are four groups, each with an OpenAI and gateway YAML:
 | `streaming` | stream, disconnect, stream-options, reasoning |
 | `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
 | `validation` | validation |
+| `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
 
 ```bash
 # OPENAI_API_KEY must be set in the environment.
@@ -1633,7 +1634,7 @@ python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
   --provider gateway --base-url http://localhost:9026 --model Qwen/Qwen2.5-7B-Instruct --scenario all
 ```
 
-`--scenario all` records all twenty scenarios. Use `--group tools` to refresh all tool
+`--scenario all` records all twenty-one scenarios. Use `--group tools` to refresh all tool
 cases or `--scenario mcp` to refresh only MCP within `sessions-tools-PROVIDER.yaml`.
 Web search requires the gateway's configured search
 provider credentials; MCP uses the public OpenAI developer documentation server and the tiktoken server from the

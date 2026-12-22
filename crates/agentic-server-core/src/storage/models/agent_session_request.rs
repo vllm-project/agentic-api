@@ -10,6 +10,7 @@ use sqlx::{Any, Executor};
 pub struct AgentSessionRequest {
     pub id: String,
     pub payload: Option<String>,
+    pub held: i64,
     pub cancel_turn_id: Option<String>,
 }
 
@@ -19,6 +20,9 @@ pub struct RequestAdmission<'a> {
     pub key: &'a str,
     pub payload: Option<&'a str>,
     pub cancel: bool,
+    /// The request queues messages, which the queue limit bounds. Tool results and cancels are bounded by the turn's
+    /// calls and release held messages; a request that starts a turn queues nothing.
+    pub limited: bool,
     pub turn: Option<&'a AgentSessionTurn>,
     pub claim: Claim<'a>,
 }
@@ -52,9 +56,10 @@ pub(crate) async fn admit(pool: &DbPool, request: RequestAdmission<'_>) -> DbRes
     }
     let (queued, bytes): (i64, i64) = sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)), 0) FROM agent_session_requests WHERE session_id = $1 AND (payload IS NOT NULL OR cancel_turn_id IS NOT NULL)")
         .bind(&request.state.id).fetch_one(&mut *tx).await?;
-    if queued >= 128
-        || bytes.saturating_add(i64::try_from(request.payload.map_or(0, str::len)).unwrap_or(i64::MAX))
-            > 16 * 1024 * 1024
+    if request.limited
+        && (queued >= 128
+            || bytes.saturating_add(i64::try_from(request.payload.map_or(0, str::len)).unwrap_or(i64::MAX))
+                > 16 * 1024 * 1024)
     {
         return Ok(Admission::Full);
     }
@@ -82,12 +87,19 @@ pub(crate) async fn admit(pool: &DbPool, request: RequestAdmission<'_>) -> DbRes
     })
 }
 
+/// Queued input the session can apply now, in arrival order. Held messages wait in [`held`].
 pub(crate) async fn pending<'e, E>(executor: E, session: &str) -> DbResult<Vec<AgentSessionRequest>>
 where
     E: Executor<'e, Database = Any>,
 {
-    sqlx::query_as("SELECT id, payload, cancel_turn_id FROM agent_session_requests WHERE session_id = $1 AND (payload IS NOT NULL OR cancel_turn_id IS NOT NULL) ORDER BY id LIMIT 128")
+    sqlx::query_as("SELECT id, payload, held, cancel_turn_id FROM agent_session_requests WHERE session_id = $1 AND held = 0 AND (payload IS NOT NULL OR cancel_turn_id IS NOT NULL) ORDER BY id")
         .bind(session).fetch_all(executor).await
+}
+
+/// Messages held until a turn's tool results arrive, in arrival order.
+pub(crate) async fn held(pool: &DbPool, session: &str) -> DbResult<Vec<AgentSessionRequest>> {
+    sqlx::query_as("SELECT id, payload, held, cancel_turn_id FROM agent_session_requests WHERE session_id = $1 AND held = 1 ORDER BY id")
+        .bind(session).fetch_all(pool).await
 }
 
 pub(crate) async fn set_payload_in_tx(tx: &mut DbTransaction<'_>, id: &str, payload: Option<&str>) -> DbResult<()> {
@@ -99,16 +111,15 @@ pub(crate) async fn set_payload_in_tx(tx: &mut DbTransaction<'_>, id: &str, payl
     Ok(())
 }
 
-pub(crate) async fn acknowledge(pool: &DbPool, id: &str, owner: &str) -> DbResult<()> {
-    let updated = sqlx::query("UPDATE agent_session_requests SET payload = NULL, cancel_turn_id = NULL WHERE id = $1 AND EXISTS (SELECT 1 FROM agent_sessions WHERE agent_sessions.id = agent_session_requests.session_id AND execution_owner = $2 AND lease_expires_at >= $3 AND deleted = 0)")
+/// Clears a request's applied input, keeping only the `held` messages queued until the turn's tool results arrive.
+/// The caller holds execution of the request's session in `tx`, as the items applied from it are stored.
+pub(crate) async fn acknowledge_in_tx(tx: &mut DbTransaction<'_>, id: &str, held: Option<&str>) -> DbResult<()> {
+    sqlx::query("UPDATE agent_session_requests SET payload = $1, held = $2, cancel_turn_id = NULL WHERE id = $3")
+        .bind(held)
+        .bind(i64::from(held.is_some()))
         .bind(id)
-        .bind(owner)
-        .bind(chrono::Utc::now().timestamp_millis())
-        .execute(pool)
+        .execute(&mut **tx)
         .await?;
-    if updated.rows_affected() != 1 {
-        return Err(sqlx::Error::RowNotFound);
-    }
     Ok(())
 }
 

@@ -4,6 +4,7 @@
 //! `items.metadata` holds its [`ItemMetadata`].
 
 use std::convert::TryFrom;
+use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,31 @@ impl TryFrom<&str> for ItemMetadata {
     type Error = StorageError;
     fn try_from(value: &str) -> StoreResult<Self> {
         serde_json::from_str(value).map_err(|_| StorageError::Validation("invalid item metadata".into()))
+    }
+}
+
+/// `items.metadata` of an Agents session row. A function call or result that failed also records the failure and
+/// its error, if any; every other row stores only its kind, as the shared codec does.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionItemMetadata {
+    pub kind: ItemKind,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_error: Option<String>,
+}
+
+impl TryFrom<&str> for SessionItemMetadata {
+    type Error = StorageError;
+    fn try_from(value: &str) -> StoreResult<Self> {
+        serde_json::from_str(value).map_err(|_| StorageError::Validation("invalid session item metadata".into()))
+    }
+}
+
+impl TryFrom<&SessionItemMetadata> for String {
+    type Error = StorageError;
+    fn try_from(metadata: &SessionItemMetadata) -> StoreResult<Self> {
+        Ok(serde_json::to_string(metadata)?)
     }
 }
 
@@ -107,57 +133,33 @@ pub(in crate::storage) fn encode(item: &InOutItem) -> StoreResult<StorageDbItem>
     })
 }
 
-/// Store the Sessions client-facing item, including its public status and error.
+/// A session row stores its item like any other row, with [`SessionItemMetadata`] as its metadata.
 pub(in crate::storage) fn encode_session(item: &SessionItem) -> StoreResult<StorageDbItem> {
     let mut row = encode(&item.data)?;
-    row.data = String::try_from(item)?;
     row.public_id.clone_from(&item.id);
-    row.session_visibility = Some(
-        if matches!(item.data, InOutItem::Output(_)) {
-            "pending"
-        } else {
-            "published"
-        }
-        .into(),
-    );
+    let output = matches!(item.data, InOutItem::Output(_));
+    row.metadata = String::try_from(&SessionItemMetadata {
+        kind: if output { ItemKind::Output } else { ItemKind::Input },
+        failed: item.failed,
+        tool_error: item.tool_error.clone(),
+    })?;
+    row.session_visibility = Some(if output { "pending" } else { "published" }.into());
     Ok(row)
-}
-
-impl TryFrom<&SessionItem> for String {
-    type Error = StorageError;
-
-    fn try_from(item: &SessionItem) -> StoreResult<Self> {
-        Ok(serde_json::to_string(item)?)
-    }
 }
 
 impl TryFrom<&StorageDbItem> for SessionItem {
     type Error = StorageError;
     fn try_from(row: &StorageDbItem) -> StoreResult<Self> {
-        let invalid = || StorageError::InvalidHistoryItem {
-            item_id: row.id.clone(),
-        };
-        let turn = row.turn_id.as_deref().ok_or_else(invalid)?;
-        if row.session_visibility.as_deref() == Some("context") {
-            return Ok(Self {
-                id: row.public_id.clone(),
-                turn_id: turn.into(),
-                data: decode_public(row)?,
-                failed: false,
-                tool_error: None,
-            });
-        }
-        let mut item: Self = serde_json::from_str(&row.data).map_err(|_| invalid())?;
-        if item.id != row.public_id || item.turn_id != turn {
-            return Err(invalid());
-        }
-        // Sessions decoding accepts client history as input. Retain the stored direction
-        // for output ordering and call completion, just as the shared item codec does.
-        if ItemMetadata::try_from(row.metadata.as_str())?.kind == ItemKind::Output {
-            item.data =
-                InOutItem::Output(serde_json::from_value(serde_json::to_value(&item.data)?).map_err(|_| invalid())?);
-        }
-        Ok(item)
+        let metadata = SessionItemMetadata::try_from(row.metadata.as_str())?;
+        Ok(Self {
+            id: row.public_id.clone(),
+            turn_id: row.turn_id.clone().ok_or_else(|| StorageError::InvalidHistoryItem {
+                item_id: row.id.clone(),
+            })?,
+            data: decode_public(row)?,
+            failed: metadata.failed,
+            tool_error: metadata.tool_error,
+        })
     }
 }
 

@@ -60,6 +60,7 @@ CREATE TABLE agent_session_requests (
     session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
     request_key TEXT NOT NULL,
     payload TEXT,
+    held BIGINT NOT NULL DEFAULT 0,
     cancel_turn_id TEXT REFERENCES agent_session_turns(id) ON DELETE CASCADE,
     UNIQUE (session_id, request_key)
 );

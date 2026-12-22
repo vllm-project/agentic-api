@@ -276,15 +276,11 @@ impl ConversationStore {
         tenant_id: &str,
         ids: &[String],
     ) -> StoreResult<HashMap<String, InOutItem>> {
-        let pool = self.pool()?;
-        let owned = item::stored_public_ids(pool, tenant_id, ids).await?;
-        let mut items = HashMap::new();
-        for row in item::get_items_by_public_id(pool, ids).await? {
-            if owned.contains(&row.public_id) {
-                items.insert(row.public_id.clone(), decode_public(&row)?);
-            }
-        }
-        Ok(items)
+        item::get_tenant_items_by_public_id(self.pool()?, tenant_id, ids)
+            .await?
+            .iter()
+            .map(|row| Ok((row.public_id.clone(), decode_public(row)?)))
+            .collect()
     }
 
     /// Append items in order, sharing sequence allocation with Responses persistence.

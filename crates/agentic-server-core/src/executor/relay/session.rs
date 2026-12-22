@@ -223,6 +223,9 @@ fn part_event(
                 content_index,
                 part,
             } = deserialize_from_value(Value::Object(frame.wire.rest.clone()))?;
+            if matches!(part, InputContent::ReasoningText(_)) {
+                return Ok(None);
+            }
             if frame.event_type == SSEEventType::ContentPartAdded {
                 SessionEventData::ContentAdded {
                     session_id,

@@ -1,23 +1,25 @@
 //! Typed persistence for managed sessions. Only the session mode calls this store.
 
+mod history;
+
 use super::models::agent_session_request::{self, RequestAdmission, TurnCompletion};
 use super::models::background::Claim;
 use super::types::agent_session::{Admission, PendingSessionRequest};
 use crate::types::agent_sessions::events::CreateSessionEvents;
 use crate::utils::common::uuid7_str;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::StorageError;
 use super::models::agent_session::{self, AgentSession, AgentSessionTurn};
-use super::models::item::{self, Item};
+use super::models::item;
 use super::types::agent_session::SessionItemRecord;
-use super::types::item::{ItemKind, ItemMetadata, encode, encode_session};
+use super::types::item::{ItemKind, ItemMetadata, SessionItemMetadata, encode};
 use super::{DbPool, StoreResult};
-use super::{ResponseCheckpoint, ResponseMetadata, StorageError};
 use crate::types::agent_sessions::events::SessionInputEvent;
 use crate::types::agent_sessions::{SessionItem, SessionResource, SessionStatus, SessionTurn, TurnError, TurnStatus};
-use crate::types::io::{InOutItem, InputItem, OutputItem};
+use crate::types::io::InOutItem;
 use crate::utils::common::utcnow_str;
 
 #[derive(Clone, Debug)]
@@ -168,16 +170,15 @@ impl AgentStore {
             .into_iter()
             .next()
             .ok_or_else(|| StorageError::not_found("Item", id))?;
-        let mut item = SessionItem::try_from(&row)?;
-        item.failed = true;
-        item.tool_error = error.map(str::to_owned);
+        let (Some(session), Some(turn)) = (row.session_id.as_deref(), row.turn_id.as_deref()) else {
+            return Err(StorageError::Validation("session item has no owner".into()));
+        };
+        let mut metadata = SessionItemMetadata::try_from(row.metadata.as_str())?;
+        metadata.failed = true;
+        metadata.tool_error = error.map(str::to_owned);
         let mut tx = self.pool()?.begin().await?;
-        let session = row
-            .session_id
-            .as_deref()
-            .ok_or_else(|| StorageError::Validation("session item has no owner".into()))?;
-        agent_session::hold_execution_in_tx(&mut tx, session, &item.turn_id, &self.owner).await?;
-        item::set_data_in_tx(&mut tx, id, &String::try_from(&item)?).await?;
+        agent_session::hold_execution_in_tx(&mut tx, session, turn, &self.owner).await?;
+        item::set_metadata_in_tx(&mut tx, id, &String::try_from(&metadata)?).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -216,6 +217,11 @@ impl AgentStore {
                         .events
                         .iter()
                         .any(|event| matches!(event, SessionInputEvent::Cancel)),
+                limited: payload.is_some()
+                    && input
+                        .events
+                        .iter()
+                        .any(|event| matches!(event, SessionInputEvent::Message { .. })),
                 turn: turn.as_ref(),
                 claim: self.claim(),
             },
@@ -231,8 +237,12 @@ impl AgentStore {
             .collect()
     }
 
-    pub(crate) async fn acknowledge(&self, id: &str) -> StoreResult<()> {
-        Ok(agent_session_request::acknowledge(self.pool()?, id, &self.owner).await?)
+    pub(crate) async fn held(&self, session: &str) -> StoreResult<Vec<PendingSessionRequest>> {
+        agent_session_request::held(self.pool()?, session)
+            .await?
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect()
     }
 
     pub(crate) async fn cancel_requested(&self, session: &str, turn: &str) -> StoreResult<bool> {
@@ -288,109 +298,12 @@ impl AgentStore {
 }
 
 impl AgentStore {
-    /// Load session-owned rows through the same item codec and checkpoint used by Responses.
-    pub(crate) async fn rehydrate(&self, session: &str) -> StoreResult<(ResponseCheckpoint, Vec<SessionItem>)> {
-        let (metadata, rows) = agent_session::history(self.pool()?, session)
-            .await?
-            .ok_or_else(|| StorageError::not_found("Session", session))?;
-        let metadata = metadata
-            .as_deref()
-            .map(ResponseMetadata::try_from)
-            .transpose()?
-            .unwrap_or_default();
-        let items = rows
-            .iter()
-            .map(SessionItem::try_from)
-            .collect::<StoreResult<Vec<_>>>()?;
-        Ok((
-            ResponseCheckpoint {
-                metadata,
-                durable: true,
-                history_item_ids: rows.into_iter().map(|row| row.id).collect(),
-                ..ResponseCheckpoint::default()
-            },
-            items,
-        ))
-    }
-
-    /// Appends client-facing items and their session addresses in one transaction.
-    pub(crate) async fn persist(
-        &self,
-        tenant: &str,
-        turn: &SessionTurn,
-        items: &[InOutItem],
-        metadata: &ResponseMetadata,
-    ) -> StoreResult<()> {
-        let rows = items
-            .iter()
-            .map(|item| {
-                if let Some(public) = SessionItem::from_canonical(item.clone(), &turn.id)
-                    .map_err(|_| StorageError::Validation("unsupported session item".into()))?
-                {
-                    return encode_session(&public);
-                }
-                encode(item)
-            })
-            .collect::<StoreResult<Vec<_>>>()?;
-        self.insert_items(tenant, turn, rows, Some(metadata)).await?;
-        Ok(())
-    }
-
-    /// Stores client input and its failure state in the same transaction.
-    pub(crate) async fn create_items(
-        &self,
-        tenant: &str,
-        turn: &SessionTurn,
-        items: &[SessionItem],
-    ) -> StoreResult<Vec<SessionItem>> {
-        let rows = items.iter().map(encode_session).collect::<StoreResult<Vec<_>>>()?;
-        self.insert_items(tenant, turn, rows, None)
-            .await?
-            .iter()
-            .map(SessionItem::try_from)
-            .collect()
-    }
-
-    async fn insert_items(
-        &self,
-        tenant: &str,
-        turn: &SessionTurn,
-        mut rows: Vec<Item>,
-        metadata: Option<&ResponseMetadata>,
-    ) -> StoreResult<Vec<Item>> {
-        let turn = AgentSessionTurn::try_from(turn)?;
-        let metadata = metadata.map(String::try_from).transpose()?;
-        let mut tx = self.pool()?.begin().await?;
-        if !agent_session::lock_in_tx(&mut tx, tenant, &turn.session_id).await? {
-            return Err(StorageError::not_found("Session", &turn.session_id));
-        }
-        agent_session::hold_execution_in_tx(&mut tx, &turn.session_id, &turn.id, &self.owner).await?;
-        // The shared insert returns exactly one row per input in input order.
-        // Carry only the publication state until ownership is attached below.
-        let visibility: Vec<_> = rows.iter_mut().map(|row| row.session_visibility.take()).collect();
-        let mut created = item::create_in_tx(&mut tx, rows, None).await?;
-        if created.len() != visibility.len() {
-            return Err(StorageError::Validation("session item insertion count changed".into()));
-        }
-        for (row, visibility) in created.iter_mut().zip(visibility) {
-            row.session_id = Some(turn.session_id.clone());
-            row.turn_id = Some(turn.id.clone());
-            row.agent_id = Some(turn.agent_id.clone());
-            row.tenant_id = Some(tenant.into());
-            row.session_visibility = Some(visibility.unwrap_or_else(|| "context".into()));
-            item::attach_session_in_tx(&mut tx, row).await?;
-        }
-        if let Some(metadata) = metadata {
-            agent_session::checkpoint_in_tx(&mut tx, &turn.id, &metadata).await?;
-        }
-        tx.commit().await?;
-        Ok(created)
-    }
-}
-
-impl AgentStore {
     pub(crate) async fn renew(&self, session: &str) -> StoreResult<bool> {
         Ok(agent_session::renew(self.pool()?, session, self.claim()).await?)
+    }
+
+    pub(crate) async fn release(&self, session: &str) -> StoreResult<()> {
+        Ok(agent_session::release(self.pool()?, session, &self.owner).await?)
     }
 
     pub(crate) async fn needs_resume(&self, tenant: &str, session: &str) -> StoreResult<bool> {
@@ -437,22 +350,16 @@ impl AgentStore {
         let mut session = SessionResource::try_from(row)?;
         let mut turn = SessionTurn::try_from(agent_session::active_turn_in_tx(&mut tx, id).await?)?;
         let rows = item::session_turn_items_in_tx(&mut tx, id, &turn.id).await?;
-        let mut items = rows
+        let items = rows
             .iter()
             .map(SessionItem::try_from)
             .collect::<StoreResult<Vec<_>>>()?;
-        let answered: HashSet<_> = items
-            .iter()
-            .filter_map(|item| match &item.data {
-                InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(output.call_id.clone()),
-                _ => None,
-            })
-            .collect();
-        for (row, item) in rows.iter().zip(&mut items) {
-            if matches!(&item.data, InOutItem::Output(OutputItem::FunctionCall(call)) if !answered.contains(&call.call_id))
-            {
-                item.failed = true;
-                item::set_data_in_tx(&mut tx, &row.id, &String::try_from(&*item)?).await?;
+        let answered = SessionItem::answered_calls(&items);
+        for (row, item) in rows.iter().zip(&items) {
+            if !item.failed && item.is_unanswered_call(&answered) {
+                let mut metadata = SessionItemMetadata::try_from(row.metadata.as_str())?;
+                metadata.failed = true;
+                item::set_metadata_in_tx(&mut tx, &row.id, &String::try_from(&metadata)?).await?;
             }
         }
         turn.status = TurnStatus::Failed;

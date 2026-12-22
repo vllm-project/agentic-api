@@ -20,6 +20,12 @@ async fn finish(pool: &DbPool, completion: TurnCompletion<'_>) -> DbResult<bool>
     Ok(finished)
 }
 
+async fn acknowledge(pool: &DbPool, id: &str) {
+    let mut tx = pool.begin().await.unwrap();
+    acknowledge_in_tx(&mut tx, id, None).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 fn state(tenant: &str, revision: i64, status: &str) -> AgentSession {
     AgentSession {
         id: "sess_test".into(),
@@ -61,6 +67,19 @@ async fn create(pool: &DbPool) {
     tx.commit().await.unwrap();
 }
 
+fn request<'a>(id: &'a str, state: &'a AgentSession, key: &'a str) -> RequestAdmission<'a> {
+    RequestAdmission {
+        id,
+        state,
+        key,
+        payload: None,
+        cancel: false,
+        limited: true,
+        turn: None,
+        claim: test_claim(),
+    }
+}
+
 #[tokio::test]
 async fn admission_retries_and_completion_keep_one_atomic_history() {
     admission_contract(create_pool_with_schema(Some("sqlite::memory:")).await.unwrap()).await;
@@ -78,13 +97,9 @@ async fn admission_contract(pool: Arc<DbPool>) {
             admit(
                 &pool,
                 RequestAdmission {
-                    claim: test_claim(),
-                    id: "input_test",
-                    state: &state(tenant, 0, "in_progress"),
-                    key: "key",
                     payload: Some("event"),
-                    cancel: false,
                     turn: Some(&active_turn),
+                    ..request("input_test", &state(tenant, 0, "in_progress"), "key")
                 }
             )
             .await
@@ -119,7 +134,7 @@ async fn admission_contract(pool: Arc<DbPool>) {
         "in_progress"
     );
     assert!(item::session_items(&pool, "sess_test", false).await.unwrap().is_empty());
-    acknowledge(&pool, "input_test", "test_owner").await.unwrap();
+    acknowledge(&pool, "input_test").await;
     assert!(
         finish(
             &pool,
@@ -157,20 +172,9 @@ async fn failed_admission_does_not_leave_a_turn_or_queue_record() {
 async fn rollback_contract(pool: Arc<DbPool>) {
     create(&pool).await;
     assert_eq!(
-        admit(
-            &pool,
-            RequestAdmission {
-                claim: test_claim(),
-                id: "input_test",
-                state: &state("owner", 0, "idle"),
-                key: "existing",
-                payload: None,
-                cancel: false,
-                turn: None,
-            }
-        )
-        .await
-        .unwrap(),
+        admit(&pool, request("input_test", &state("owner", 0, "idle"), "existing"))
+            .await
+            .unwrap(),
         Admission::Accepted
     );
     // The duplicate input primary key fails after the parent update and turn insert.
@@ -178,13 +182,9 @@ async fn rollback_contract(pool: Arc<DbPool>) {
         admit(
             &pool,
             RequestAdmission {
-                claim: test_claim(),
-                id: "input_test",
-                state: &state("owner", 1, "in_progress"),
-                key: "new",
                 payload: Some("event"),
-                cancel: false,
                 turn: Some(&turn("turn_test", false)),
+                ..request("input_test", &state("owner", 1, "in_progress"), "new")
             }
         )
         .await
@@ -209,13 +209,8 @@ async fn cancel_contract(pool: Arc<DbPool>) {
         admit(
             &pool,
             RequestAdmission {
-                claim: test_claim(),
-                id: "initial",
-                state: &state("owner", 0, "in_progress"),
-                key: "initial",
-                payload: None,
-                cancel: false,
                 turn: Some(&turn("turn_test", false)),
+                ..request("initial", &state("owner", 0, "in_progress"), "initial")
             }
         )
         .await
@@ -228,13 +223,9 @@ async fn cancel_contract(pool: Arc<DbPool>) {
         admit(
             &pool,
             RequestAdmission {
-                claim: test_claim(),
-                id: "late",
-                state: &state("owner", 1, "in_progress"),
-                key: "late",
                 payload: Some("followup"),
                 cancel: true,
-                turn: None,
+                ..request("late", &state("owner", 1, "in_progress"), "late")
             }
         )
         .await
@@ -257,21 +248,20 @@ async fn cancel_contract(pool: Arc<DbPool>) {
     );
     assert!(!cancel_requested(&pool, "sess_test", "turn_test").await.unwrap());
     let queued = pending(pool.as_ref(), "sess_test").await.unwrap();
-    assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].payload.as_deref(), Some("followup"));
-    assert!(queued[0].cancel_turn_id.is_none());
-    acknowledge(&pool, "late", "test_owner").await.unwrap();
+    let late = (
+        queued.len(),
+        queued[0].payload.as_deref(),
+        queued[0].cancel_turn_id.as_deref(),
+    );
+    assert_eq!(late, (1, Some("followup"), None));
+    acknowledge(&pool, "late").await;
     assert_eq!(
         admit(
             &pool,
             RequestAdmission {
-                claim: test_claim(),
-                id: "next",
-                state: &state("owner", 3, "in_progress"),
-                key: "next",
                 payload: Some("next message"),
-                cancel: false,
                 turn: Some(&turn("turn_next", false)),
+                ..request("next", &state("owner", 3, "in_progress"), "next")
             }
         )
         .await
@@ -282,13 +272,8 @@ async fn cancel_contract(pool: Arc<DbPool>) {
         admit(
             &pool,
             RequestAdmission {
-                claim: test_claim(),
-                id: "retry",
-                state: &state("owner", 4, "in_progress"),
-                key: "late",
-                payload: None,
                 cancel: true,
-                turn: None,
+                ..request("retry", &state("owner", 4, "in_progress"), "late")
             }
         )
         .await
@@ -341,15 +326,21 @@ async fn ownership_contract(pool: Arc<DbPool>) {
             .bind(&id).bind(conv).bind(session).execute(pool.as_ref()).await.unwrap();
         let ids = slice::from_ref(&id);
         assert_eq!(
-            item::stored_public_ids(&pool, "owner", ids)
+            item::get_tenant_items_by_public_id(&pool, "owner", ids)
                 .await
                 .unwrap()
-                .contains(&id),
-            session.is_none()
+                .len(),
+            usize::from(session.is_none())
         );
         assert_eq!(
             item::get_items_by_public_id(&pool, ids).await.unwrap().len(),
             usize::from(session.is_none())
+        );
+        assert!(
+            item::get_tenant_items_by_public_id(&pool, "other", ids)
+                .await
+                .unwrap()
+                .is_empty()
         );
         let error = sqlx::query("UPDATE items SET session_id = 'sess_test', conversation_id = $1 WHERE id = $2")
             .bind(&conversation)
