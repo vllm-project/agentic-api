@@ -237,6 +237,10 @@ impl AgentStore {
             .collect()
     }
 
+    pub(crate) async fn has_queued_input(&self, session: &str) -> StoreResult<bool> {
+        Ok(agent_session_request::has_queued_input(self.pool()?, session).await?)
+    }
+
     pub(crate) async fn held(&self, session: &str) -> StoreResult<Vec<PendingSessionRequest>> {
         agent_session_request::held(self.pool()?, session)
             .await?

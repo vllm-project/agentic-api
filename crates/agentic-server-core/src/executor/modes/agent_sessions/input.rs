@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::runtime::{SessionChannel, TurnTask};
+use futures::future::BoxFuture;
 use http::HeaderMap;
 
 use super::{AgentSessionHandler, SessionError, SessionResult};
@@ -104,6 +105,53 @@ impl AgentSessionHandler {
             }
         }
         Err(SessionError::Conflict)
+    }
+
+    /// Starts a turn for messages still queued when a turn ends, such as a message sent with a cancel.
+    /// It runs from the ending turn's task and starts the next one, so its future is boxed to break the recursion.
+    pub(super) fn run_queued<'a>(
+        &'a self,
+        tenant: String,
+        id: &'a str,
+        exec: Arc<ExecutionContext>,
+        headers: HeaderMap,
+    ) -> BoxFuture<'a, SessionResult<()>> {
+        Box::pin(async move {
+            for _ in 0..8 {
+                let (mut session, revision) = self.current(&tenant, id).await?;
+                if session.status != SessionStatus::Idle || !self.store.has_queued_input(id).await? {
+                    return Ok(());
+                }
+                let turn = SessionTurn::new(&session);
+                let permit = self.runtime.reserve()?;
+                session.status = SessionStatus::InProgress;
+                let key = uuid7_str("request_");
+                let input = CreateSessionEvents { events: Vec::new() };
+                match self
+                    .store
+                    .admit(&tenant, revision, &session, Some(&turn), &key, &input)
+                    .await?
+                {
+                    Admission::Retry => {}
+                    Admission::Accepted => {
+                        let channel = self.runtime.channel(id, exec.responses_config.max_stream_event_bytes);
+                        let task = TurnTask {
+                            permit: Some(permit),
+                            tenant,
+                            session,
+                            turn,
+                            items: Vec::new(),
+                            channel,
+                            exec,
+                            headers,
+                        };
+                        return self.start_turn(task).await;
+                    }
+                    Admission::Duplicate | Admission::Resumed | Admission::Full => return Ok(()),
+                }
+            }
+            Err(SessionError::Conflict)
+        })
     }
 
     async fn resume_waiting(

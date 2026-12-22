@@ -12,18 +12,20 @@ use tracing::{Instrument as _, debug};
 
 use super::background::BackgroundRequest;
 use super::retained::PreparedRetainedResponse;
-use super::run_blocking;
 use super::streaming::{StreamOptions, run_stream};
+use super::{TurnTarget, run_blocking};
 use crate::executor::RunningResponse;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::BoxStream;
 use crate::executor::multi_agent::RunControlReceiver;
 use crate::executor::prepare::prepare_execution;
 use crate::executor::rehydrate::rehydrate_with_continuation;
+use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::session::{ResponseCheckpointPin, ResponseContinuation, ResponseSession, SteeringQueue};
 use crate::executor::telemetry::{Api, ExecutionSpan, Route};
 use crate::tool::ToolSearchState;
+use crate::types::agent_sessions::SessionTurnIdentity;
 use crate::types::io::ResponsesInput;
 use crate::types::request_response::{RequestPayload, ResponsePayload};
 
@@ -412,7 +414,8 @@ impl ExecuteRequest {
             tool_search_state,
             &self.exec_ctx,
             self.client_auth.map(Arc::new),
-            None,
+            StreamRelay::detached(),
+            TurnTarget::Response,
         ))
         .await;
         match result {
@@ -427,6 +430,24 @@ impl ExecuteRequest {
                 Err(error)
             }
         }
+    }
+}
+
+impl ExecuteRequest {
+    /// Run an Agents session turn through the same preparation, execution, and persistence as a response, delivering
+    /// its events to the session's `relay`.
+    ///
+    /// # Errors
+    /// Returns preparation, execution, and persistence errors.
+    pub(in crate::executor) async fn run_agent_session(
+        self,
+        relay: StreamRelay,
+        identity: &SessionTurnIdentity,
+    ) -> ExecutorResult<ResponsePayload> {
+        let (ctx, tools) = prepare(self.payload, &self.exec_ctx, None, false).await?;
+        let auth = self.client_auth.map(Arc::new);
+        let target = TurnTarget::AgentSession(identity);
+        Box::pin(run_blocking(ctx, tools, &self.exec_ctx, auth, relay, target)).await
     }
 }
 

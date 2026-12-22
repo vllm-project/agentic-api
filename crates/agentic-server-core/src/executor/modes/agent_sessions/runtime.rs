@@ -185,33 +185,8 @@ impl AgentSessionHandler {
                 () = handler.runtime.stop.cancelled() => None,
                 result = AssertUnwindSafe(execution).catch_unwind() => Some(result.unwrap_or(Err(SessionError::Unavailable))),
             };
-            match result {
-                // Shutdown is not a client cancel. The turn keeps its state for recovery or resume by the next owner.
-                None => {
-                    if let Err(error) = handler.store.release(&context.identity.session_id).await {
-                        tracing::warn!(session_id = %context.identity.session_id, %error, "cannot release session lease");
-                    }
-                }
-                Some(Err(error)) => {
-                    tracing::warn!(session_id = %context.identity.session_id, %error, "managed session turn failed");
-                    let failure = handler
-                        .finish_turn(
-                            &context.identity.tenant_id,
-                            &mut turn,
-                            &context.channel,
-                            TurnStatus::Failed,
-                            Some(TurnError {
-                                code: "server_error".into(),
-                                message: "Session execution failed.".into(),
-                            }),
-                        )
-                        .await;
-                    if let Err(error) = failure {
-                        tracing::warn!(%error, "cannot persist failed session turn");
-                    }
-                }
-                Some(Ok(())) => {}
-            }
+            let stopped = result.is_none();
+            handler.settle(&context, &mut turn, result).await;
             handler
                 .runtime
                 .runs
@@ -219,8 +194,47 @@ impl AgentSessionHandler {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&context.identity.session_id);
             let _ = finished.send(true);
+            if !stopped {
+                let AgentRequestContext {
+                    identity, exec, headers, ..
+                } = context;
+                if let Err(error) = handler.run_queued(identity.tenant_id, &identity.session_id, exec, headers).await {
+                    tracing::warn!(session_id = %identity.session_id, %error, "cannot start a turn for queued messages");
+                }
+            }
         });
         Ok(())
+    }
+
+    /// Records how a turn's task ended. Shutdown is not a client cancel: the turn keeps its state for recovery or
+    /// resume by the next owner.
+    async fn settle(&self, context: &AgentRequestContext, turn: &mut SessionTurn, result: Option<SessionResult<()>>) {
+        match result {
+            None => {
+                if let Err(error) = self.store.release(&context.identity.session_id).await {
+                    tracing::warn!(session_id = %context.identity.session_id, %error, "cannot release session lease");
+                }
+            }
+            Some(Err(error)) => {
+                tracing::warn!(session_id = %context.identity.session_id, %error, "managed session turn failed");
+                let failure = self
+                    .finish_turn(
+                        &context.identity.tenant_id,
+                        turn,
+                        &context.channel,
+                        TurnStatus::Failed,
+                        Some(TurnError {
+                            code: "server_error".into(),
+                            message: "Session execution failed.".into(),
+                        }),
+                    )
+                    .await;
+                if let Err(error) = failure {
+                    tracing::warn!(%error, "cannot persist failed session turn");
+                }
+            }
+            Some(Ok(())) => {}
+        }
     }
 
     /// Runs the turn while renewing its execution lease. A lost lease stops the turn.

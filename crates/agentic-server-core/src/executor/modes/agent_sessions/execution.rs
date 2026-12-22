@@ -10,12 +10,9 @@ use super::runtime::SessionChannel;
 use http::HeaderMap;
 
 use super::{AgentSessionHandler, SessionError, SessionResult};
+use crate::executor::ExecuteRequest;
 use crate::executor::ExecutionContext;
-use crate::executor::engine::{MAX_GATEWAY_TOOL_ROUNDS, execute_prepared};
-use crate::executor::inference::UpstreamHeaders;
-use crate::executor::persist::{TurnOutput, persist};
-use crate::executor::prepare::prepare_execution;
-use crate::executor::rehydrate::rehydrate;
+use crate::executor::engine::MAX_GATEWAY_TOOL_ROUNDS;
 use crate::executor::relay::{RelayLimits, StreamRelay};
 use crate::types::agent_sessions::{
     AgentsRequestPayload, SessionEventData, SessionItem, SessionResource, SessionStatus, SessionTurn,
@@ -260,23 +257,15 @@ impl AgentRequestContext {
     async fn execute(&self, handler: &AgentSessionHandler, offset: usize) -> SessionResult<ResponsePayload> {
         handler.execution_turn(&self.identity).await?;
         let request = RequestPayload::try_from(self.request.clone())?;
-        let ctx = rehydrate(request, &self.exec, None).await?;
-        let (ctx, tools) = prepare_execution(ctx, &self.exec, false).await?;
         let relay = StreamRelay::session(
             self.identity.clone(),
             Arc::clone(&self.channel),
             offset,
             RelayLimits::with_event_bytes(self.exec.responses_config.max_stream_event_bytes),
         );
-        let auth = Some(Arc::new(UpstreamHeaders::Forwarded(self.headers.clone())));
-        let (ctx, payload, tools) = execute_prepared(ctx, tools, &self.exec, auth, relay).await?;
-        persist(
-            ctx,
-            TurnOutput::AgentSession(&payload, &self.identity),
-            tools,
-            &self.exec,
-        )
-        .await?;
-        Ok(payload)
+        Ok(ExecuteRequest::new(request, Arc::clone(&self.exec))
+            .with_upstream_headers(self.headers.clone())
+            .run_agent_session(relay, &self.identity)
+            .await?)
     }
 }

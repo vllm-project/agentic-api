@@ -46,22 +46,13 @@ pub async fn rehydrate(
     exec_ctx: &ExecutionContext,
     session: Option<&ResponseSession>,
 ) -> ExecutorResult<RequestContext> {
-    if request.session_id.is_some() {
-        if session.is_some() || request.previous_response_id.is_some() || request.conversation.is_some() {
-            return Err(ExecutorError::InvalidRequest(
-                "agent session history cannot be combined with response or conversation continuation".into(),
-            ));
-        }
-        return rehydrate_agent_history(request, exec_ctx).await;
-    }
     let continuation = session
         .map(|session| session.begin(request.previous_response_id.as_deref()))
         .transpose()?;
     rehydrate_with_continuation(request, exec_ctx, continuation).await
 }
 
-/// Rehydrate Responses history with a continuation already admitted by the WebSocket session.
-/// Agents history is dispatched separately by [`rehydrate`].
+/// Rehydrate Responses or Agents session history with a continuation already admitted by the WebSocket session.
 #[tracing::instrument(name = "agentic.rehydrate", skip_all, fields(
     agentic.rehydrate.source = super::telemetry::stages::StateSource::from_request(&request).as_str()
 ))]
@@ -99,16 +90,27 @@ pub(crate) async fn rehydrate_with_continuation(
 
         let conversation = ctx.original_request.conversation.is_some();
         let previous = ctx.original_request.previous_response_id.is_some();
+        let agent_session = ctx.original_request.session_id.is_some();
         if conversation && previous {
             return Err(ExecutorError::InvalidRequest(
                 "provide only one of conversation or previous_response_id".into(),
             ));
         }
+        if agent_session && (conversation || previous || ctx.continuation.is_some()) {
+            return Err(ExecutorError::InvalidRequest(
+                "agent session history cannot be combined with response or conversation continuation".into(),
+            ));
+        }
         let snapshot = OptionFuture::from(conversation.then(|| exec_ctx.conv_handler.rehydrate(&ctx)))
             .await
             .transpose()?;
-        match exec_ctx.resp_handler.rehydrate(&mut ctx, snapshot).await? {
-            Some(checkpoint) if conversation => from_conversation(&mut ctx, checkpoint, exec_ctx)?,
+        let loaded = if agent_session {
+            Some(exec_ctx.agent_sessions.rehydrate(&ctx).await?)
+        } else {
+            exec_ctx.resp_handler.rehydrate(&mut ctx, snapshot).await?
+        };
+        match loaded {
+            Some(checkpoint) if conversation || agent_session => from_conversation(&mut ctx, checkpoint, exec_ctx)?,
             loaded if previous => from_response(&mut ctx, loaded, exec_ctx)?,
             _ => from_responses(&mut ctx)?,
         }
@@ -133,38 +135,6 @@ pub(crate) async fn rehydrate_with_continuation(
         ctx.enriched_request.input.validate()?;
         validate_multi_agent_request(&ctx.enriched_request)?;
         validate_computer_output_declared(&ctx)?;
-        Ok(ctx)
-    })
-    .await;
-    timer.finish_result(&rehydrated);
-    rehydrated
-}
-
-/// Load session-owned public history through the agent mode and prepare the shared inference context.
-async fn rehydrate_agent_history(
-    request: RequestPayload,
-    exec_ctx: &ExecutionContext,
-) -> ExecutorResult<RequestContext> {
-    let timer = exec_ctx.metrics.stage(Stage::Rehydrate);
-    let rehydrated = Box::pin(async move {
-        exec_ctx.validate_supported_parameters(&request)?;
-        validate_multi_agent_request(&request)?;
-        request.max_tool_calls_limit()?;
-        request.input.validate()?;
-        let mut ctx = RequestContext {
-            new_input_items: request.input.clone().into_canonical_items(),
-            ..RequestContext::fresh(request.clone(), request, uuid7_str("resp_"))
-        };
-        let history = exec_ctx.agent_sessions.rehydrate(&ctx).await?;
-        from_conversation(&mut ctx, history, exec_ctx)?;
-        exec_ctx
-            .gateway_executors
-            .apply_configured_mcp_defaults(ctx.enriched_request.tools.as_deref_mut());
-        exec_ctx
-            .gateway_executors
-            .validate_declarations(ctx.enriched_request.tool_declarations().as_deref())?;
-        ctx.enriched_request.input.validate()?;
-        validate_multi_agent_request(&ctx.enriched_request)?;
         Ok(ctx)
     })
     .await;

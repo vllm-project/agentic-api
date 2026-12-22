@@ -96,6 +96,16 @@ where
         .bind(session).fetch_all(executor).await
 }
 
+/// Whether any request still queues input.
+pub(crate) async fn has_queued_input(pool: &DbPool, session: &str) -> DbResult<bool> {
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agent_session_requests WHERE session_id = $1 AND payload IS NOT NULL")
+            .bind(session)
+            .fetch_one(pool)
+            .await?;
+    Ok(count != 0)
+}
+
 /// Messages held until a turn's tool results arrive, in arrival order.
 pub(crate) async fn held(pool: &DbPool, session: &str) -> DbResult<Vec<AgentSessionRequest>> {
     sqlx::query_as("SELECT id, payload, held, cancel_turn_id FROM agent_session_requests WHERE session_id = $1 AND held = 1 ORDER BY id")
