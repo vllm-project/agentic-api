@@ -1,0 +1,187 @@
+//! Agents tool declarations lower into the existing Responses tool registry.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+
+use super::requests::SessionRequestError;
+use crate::types::tools::{
+    DomainFilters, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpResultFormat, McpToolParam, ResponsesTool,
+    WebSearchContextSize, WebSearchToolParam, WebSearchUserLocation,
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentTool {
+    Function(FunctionToolParam),
+    WebSearch(AgentWebSearch),
+    Mcp(AgentMcp),
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WebSearchMode {
+    Disabled,
+    Cached,
+    #[default]
+    Live,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentWebSearch {
+    #[serde(default)]
+    pub mode: WebSearchMode,
+    #[serde(default = "medium_context")]
+    pub context_size: WebSearchContextSize,
+    pub allowed_domains: Option<Vec<String>>,
+    pub location: Option<AgentLocation>,
+}
+
+fn medium_context() -> WebSearchContextSize {
+    WebSearchContextSize::Medium
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentLocation {
+    pub city: Option<String>,
+    pub country: Option<String>,
+    pub region: Option<String>,
+    pub timezone: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentMcp {
+    pub server_label: String,
+    pub credential_id: Option<String>,
+    pub transport: AgentMcpTransport,
+    #[serde(default)]
+    pub request_metadata: Map<String, Value>,
+    pub allowed_tools: Option<Vec<String>>,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub connection_origin: McpConnectionOrigin,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum McpConnectionOrigin {
+    #[default]
+    Service,
+    Environment,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AgentMcpTransport {
+    Http {
+        server_url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        authorization: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        headers: Option<HashMap<String, String>>,
+    },
+}
+
+impl AgentTool {
+    /// # Errors
+    /// Returns an error when the tool requires an unsupported execution capability.
+    pub fn validate(&self, index: usize) -> Result<(), SessionRequestError> {
+        if matches!(self, Self::Function(function) if function.description.is_none()) {
+            let param = format!("agent.tools[{index}].description");
+            return Err(SessionRequestError {
+                kind: "invalid_request_error".into(),
+                code: "missing_required_parameter".into(),
+                message: format!("Missing required parameter: '{param}'."),
+                param: Some(param),
+            });
+        }
+        let unsupported = match self {
+            Self::Function(function)
+                if function.async_execution == Some(true) || function.defer_loading == Some(true) =>
+            {
+                Some("Deferred and asynchronous session functions are not supported yet.")
+            }
+            Self::WebSearch(search) if search.mode != WebSearchMode::Live => {
+                Some("Session web search currently supports mode='live' only.")
+            }
+            Self::Mcp(mcp) if mcp.connection_origin != McpConnectionOrigin::Service => {
+                Some("MCP connections through a session environment are not supported yet.")
+            }
+            Self::Mcp(mcp) if mcp.credential_id.is_some() => Some("Session vault credentials are not supported yet."),
+            Self::Mcp(mcp) if !mcp.request_metadata.is_empty() => {
+                Some("Session MCP request_metadata is not supported yet.")
+            }
+            Self::Mcp(mcp) if matches!(&mcp.transport, AgentMcpTransport::Http { authorization, headers, .. } if authorization.is_some() || headers.is_some()) => {
+                Some("Session MCP inline credentials are not supported yet.")
+            }
+            Self::Mcp(mcp) if !mcp.required => Some("Session MCP currently requires required=true."),
+            _ => None,
+        };
+        if let Some(message) = unsupported {
+            let mut error = SessionRequestError::invalid(message, Some("agent.tools"));
+            error.code = "unsupported_value".into();
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[must_use]
+    pub fn with_defaults(mut self) -> Self {
+        if let Self::Function(function) = &mut self {
+            function.defer_loading.get_or_insert(false);
+            function.async_execution.get_or_insert(false);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn responses(&self) -> ResponsesTool {
+        match self {
+            Self::Function(function) => ResponsesTool::Function(function.clone()),
+            Self::WebSearch(search) => ResponsesTool::WebSearch(WebSearchToolParam {
+                search_context_size: Some(search.context_size),
+                filters: search.allowed_domains.as_ref().map(|domains| DomainFilters {
+                    allowed_domains: Some(domains.clone()),
+                    blocked_domains: None,
+                }),
+                user_location: search.location.as_ref().map(|location| WebSearchUserLocation {
+                    type_: Some("approximate".into()),
+                    city: location.city.clone(),
+                    country: location.country.clone(),
+                    region: location.region.clone(),
+                    timezone: location.timezone.clone(),
+                }),
+                ..WebSearchToolParam::default()
+            }),
+            Self::Mcp(mcp) => {
+                let AgentMcpTransport::Http {
+                    server_url,
+                    authorization,
+                    headers,
+                } = &mcp.transport;
+                ResponsesTool::Mcp(McpToolParam {
+                    server_label: mcp.server_label.clone(),
+                    server_url: Some(server_url.clone()),
+                    authorization: authorization.clone(),
+                    headers: headers.clone(),
+                    allowed_tools: mcp.allowed_tools.clone(),
+                    require_approval: Some(McpApprovalPolicy::Mode(McpApprovalMode::Never)),
+                    result_format: McpResultFormat::Structured,
+                    ..McpToolParam::default()
+                })
+            }
+        }
+    }
+}

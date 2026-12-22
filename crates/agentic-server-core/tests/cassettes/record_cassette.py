@@ -95,6 +95,7 @@ RECORDED_HEADERS = {
     "accept",
     "x-run-id",
     "openai-beta",
+    "idempotency-key",
 }
 
 
@@ -267,7 +268,10 @@ async def proxy_request(request: Request, path: str) -> Response:
         k: v for k, v in request.headers.items() if k.lower() not in {"host", RECORDING_TURN_HEADER}
     }
 
-    streamed_retrieval = request.method == "GET" and request.query_params.get("stream") == "true"
+    streamed_retrieval = request.method == "GET" and (
+        request.query_params.get("stream") == "true"
+        or "text/event-stream" in request.headers.get("accept", "")
+    )
     if streamed_retrieval or (isinstance(parsed_body, dict) and parsed_body.get("stream", False)):
 
         async def _stream() -> AsyncGenerator[str, None]:
@@ -287,7 +291,7 @@ async def proxy_request(request: Request, path: str) -> Response:
                     _append_turn(output_file, turn, ordered=sent_turn is not None)
                     print(f"  [recorded turn {turn_num} -> {output_file.name}]")
 
-                if response.status_code != 200 or not content_type.startswith("text/event-stream"):
+                if not response.is_success or _media_type(content_type) != "text/event-stream":
                     chunk_str = (await response.aread()).decode()
                     try:
                         turn["response"]["body"] = json.loads(chunk_str)

@@ -110,7 +110,7 @@ struct XargsView {
 /// Until tenants are modeled (#107), a verified OIDC principal owns its
 /// sessions; everything else shares the default tenant. A client header never
 /// chooses the tenant.
-fn session_tenant(extensions: &Extensions) -> SessionTenant<'_> {
+pub(super) fn session_tenant(extensions: &Extensions) -> SessionTenant<'_> {
     extensions
         .get::<AuthenticatedPrincipal>()
         .map_or(SessionTenant::Default, |principal| SessionTenant::Principal {

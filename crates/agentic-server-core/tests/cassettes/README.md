@@ -1526,3 +1526,39 @@ record_compaction basic basic
 record_compaction tool-prior-compaction tool-prior
 record_compaction followup followup
 ```
+
+## Agents Sessions
+
+`record_agent_sessions.py` records conversation-only Agents sessions through this same
+proxy. Streaming creation returns 201; streaming GET subscriptions use `Accept` or the
+`stream` query parameter. The recorder retains `Idempotency-Key` and keeps failed captures
+as `.yaml.tmp`. Successful captures atomically replace their named scenario within a group,
+preserving the group's other scenarios. Each turn carries a `scenario` label alongside its
+captured request and response; `filename: tN` numbers requests within the combined file.
+
+There are four groups, each with an OpenAI and gateway YAML:
+
+| Group | Scenarios |
+| --- | --- |
+| `lifecycle` | lifecycle, history, initial-input, controls |
+| `streaming` | stream, disconnect, stream-options, reasoning |
+| `tools` | tools, tools-stream, tool-error, tools-cancel, web-search, mcp |
+| `validation` | validation |
+
+```bash
+# OPENAI_API_KEY must be set in the environment.
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py --provider openai --scenario all
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
+  --provider gateway --base-url http://localhost:9026 --model Qwen/Qwen2.5-7B-Instruct --scenario all
+```
+
+`--scenario all` records all fifteen scenarios. Use `--group tools` to refresh all tool
+cases or `--scenario mcp` to refresh only MCP within `sessions-tools-PROVIDER.yaml`.
+Web search requires the gateway's configured search
+provider credentials; MCP uses the public OpenAI developer documentation server; start the test gateway with
+`AGENTIC_MCP_ALLOWED_HOSTS=developers.openai.com`. The
+recorder polls asynchronous status directly without adding polling noise to fixtures.
+Every created session is deleted in a `finally` block. Use one writer per provider and
+output directory; use `--proxy-port` to record different providers concurrently. These fixtures are real captures, not
+hand-authored expectations. The HTTP regression tests consume OpenAI validation and
+client-tool/history fixtures while executing against a mock Responses upstream.

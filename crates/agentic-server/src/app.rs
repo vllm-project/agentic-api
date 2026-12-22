@@ -19,7 +19,7 @@ use agentic_core::proxy::ProxyState;
 
 use crate::auth::api_key::require_api_key;
 use crate::auth::{ANTHROPIC_COUNT_TOKENS_PATH, ANTHROPIC_MESSAGES_PATH, OidcAuthenticator, require_oidc};
-use crate::handler::http::file_search;
+use crate::handler::http::{agent_sessions, file_search};
 use crate::handler::{
     cancel_response, chat_completions, compact_response, completions, count_tokens, create_conversation, create_item,
     delete_conversation, delete_item, delete_response, embeddings, health, list_input_items, list_items, messages,
@@ -411,7 +411,8 @@ pub fn build_router_with_auth(
         .route(
             "/v1/conversations/{conversation_id}/items/{item_id}",
             get(retrieve_item).delete(delete_item),
-        );
+        )
+        .merge(agent_sessions::router());
     if authenticator.is_none()
         && let Some(key) = state.openai_api_key.as_ref().filter(|key| !key.is_empty())
     {

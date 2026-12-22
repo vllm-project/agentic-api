@@ -1,4 +1,9 @@
+use crate::types::tools::McpResultFormat;
 mod connection;
+mod result;
+use result::format_result;
+#[cfg(test)]
+use result::mcp_tool_result_text;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -9,6 +14,7 @@ use rmcp::model::{Tool, ToolAnnotations};
 use serde_json::{Map, Value};
 
 use crate::tool::declaration::ToolDeclaration;
+#[cfg(test)]
 use crate::tool::handler::MAX_GATEWAY_TOOL_OUTPUT_BYTES;
 use crate::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput, ToolType};
 use crate::types::io::input::internal_mcp_tool_name;
@@ -17,7 +23,7 @@ use crate::types::io::output::{
 };
 use crate::types::io::{FunctionTool, FunctionToolType, ResponsesInput};
 use crate::types::tools::{McpApprovalMode, McpApprovalPolicy, McpDiscoveredToolParam, McpToolParam};
-use crate::utils::common::{deserialize_from_str, deserialize_from_str_opt, serialize_to_string, stable_name_hash};
+use crate::utils::common::{deserialize_from_str, deserialize_from_str_opt, stable_name_hash};
 use crate::utils::uuid7_str;
 
 use super::{McpClient, McpError};
@@ -73,6 +79,7 @@ pub(crate) fn started_list_tools_output_item(item: &McpListTools) -> OutputItem 
 /// metadata stored on `McpToolParam` into model-visible function tools.
 pub struct McpHandler {
     connection: McpConnection,
+    result_format: McpResultFormat,
 }
 
 #[derive(Clone)]
@@ -88,6 +95,11 @@ pub(crate) struct McpServerToolSet {
 }
 
 impl McpHandler {
+    pub(crate) fn with_result_format(mut self, format: McpResultFormat) -> Self {
+        self.result_format = format;
+        self
+    }
+
     /// Reuse successful discovery while it is in context, including an empty listing. Current authorization
     /// filters the cached tools when building handlers; widening it does not invalidate the discovery snapshot.
     pub(crate) fn reusable_listing(history: &ResponsesInput, param: &McpToolParam) -> Option<McpListTools> {
@@ -192,7 +204,10 @@ impl McpHandler {
         }
         let Some(listing) = listing else {
             let client = Arc::clone(handler.connection.client(server_label).await?);
-            let handlers = Self::discovered_tool_handlers(server_label, client, allowed_tools).await?;
+            let mut handlers = Self::discovered_tool_handlers(server_label, client, allowed_tools).await?;
+            for discovered in &mut handlers {
+                discovered.handler = Arc::clone(handler);
+            }
             return Ok(Self::server_tool_set_from_handlers(server_label, handlers));
         };
         let tools = listing
@@ -334,10 +349,11 @@ impl GatewayExecutor for McpHandler {
         let arguments = arguments.to_owned();
         let server_label = params.server_label.clone();
         let tool_name = params.tool_name.clone();
+        let result_format = self.result_format;
 
         Box::pin(async move {
             let client = self.connection.client(&server_label).await?;
-            let output = execute_tool_call(client, &server_label, &tool_name, &arguments).await?;
+            let output = execute_tool_call(client, &server_label, &tool_name, &arguments, result_format).await?;
 
             Ok(ToolOutput::success(call_id, output))
         })
@@ -373,6 +389,7 @@ async fn execute_tool_call(
     server_label: &str,
     mcp_tool_name: &str,
     arguments: &str,
+    result_format: McpResultFormat,
 ) -> Result<String, ToolError> {
     let args = parse_tool_arguments(arguments)?;
 
@@ -381,7 +398,7 @@ async fn execute_tool_call(
         .await
         .map_err(|error| ToolError::Execution(format!("tools/call failed for MCP server '{server_label}': {error}")))?;
 
-    mcp_tool_result_text(&result)
+    format_result(&result, result_format)
 }
 
 fn parse_tool_arguments(arguments: &str) -> Result<Map<String, Value>, ToolError> {
@@ -393,50 +410,6 @@ fn parse_tool_arguments(arguments: &str) -> Result<Map<String, Value>, ToolError
         ));
     };
     Ok(arguments)
-}
-
-fn mcp_tool_result_text(result: &rmcp::model::CallToolResult) -> Result<String, ToolError> {
-    let mut text = String::new();
-    for part in result
-        .content
-        .iter()
-        .filter_map(|content| content.as_text().map(|text| text.text.as_str()))
-    {
-        let separator_bytes = usize::from(!text.is_empty());
-        ensure_mcp_output_size(text.len().saturating_add(separator_bytes).saturating_add(part.len()))?;
-        if separator_bytes == 1 {
-            text.push('\n');
-        }
-        text.push_str(part);
-    }
-    let output = if !text.is_empty() {
-        text
-    } else if let Some(structured_content) = &result.structured_content {
-        let output = serialize_to_string(structured_content)
-            .map_err(|error| ToolError::Execution(format!("failed to serialize MCP structured content: {error}")))?;
-        ensure_mcp_output_size(output.len())?;
-        output
-    } else {
-        let output = serialize_to_string(&result.content)
-            .map_err(|error| ToolError::Execution(format!("failed to serialize MCP tool content: {error}")))?;
-        ensure_mcp_output_size(output.len())?;
-        output
-    };
-
-    if result.is_error == Some(true) {
-        Err(ToolError::Execution(output))
-    } else {
-        Ok(output)
-    }
-}
-
-fn ensure_mcp_output_size(bytes: usize) -> Result<(), ToolError> {
-    if bytes > MAX_GATEWAY_TOOL_OUTPUT_BYTES {
-        return Err(ToolError::Execution(format!(
-            "MCP tool output exceeded {MAX_GATEWAY_TOOL_OUTPUT_BYTES} bytes"
-        )));
-    }
-    Ok(())
 }
 
 pub(crate) fn discovered_mcp_function_tool(param: &McpDiscoveredToolParam) -> FunctionTool {

@@ -1,0 +1,3017 @@
+turns:
+- scenario: tools
+  filename: t1
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+      environment:
+        type: none
+      input: Call get_weather for Paris. Then report the result in one sentence.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: null
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad
+      object: agent.session
+      created_at: 1797848441
+      last_active_at: 1797848441
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_141387ffe4a447c996a9a18620b190631b674152d5c3458ebe
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: tools
+  filename: t2
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: required-action
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 9
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad
+      object: agent.session
+      created_at: 1797848441
+      last_active_at: 1797848441
+      expires_after: null
+      status: requires_action
+      required_actions:
+      - type: function_call
+        turn_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        call_id: exec_2260e47cfedda6682957eb0d506f99afb4032c0bcead37c462
+        name: get_weather
+        arguments:
+          city: Paris
+      error: null
+      agent:
+        id: agent_141387ffe4a447c996a9a18620b190631b674152d5c3458ebe
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: tools
+  filename: t3
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: pending-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_0d04e79dcc3d305c5e83ee4b4f61af5206abd0ee5321fcfcbb
+        turn_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        role: user
+        content:
+        - type: input_text
+          text: Call get_weather for Paris. Then report the result in one sentence.
+        status: completed
+        phase: null
+      first_id: msg_0d04e79dcc3d305c5e83ee4b4f61af5206abd0ee5321fcfcbb
+      last_id: msg_0d04e79dcc3d305c5e83ee4b4f61af5206abd0ee5321fcfcbb
+      has_more: false
+- scenario: tools
+  filename: t4
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: pending-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        object: agent.session.turn
+        session_id: sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad
+        agent_id: agent_141387ffe4a447c996a9a18620b190631b674152d5c3458ebe
+        subagent_id: null
+        status: waiting
+        created_at: 1797848441
+        started_at: 1797848443
+        completed_at: null
+        error: null
+        usage: null
+      first_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+      last_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+      has_more: false
+- scenario: tools
+  filename: t5
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.tool_result
+        turn_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        call_id: exec_2260e47cfedda6682957eb0d506f99afb4032c0bcead37c462
+        success: true
+        output: Paris is sunny, 20 C.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: tool-result
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: tools
+  filename: t6
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 10
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad
+      object: agent.session
+      created_at: 1797848441
+      last_active_at: 1797848452
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_141387ffe4a447c996a9a18620b190631b674152d5c3458ebe
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 15429
+        input_tokens_details:
+          cached_tokens: 7678
+        output_tokens: 51
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 15480
+      review: none
+- scenario: tools
+  filename: t7
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_0d04e79dcc3d305c5e83ee4b4f61af5206abd0ee5321fcfcbb
+        turn_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        role: user
+        content:
+        - type: input_text
+          text: Call get_weather for Paris. Then report the result in one sentence.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0a54201abd525a4f016b28fd7c686887d2bd53080f359d80c9
+        turn_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll check the weather in Paris.
+
+            '
+        status: completed
+        phase: commentary
+      - type: function_call
+        id: exec_2260e47cfedda6682957eb0d506f99afb4032c0bcead37c462
+        turn_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        call_id: exec_2260e47cfedda6682957eb0d506f99afb4032c0bcead37c462
+        name: get_weather
+        arguments:
+          city: Paris
+        status: completed
+      - id: fco_64532a3b6ef476d662d6300b993954790f8cda9269d3c5611f
+        turn_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        type: function_call_output
+        call_id: exec_2260e47cfedda6682957eb0d506f99afb4032c0bcead37c462
+        status: completed
+        output:
+        - type: input_text
+          text: Paris is sunny, 20 C.
+        error: null
+      - type: message
+        id: msg_0a54201abd525a4f016b28fd83c45087d2b2d206e5f55586e3
+        turn_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        role: assistant
+        content:
+        - type: output_text
+          text: Paris is sunny with a temperature of 20°C.
+        status: completed
+        phase: final_answer
+      first_id: msg_0d04e79dcc3d305c5e83ee4b4f61af5206abd0ee5321fcfcbb
+      last_id: msg_0a54201abd525a4f016b28fd83c45087d2b2d206e5f55586e3
+      has_more: false
+- scenario: tools
+  filename: t8
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+        object: agent.session.turn
+        session_id: sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad
+        agent_id: agent_141387ffe4a447c996a9a18620b190631b674152d5c3458ebe
+        subagent_id: null
+        status: completed
+        created_at: 1797848441
+        started_at: 1797848443
+        completed_at: 1797848452
+        error: null
+        usage:
+          input_tokens: 15429
+          input_tokens_details:
+            cached_tokens: 7678
+          output_tokens: 51
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 15480
+      first_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+      last_id: turn_0873a140f6d0a20e806b28fd79d110819cb3cb5d8d0e27be62
+      has_more: false
+- scenario: tools
+  filename: t9
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_0873a140f6d0a20e806b28fd79d100819ca068eb4fd23146ad
+      object: agent.session.deleted
+      deleted: true
+- scenario: tools-stream
+  filename: t10
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+      environment:
+        type: none
+      input: Call get_weather for Paris. Then report the result in one sentence.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: create-stream
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_22e48360ef474be29de393bf57bd90c586db102f06c54e98b5","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","object":"agent.session","created_at":1797849932,"last_active_at":1797849932,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_44d9d26331ea4273a154f185d4b54b4c09161135fa634b858d","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_ac2c1d5d9b17da816756b32449b7b10c05eed13f205af5d0da","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","turn":{"prompt_cache_options":null,"id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","object":"agent.session.turn","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","agent_id":"agent_44d9d26331ea4273a154f185d4b54b4c09161135fa634b858d","subagent_id":null,"status":"queued","created_at":1797849932,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_18201059c8b2d446d88f4e05e16ac062b3913e643cce9785d7","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","output_index":null,"item":{"type":"message","id":"msg_e0aaef41931f677c07334e47695d67abed44b62eaade2a6a7a","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","role":"user","content":[{"type":"input_text","text":"Call
+      get_weather for Paris. Then report the result in one sentence."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_873a2244ecd11ad91ed737f2df2509d4402de14f0af2a704ac","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","object":"agent.session","created_at":1797849932,"last_active_at":1797849932,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_44d9d26331ea4273a154f185d4b54b4c09161135fa634b858d","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_cd7fa7bc3adcdf0051cb876b662215e133a662a7e153dfc93a","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","turn":{"prompt_cache_options":null,"id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","object":"agent.session.turn","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","agent_id":"agent_44d9d26331ea4273a154f185d4b54b4c09161135fa634b858d","subagent_id":null,"status":"in_progress","created_at":1797849932,"started_at":1797849933,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_c68c79c7084397273bef75343a989e2e34495a403fca8a1edc","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","output_index":0,"item":{"type":"message","id":"msg_0507579c5271b417016b29035051a087d2aa5f75515b266759","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","role":"assistant","content":[],"status":"in_progress","phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_2b7008dd4af3b35c59b7769e3ee9b515055959f4867e5488e5","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","item_id":"msg_0507579c5271b417016b29035051a087d2aa5f75515b266759","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_7f2e009e824ea25a253828f033b848f668d1d1a6c0a66a7a61","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","item_id":"msg_0507579c5271b417016b29035051a087d2aa5f75515b266759","output_index":0,"content_index":0,"delta":"I’ll
+      check the weather in Paris.\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_67a28e6ab15c8d6a6b5e057417f10e405fefa2efa7109798ff","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","item_id":"msg_0507579c5271b417016b29035051a087d2aa5f75515b266759","output_index":0,"content_index":0,"text":"I’ll
+      check the weather in Paris.\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_250f1450939f6ab3374aa58baa5a54f07481551777841c9e57","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","item_id":"msg_0507579c5271b417016b29035051a087d2aa5f75515b266759","output_index":0,"content_index":0,"part":{"type":"output_text","text":"I’ll
+      check the weather in Paris.\n"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_764564a42106fa7d181b7c90fd41893a451ecaa783f59752fc","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","output_index":0,"item":{"type":"message","id":"msg_0507579c5271b417016b29035051a087d2aa5f75515b266759","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","role":"assistant","status":"completed","content":[{"type":"output_text","text":"I’ll
+      check the weather in Paris.\n"}],"phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_4d773bd2d56f8766139c87873e9908cce23242274b3beaca8e","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","output_index":1,"item":{"type":"function_call","id":"exec_6925a812d96be4443e35897e2521bf8434398c069a73866696","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","call_id":"exec_6925a812d96be4443e35897e2521bf8434398c069a73866696","name":"get_weather","arguments":{"city":"Paris"},"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.requires_action
+
+      '
+    - 'data: {"type":"agent.session.requires_action","event_id":"evt_8ed6e64618dd16f835d5b8432369a75c3f815cc38efa444727","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","object":"agent.session","created_at":1797849932,"last_active_at":1797849932,"status":"requires_action","required_actions":[{"type":"function_call","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","call_id":"exec_6925a812d96be4443e35897e2521bf8434398c069a73866696","name":"get_weather","arguments":{"city":"Paris"}}],"error":null,"agent":{"id":"agent_44d9d26331ea4273a154f185d4b54b4c09161135fa634b858d","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_fbe42175f32b9fde98d7abe48dc4ffa5694998feaadd634992","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","output_index":1,"item":{"type":"function_call","id":"exec_6925a812d96be4443e35897e2521bf8434398c069a73866696","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","call_id":"exec_6925a812d96be4443e35897e2521bf8434398c069a73866696","name":"get_weather","arguments":{"city":"Paris"},"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_77b531387abcc10aefc5d100f1308063a205cc5a87b305606f","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","output_index":null,"item":{"id":"fco_ee80e673a6669cecf5cc5988c6f71098ca601128355b5139bb","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","type":"function_call_output","call_id":"exec_6925a812d96be4443e35897e2521bf8434398c069a73866696","status":"completed","output":[{"type":"input_text","text":"Paris
+      is sunny, 20 C."}],"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_d03924f751ca38bbba54e41bad00f6bbf0d48dd237390767df","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","object":"agent.session","created_at":1797849932,"last_active_at":1797849937,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_44d9d26331ea4273a154f185d4b54b4c09161135fa634b858d","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_13d131569b6e4f9de5ef0ab112956440963383da8781fbf7e1","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","output_index":2,"item":{"type":"message","id":"msg_0507579c5271b417016b2903527d3087d2b4b275d440bc4f79","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_d432363cb64ab360929582dd6f1245aca07a16f195481cf7e8","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","item_id":"msg_0507579c5271b417016b2903527d3087d2b4b275d440bc4f79","output_index":2,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_3138e106b5ca47623475816b5e12fcea199dae8371cb64b484","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","item_id":"msg_0507579c5271b417016b2903527d3087d2b4b275d440bc4f79","output_index":2,"content_index":0,"delta":"Paris
+      is sunny with a"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_0daddc978c112de658369c173dddb4887bdaaa5f53b403be4b","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","item_id":"msg_0507579c5271b417016b2903527d3087d2b4b275d440bc4f79","output_index":2,"content_index":0,"delta":"
+      temperature of 20°C."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_3bcf7091b864c4a5f33b0a7a26dc655423f91eebf1f46933b2","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","item_id":"msg_0507579c5271b417016b2903527d3087d2b4b275d440bc4f79","output_index":2,"content_index":0,"text":"Paris
+      is sunny with a temperature of 20°C."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_b3ef8f45d6821f37f1ff424fe3c65144ce5144f2b94aa5a7a5","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","item_id":"msg_0507579c5271b417016b2903527d3087d2b4b275d440bc4f79","output_index":2,"content_index":0,"part":{"type":"output_text","text":"Paris
+      is sunny with a temperature of 20°C."}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_8fb14b6eb53bac83e145c924dc9310f0900f0e0dd358a4e3a8","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","output_index":2,"item":{"type":"message","id":"msg_0507579c5271b417016b2903527d3087d2b4b275d440bc4f79","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Paris
+      is sunny with a temperature of 20°C."}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_b044d521c3bcb916d6d07c173bba43763473b72056f9d3cfed","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","turn_id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","turn":{"prompt_cache_options":null,"id":"turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f","object":"agent.session.turn","session_id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","agent_id":"agent_44d9d26331ea4273a154f185d4b54b4c09161135fa634b858d","subagent_id":null,"status":"completed","created_at":1797849932,"started_at":1797849933,"completed_at":1797849938,"error":null,"usage":null},"usage":null}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_af12955afece0cfecc8d711f33e5d7c2d841ccf506aebb227e","session":{"spend_control":{"limit":null,"consumed":1},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873","object":"agent.session","created_at":1797849932,"last_active_at":1797849938,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_44d9d26331ea4273a154f185d4b54b4c09161135fa634b858d","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+- scenario: tools-stream
+  filename: t11
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.tool_result
+        turn_id: turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f
+        call_id: exec_6925a812d96be4443e35897e2521bf8434398c069a73866696
+        success: true
+        output: Paris is sunny, 20 C.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: tool-result
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: tools-stream
+  filename: t12
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_e0aaef41931f677c07334e47695d67abed44b62eaade2a6a7a
+        turn_id: turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f
+        role: user
+        content:
+        - type: input_text
+          text: Call get_weather for Paris. Then report the result in one sentence.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0507579c5271b417016b29035051a087d2aa5f75515b266759
+        turn_id: turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll check the weather in Paris.
+
+            '
+        status: completed
+        phase: commentary
+      - type: function_call
+        id: exec_6925a812d96be4443e35897e2521bf8434398c069a73866696
+        turn_id: turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f
+        call_id: exec_6925a812d96be4443e35897e2521bf8434398c069a73866696
+        name: get_weather
+        arguments:
+          city: Paris
+        status: completed
+      - id: fco_ee80e673a6669cecf5cc5988c6f71098ca601128355b5139bb
+        turn_id: turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f
+        type: function_call_output
+        call_id: exec_6925a812d96be4443e35897e2521bf8434398c069a73866696
+        status: completed
+        output:
+        - type: input_text
+          text: Paris is sunny, 20 C.
+        error: null
+      - type: message
+        id: msg_0507579c5271b417016b2903527d3087d2b4b275d440bc4f79
+        turn_id: turn_0604451b55b2d0b7806b29034c9b7c819c9223b896275b167f
+        role: assistant
+        content:
+        - type: output_text
+          text: Paris is sunny with a temperature of 20°C.
+        status: completed
+        phase: final_answer
+      first_id: msg_e0aaef41931f677c07334e47695d67abed44b62eaade2a6a7a
+      last_id: msg_0507579c5271b417016b2903527d3087d2b4b275d440bc4f79
+      has_more: false
+- scenario: tools-stream
+  filename: t13
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_0604451b55b2d0b7806b29034c9b70819c8bff72dd5d99d873
+      object: agent.session.deleted
+      deleted: true
+- scenario: tool-error
+  filename: t14
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+      environment:
+        type: none
+      input: Call get_weather for Paris. Then report the result in one sentence.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: null
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836
+      object: agent.session
+      created_at: 1797851102
+      last_active_at: 1797851102
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_5a76809348594a4fab7db9aaa25c55f05d187b191cc4496d8f
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: tool-error
+  filename: t15
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: required-action
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 0
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836
+      object: agent.session
+      created_at: 1797851102
+      last_active_at: 1797851102
+      expires_after: null
+      status: requires_action
+      required_actions:
+      - type: function_call
+        turn_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        call_id: exec_f27bd587917cd95fe527981a5be416934472a5b712fdcc3659
+        name: get_weather
+        arguments:
+          city: Paris
+      error: null
+      agent:
+        id: agent_5a76809348594a4fab7db9aaa25c55f05d187b191cc4496d8f
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: tool-error
+  filename: t16
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: pending-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_35d0198cd39b00a70f0576b7fd46dcc38c50696dc874667646
+        turn_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        role: user
+        content:
+        - type: input_text
+          text: Call get_weather for Paris. Then report the result in one sentence.
+        status: completed
+        phase: null
+      first_id: msg_35d0198cd39b00a70f0576b7fd46dcc38c50696dc874667646
+      last_id: msg_35d0198cd39b00a70f0576b7fd46dcc38c50696dc874667646
+      has_more: false
+- scenario: tool-error
+  filename: t17
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: pending-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        object: agent.session.turn
+        session_id: sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836
+        agent_id: agent_5a76809348594a4fab7db9aaa25c55f05d187b191cc4496d8f
+        subagent_id: null
+        status: waiting
+        created_at: 1797851102
+        started_at: 1797851103
+        completed_at: null
+        error: null
+        usage: null
+      first_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+      last_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+      has_more: false
+- scenario: tool-error
+  filename: t18
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.tool_result
+        turn_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        call_id: exec_f27bd587917cd95fe527981a5be416934472a5b712fdcc3659
+        success: false
+        error: weather service unavailable
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: tool-result
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: tool-error
+  filename: t19
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 1
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836
+      object: agent.session
+      created_at: 1797851102
+      last_active_at: 1797851109
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_5a76809348594a4fab7db9aaa25c55f05d187b191cc4496d8f
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: tool-error
+  filename: t20
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_35d0198cd39b00a70f0576b7fd46dcc38c50696dc874667646
+        turn_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        role: user
+        content:
+        - type: input_text
+          text: Call get_weather for Paris. Then report the result in one sentence.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_08f8a2682e8ee1ce016b2907e0fd7887d2a52174908dcc4520
+        turn_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll check the weather in Paris.
+
+            '
+        status: completed
+        phase: commentary
+      - type: function_call
+        id: exec_f27bd587917cd95fe527981a5be416934472a5b712fdcc3659
+        turn_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        call_id: exec_f27bd587917cd95fe527981a5be416934472a5b712fdcc3659
+        name: get_weather
+        arguments:
+          city: Paris
+        status: failed
+      - id: fco_109dc0f52ca14146cd3e9d109701780aa98d943266b6cf4b3a
+        turn_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        type: function_call_output
+        call_id: exec_f27bd587917cd95fe527981a5be416934472a5b712fdcc3659
+        status: failed
+        output: null
+        error: weather service unavailable
+      - type: message
+        id: msg_08f8a2682e8ee1ce016b2907e513c887d295c6773098fb1326
+        turn_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        role: assistant
+        content:
+        - type: output_text
+          text: The weather service is unavailable, so I couldn’t retrieve the current
+            weather in Paris.
+        status: completed
+        phase: final_answer
+      first_id: msg_35d0198cd39b00a70f0576b7fd46dcc38c50696dc874667646
+      last_id: msg_08f8a2682e8ee1ce016b2907e513c887d295c6773098fb1326
+      has_more: false
+- scenario: tool-error
+  filename: t21
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+        object: agent.session.turn
+        session_id: sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836
+        agent_id: agent_5a76809348594a4fab7db9aaa25c55f05d187b191cc4496d8f
+        subagent_id: null
+        status: completed
+        created_at: 1797851102
+        started_at: 1797851103
+        completed_at: 1797851109
+        error: null
+        usage:
+          input_tokens: 15424
+          input_tokens_details:
+            cached_tokens: 15356
+          output_tokens: 57
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 15481
+      first_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+      last_id: turn_0b379b298cbf58e1806b2907de524081a3917187c1b21cb45a
+      has_more: false
+- scenario: tool-error
+  filename: t22
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_0b379b298cbf58e1806b2907de523081a3ae49534e84419836
+      object: agent.session.deleted
+      deleted: true
+- scenario: tools-cancel
+  filename: t23
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+      environment:
+        type: none
+      input: Call get_weather for Paris. Then report the result in one sentence.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: null
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+      object: agent.session
+      created_at: 1797914059
+      last_active_at: 1797914059
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_88dc89422fab445ba47689cb482053c105ae57d071924ddb98
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: tools-cancel
+  filename: t24
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: required-action
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 0
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+      object: agent.session
+      created_at: 1797914059
+      last_active_at: 1797914059
+      expires_after: null
+      status: requires_action
+      required_actions:
+      - type: function_call
+        turn_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        call_id: exec_d6944543a107563f89500ca0a24d5d4ffd3d8d4f34efc1a68d
+        name: get_weather
+        arguments:
+          city: Paris
+      error: null
+      agent:
+        id: agent_88dc89422fab445ba47689cb482053c105ae57d071924ddb98
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: tools-cancel
+  filename: t25
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: pending-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_c06cb967ac2dc6fc3d7f779ef76a0414a800b69bd06c9bcddd
+        turn_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        role: user
+        content:
+        - type: input_text
+          text: Call get_weather for Paris. Then report the result in one sentence.
+        status: completed
+        phase: null
+      first_id: msg_c06cb967ac2dc6fc3d7f779ef76a0414a800b69bd06c9bcddd
+      last_id: msg_c06cb967ac2dc6fc3d7f779ef76a0414a800b69bd06c9bcddd
+      has_more: false
+- scenario: tools-cancel
+  filename: t26
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: pending-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        object: agent.session.turn
+        session_id: sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+        agent_id: agent_88dc89422fab445ba47689cb482053c105ae57d071924ddb98
+        subagent_id: null
+        status: waiting
+        created_at: 1797914059
+        started_at: 1797914060
+        completed_at: null
+        error: null
+        usage: null
+      first_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+      last_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+      has_more: false
+- scenario: tools-cancel
+  filename: t27
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.cancel
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: cancel
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: tools-cancel
+  filename: t28
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: cancelled-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_c06cb967ac2dc6fc3d7f779ef76a0414a800b69bd06c9bcddd
+        turn_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        role: user
+        content:
+        - type: input_text
+          text: Call get_weather for Paris. Then report the result in one sentence.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0021497b5f39acc2016b29fdce1aa887d2b63c5e4d09202842
+        turn_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll check the weather in Paris.
+
+            '
+        status: completed
+        phase: commentary
+      - type: function_call
+        id: exec_d6944543a107563f89500ca0a24d5d4ffd3d8d4f34efc1a68d
+        turn_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        call_id: exec_d6944543a107563f89500ca0a24d5d4ffd3d8d4f34efc1a68d
+        name: get_weather
+        arguments:
+          city: Paris
+        status: failed
+      first_id: msg_c06cb967ac2dc6fc3d7f779ef76a0414a800b69bd06c9bcddd
+      last_id: exec_d6944543a107563f89500ca0a24d5d4ffd3d8d4f34efc1a68d
+      has_more: false
+- scenario: tools-cancel
+  filename: t29
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: cancelled-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        object: agent.session.turn
+        session_id: sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+        agent_id: agent_88dc89422fab445ba47689cb482053c105ae57d071924ddb98
+        subagent_id: null
+        status: cancelled
+        created_at: 1797914059
+        started_at: 1797914060
+        completed_at: 1797914067
+        error: null
+        usage:
+          input_tokens: 7681
+          input_tokens_details:
+            cached_tokens: 7678
+          output_tokens: 41
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 7722
+      first_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+      last_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+      has_more: false
+- scenario: tools-cancel
+  filename: t30
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Do not call any tools. Reply with OK.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: tools-cancel
+  filename: t31
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 1
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+      object: agent.session
+      created_at: 1797914059
+      last_active_at: 1797914074
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_88dc89422fab445ba47689cb482053c105ae57d071924ddb98
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 15487
+        input_tokens_details:
+          cached_tokens: 15356
+        output_tokens: 46
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 15533
+      review: none
+- scenario: tools-cancel
+  filename: t32
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_c06cb967ac2dc6fc3d7f779ef76a0414a800b69bd06c9bcddd
+        turn_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        role: user
+        content:
+        - type: input_text
+          text: Call get_weather for Paris. Then report the result in one sentence.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0021497b5f39acc2016b29fdce1aa887d2b63c5e4d09202842
+        turn_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll check the weather in Paris.
+
+            '
+        status: completed
+        phase: commentary
+      - type: function_call
+        id: exec_d6944543a107563f89500ca0a24d5d4ffd3d8d4f34efc1a68d
+        turn_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        call_id: exec_d6944543a107563f89500ca0a24d5d4ffd3d8d4f34efc1a68d
+        name: get_weather
+        arguments:
+          city: Paris
+        status: failed
+      - type: message
+        id: msg_9d08a80a91a2ecc09681d5c1eb3e5800e814d97f8f2df11e8a
+        turn_id: turn_05ca7cab1d3694f4806b29fdd831b881a1b1acc878c5f4ca08
+        role: user
+        content:
+        - type: input_text
+          text: Do not call any tools. Reply with OK.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0021497b5f39acc2016b29fdda1dd087d28243af58a37ee463
+        turn_id: turn_05ca7cab1d3694f4806b29fdd831b881a1b1acc878c5f4ca08
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      first_id: msg_c06cb967ac2dc6fc3d7f779ef76a0414a800b69bd06c9bcddd
+      last_id: msg_0021497b5f39acc2016b29fdda1dd087d28243af58a37ee463
+      has_more: false
+- scenario: tools-cancel
+  filename: t33
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_05ca7cab1d3694f4806b29fdd831b881a1b1acc878c5f4ca08
+        object: agent.session.turn
+        session_id: sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+        agent_id: agent_88dc89422fab445ba47689cb482053c105ae57d071924ddb98
+        subagent_id: null
+        status: completed
+        created_at: 1797914072
+        started_at: 1797914073
+        completed_at: 1797914074
+        error: null
+        usage:
+          input_tokens: 7806
+          input_tokens_details:
+            cached_tokens: 7678
+          output_tokens: 5
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 7811
+      - prompt_cache_options: null
+        id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+        object: agent.session.turn
+        session_id: sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+        agent_id: agent_88dc89422fab445ba47689cb482053c105ae57d071924ddb98
+        subagent_id: null
+        status: cancelled
+        created_at: 1797914059
+        started_at: 1797914060
+        completed_at: 1797914067
+        error: null
+        usage:
+          input_tokens: 7681
+          input_tokens_details:
+            cached_tokens: 7678
+          output_tokens: 41
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 7722
+      first_id: turn_05ca7cab1d3694f4806b29fdd831b881a1b1acc878c5f4ca08
+      last_id: turn_05ca7cab1d3694f4806b29fdcb7f1081a190fbe033d765136c
+      has_more: false
+- scenario: tools-cancel
+  filename: t34
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_05ca7cab1d3694f4806b29fdcb7f0081a19e7baac9d8acf966
+      object: agent.session.deleted
+      deleted: true
+- scenario: web-search
+  filename: t35
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+        tools:
+        - type: web_search
+      environment:
+        type: none
+      input: Use web search to find serde_json's Rust documentation. Return one short
+        sentence with its URL.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_bc14b3c19a9b4249b75c26191c1926318e62d34b4e364b788d","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","object":"agent.session","created_at":1797850355,"last_active_at":1797850355,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_d25f2eb40d0e42d99e1ca99bc996bf0f6dd70ceb90f9420883","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"web_search","mode":"live","context_size":"medium","allowed_domains":null,"location":null}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_9ab237cb79dfc8e62c04d748c541d6edc92a936c12b6fe8492","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","turn":{"prompt_cache_options":null,"id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","object":"agent.session.turn","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","agent_id":"agent_d25f2eb40d0e42d99e1ca99bc996bf0f6dd70ceb90f9420883","subagent_id":null,"status":"queued","created_at":1797850355,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_416d8cf43696393adba7a5b46539438681257318bd38823461","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","output_index":null,"item":{"type":"message","id":"msg_94b81eab8bf8b820a62794ea4936b6e78037a437c63275d77b","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","role":"user","content":[{"type":"input_text","text":"Use
+      web search to find serde_json''s Rust documentation. Return one short sentence
+      with its URL."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_8fc4adc2913e4c8d891d34038792890e20f75d89e231337e9a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","object":"agent.session","created_at":1797850355,"last_active_at":1797850355,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_d25f2eb40d0e42d99e1ca99bc996bf0f6dd70ceb90f9420883","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"web_search","mode":"live","context_size":"medium","allowed_domains":null,"location":null}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_c2ee66ff0fefd33b256311bae13152745554a79fb60c00578e","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","turn":{"prompt_cache_options":null,"id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","object":"agent.session.turn","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","agent_id":"agent_d25f2eb40d0e42d99e1ca99bc996bf0f6dd70ceb90f9420883","subagent_id":null,"status":"in_progress","created_at":1797850355,"started_at":1797850356,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_f2196c78f0827cbbf5736a0f3c5560340f421f38b178727c88","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","output_index":0,"item":{"type":"message","id":"msg_0c266026140fbd27016b2904f613bc87d29f1430a904d9a0ac","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","role":"assistant","content":[],"status":"in_progress","phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_90f02034f31941868a6a43eca02372e80e9ae541d62582b9d6","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f613bc87d29f1430a904d9a0ac","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_ce8781310bd492e9d9419c9b05145a38b045492ef872c9e964","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f613bc87d29f1430a904d9a0ac","output_index":0,"content_index":0,"delta":"I’ll
+      look up serde_json’s Rust documentation.\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_677714e6066c74eb5e7940c8c6fed53d5068c07bbc968397fc","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f613bc87d29f1430a904d9a0ac","output_index":0,"content_index":0,"text":"I’ll
+      look up serde_json’s Rust documentation.\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_0acf8264e9ac0f46356ac0e0f96b2c6cd4504dd0fe5163b6dc","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f613bc87d29f1430a904d9a0ac","output_index":0,"content_index":0,"part":{"type":"output_text","text":"I’ll
+      look up serde_json’s Rust documentation.\n"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_caad04c2c98f42d75e8c7190259c1718b2f7f183e317b39c80","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","output_index":0,"item":{"type":"message","id":"msg_0c266026140fbd27016b2904f613bc87d29f1430a904d9a0ac","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","role":"assistant","status":"completed","content":[{"type":"output_text","text":"I’ll
+      look up serde_json’s Rust documentation.\n"}],"phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_190bd3d1ed0582567c4ce5ed21d5b376345d0797c36d85e01a","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","output_index":1,"item":{"type":"web_search_call","id":"exec_758b38a19bbaed9a7b8f8a5726cec989320fe0da82aca2274b","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","status":"in_progress","action":{"type":"search","query":"","queries":null}}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_a9379616a189ba23b983fb9ac18ae0cbb0531465333c597da4","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","output_index":1,"item":{"type":"web_search_call","id":"exec_758b38a19bbaed9a7b8f8a5726cec989320fe0da82aca2274b","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","status":"completed","action":{"type":"search","query":"serde_json
+      Rust documentation docs.rs","queries":null}}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_672e05a26b2ffa543e695621ab2a55e030e270083b15487739","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","output_index":2,"item":{"type":"message","id":"msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_d0f33f986fd34b32b2105657442b83cf1e23158f8f97889463","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998","output_index":2,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_ed377e4bc19ba42dcef03d469eb3a2aececc77a197278008ac","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998","output_index":2,"content_index":0,"delta":"The
+      ["}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_c0be46104acc87b6d663966c6369a8ea4d8375bc1513ea6a44","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998","output_index":2,"content_index":0,"delta":"serde_json
+      Rust documentation](https://docs.rs/serde_json)"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_f7d2ee4a804b34dfda085be3edc7977312461d548f7d7d2926","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998","output_index":2,"content_index":0,"delta":"
+      is available on Docs"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_9def0a6a9ba12133f3c8a2c6858ca60d35b64f86d16cae02b7","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998","output_index":2,"content_index":0,"delta":".rs."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_df7dab1d3820ff14a3fc03235ff471d9832a9aed26fa0ad014","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998","output_index":2,"content_index":0,"text":"The
+      [serde_json Rust documentation](https://docs.rs/serde_json) is available on
+      Docs.rs."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_a2209d21cc5944f5eb6ff1a1a8b1405f2fa0dc49af2851fa8c","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","item_id":"msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998","output_index":2,"content_index":0,"part":{"type":"output_text","text":"The
+      [serde_json Rust documentation](https://docs.rs/serde_json) is available on
+      Docs.rs."}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_d63403e350fe175ec24a60398465d0b90cae3172507aa57505","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","output_index":2,"item":{"type":"message","id":"msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","role":"assistant","status":"completed","content":[{"type":"output_text","text":"The
+      [serde_json Rust documentation](https://docs.rs/serde_json) is available on
+      Docs.rs."}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_dc5a58cf375725b55624f82ef0d76873d353dd2d5ba330598d","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","turn_id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","turn":{"prompt_cache_options":null,"id":"turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197","object":"agent.session.turn","session_id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","agent_id":"agent_d25f2eb40d0e42d99e1ca99bc996bf0f6dd70ceb90f9420883","subagent_id":null,"status":"completed","created_at":1797850355,"started_at":1797850356,"completed_at":1797850360,"error":null,"usage":null},"usage":null}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_f052530d41ab5e208f41dac80b1f9db312fdedffdf25d1c71d","session":{"spend_control":{"limit":null,"consumed":19},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15","object":"agent.session","created_at":1797850355,"last_active_at":1797850360,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_d25f2eb40d0e42d99e1ca99bc996bf0f6dd70ceb90f9420883","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"web_search","mode":"live","context_size":"medium","allowed_domains":null,"location":null}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+- scenario: web-search
+  filename: t36
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 19
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15
+      object: agent.session
+      created_at: 1797850355
+      last_active_at: 1797850360
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_d25f2eb40d0e42d99e1ca99bc996bf0f6dd70ceb90f9420883
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: web_search
+          mode: live
+          context_size: medium
+          allowed_domains: null
+          location: null
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: web-search
+  filename: t37
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_94b81eab8bf8b820a62794ea4936b6e78037a437c63275d77b
+        turn_id: turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197
+        role: user
+        content:
+        - type: input_text
+          text: Use web search to find serde_json's Rust documentation. Return one
+            short sentence with its URL.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0c266026140fbd27016b2904f613bc87d29f1430a904d9a0ac
+        turn_id: turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll look up serde_json’s Rust documentation.
+
+            '
+        status: completed
+        phase: commentary
+      - type: web_search_call
+        id: exec_758b38a19bbaed9a7b8f8a5726cec989320fe0da82aca2274b
+        turn_id: turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197
+        status: completed
+        action:
+          type: search
+          query: serde_json Rust documentation docs.rs
+          queries: null
+      - type: message
+        id: msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998
+        turn_id: turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197
+        role: assistant
+        content:
+        - type: output_text
+          text: The [serde_json Rust documentation](https://docs.rs/serde_json) is
+            available on Docs.rs.
+        status: completed
+        phase: final_answer
+      first_id: msg_94b81eab8bf8b820a62794ea4936b6e78037a437c63275d77b
+      last_id: msg_0c266026140fbd27016b2904f7b00c87d2bd2f5b72e926d998
+      has_more: false
+- scenario: web-search
+  filename: t38
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197
+        object: agent.session.turn
+        session_id: sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15
+        agent_id: agent_d25f2eb40d0e42d99e1ca99bc996bf0f6dd70ceb90f9420883
+        subagent_id: null
+        status: completed
+        created_at: 1797850355
+        started_at: 1797850356
+        completed_at: 1797850360
+        error: null
+        usage:
+          input_tokens: 22653
+          input_tokens_details:
+            cached_tokens: 9325
+          output_tokens: 84
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 22737
+      first_id: turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197
+      last_id: turn_0d3f8ce41ebb0dfd806b2904f3243881a185bbe4daf3d74197
+      has_more: false
+- scenario: web-search
+  filename: t39
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_0d3f8ce41ebb0dfd806b2904f3242c81a1b858b4744d435a15
+      object: agent.session.deleted
+      deleted: true
+- scenario: mcp
+  filename: t40
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+        tools:
+        - type: mcp
+          server_label: openai_docs
+          transport:
+            type: http
+            server_url: https://developers.openai.com/mcp
+          allowed_tools:
+          - search_openai_docs
+          required: true
+      environment:
+        type: none
+      input: Use the openai_docs search_openai_docs tool to search for 'Responses
+        API'. Return a short summary with a documentation URL.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_7faea0aa457d4ff5ad467159747e5d75bf543783d06b4ca68a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","object":"agent.session","created_at":1797850411,"last_active_at":1797850411,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_3f06cb4b3d69493ebeffa19360c638d24c61f4cf1b1a42e0a1","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"mcp","server_label":"openai_docs","credential_id":null,"transport":{"type":"http","server_url":"https://developers.openai.com/mcp"},"request_metadata":{},"allowed_tools":["search_openai_docs"],"required":true,"connection_origin":"service"}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_d9b89888af6020b0422afa4c44785bd8575e6e42d4a6636244","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","turn":{"prompt_cache_options":null,"id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","object":"agent.session.turn","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","agent_id":"agent_3f06cb4b3d69493ebeffa19360c638d24c61f4cf1b1a42e0a1","subagent_id":null,"status":"queued","created_at":1797850411,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_3c4b0adfbf4840f42ef50325638d1a78fa72d67803747d15f7","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","output_index":null,"item":{"type":"message","id":"msg_018205ceb7005d29210cfe1ae07038da53383fdeb4c595b1cb","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","role":"user","content":[{"type":"input_text","text":"Use
+      the openai_docs search_openai_docs tool to search for ''Responses API''. Return
+      a short summary with a documentation URL."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_86d56b0b5288423c199de7ffd6fb53d0e96e463ead3245e564","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","object":"agent.session","created_at":1797850411,"last_active_at":1797850411,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_3f06cb4b3d69493ebeffa19360c638d24c61f4cf1b1a42e0a1","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"mcp","server_label":"openai_docs","credential_id":null,"transport":{"type":"http","server_url":"https://developers.openai.com/mcp"},"request_metadata":{},"allowed_tools":["search_openai_docs"],"required":true,"connection_origin":"service"}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_00be7374be3ac45275d1be0774e2e25f8915b4d128171fb4ba","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","turn":{"prompt_cache_options":null,"id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","object":"agent.session.turn","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","agent_id":"agent_3f06cb4b3d69493ebeffa19360c638d24c61f4cf1b1a42e0a1","subagent_id":null,"status":"in_progress","created_at":1797850411,"started_at":1797850413,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_14061f2d5654f936525252307b5f970c24d23ba26480e50a0f","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","output_index":0,"item":{"type":"message","id":"msg_022c0c9e4e13363d016b29052f007487d29d00168e08180e11","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","role":"assistant","content":[],"status":"in_progress","phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_dd68b1b3942059f50e7a82fc83e9a373db63a962f7c56f1ae4","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b29052f007487d29d00168e08180e11","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_27114c4c87cac5a601d97a1a1329b8337aa60e0f0ae1e283f0","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b29052f007487d29d00168e08180e11","output_index":0,"content_index":0,"delta":"I’ll
+      search the OpenAI documentation for the Responses API."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_b8e27db225c94e2fbc12d4bd54c8060b417dde02147afe0902","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b29052f007487d29d00168e08180e11","output_index":0,"content_index":0,"text":"I’ll
+      search the OpenAI documentation for the Responses API."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_7774034fa83e73b94359012be32ceabc09a221b53f0ffa85eb","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b29052f007487d29d00168e08180e11","output_index":0,"content_index":0,"part":{"type":"output_text","text":"I’ll
+      search the OpenAI documentation for the Responses API."}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_804b00641877e6df459c1091d631282ab122a869c3eae80c49","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","output_index":0,"item":{"type":"message","id":"msg_022c0c9e4e13363d016b29052f007487d29d00168e08180e11","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","role":"assistant","status":"completed","content":[{"type":"output_text","text":"I’ll
+      search the OpenAI documentation for the Responses API."}],"phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_b83b250223e02db4b00fdd03f2a5f9e2184aa18b19bd768b7e","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","output_index":1,"item":{"type":"mcp_call","id":"exec_d9d049b6b9819d6096740f6a2baaaef51bb1e209e470fef0fb","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","server_label":"openai_docs","name":"search_openai_docs","arguments":{"limit":3,"query":"Responses
+      API"},"status":"in_progress","output":null,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_35f153912f2300ecc8491e175ffdacecad48f69a7948ac78c2","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","output_index":1,"item":{"type":"mcp_call","id":"exec_d9d049b6b9819d6096740f6a2baaaef51bb1e209e470fef0fb","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","server_label":"openai_docs","name":"search_openai_docs","arguments":{"limit":3,"query":"Responses
+      API"},"status":"completed","output":{"_meta":null,"content":[{"text":"{\"hits\":[{\"url\":\"https://developers.openai.com/cookbook/articles/per_run_spending_controller_responses_api\",\"hierarchy\":{\"lvl0\":\"Documentation\",\"lvl1\":\"Build
+      a per-run spending controller with the Responses API\",\"lvl2\":null,\"lvl3\":null,\"lvl4\":null,\"lvl5\":null,\"lvl6\":null},\"objectID\":\"0-https://developers.openai.com/cookbook/articles/per_run_spending_controller_responses_api\",\"url_without_anchor\":\"https://developers.openai.com/cookbook/articles/per_run_spending_controller_responses_api\",\"anchor\":\"\",\"content\":null,\"type\":\"lvl1\",\"_highlightResult\":{\"hierarchy\":{\"lvl0\":{\"value\":\"Documentation\",\"matchLevel\":\"none\",\"matchedWords\":[]},\"lvl1\":{\"value\":\"Build
+      a per-run spending controller with the <span class=\\\"algolia-docsearch-suggestion--highlight\\\">Responses</span>
+      <span class=\\\"algolia-docsearch-suggestion--highlight\\\">API</span>\",\"matchLevel\":\"full\",\"fullyHighlighted\":false,\"matchedWords\":[\"responses\",\"api\"]}}}},{\"url\":\"https://developers.openai.com/api/docs/guides/migrate-to-responses\",\"url_without_anchor\":\"https://developers.openai.com/api/docs/guides/migrate-to-responses\",\"hierarchy\":{\"lvl0\":\"Documentation\",\"lvl1\":\"Migrate
+      to the Responses API | OpenAI API\",\"lvl2\":null,\"lvl3\":null,\"lvl4\":null,\"lvl5\":null,\"lvl6\":null},\"objectID\":\"0-https://developers.openai.com/api/docs/guides/migrate-to-responses\",\"_highlightResult\":{\"hierarchy\":{\"lvl0\":{\"value\":\"Documentation\",\"matchLevel\":\"none\",\"matchedWords\":[]},\"lvl1\":{\"value\":\"Migrate
+      to the <span class=\\\"algolia-docsearch-suggestion--highlight\\\">Responses</span>
+      <span class=\\\"algolia-docsearch-suggestion--highlight\\\">API</span> | OpenAI
+      <span class=\\\"algolia-docsearch-suggestion--highlight\\\">API</span>\",\"matchLevel\":\"full\",\"fullyHighlighted\":false,\"matchedWords\":[\"responses\",\"api\"]}}},\"anchor\":\"\",\"content\":null,\"type\":\"lvl1\"},{\"anchor\":\"\",\"content\":null,\"type\":\"lvl1\",\"hierarchy\":{\"lvl0\":\"Documentation\",\"lvl1\":\"Use
+      Daybreak in the Responses API | OpenAI API\",\"lvl2\":null,\"lvl3\":null,\"lvl4\":null,\"lvl5\":null,\"lvl6\":null},\"objectID\":\"0-https://developers.openai.com/api/docs/guides/daybreak\",\"_highlightResult\":{\"hierarchy\":{\"lvl0\":{\"value\":\"Documentation\",\"matchLevel\":\"none\",\"matchedWords\":[]},\"lvl1\":{\"value\":\"Use
+      Daybreak in the <span class=\\\"algolia-docsearch-suggestion--highlight\\\">Responses</span>
+      <span class=\\\"algolia-docsearch-suggestion--highlight\\\">API</span> | OpenAI
+      <span class=\\\"algolia-docsearch-suggestion--highlight\\\">API</span>\",\"matchLevel\":\"full\",\"fullyHighlighted\":false,\"matchedWords\":[\"responses\",\"api\"]}}},\"url\":\"https://developers.openai.com/api/docs/guides/daybreak\",\"url_without_anchor\":\"https://developers.openai.com/api/docs/guides/daybreak\"}],\"nbHits\":459,\"page\":0,\"nextCursor\":\"eyJwYWdlIjoxLCJvZmZzZXRzIjpbMF0sImhpdHNQZXJJbmRleCI6M30=\"}","type":"text"}],"structuredContent":null},"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_82dc0e50d216d215ea055243f1d5df55d35a2bbed6a88be7dc","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","output_index":2,"item":{"type":"reasoning","id":"rs_022c0c9e4e13363d016b2905317d8c87d29765ff690126a709","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","summary":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_c5e5cd69ea85c1c2b16aa581b47b8bec951d4a2ff84103a127","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","output_index":2,"item":{"type":"reasoning","id":"rs_022c0c9e4e13363d016b2905317d8c87d29765ff690126a709","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","summary":[],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_f21872f040222dcf562f37bd06258e57efb9a08167052722ea","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","output_index":3,"item":{"type":"message","id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_9b6e2b0f9ce2190179419693c3f8f3d68d8749509ebb5f71ab","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_9342f7a8a466a9a6df980612ac0d0809f39f888a2c0e4d6e48","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"The
+      **Responses API** is OpenAI’s interface for generating"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_60fbbb3582e90a39a0e18b238e94fcac8092c323c01f1eee79","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"
+      model"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_a6724b4c4c142cec35750d5506c5a44d9cbcfcf0da92fb5419","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"
+      responses, supporting"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_2a44c9beb72f52498ce93865693bf3a815b9aacf8f0ed16b87","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"
+      text"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_12e2cf641fcc9853422ac587e8211b99b966b5e0c2e3c6ec46","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"
+      and"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_e968e79cf88433c234bde10613874147a2dcfebd4f0048de83","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"
+      image inputs, multi"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_233384020976904813b901b5bd11fb9ae2bac4a755c69ebb38","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"-turn
+      conversations, and built-in tools such"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_db5730fca0bb23bac06164a9859b425ac997da1af3b1720662","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"
+      as web search and file search"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_8ad0d1bf7cd0b9549852e3e55609121ac93fd288513ea6eda2","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":".\n\nDocumentation:
+      [Responses"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_86d0c38f7186b8a9e4e3c9d5595512a92a33c1fc754285b911","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"
+      API guide"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_92980cf9a744f08175fa37a13082f442de708294084eb66c59","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"](https://developers.openai.com"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_dc79eec60d803ddaf55c842623d4c480fb400a00f50ee79de0","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":"/api/docs/guides/migrate-to-responses"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_668692f1b836cd946413619233a226d3232e3a12de45e50d05","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"delta":")"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_c4105c5ac81089ebd9e0ecd5cc67fb364c869a0d632a7f5ffd","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"text":"The
+      **Responses API** is OpenAI’s interface for generating model responses, supporting
+      text and image inputs, multi-turn conversations, and built-in tools such as
+      web search and file search.\n\nDocumentation: [Responses API guide](https://developers.openai.com/api/docs/guides/migrate-to-responses)"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_58e9e66a8369dd57a9e6532837db78a020baad6619737a30b2","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","item_id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","output_index":3,"content_index":0,"part":{"type":"output_text","text":"The
+      **Responses API** is OpenAI’s interface for generating model responses, supporting
+      text and image inputs, multi-turn conversations, and built-in tools such as
+      web search and file search.\n\nDocumentation: [Responses API guide](https://developers.openai.com/api/docs/guides/migrate-to-responses)"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_14d29f84f2290f05fb521c2ecac1b311f84573c83533a1c38c","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","output_index":3,"item":{"type":"message","id":"msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","role":"assistant","status":"completed","content":[{"type":"output_text","text":"The
+      **Responses API** is OpenAI’s interface for generating model responses, supporting
+      text and image inputs, multi-turn conversations, and built-in tools such as
+      web search and file search.\n\nDocumentation: [Responses API guide](https://developers.openai.com/api/docs/guides/migrate-to-responses)"}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_d5c1c9c87eb49c691e803e3e194d4c79041959f346e9ce7913","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","turn_id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","turn":{"prompt_cache_options":null,"id":"turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99","object":"agent.session.turn","session_id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","agent_id":"agent_3f06cb4b3d69493ebeffa19360c638d24c61f4cf1b1a42e0a1","subagent_id":null,"status":"completed","created_at":1797850411,"started_at":1797850413,"completed_at":1797850418,"error":null,"usage":null},"usage":null}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_5be5bbf9be4aef943cbfc2319cf1f4cca681be7e60abcb6431","session":{"spend_control":{"limit":null,"consumed":13},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046","object":"agent.session","created_at":1797850411,"last_active_at":1797850418,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_3f06cb4b3d69493ebeffa19360c638d24c61f4cf1b1a42e0a1","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[{"type":"mcp","server_label":"openai_docs","credential_id":null,"transport":{"type":"http","server_url":"https://developers.openai.com/mcp"},"request_metadata":{},"allowed_tools":["search_openai_docs"],"required":true,"connection_origin":"service"}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+- scenario: mcp
+  filename: t41
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 13
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046
+      object: agent.session
+      created_at: 1797850411
+      last_active_at: 1797850418
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_3f06cb4b3d69493ebeffa19360c638d24c61f4cf1b1a42e0a1
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: mcp
+          server_label: openai_docs
+          credential_id: null
+          transport:
+            type: http
+            server_url: https://developers.openai.com/mcp
+          request_metadata: {}
+          allowed_tools:
+          - search_openai_docs
+          required: true
+          connection_origin: service
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: mcp
+  filename: t42
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_018205ceb7005d29210cfe1ae07038da53383fdeb4c595b1cb
+        turn_id: turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99
+        role: user
+        content:
+        - type: input_text
+          text: Use the openai_docs search_openai_docs tool to search for 'Responses
+            API'. Return a short summary with a documentation URL.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_022c0c9e4e13363d016b29052f007487d29d00168e08180e11
+        turn_id: turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99
+        role: assistant
+        content:
+        - type: output_text
+          text: I’ll search the OpenAI documentation for the Responses API.
+        status: completed
+        phase: commentary
+      - type: mcp_call
+        id: exec_d9d049b6b9819d6096740f6a2baaaef51bb1e209e470fef0fb
+        turn_id: turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99
+        server_label: openai_docs
+        name: search_openai_docs
+        arguments:
+          limit: 3
+          query: Responses API
+        status: completed
+        output:
+          _meta: null
+          content:
+          - text: '{"hits":[{"url":"https://developers.openai.com/cookbook/articles/per_run_spending_controller_responses_api","hierarchy":{"lvl0":"Documentation","lvl1":"Build
+              a per-run spending controller with the Responses API","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/cookbook/articles/per_run_spending_controller_responses_api","url_without_anchor":"https://developers.openai.com/cookbook/articles/per_run_spending_controller_responses_api","anchor":"","content":null,"type":"lvl1","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Build
+              a per-run spending controller with the <span class=\"algolia-docsearch-suggestion--highlight\">Responses</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">API</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api"]}}}},{"url":"https://developers.openai.com/api/docs/guides/migrate-to-responses","url_without_anchor":"https://developers.openai.com/api/docs/guides/migrate-to-responses","hierarchy":{"lvl0":"Documentation","lvl1":"Migrate
+              to the Responses API | OpenAI API","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/docs/guides/migrate-to-responses","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Migrate
+              to the <span class=\"algolia-docsearch-suggestion--highlight\">Responses</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">API</span> |
+              OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api"]}}},"anchor":"","content":null,"type":"lvl1"},{"anchor":"","content":null,"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Use
+              Daybreak in the Responses API | OpenAI API","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/docs/guides/daybreak","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Use
+              Daybreak in the <span class=\"algolia-docsearch-suggestion--highlight\">Responses</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">API</span> |
+              OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api"]}}},"url":"https://developers.openai.com/api/docs/guides/daybreak","url_without_anchor":"https://developers.openai.com/api/docs/guides/daybreak"}],"nbHits":459,"page":0,"nextCursor":"eyJwYWdlIjoxLCJvZmZzZXRzIjpbMF0sImhpdHNQZXJJbmRleCI6M30="}'
+            type: text
+          structuredContent: null
+        error: null
+      - type: reasoning
+        id: rs_022c0c9e4e13363d016b2905317d8c87d29765ff690126a709
+        turn_id: turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99
+        summary: []
+        status: completed
+      - type: message
+        id: msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca
+        turn_id: turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The **Responses API** is OpenAI’s interface for generating model
+            responses, supporting text and image inputs, multi-turn conversations,
+            and built-in tools such as web search and file search.
+
+
+            Documentation: [Responses API guide](https://developers.openai.com/api/docs/guides/migrate-to-responses)'
+        status: completed
+        phase: final_answer
+      first_id: msg_018205ceb7005d29210cfe1ae07038da53383fdeb4c595b1cb
+      last_id: msg_022c0c9e4e13363d016b290531a8d487d28c8d8a922cde6fca
+      has_more: false
+- scenario: mcp
+  filename: t43
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99
+        object: agent.session.turn
+        session_id: sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046
+        agent_id: agent_3f06cb4b3d69493ebeffa19360c638d24c61f4cf1b1a42e0a1
+        subagent_id: null
+        status: completed
+        created_at: 1797850411
+        started_at: 1797850413
+        completed_at: 1797850418
+        error: null
+        usage:
+          input_tokens: 24349
+          input_tokens_details:
+            cached_tokens: 15569
+          output_tokens: 180
+          output_tokens_details:
+            reasoning_tokens: 9
+          total_tokens: 24529
+      first_id: turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99
+      last_id: turn_07e227ef650c5332806b29052bf1bc8192a9e60b6a4f45fa99
+      has_more: false
+- scenario: mcp
+  filename: t44
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_07e227ef650c5332806b29052bf1a88192a669849c71ce1046
+      object: agent.session.deleted
+      deleted: true

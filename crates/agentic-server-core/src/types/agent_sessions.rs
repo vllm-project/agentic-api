@@ -1,0 +1,147 @@
+//! Managed Agents sessions, distinct from transient Responses continuation sessions.
+
+pub mod config;
+pub mod events;
+mod initial;
+pub mod items;
+pub mod message;
+#[cfg(feature = "openapi")]
+mod openapi;
+pub mod requests;
+pub mod server_items;
+pub mod tools;
+mod validation;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+use crate::types::io::ResponseUsage;
+use crate::types::request_response::PromptCacheOptions;
+use crate::utils::common::{utcnow_str, uuid7_str};
+
+pub use config::{AgentConfiguration, SessionEnvironment};
+pub use events::{SessionEvent, SessionEventData};
+pub use items::{SessionContent, SessionItem};
+pub use requests::{CreateSession, SessionInput, UpdateSession};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStatus {
+    Idle,
+    InProgress,
+    RequiresAction,
+    Failed,
+    BudgetReached,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TurnStatus {
+    Queued,
+    InProgress,
+    Waiting,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionResource {
+    pub id: String,
+    pub object: String,
+    pub created_at: i64,
+    pub last_active_at: i64,
+    pub expires_after: Option<SessionExpiration>,
+    pub status: SessionStatus,
+    pub required_actions: Vec<RequiredAction>,
+    pub error: Option<String>,
+    pub agent: AgentConfiguration,
+    pub environment: SessionEnvironment,
+    pub metadata: BTreeMap<String, String>,
+    pub vault_ids: Vec<String>,
+    pub usage: Option<ResponseUsage>,
+    pub spend_control: SpendControl,
+    pub review: ReviewMode,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewMode {
+    None,
+    AutoReview,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionExpiration {
+    pub anchor: String,
+    pub minutes: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SpendControl {
+    pub limit: Option<u64>,
+    pub consumed: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RequiredAction {
+    FunctionCall {
+        call_id: String,
+        turn_id: String,
+        name: String,
+        arguments: Map<String, Value>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionTurn {
+    pub id: String,
+    pub object: String,
+    pub session_id: String,
+    pub agent_id: String,
+    pub subagent_id: Option<String>,
+    pub status: TurnStatus,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub completed_at: Option<i64>,
+    pub error: Option<TurnError>,
+    pub usage: Option<ResponseUsage>,
+    pub prompt_cache_options: Option<PromptCacheOptions>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TurnError {
+    pub code: String,
+    pub message: String,
+}
+
+impl SessionTurn {
+    #[must_use]
+    pub fn new(session: &SessionResource) -> Self {
+        Self {
+            id: uuid7_str("turn_"),
+            object: "agent.session.turn".into(),
+            session_id: session.id.clone(),
+            agent_id: session.agent.id.clone(),
+            subagent_id: None,
+            status: TurnStatus::Queued,
+            created_at: utcnow_str(),
+            started_at: None,
+            completed_at: None,
+            error: None,
+            usage: None,
+            prompt_cache_options: None,
+        }
+    }
+}

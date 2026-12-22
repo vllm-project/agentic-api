@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::messages_threads::MessagesThreadStore;
+use super::modes::agent_sessions::AgentSessionHandler;
 use crate::config::{Config, ResponsesConfig, SqliteConfig, default_database_url};
 use crate::error::Error;
 use crate::executor::background::BackgroundJobs;
@@ -143,6 +144,7 @@ pub struct ExecutionContext {
     messages_result_key: Option<Arc<MessagesResultKey>>,
     /// Durable Anthropic message threads, independent of Responses objects.
     pub messages_threads: MessagesThreadStore,
+    pub agent_sessions: AgentSessionHandler,
     /// Base URL for the LLM backend, e.g. `"http://localhost:8000"`.
     pub llm_base_url: String,
     /// Maximum wait for the next body chunk in a streaming request, including HTTP error bodies.
@@ -284,6 +286,7 @@ impl ExecutionContext {
         let messages_threads = MessagesThreadStore::new(Arc::clone(&pool));
 
         let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
+        let agent_sessions = AgentSessionHandler::new(Arc::clone(&pool), conv_handler.clone());
         let resp_handler = ResponseHandler::new(ResponseStore::new(pool.clone()));
         let background = BackgroundJobs::new(resp_handler.clone(), cfg.responses.background);
         // Rows whose owner stopped renewing are failed now; live instances keep theirs.
@@ -329,6 +332,7 @@ impl ExecutionContext {
             messages_result_key: settings.messages_result_key.map(Arc::new),
             llm_base_url: cfg.llm_api_base.clone(),
             messages_threads,
+            agent_sessions,
             streaming_timeout: settings.streaming_timeout,
             gateway_scheduler_policy: GatewaySchedulerPolicy::new(cfg.tools.max_concurrent_gateway_calls),
             responses_config: cfg.responses,

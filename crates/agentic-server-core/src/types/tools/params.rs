@@ -184,9 +184,13 @@ impl CustomToolParam {
 }
 
 /// Parameters for a gateway MCP built-in tool declaration.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct McpToolParam {
+    /// Internal presentation selected by an API adapter; clients cannot set it on Responses.
+    #[serde(skip)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub result_format: McpResultFormat,
     /// Request-scoped tool selection, applied before registration.
     #[serde(skip)]
     #[cfg_attr(feature = "openapi", schema(ignore))]
@@ -230,6 +234,14 @@ pub struct McpToolParam {
     #[serde(skip)]
     #[cfg_attr(feature = "openapi", schema(ignore))]
     pub(crate) loaded_tool_names: Option<Vec<String>>,
+}
+
+/// How a gateway MCP call retains its result in canonical history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum McpResultFormat {
+    #[default]
+    Text,
+    Structured,
 }
 
 /// Parameters for a discovered MCP (Model Context Protocol) server tool.

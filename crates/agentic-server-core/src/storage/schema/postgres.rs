@@ -2,99 +2,15 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 63;
-pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 21;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 86;
+pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 32;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
 pub(super) async fn postgres_required_schema_column_count<'e, E>(executor: E) -> DbResult<i64>
 where
     E: sqlx::Executor<'e, Database = sqlx::Any>,
 {
-    sqlx::query_scalar(
-        "WITH required(table_name, column_name, data_type, is_nullable) AS ( \
-             VALUES \
-                 ('conversations', 'id', 'text', 'NO'), \
-                 ('conversations', 'created_at', 'integer', 'NO'), \
-                 ('conversations', 'tenant_id', 'text', 'YES'), \
-                 ('conversations', 'metadata', 'text', 'YES'), \
-                 ('conversations', 'latest_response_id', 'text', 'YES'), \
-                 ('items', 'id', 'text', 'NO'), \
-                 ('items', 'data', 'text', 'NO'), \
-                 ('items', 'public_id', 'text', 'NO'), \
-                 ('items', 'metadata', 'text', 'NO'), \
-                 ('items', 'created_at', 'integer', 'NO'), \
-                 ('items', 'conversation_id', 'text', 'YES'), \
-                 ('items', 'seq', 'integer', 'YES'), \
-                 ('items', 'tenant_id', 'text', 'YES'), \
-                 ('items', 'raw_tokens', 'text', 'YES'), \
-                 ('responses', 'id', 'text', 'NO'), \
-                 ('responses', 'conversation_id', 'text', 'YES'), \
-                 ('responses', 'previous_response_id', 'text', 'YES'), \
-                 ('responses', 'history_item_ids', 'text', 'YES'), \
-                 ('responses', 'snapshot', 'text', 'YES'), \
-                 ('responses', 'metadata', 'text', 'YES'), \
-                 ('responses', 'created_at', 'integer', 'NO'), \
-                 ('responses', 'tenant_id', 'text', 'YES'), \
-                 ('responses', 'raw_tokens', 'text', 'YES'), \
-                 ('responses', 'background_status', 'text', 'YES'), \
-                 ('responses', 'background_owner', 'text', 'YES'), \
-                 ('responses', 'background_lease_expires_at', 'bigint', 'YES'), \
-                 ('file_search_files', 'id', 'text', 'NO'), \
-                 ('file_search_files', 'created_at', 'bigint', 'NO'), \
-                 ('file_search_files', 'data', 'text', 'NO'), \
-                 ('file_search_files', 'content_type', 'text', 'NO'), \
-                 ('file_search_files', 'content_base64', 'text', 'NO'), \
-                 ('file_search_files', 'purpose', 'text', 'NO'), \
-                 ('file_search_blob_cleanup', 'file_id', 'text', 'NO'), \
-                 ('file_search_blob_cleanup', 'owner_token', 'text', 'NO'), \
-                 ('file_search_blob_cleanup', 'intent', 'text', 'NO'), \
-                 ('file_search_blob_cleanup', 'lease_expires_at', 'bigint', 'NO'), \
-                 ('file_search_stores', 'id', 'text', 'NO'), \
-                 ('file_search_stores', 'created_at', 'bigint', 'NO'), \
-                 ('file_search_stores', 'data', 'text', 'NO'), \
-                 ('file_search_stores', 'embedding_identity', 'text', 'NO'), \
-                 ('file_search_stores', 'embedding_dimensions', 'bigint', 'NO'), \
-                 ('file_search_attachments', 'store_id', 'text', 'NO'), \
-                 ('file_search_attachments', 'file_id', 'text', 'NO'), \
-                 ('file_search_attachments', 'created_at', 'bigint', 'NO'), \
-                 ('file_search_attachments', 'usage_bytes', 'bigint', 'NO'), \
-                 ('file_search_attachments', 'storage_bytes', 'bigint', 'NO'), \
-                 ('file_search_attachments', 'data', 'text', 'NO'), \
-                 ('file_search_chunks', 'store_id', 'text', 'NO'), \
-                 ('file_search_chunks', 'file_id', 'text', 'NO'), \
-                 ('file_search_chunks', 'chunk_index', 'bigint', 'NO'), \
-                 ('file_search_chunks', 'data', 'text', 'NO'), \
-                 ('file_search_vec_map', 'id', 'integer', 'NO'), \
-                 ('file_search_vec_map', 'store_id', 'text', 'NO'), \
-                 ('file_search_vec_map', 'file_id', 'text', 'NO'), \
-                 ('file_search_vec_map', 'chunk_index', 'bigint', 'NO'), \
-                 ('file_search_vec_map', 'created_at', 'bigint', 'NO'), \
-                 ('message_threads', 'message_id', 'text', 'NO'), \
-                 ('message_threads', 'owner_hash', 'text', 'NO'), \
-                 ('message_threads', 'checkpoint', 'text', 'YES'), \
-                 ('message_threads', 'state', 'text', 'NO'), \
-                 ('message_threads', 'lease_token', 'text', 'YES'), \
-                 ('message_threads', 'lease_until', 'bigint', 'NO'), \
-                 ('message_threads', 'expires_at', 'bigint', 'NO') \
-         ) \
-         SELECT COUNT(*) \
-         FROM required \
-         JOIN information_schema.columns actual \
-           ON actual.table_name = required.table_name \
-          AND actual.column_name = required.column_name \
-          AND actual.is_nullable = required.is_nullable \
-          AND (actual.data_type = required.data_type \
-               OR (required.data_type = 'integer' AND actual.data_type = 'bigint')) \
-         JOIN pg_class table_relation \
-           ON table_relation.relname = actual.table_name \
-          AND table_relation.relkind IN ('r', 'p') \
-          AND pg_table_is_visible(table_relation.oid) \
-         JOIN pg_namespace table_namespace \
-           ON table_namespace.oid = table_relation.relnamespace \
-          AND table_namespace.nspname = actual.table_schema",
-    )
-    .fetch_one(executor)
-    .await
+    sqlx::query_scalar(REQUIRED_COLUMN_QUERY).fetch_one(executor).await
 }
 
 pub(super) async fn postgres_required_constraint_count<'e, E>(executor: E) -> DbResult<i64>
@@ -110,6 +26,17 @@ where
                  ('message_threads', 'c', 'CHECK ((state = ANY (ARRAY[''ready''::text, ''in_flight''::text, ''consumed''::text])))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''consumed''::text) AND (checkpoint IS NULL)) OR ((state <> ''consumed''::text) AND (checkpoint IS NOT NULL))))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''in_flight''::text) AND (lease_token IS NOT NULL)) OR ((state <> ''in_flight''::text) AND (lease_token IS NULL))))'), \
+                 ('agent_sessions', 'p', 'PRIMARY KEY (id)'), \
+                 ('agent_session_turns', 'p', 'PRIMARY KEY (id)'), \
+                 ('agent_session_items', 'p', 'PRIMARY KEY (id)'), \
+                 ('agent_session_requests', 'p', 'PRIMARY KEY (id)'), \
+                 ('agent_sessions', 'f', 'FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL'), \
+                 ('agent_session_turns', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
+                 ('agent_session_items', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
+                 ('agent_session_items', 'f', 'FOREIGN KEY (turn_id) REFERENCES agent_session_turns(id) ON DELETE CASCADE'), \
+                 ('agent_session_items', 'u', 'UNIQUE (session_id, seq)'), \
+                 ('agent_session_requests', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
+                 ('agent_session_requests', 'u', 'UNIQUE (session_id, request_key)'), \
                  ('conversations', 'p', 'PRIMARY KEY (id)'), \
                  ('items', 'p', 'PRIMARY KEY (id)'), \
                  ('responses', 'p', 'PRIMARY KEY (id)'), \
@@ -208,3 +135,108 @@ pub(super) fn validate_supervisor_schema(
             .into(),
     ))
 }
+
+const REQUIRED_COLUMN_QUERY: &str = "WITH required(table_name, column_name, data_type, is_nullable) AS ( \
+             VALUES \
+                 ('agent_sessions', 'id', 'text', 'NO'), \
+                 ('agent_sessions', 'tenant_id', 'text', 'NO'), \
+                 ('agent_sessions', 'conversation_id', 'text', 'YES'), \
+                 ('agent_sessions', 'created_at', 'bigint', 'NO'), \
+                 ('agent_sessions', 'revision', 'bigint', 'NO'), \
+                 ('agent_sessions', 'deleted', 'bigint', 'NO'), \
+                 ('agent_sessions', 'snapshot', 'text', 'NO'), \
+                 ('agent_session_turns', 'id', 'text', 'NO'), \
+                 ('agent_session_turns', 'session_id', 'text', 'NO'), \
+                 ('agent_session_turns', 'created_at', 'bigint', 'NO'), \
+                 ('agent_session_turns', 'snapshot', 'text', 'NO'), \
+                 ('agent_session_items', 'id', 'text', 'NO'), \
+                 ('agent_session_items', 'session_id', 'text', 'NO'), \
+                 ('agent_session_items', 'turn_id', 'text', 'NO'), \
+                 ('agent_session_items', 'seq', 'bigint', 'NO'), \
+                 ('agent_session_items', 'published', 'bigint', 'NO'), \
+                 ('agent_session_items', 'failed', 'bigint', 'NO'), \
+                 ('agent_session_items', 'tool_error', 'text', 'YES'), \
+                 ('agent_session_requests', 'id', 'text', 'NO'), \
+                 ('agent_session_requests', 'session_id', 'text', 'NO'), \
+                 ('agent_session_requests', 'request_key', 'text', 'NO'), \
+                 ('agent_session_requests', 'payload', 'text', 'YES'), \
+                 ('agent_session_requests', 'cancel_requested', 'bigint', 'NO'), \
+                 ('conversations', 'id', 'text', 'NO'), \
+                 ('conversations', 'created_at', 'integer', 'NO'), \
+                 ('conversations', 'tenant_id', 'text', 'YES'), \
+                 ('conversations', 'metadata', 'text', 'YES'), \
+                 ('conversations', 'latest_response_id', 'text', 'YES'), \
+                 ('items', 'id', 'text', 'NO'), \
+                 ('items', 'data', 'text', 'NO'), \
+                 ('items', 'public_id', 'text', 'NO'), \
+                 ('items', 'metadata', 'text', 'NO'), \
+                 ('items', 'created_at', 'integer', 'NO'), \
+                 ('items', 'conversation_id', 'text', 'YES'), \
+                 ('items', 'seq', 'integer', 'YES'), \
+                 ('items', 'tenant_id', 'text', 'YES'), \
+                 ('items', 'raw_tokens', 'text', 'YES'), \
+                 ('responses', 'id', 'text', 'NO'), \
+                 ('responses', 'conversation_id', 'text', 'YES'), \
+                 ('responses', 'previous_response_id', 'text', 'YES'), \
+                 ('responses', 'history_item_ids', 'text', 'YES'), \
+                 ('responses', 'snapshot', 'text', 'YES'), \
+                 ('responses', 'metadata', 'text', 'YES'), \
+                 ('responses', 'created_at', 'integer', 'NO'), \
+                 ('responses', 'tenant_id', 'text', 'YES'), \
+                 ('responses', 'raw_tokens', 'text', 'YES'), \
+                 ('responses', 'background_status', 'text', 'YES'), \
+                 ('responses', 'background_owner', 'text', 'YES'), \
+                 ('responses', 'background_lease_expires_at', 'bigint', 'YES'), \
+                 ('file_search_files', 'id', 'text', 'NO'), \
+                 ('file_search_files', 'created_at', 'bigint', 'NO'), \
+                 ('file_search_files', 'data', 'text', 'NO'), \
+                 ('file_search_files', 'content_type', 'text', 'NO'), \
+                 ('file_search_files', 'content_base64', 'text', 'NO'), \
+                 ('file_search_files', 'purpose', 'text', 'NO'), \
+                 ('file_search_blob_cleanup', 'file_id', 'text', 'NO'), \
+                 ('file_search_blob_cleanup', 'owner_token', 'text', 'NO'), \
+                 ('file_search_blob_cleanup', 'intent', 'text', 'NO'), \
+                 ('file_search_blob_cleanup', 'lease_expires_at', 'bigint', 'NO'), \
+                 ('file_search_stores', 'id', 'text', 'NO'), \
+                 ('file_search_stores', 'created_at', 'bigint', 'NO'), \
+                 ('file_search_stores', 'data', 'text', 'NO'), \
+                 ('file_search_stores', 'embedding_identity', 'text', 'NO'), \
+                 ('file_search_stores', 'embedding_dimensions', 'bigint', 'NO'), \
+                 ('file_search_attachments', 'store_id', 'text', 'NO'), \
+                 ('file_search_attachments', 'file_id', 'text', 'NO'), \
+                 ('file_search_attachments', 'created_at', 'bigint', 'NO'), \
+                 ('file_search_attachments', 'usage_bytes', 'bigint', 'NO'), \
+                 ('file_search_attachments', 'storage_bytes', 'bigint', 'NO'), \
+                 ('file_search_attachments', 'data', 'text', 'NO'), \
+                 ('file_search_chunks', 'store_id', 'text', 'NO'), \
+                 ('file_search_chunks', 'file_id', 'text', 'NO'), \
+                 ('file_search_chunks', 'chunk_index', 'bigint', 'NO'), \
+                 ('file_search_chunks', 'data', 'text', 'NO'), \
+                 ('file_search_vec_map', 'id', 'integer', 'NO'), \
+                 ('file_search_vec_map', 'store_id', 'text', 'NO'), \
+                 ('file_search_vec_map', 'file_id', 'text', 'NO'), \
+                 ('file_search_vec_map', 'chunk_index', 'bigint', 'NO'), \
+                 ('file_search_vec_map', 'created_at', 'bigint', 'NO'), \
+                 ('message_threads', 'message_id', 'text', 'NO'), \
+                 ('message_threads', 'owner_hash', 'text', 'NO'), \
+                 ('message_threads', 'checkpoint', 'text', 'YES'), \
+                 ('message_threads', 'state', 'text', 'NO'), \
+                 ('message_threads', 'lease_token', 'text', 'YES'), \
+                 ('message_threads', 'lease_until', 'bigint', 'NO'), \
+                 ('message_threads', 'expires_at', 'bigint', 'NO') \
+         ) \
+         SELECT COUNT(*) \
+         FROM required \
+         JOIN information_schema.columns actual \
+           ON actual.table_name = required.table_name \
+          AND actual.column_name = required.column_name \
+          AND actual.is_nullable = required.is_nullable \
+          AND (actual.data_type = required.data_type \
+               OR (required.data_type = 'integer' AND actual.data_type = 'bigint')) \
+         JOIN pg_class table_relation \
+           ON table_relation.relname = actual.table_name \
+          AND table_relation.relkind IN ('r', 'p') \
+          AND pg_table_is_visible(table_relation.oid) \
+         JOIN pg_namespace table_namespace \
+           ON table_namespace.oid = table_relation.relnamespace \
+          AND table_namespace.nspname = actual.table_schema";

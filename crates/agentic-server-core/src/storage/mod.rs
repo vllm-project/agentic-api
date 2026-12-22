@@ -1,6 +1,7 @@
 //! Storage layer for persistence operations.
 
 // Database URL classification and sanitization
+pub mod agent_sessions;
 pub mod backend;
 
 // Strong types for storage operations (newtype pattern)

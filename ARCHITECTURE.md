@@ -617,6 +617,32 @@ every other route answers in the OpenAI format. Both envelopes are typed `Serial
 structs, not ad hoc JSON. Callers add their own headers, such as `WWW-Authenticate` or
 the retry hints. Executor errors keep going through `handler/common.rs`.
 
+### Managed Agents sessions
+
+`handler/http/agent_sessions` implements the conversation-only Agents Sessions transport.
+`ExecutionContext.agent_sessions` is the mode owner. It schedules independently owned
+root-turn tasks and invokes `ExecuteRequest` for every inference continuation; the
+existing Responses engine retains ownership of inference rounds, tool execution,
+rehydration, and output persistence. `SessionProjection` presents normalized Responses
+events with session and turn identifiers. It does not assemble model output or parse SSE
+independently. Client tool results return through the same conversation input path.
+
+Migration `0015_agent_sessions.sql` adds tenant-owned resource snapshots, turn snapshots,
+references to canonical conversation items, and durable pending input/idempotency records.
+Items are not copied into a second history store. Session-only client tool failure metadata
+is attached to references. Initial historical context stays in canonical conversation
+storage; trailing user input becomes the first public session item. A conditional terminal
+transaction publishes output references and completes the turn only when its input queue
+is empty. Deletion removes queued inputs and history while retaining the resource tombstone
+needed for idempotent deletion and the provider's deleted-resource error.
+
+Execution and live delivery are process-local. Task ownership is independent of HTTP
+connections, bounded by an execution semaphore, and joined on shutdown. Each subscriber has
+a bounded event buffer plus the configured maximum serialized event size; lagging readers
+terminate. Pending input admission has entry and payload bounds. Cross-process live-event
+delivery and recovery of active turns after a process crash are not implemented. See the
+[Sessions guide](docs/api/agent-sessions.md) for supported fields and tool restrictions.
+
 ### The hard boundary: no direct storage access
 
 **Nothing in `agentic-server`'s request-handling code (`handler/*`, `app.rs`,

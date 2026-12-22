@@ -1,5 +1,8 @@
 # API Reference
 
+See [Agents sessions](agent-sessions.md) for managed conversation sessions, live events,
+client-tool continuation, and saved turn history.
+
 See [Files, vector stores, and file search](file-search.md) for document ingestion,
 retrieval, and the Responses `file_search` built-in tool.
 

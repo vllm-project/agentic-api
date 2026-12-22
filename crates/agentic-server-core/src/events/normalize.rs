@@ -111,6 +111,8 @@ fn extract_payload(event_type: SSEEventType, json: &Value) -> EventPayload {
         SSEEventType::ContentPartDone => extract_content_part_done(json),
 
         SSEEventType::ContentPartAdded
+        | SSEEventType::ReasoningSummaryPartAdded
+        | SSEEventType::ReasoningSummaryPartDone
         | SSEEventType::ReasoningPartAdded
         | SSEEventType::ReasoningPartDone
         | SSEEventType::FileSearchCallInProgress
