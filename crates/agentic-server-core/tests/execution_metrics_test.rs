@@ -414,7 +414,7 @@ async fn messages_fixture(metrics: &Metrics, responses: Vec<MockResponse>) -> Me
 }
 
 fn messages_request(stream: bool) -> MessagesRequestContext {
-    MessagesRequestContext::from_value(json!({
+    agentic_core::test_support::messages_context(json!({
         "model": "test-model", "max_tokens": 64, "stream": stream,
         "messages": [{"role": "user", "content": "say one word"}]
     }))
@@ -452,6 +452,24 @@ fn messages_sse_clean_eof() -> MockResponse {
         json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
         json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hi"}}),
         json!({"type": "content_block_stop", "index": 0}),
+    ];
+    let mut body = String::new();
+    for event in events {
+        writeln!(body, "event: {}\ndata: {event}\n", event["type"].as_str().unwrap()).unwrap();
+    }
+    MockResponse::Sse(body)
+}
+
+/// A stream that reports usage at `message_start` and then fails with an
+/// upstream `error` event. The client receives no terminal usage, but the round
+/// still made one upstream call.
+fn messages_sse_error_event() -> MockResponse {
+    let events = [
+        json!({"type": "message_start", "message": {
+            "id": "msg_upstream", "type": "message", "role": "assistant", "model": "test-model",
+            "content": [], "stop_reason": null, "stop_sequence": null,
+            "usage": {"input_tokens": 3, "output_tokens": 0, "cache_read_input_tokens": 5}}}),
+        json!({"type": "error", "error": {"type": "overloaded_error", "message": "busy"}}),
     ];
     let mut body = String::new();
     for event in events {
@@ -592,6 +610,45 @@ async fn messages_stream_rejected_before_headers_is_never_delivered() {
             &[("agentic.stage", "inference"), ("error.type", "upstream_status")]
         ),
         1
+    );
+}
+
+#[tokio::test]
+async fn messages_stream_error_event_records_the_failed_round_usage() {
+    let metrics = Metrics::new();
+    let fixture = messages_fixture(&metrics, vec![messages_sse_error_event()]).await;
+
+    let response = run_messages_stream(
+        messages_request(true),
+        Arc::new(ToolRegistry::default()),
+        Arc::clone(&fixture.exec_ctx),
+        fixture.upstream.clone(),
+    )
+    .await
+    .unwrap();
+    let frames: Vec<String> = response.body.collect().await;
+    assert!(frames.iter().any(|frame| frame.contains("event: error")), "{frames:?}");
+
+    let points = metrics.wait_for("finalized execution", finalized).await;
+    assert_messages_finalized_once(&points, "true", "failed", "delivered");
+    let api = ("agentic.api", "messages");
+    assert_eq!(
+        int_histogram_sum(
+            &points,
+            "gen_ai.client.token.usage",
+            &[api, ("gen_ai.token.type", "input")]
+        ),
+        8,
+        "the failing round's message_start usage, including cache reads"
+    );
+    assert_eq!(
+        total(
+            &points,
+            "gen_ai.client.token.usage",
+            &[api, ("gen_ai.token.type", "output")]
+        ),
+        1,
+        "output_tokens 0 was reported, so one zero sample is recorded"
     );
 }
 
@@ -764,7 +821,7 @@ async fn messages_web_fetch_is_a_web_fetch_tool_stage() {
                 agentic_core::config::DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
             ),
         )));
-    let ctx = MessagesRequestContext::from_value(json!({
+    let ctx = agentic_core::test_support::messages_context(json!({
         "model": "test-model", "max_tokens": 64,
         "messages": [{"role": "user", "content": format!("read {url}")}],
         "tools": [{"type": "web_fetch_20250910", "name": "web_fetch"}]
@@ -772,8 +829,8 @@ async fn messages_web_fetch_is_a_web_fetch_tool_stage() {
     .unwrap();
     let mut params = agentic_core::tool::registry_tools(
         ctx.tools(),
-        &exec_ctx.messages_gateway_tools,
-        &exec_ctx.messages_upstream_server_tools,
+        &exec_ctx.messages.gateway_tools,
+        &exec_ctx.messages.upstream_server_tools,
         &[],
     )
     .expect("valid declarations");

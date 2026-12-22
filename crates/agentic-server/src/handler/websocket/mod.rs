@@ -1,5 +1,2 @@
 mod error;
-mod responses;
-
-pub use responses::responses_ws;
-pub(crate) use responses::responses_ws_with_auth;
+pub(crate) mod responses;

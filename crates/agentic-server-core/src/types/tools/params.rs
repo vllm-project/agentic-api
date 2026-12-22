@@ -5,9 +5,9 @@ mod file_search;
 mod openapi;
 pub use file_search::FileSearchToolParam;
 
-use super::domain::DomainFilters;
 use super::mcp_approval::McpApprovalPolicy;
 pub use super::tool_search::{ToolSearchExecution, ToolSearchStatus, ToolSearchToolParam};
+use super::{McpResultFormat, domain::DomainFilters};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -105,6 +105,9 @@ pub enum ResponsesTool {
     CodeInterpreter(CodeInterpreterToolParam),
     #[serde(rename = "shell")]
     Shell(ShellToolParam),
+    /// The client-executed computer tool: the model returns `computer_call` actions the client runs.
+    #[serde(rename = "computer")]
+    Computer(ComputerToolParam),
     #[serde(rename = "namespace")]
     Namespace(CodexNamespaceToolParam),
     /// A freeform tool declaration. Unlike a function tool, calls carry raw
@@ -236,14 +239,6 @@ pub struct McpToolParam {
     pub(crate) loaded_tool_names: Option<Vec<String>>,
 }
 
-/// How a gateway MCP call retains its result in canonical history.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum McpResultFormat {
-    #[default]
-    Text,
-    Structured,
-}
-
 /// Parameters for a discovered MCP (Model Context Protocol) server tool.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpDiscoveredToolParam {
@@ -266,6 +261,18 @@ impl McpToolFilter {
             Self::Allow(names) => names.iter().any(|candidate| candidate == name),
             Self::Deny(names) => !names.iter().any(|candidate| candidate == name),
         }
+    }
+}
+
+impl McpToolParam {
+    /// The discovered tools the model is offered: all of them, or for a server deferred behind hosted tool search
+    /// only those a search has loaded.
+    pub(crate) fn exposed_tools(&self) -> impl Iterator<Item = &McpDiscoveredToolParam> {
+        self.discovered_tools.iter().filter(|tool| {
+            self.loaded_tool_names
+                .as_ref()
+                .is_none_or(|loaded| loaded.contains(&tool.tool_name))
+        })
     }
 }
 
@@ -367,6 +374,18 @@ pub struct ShellToolParam {
     pub extra: HashMap<String, Value>,
 }
 
+/// Parameters for the client-executed computer built-in tool. `OpenAI` defines no fields; any sent are kept as sent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ComputerToolParam {
+    /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub unsupported_async: Option<bool>,
+    #[serde(default, flatten)]
+    pub extra: HashMap<String, Value>,
+}
+
 /// Environment in which shell calls are executed.
 #[non_exhaustive]
 #[derive(Debug, Clone)]
@@ -446,6 +465,28 @@ pub enum CodexNamespaceMember {
 }
 
 impl ResponsesTool {
+    /// Whether this declaration makes any model-visible tool async: an async function or custom tool, or a
+    /// namespace with an async member function.
+    #[must_use]
+    pub fn declares_async(&self) -> bool {
+        match self {
+            Self::Function(param) => param.is_async(),
+            Self::Custom(param) => param.is_async(),
+            Self::Namespace(param) => param.tools.iter().any(|member| match member {
+                CodexNamespaceMember::Function(function) => function.is_async(),
+                CodexNamespaceMember::Unknown => false,
+            }),
+            Self::ToolSearch(_)
+            | Self::Mcp(_)
+            | Self::WebSearch(_)
+            | Self::FileSearch(_)
+            | Self::CodeInterpreter(_)
+            | Self::Shell(_)
+            | Self::Computer(_)
+            | Self::Unknown => false,
+        }
+    }
+
     /// Removes request-scoped MCP state before a tool declaration is persisted
     /// as effective response metadata.
     pub(crate) fn sanitize_for_persistence(&mut self) {

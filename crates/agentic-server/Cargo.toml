@@ -40,7 +40,7 @@ reqwest = { workspace = true, default-features = false, features = ["rustls-tls"
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1"
-subtle = "2.6"
+subtle.workspace = true
 thiserror.workspace = true
 tempfile = "3"
 tokio.workspace = true
@@ -92,3 +92,7 @@ workspace = true
 [[bin]]
 name = "agentic"
 path = "src/bin/agentic.rs"
+
+[[example]]
+name = "export_openapi"
+required-features = ["openapi"]

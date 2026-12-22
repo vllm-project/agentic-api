@@ -2,7 +2,7 @@
 mod replay;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_budget::ExecutorResponseBudget;
-use crate::executor::{ExecutionContext, MessagesRequestContext, ParsedMessagesRequest};
+use crate::executor::{DecodedMessagesBody, ExecutionContext, MessagesRequestContext};
 use crate::tool::registry::MAX_MCP_DISCOVERY_BYTES;
 use crate::tool::{ToolDeclaration, ToolError, ToolRegistry, registry_tools};
 use crate::types::messages::content::KnownContentBlock;
@@ -84,16 +84,15 @@ fn has_raw_mcp_history(raw: &Value) -> bool {
 /// # Errors
 /// Returns local declaration, discovery, replay, and resource-admission failures before forwarding.
 pub async fn prepare_messages_count_tokens(
-    body: &[u8],
+    body: DecodedMessagesBody,
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<Option<Vec<u8>>> {
-    let Some(parsed) = ParsedMessagesRequest::parse_count_tokens(body, &exec_ctx.messages_upstream_server_tools)?
-    else {
+    let Some(parsed) = body.parse_count_tokens(&exec_ctx.messages.upstream_server_tools)? else {
         return Ok(None);
     };
-    let mut ctx = MessagesRequestContext::for_count_tokens(parsed, &exec_ctx.messages_upstream_server_tools)?;
+    let mut ctx = MessagesRequestContext::for_count_tokens(parsed, &exec_ctx.messages.upstream_server_tools)?;
     let registry = ctx.prepare_registry(exec_ctx).await?;
-    ctx.replay_server_tool_blocks(exec_ctx.messages_result_key()?, &registry)?;
+    ctx.replay_server_tool_blocks(exec_ctx.messages.result_key()?, &registry)?;
     ctx.prepared_count_tokens_body()
 }
 
@@ -105,11 +104,11 @@ pub(super) async fn prepare_registry(
     servers: Option<&[McpServer]>,
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<ToolRegistry> {
-    let map = &exec_ctx.messages_gateway_tools;
+    let map = &exec_ctx.messages.gateway_tools;
     let mut tools = registry_tools(
         declared_tools,
         map,
-        &exec_ctx.messages_upstream_server_tools,
+        &exec_ctx.messages.upstream_server_tools,
         if mode == ConnectorMode::Local {
             servers.unwrap_or_default()
         } else {

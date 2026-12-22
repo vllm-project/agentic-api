@@ -28,7 +28,7 @@ async fn create_conversation(exec_ctx: &ExecutionContext) -> String {
         .create("default_tenant", &ConversationMetadata::new(), &[])
         .await
         .expect("create conversation")
-        .conversation_id
+        .id
 }
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cassettes/text_only/conversation");

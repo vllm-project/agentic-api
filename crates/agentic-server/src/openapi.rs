@@ -1,4 +1,5 @@
-// Feature-gated OpenAPI spec assembly and Swagger UI router.
+// Feature-gated OpenAPI metadata and Swagger UI router. Paths come from the
+// same annotated handlers used to register the Axum routes in `app`.
 #![cfg(feature = "openapi")]
 
 use agentic_core::types::io::InOutItem;
@@ -10,58 +11,6 @@ use utoipa::OpenApi;
         title = "vLLM Agentic API",
         description = "Stateful agentic layer for vLLM — OpenAI-compatible Responses API and Anthropic-compatible Messages API.",
         license(name = "Apache-2.0"),
-    ),
-    paths(
-        crate::handler::http::agent_sessions::create,
-        crate::handler::http::agent_sessions::retrieve,
-        crate::handler::http::agent_sessions::update,
-        crate::handler::http::agent_sessions::delete,
-        crate::handler::http::agent_sessions::events,
-        crate::handler::http::agent_sessions::submit,
-        crate::handler::http::agent_sessions::pages::sessions,
-        crate::handler::http::agent_sessions::pages::turns,
-        crate::handler::http::agent_sessions::pages::turn,
-        crate::handler::http::agent_sessions::pages::items,
-        crate::handler::http::agent_sessions::pages::turn_items,
-        crate::handler::http::file_search::upload_file,
-        crate::handler::http::file_search::list_files,
-        crate::handler::http::file_search::get_file,
-        crate::handler::http::file_search::file_content,
-        crate::handler::http::file_search::delete_file,
-        crate::handler::http::file_search::create_vector_store,
-        crate::handler::http::file_search::list_vector_stores,
-        crate::handler::http::file_search::get_vector_store,
-        crate::handler::http::file_search::delete_vector_store,
-        crate::handler::http::file_search::attach_file,
-        crate::handler::http::file_search::list_vector_store_files,
-        crate::handler::http::file_search::get_vector_store_file,
-        crate::handler::http::file_search::detach_file,
-        crate::handler::http::file_search::search,
-        crate::handler::http::audio::transcriptions,
-        crate::handler::http::audio::translations,
-        crate::handler::http::chat_completions::chat_completions,
-        crate::handler::http::chat_completions::completions,
-        crate::handler::http::embeddings::embeddings,
-        crate::handler::http::models::health,
-        crate::handler::http::models::ready,
-        crate::handler::http::models::models,
-        crate::handler::http::models::retrieve_model,
-        crate::handler::http::responses::responses,
-        crate::handler::http::responses::retrieve_response,
-        crate::handler::http::responses::cancel_response,
-        crate::handler::http::responses::delete_response,
-        crate::handler::http::responses::list_input_items,
-        crate::handler::http::responses::compact_response,
-        crate::handler::http::conversations::create_conversation,
-        crate::handler::http::conversations::retrieve_conversation,
-        crate::handler::http::conversations::update_conversation,
-        crate::handler::http::conversations::delete_conversation,
-        crate::handler::http::conversation_items::create_item,
-        crate::handler::http::conversation_items::list_items,
-        crate::handler::http::conversation_items::retrieve_item,
-        crate::handler::http::conversation_items::delete_item,
-        crate::handler::http::messages::messages,
-        crate::handler::http::messages::count_tokens,
     ),
     components(schemas(
         FileUploadRequest,
@@ -128,6 +77,14 @@ use utoipa::OpenApi;
         agentic_core::types::io::ShellCallOutputMessage,
         agentic_core::types::io::ShellCallOutputContent,
         agentic_core::types::io::ShellCallOutcome,
+        agentic_core::types::io::ComputerCall,
+        agentic_core::types::io::ComputerCallOutputMessage,
+        agentic_core::types::io::ComputerCallStatus,
+        agentic_core::types::io::ComputerAction,
+        agentic_core::types::io::ComputerMouseButton,
+        agentic_core::types::io::ComputerPoint,
+        agentic_core::types::io::ComputerSafetyCheck,
+        agentic_core::types::io::ComputerScreenshot,
         agentic_core::types::io::WebSearchCall,
         agentic_core::types::io::WebSearchAction,
         agentic_core::types::io::WebSearchActionSearch,
@@ -178,6 +135,7 @@ use utoipa::OpenApi;
         agentic_core::types::tools::params::CodeInterpreterAutoContainer,
         agentic_core::types::tools::params::CodeInterpreterAutoContainerType,
         agentic_core::types::tools::ShellToolParam,
+        agentic_core::types::tools::ComputerToolParam,
         agentic_core::types::tools::ShellEnvironment,
         agentic_core::types::tools::LocalShellEnvironment,
         agentic_core::types::tools::CodexNamespaceToolParam,
@@ -229,7 +187,22 @@ use utoipa::OpenApi;
         (name = "messages", description = "Anthropic-compatible Messages API"),
     )
 )]
+struct ApiDocBase;
+
 pub struct ApiDoc;
+
+impl OpenApi for ApiDoc {
+    fn openapi() -> utoipa::openapi::OpenApi {
+        let mut spec = ApiDocBase::openapi();
+        spec.merge(crate::app::documented_public_routes().into_openapi());
+        spec.merge(crate::app::documented_protected_routes().into_openapi());
+        spec.merge(crate::app::documented_upstream_routes().into_openapi());
+        spec.merge(crate::app::documented_retrieval_routes().into_openapi());
+        spec.merge(crate::app::documented_file_search_routes().into_openapi());
+        spec.merge(crate::app::documented_model_wildcard_routes().into_openapi());
+        spec
+    }
+}
 
 struct SecurityAddon;
 
@@ -927,7 +900,12 @@ mod tests {
             serde_json::json!({"type": "function", "name": "get_weather"}),
             serde_json::json!({"type": "function", "name": "f", "namespace": "ns"}),
             serde_json::json!({"type": "custom", "name": "apply_patch"}),
+            serde_json::json!({"type": "mcp", "server_label": "docs"}),
+            serde_json::json!({"type": "mcp", "server_label": "docs", "name": "search"}),
             serde_json::json!({"type": "allowed_tools", "mode": "required", "tools": [{"type": "function", "name": "f"}]}),
+            serde_json::json!({
+                "type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "docs"}]
+            }),
             serde_json::json!({"function": {"name": "legacy_fn"}}),
         ];
         for fixture in &tool_choices {

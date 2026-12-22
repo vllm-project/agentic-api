@@ -10,27 +10,25 @@
 //! This adapter judges what is Anthropic-specific about a declaration (tool
 //! version, `citations`, cache settings, `allowed_callers`, `max_uses`), reads
 //! the shared parameters into the tool's typed form, and hands validation of
-//! those parameters and the upstream function schema to the tool's own
-//! `ToolHandler`. The result is written back as the ordinary function-tool
+//! those parameters and the upstream function schema to the shared
+//! tool declaration. The result is written back as the ordinary function-tool
 //! shape vLLM accepts, and `max_uses` becomes the request-wide budget the loops
 //! enforce before dispatching a call.
 
-use serde_json::{Value, json};
+use std::num::NonZeroUsize;
+
+use serde::Deserialize;
+use serde_json::Value;
 
 use crate::executor::{ExecutorError, ExecutorResult};
-use crate::tool::ToolHandler;
-use crate::tool::declaration::web_search_config;
+use crate::tool::declaration::messages_web_declaration;
 use crate::tool::domain_policy::EXCLUSIVE_LISTS_RULE;
-use crate::tool::web_fetch::{self, WebFetchErrorCode, WebFetchHandler};
-use crate::tool::web_search::WebSearchHandler;
-use crate::types::io::FunctionTool;
-use crate::types::messages::request::ToolParam;
-use crate::types::messages::tool_seam::{
-    NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS, NativeToolVersion, is_native_web_fetch_type,
-    tool_result_block,
+use crate::tool::messages::{GatewayToolMap, UpstreamServerTools, is_native_web_fetch_type};
+use crate::tool::web_fetch::{self, WebFetchErrorCode};
+use crate::types::messages::tools::{
+    MessagesNativeTool, MessagesToolFields, NATIVE_WEB_FETCH_VERSIONS, NATIVE_WEB_SEARCH_VERSIONS, NativeToolVersion,
 };
-use crate::types::messages::{GatewayToolResult, UpstreamServerTools};
-use crate::types::tools::WebFetchToolParam;
+use crate::types::messages::{GatewayToolResult, ToolParam};
 use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
 /// One request-wide `max_uses` budget, counted in the tool's unit of use.
@@ -40,10 +38,6 @@ pub(super) struct UseBudget {
 }
 
 impl UseBudget {
-    const fn limited(max_uses: Option<usize>) -> Self {
-        Self { remaining: max_uses }
-    }
-
     /// Admit one call that would perform `uses` uses. The call runs only when
     /// the remaining budget covers all of them; a refused call leaves the
     /// budget untouched, so a later call that fits may still run.
@@ -71,333 +65,150 @@ fn invalid(message: impl Into<String>) -> ExecutorError {
     ExecutorError::InvalidRequest(message.into())
 }
 
-/// The listed version a declaration of `tool_name` names, or a refusal that
-/// lists the supported ones.
-fn declared_version(
-    tool_name: &str,
-    versions: &[NativeToolVersion],
-    tool_type: &str,
-) -> ExecutorResult<NativeToolVersion> {
-    NativeToolVersion::find(versions, Some(tool_type)).ok_or_else(|| {
-        let supported: Vec<&str> = versions.iter().map(|version| version.type_name).collect();
-        invalid(format!(
-            "unsupported {tool_name} tool type '{tool_type}'; supported versions are {}",
-            supported.join(", ")
-        ))
-    })
-}
-
-/// `use_cache` or `response_inclusion` on a version that does not define it is
-/// refused, not ignored.
-fn undefined_setting(version: NativeToolVersion, setting: &str) -> ExecutorError {
-    invalid(format!("{} does not define {setting}", version.type_name))
-}
-
-fn validate_domain_list(tool: &Value, tool_name: &str, field: &str) -> ExecutorResult<()> {
-    let Some(value) = tool.get(field) else {
-        return Ok(());
-    };
-    let valid = value.as_array().is_some_and(|domains| {
-        domains.iter().all(|domain| {
-            domain.as_str().is_some_and(|domain| {
-                let domain = domain.trim();
-                !domain.is_empty()
-                    && !domain.contains("://")
-                    && !domain.starts_with('/')
-                    && !domain.chars().any(char::is_whitespace)
+/// Only settings of gateway-executed native declarations are interpreted. Other
+/// declarations retain the original provider values, even for recognized versions.
+impl MessagesNativeTool {
+    fn setting<'a, T: Deserialize<'a>>(&'a self, name: &str, shape: &str) -> ExecutorResult<Option<T>> {
+        self.fields
+            .extra
+            .get(name)
+            .map(|value| {
+                T::deserialize(value).map_err(|_| invalid(format!("{} {name} must be {shape}", self.fields.name)))
             })
-        })
-    });
-    if valid {
-        Ok(())
-    } else {
-        Err(invalid(format!(
-            "{tool_name} {field} must be an array of non-empty strings"
-        )))
+            .transpose()
     }
-}
 
-/// `allowed_domains` and `blocked_domains` must each be well formed and are
-/// mutually exclusive, as Anthropic documents for every server tool. What an
-/// entry must look like to match anything is the tool layer's rule
-/// (`domain_policy`), applied where the handler validates its declaration.
-fn validate_domain_list_shape(tool: &Value, tool_name: &str) -> ExecutorResult<()> {
-    validate_domain_list(tool, tool_name, "allowed_domains")?;
-    validate_domain_list(tool, tool_name, "blocked_domains")?;
-    let has_entries = |field: &str| {
-        tool.get(field)
-            .and_then(Value::as_array)
-            .is_some_and(|domains| !domains.is_empty())
-    };
-    if has_entries("allowed_domains") && has_entries("blocked_domains") {
-        return Err(invalid(format!("{tool_name} {EXCLUSIVE_LISTS_RULE}")));
-    }
-    Ok(())
-}
-
-/// The gateway calls a server tool only directly, never from code execution,
-/// so a declaration must permit direct calls. The basic versions do unless
-/// `allowed_callers` says otherwise; a dynamic-filtering version's default
-/// caller is code execution, so its declaration has to name `"direct"` itself.
-/// A list that also names a code-execution caller is accepted: the gateway only
-/// ever makes the direct calls it permits.
-fn validate_allowed_callers(tool: &Value, tool_name: &str, version: NativeToolVersion) -> ExecutorResult<()> {
-    let permits_direct = match tool.get("allowed_callers") {
-        None => !version.dynamic_filtering,
-        Some(value) => {
-            let callers = value
-                .as_array()
-                .filter(|callers| callers.iter().all(Value::is_string))
-                .ok_or_else(|| invalid(format!("{tool_name} allowed_callers must be an array of strings")))?;
-            callers.iter().any(|caller| caller.as_str() == Some("direct"))
+    fn domain_list_present(&self, field: &str) -> ExecutorResult<bool> {
+        let shape = "an array of non-empty strings";
+        let domains = self.setting::<Vec<&str>>(field, shape)?.unwrap_or_default();
+        if domains.iter().map(|domain| domain.trim()).any(|domain| {
+            domain.is_empty()
+                || domain.contains("://")
+                || domain.starts_with('/')
+                || domain.chars().any(char::is_whitespace)
+        }) {
+            return Err(invalid(format!("{} {field} must be {shape}", self.fields.name)));
         }
-    };
-    if permits_direct {
-        return Ok(());
+        Ok(!domains.is_empty())
     }
-    let reason = if version.dynamic_filtering {
-        "dynamic filtering calls the tool from code execution, which this gateway does not run"
-    } else {
-        "this gateway calls the tool only directly, never from code execution"
-    };
-    Err(invalid(format!(
-        "{} allowed_callers must include \"direct\": {reason}",
-        version.type_name
-    )))
-}
 
-/// `use_cache` lets a fetch return cached content; no web search version
-/// defines it. The gateway keeps no cache of fetched pages, so either value is
-/// honoured on a version that defines it.
-fn validate_use_cache(tool: &Value, tool_name: &str, version: NativeToolVersion) -> ExecutorResult<()> {
-    let Some(value) = tool.get("use_cache") else {
-        return Ok(());
-    };
-    if !version.use_cache {
-        return Err(undefined_setting(version, "use_cache"));
-    }
-    if value.is_boolean() {
+    fn validate_location(&self) -> ExecutorResult<()> {
+        let Some(value) = self.fields.extra.get("user_location") else {
+            return Ok(());
+        };
+        let location = value
+            .as_object()
+            .ok_or_else(|| invalid("web_search user_location must be an object"))?;
+        if location.get("type").and_then(Value::as_str) != Some("approximate") {
+            return Err(invalid("web_search user_location.type must be approximate"));
+        }
+        let mut specified = false;
+        for field in ["city", "region", "country", "timezone"] {
+            if let Some(value) = location.get(field) {
+                if value.as_str().is_none_or(|s| s.trim().is_empty()) {
+                    return Err(invalid(format!(
+                        "web_search user_location.{field} must be a non-empty string"
+                    )));
+                }
+                specified = true;
+            }
+        }
+        if !specified {
+            return Err(invalid(
+                "web_search user_location must include city, region, country, or timezone",
+            ));
+        }
         Ok(())
-    } else {
-        Err(invalid(format!("{tool_name} use_cache must be a boolean")))
     }
-}
 
-/// `response_inclusion` decides whether results that a completed
-/// code-execution call consumed appear in the response. The gateway never calls
-/// the tool from code execution, so the setting has nothing to act on, and
-/// either documented value is accepted on a version that defines it.
-fn validate_response_inclusion(tool: &Value, tool_name: &str, version: NativeToolVersion) -> ExecutorResult<()> {
-    let Some(value) = tool.get("response_inclusion") else {
-        return Ok(());
-    };
-    if !version.response_inclusion {
-        return Err(undefined_setting(version, "response_inclusion"));
-    }
-    match value.as_str() {
-        Some("full" | "excluded") => Ok(()),
-        _ => Err(invalid(format!(
-            "{tool_name} response_inclusion must be \"full\" or \"excluded\""
-        ))),
-    }
-}
-
-fn validate_user_location(tool: &Value) -> ExecutorResult<()> {
-    let Some(value) = tool.get("user_location") else {
-        return Ok(());
-    };
-    let Some(location) = value.as_object() else {
-        return Err(invalid("web_search user_location must be an object"));
-    };
-    if location.get("type").and_then(Value::as_str) != Some("approximate") {
-        return Err(invalid("web_search user_location.type must be approximate"));
-    }
-    let fields = ["city", "region", "country", "timezone"];
-    let mut has_location = false;
-    for field in fields {
-        if let Some(value) = location.get(field) {
-            let valid = value.as_str().is_some_and(|value| !value.trim().is_empty());
-            if !valid {
+    fn validate_execution(&self, is_fetch: bool) -> ExecutorResult<Option<usize>> {
+        let version = self.version();
+        let name = self.fields.name.as_str();
+        if is_fetch && name != WEB_FETCH_TOOL_NAME {
+            return Err(invalid(format!(
+                "{} declarations must be named {WEB_FETCH_TOOL_NAME}",
+                version.type_name
+            )));
+        }
+        let allowed = self.domain_list_present("allowed_domains")?;
+        if self.domain_list_present("blocked_domains")? && allowed {
+            return Err(invalid(format!("{name} {EXCLUSIVE_LISTS_RULE}")));
+        }
+        if !is_fetch {
+            self.validate_location()?;
+        }
+        let callers = self.setting::<Vec<&str>>("allowed_callers", "an array of strings")?;
+        if !callers.map_or(!version.dynamic_filtering, |callers| callers.contains(&"direct")) {
+            let reason = if version.dynamic_filtering {
+                "dynamic filtering calls the tool from code execution, which this gateway does not run"
+            } else {
+                "this gateway calls the tool only directly, never from code execution"
+            };
+            return Err(invalid(format!(
+                "{} allowed_callers must include \"direct\": {reason}",
+                version.type_name
+            )));
+        }
+        if is_fetch && let Some(citations) = self.fields.extra.get("citations") {
+            match citations.get("enabled").and_then(Value::as_bool) {
+                Some(false) => {}
+                Some(true) => return Err(invalid("web_fetch citations are not supported")),
+                None => {
+                    return Err(invalid(
+                        "web_fetch citations must be an object with a boolean enabled field",
+                    ));
+                }
+            }
+        }
+        if self.fields.extra.contains_key("use_cache") && !version.use_cache {
+            return Err(invalid(format!("{} does not define use_cache", version.type_name)));
+        }
+        self.setting::<bool>("use_cache", "a boolean")?;
+        if let Some(value) = self.fields.extra.get("response_inclusion") {
+            if !version.response_inclusion {
                 return Err(invalid(format!(
-                    "web_search user_location.{field} must be a non-empty string"
+                    "{} does not define response_inclusion",
+                    version.type_name
                 )));
             }
-            has_location = true;
-        }
-    }
-    if !has_location {
-        return Err(invalid(
-            "web_search user_location must include city, region, country, or timezone",
-        ));
-    }
-    Ok(())
-}
-
-/// A positive integer field that must fit the gateway's counters.
-fn positive_integer(tool: &Value, tool_name: &str, field: &str) -> ExecutorResult<Option<usize>> {
-    let Some(value) = tool.get(field) else {
-        return Ok(None);
-    };
-    value
-        .as_u64()
-        .and_then(|value| usize::try_from(value).ok())
-        .filter(|value| *value > 0)
-        .map(Some)
-        .ok_or_else(|| invalid(format!("{tool_name} {field} must be a positive integer")))
-}
-
-/// Fold one declaration's `max_uses` into the request-wide minimum.
-fn fold_max_uses(current: Option<usize>, tool: &Value, tool_name: &str) -> ExecutorResult<Option<usize>> {
-    let Some(parsed) = positive_integer(tool, tool_name, "max_uses")? else {
-        return Ok(current);
-    };
-    Ok(Some(current.map_or(parsed, |current| current.min(parsed))))
-}
-
-/// The handler's model-visible function tool for a validated declaration.
-fn handler_function_tool<H: ToolHandler>(
-    handler: &H,
-    tool_name: &str,
-    params: &H::ToolParams,
-) -> ExecutorResult<FunctionTool> {
-    handler.validate(params).map_err(|error| invalid(error.to_string()))?;
-    handler
-        .normalize(params)
-        .into_iter()
-        .next()
-        .ok_or_else(|| invalid(format!("{tool_name} declaration produced no function tool")))
-}
-
-/// A native `web_search_*` declaration, if `tool` is one: the version and the
-/// Anthropic settings are judged here, the shared parameters go through
-/// [`WebSearchHandler`], and `max_uses` folds into the request-wide budget.
-/// Every supported version is rewritten into the same function tool.
-fn normalize_web_search_declaration(
-    tool: &Value,
-    max_uses: &mut Option<usize>,
-    upstream: &UpstreamServerTools,
-) -> ExecutorResult<Option<FunctionTool>> {
-    let Some(tool_type) = gateway_native_web_search_type(tool, upstream) else {
-        return Ok(None);
-    };
-    let version = declared_version(WEB_SEARCH_TOOL_NAME, NATIVE_WEB_SEARCH_VERSIONS, tool_type)?;
-    validate_domain_list_shape(tool, WEB_SEARCH_TOOL_NAME)?;
-    validate_user_location(tool)?;
-    validate_allowed_callers(tool, WEB_SEARCH_TOOL_NAME, version)?;
-    validate_use_cache(tool, WEB_SEARCH_TOOL_NAME, version)?;
-    validate_response_inclusion(tool, WEB_SEARCH_TOOL_NAME, version)?;
-    *max_uses = fold_max_uses(*max_uses, tool, WEB_SEARCH_TOOL_NAME)?;
-    let declaration: ToolParam = serde_json::from_value(tool.clone())
-        .map_err(|error| invalid(format!("web_search declaration is not a tool: {error}")))?;
-    let params = web_search_config(&declaration);
-    handler_function_tool(&WebSearchHandler::spec_only(), WEB_SEARCH_TOOL_NAME, &params).map(Some)
-}
-
-/// A native `web_fetch_*` declaration, if `tool` is one. Settings the gateway
-/// cannot honour are rejected rather than ignored. The shared parameters are
-/// read once into [`WebFetchToolParam`] and validated by [`WebFetchHandler`];
-/// every supported version is rewritten into the same function tool.
-fn normalize_web_fetch_declaration(
-    tool: &Value,
-    max_uses: &mut Option<usize>,
-    upstream: &UpstreamServerTools,
-) -> ExecutorResult<Option<FunctionTool>> {
-    let Some(tool_type) = tool
-        .get("type")
-        .and_then(Value::as_str)
-        .filter(|tool_type| is_native_web_fetch_type(Some(tool_type)))
-    else {
-        return Ok(None);
-    };
-    // The upstream runs this version itself: forward the declaration unchanged.
-    if upstream.contains(Some(tool_type)) {
-        return Ok(None);
-    }
-    let version = declared_version(WEB_FETCH_TOOL_NAME, NATIVE_WEB_FETCH_VERSIONS, tool_type)?;
-    if tool.get("name").and_then(Value::as_str) != Some(WEB_FETCH_TOOL_NAME) {
-        return Err(invalid(format!(
-            "{tool_type} declarations must be named {WEB_FETCH_TOOL_NAME}"
-        )));
-    }
-    validate_domain_list_shape(tool, WEB_FETCH_TOOL_NAME)?;
-    validate_allowed_callers(tool, WEB_FETCH_TOOL_NAME, version)?;
-    if let Some(citations) = tool.get("citations") {
-        match citations.get("enabled").and_then(Value::as_bool) {
-            Some(false) => {}
-            Some(true) => return Err(invalid("web_fetch citations are not supported")),
-            None => {
-                return Err(invalid(
-                    "web_fetch citations must be an object with a boolean enabled field",
-                ));
+            if !matches!(value.as_str(), Some("full" | "excluded")) {
+                return Err(invalid(format!(
+                    "{name} response_inclusion must be \"full\" or \"excluded\""
+                )));
             }
         }
+        Ok(self
+            .setting::<NonZeroUsize>("max_uses", "a positive integer")?
+            .map(NonZeroUsize::get))
     }
-    validate_use_cache(tool, WEB_FETCH_TOOL_NAME, version)?;
-    validate_response_inclusion(tool, WEB_FETCH_TOOL_NAME, version)?;
-    *max_uses = fold_max_uses(*max_uses, tool, WEB_FETCH_TOOL_NAME)?;
-    let params = WebFetchToolParam::from_declaration(|field| tool.get(field))
-        .map_err(|reason| invalid(format!("web_fetch {reason}")))?;
-    handler_function_tool(&WebFetchHandler::spec_only(), WEB_FETCH_TOOL_NAME, &params).map(Some)
 }
 
-fn gateway_native_web_search_type<'a>(tool: &'a Value, upstream: &UpstreamServerTools) -> Option<&'a str> {
-    let tool_type = tool.get("type").and_then(Value::as_str)?;
-    (tool.get("name").and_then(Value::as_str) == Some(WEB_SEARCH_TOOL_NAME)
-        && tool_type.starts_with("web_search_")
-        && !upstream.contains(Some(tool_type)))
-    .then_some(tool_type)
+fn unsupported_version(name: &str, kind: &str, versions: &[NativeToolVersion]) -> ExecutorError {
+    let supported = versions
+        .iter()
+        .map(|version| version.type_name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    invalid(format!(
+        "unsupported {name} tool type '{kind}'; supported versions are {supported}"
+    ))
 }
 
-/// Whether a native declaration needs gateway validation or rewriting.
-/// Search ownership follows the canonical name; fetch also validates malformed names.
+/// Pre-admission routing for `count_tokens`. A malformed fetch name must still be
+/// validated locally, while a search declaration is owned only under its native name.
 pub(super) fn declares_gateway_native_server_tool(request: &Value, upstream: &UpstreamServerTools) -> bool {
-    declares_gateway_native_web_fetch(request, upstream)
-        || request.get("tools").and_then(Value::as_array).is_some_and(|tools| {
-            tools
-                .iter()
-                .any(|tool| gateway_native_web_search_type(tool, upstream).is_some())
-        })
-}
-
-/// Whether the request declares a native web-fetch server tool the gateway
-/// must run, i.e. a `web_fetch_*` declaration the upstream does not run
-/// itself. Unsupported versions count too, so the disabled-executor gate and
-/// declaration validation both still fire without an upstream policy.
-#[must_use]
-pub fn declares_gateway_native_web_fetch(request: &Value, upstream: &UpstreamServerTools) -> bool {
     request.get("tools").and_then(Value::as_array).is_some_and(|tools| {
         tools.iter().any(|tool| {
-            let tool_type = tool.get("type").and_then(Value::as_str);
-            is_native_web_fetch_type(tool_type) && !upstream.contains(tool_type)
+            let kind = tool.get("type").and_then(Value::as_str);
+            !upstream.contains(kind)
+                && (is_native_web_fetch_type(kind)
+                    || (kind.is_some_and(|s| s.starts_with("web_search_")) && tool["name"] == WEB_SEARCH_TOOL_NAME))
         })
     })
-}
-
-/// Normalize the native server-tool declarations for an upstream endpoint that
-/// validates ordinary function-tool schemas, returning whether the body changed.
-///
-/// # Errors
-/// Returns [`ExecutorError::InvalidRequest`] for unsupported or invalid native
-/// declarations.
-pub fn normalize_native_server_tools_for_upstream(
-    request: &mut Value,
-    upstream: &UpstreamServerTools,
-) -> ExecutorResult<bool> {
-    rewrite_native_server_tools(request, upstream).map(|(_, rewritten)| rewritten)
-}
-
-/// Kept for callers that predate `web_fetch`; behaves exactly like
-/// [`normalize_native_server_tools_for_upstream`].
-///
-/// # Errors
-/// Returns [`ExecutorError::InvalidRequest`] for unsupported or invalid native
-/// declarations.
-pub fn normalize_native_web_search_for_upstream(request: &mut Value) -> ExecutorResult<bool> {
-    normalize_native_server_tools_for_upstream(request, &UpstreamServerTools::default())
 }
 
 pub(super) fn web_search_budget_exhausted_result(tool_use_id: &str) -> GatewayToolResult {
-    tool_result_block(
+    GatewayToolResult::new(
         tool_use_id,
         "web_search max_uses exceeded; search was not run".to_owned(),
         true,
@@ -407,7 +218,7 @@ pub(super) fn web_search_budget_exhausted_result(tool_use_id: &str) -> GatewayTo
 /// The error `tool_result` for a `web_fetch` call refused before dispatch, in
 /// the documented `web_fetch_tool_result_error` shape.
 pub(super) fn web_fetch_refused_result(tool_use_id: &str, code: WebFetchErrorCode, message: &str) -> GatewayToolResult {
-    tool_result_block(tool_use_id, web_fetch::failure_output(code, message), true)
+    GatewayToolResult::new(tool_use_id, web_fetch::failure_output(code, message), true)
 }
 
 pub(super) fn web_fetch_budget_exhausted_result(tool_use_id: &str) -> GatewayToolResult {
@@ -418,57 +229,95 @@ pub(super) fn web_fetch_budget_exhausted_result(tool_use_id: &str) -> GatewayToo
     )
 }
 
-/// The Anthropic function-tool declaration vLLM accepts for a gateway tool.
-fn anthropic_function_tool(function: &FunctionTool) -> Value {
-    json!({
-        "name": function.name,
-        "description": function.description,
-        "input_schema": function.parameters,
-    })
-}
-
-/// Translate gateway-owned native declarations into upstream function tools.
-/// Both endpoints use the rewrite's budgets and change flag.
+/// Rewrite only the gateway-executed native tools in the lossless upstream
+/// projection. Admission and tool registration share the typed declaration;
+/// the model-visible schema comes from the same lowering used by Responses.
 pub(super) fn rewrite_native_server_tools(
     request: &mut Value,
+    declarations: &[ToolParam],
     upstream: &UpstreamServerTools,
 ) -> ExecutorResult<(ServerToolBudgets, bool)> {
-    let mut searches = None;
-    let mut fetches = None;
-    let mut rewritten = false;
-    if let Some(tools) = request.get_mut("tools").and_then(Value::as_array_mut) {
-        for tool in tools {
-            let function = match normalize_web_search_declaration(tool, &mut searches, upstream)? {
-                Some(function) => Some(function),
-                None => normalize_web_fetch_declaration(tool, &mut fetches, upstream)?,
-            };
-            if let Some(function) = function {
-                *tool = anthropic_function_tool(&function);
-                rewritten = true;
-            }
+    let mut budgets = ServerToolBudgets::default();
+    let mut changed = false;
+    for (index, declaration) in declarations.iter().enumerate() {
+        if upstream.contains(declaration.tool_type()) {
+            continue;
         }
+        let (native, is_fetch, budget) = match declaration {
+            ToolParam::WebSearch(native) if native.fields.name == WEB_SEARCH_TOOL_NAME => {
+                (native, false, &mut budgets.searches)
+            }
+            ToolParam::WebFetch(native) => (native, true, &mut budgets.fetches),
+            ToolParam::Provider(provider) if is_native_web_fetch_type(Some(&provider.tool_type)) => {
+                return Err(unsupported_version(
+                    WEB_FETCH_TOOL_NAME,
+                    &provider.tool_type,
+                    NATIVE_WEB_FETCH_VERSIONS,
+                ));
+            }
+            ToolParam::Provider(provider)
+                if provider.fields.name == WEB_SEARCH_TOOL_NAME && provider.tool_type.starts_with("web_search_") =>
+            {
+                return Err(unsupported_version(
+                    WEB_SEARCH_TOOL_NAME,
+                    &provider.tool_type,
+                    NATIVE_WEB_SEARCH_VERSIONS,
+                ));
+            }
+            ToolParam::Function(_) | ToolParam::Provider(_) | ToolParam::McpToolset(_) | ToolParam::WebSearch(_) => {
+                continue;
+            }
+        };
+        if let Some(limit) = native.validate_execution(is_fetch)? {
+            budget.remaining = Some(budget.remaining.map_or(limit, |current| current.min(limit)));
+        }
+        let tool = messages_web_declaration(declaration, &GatewayToolMap::default())
+            .map_err(invalid)?
+            .ok_or_else(|| invalid("native declaration has no registered tool"))?;
+        tool.validate().map_err(|error| invalid(error.to_string()))?;
+        let function = tool
+            .to_function_tools()
+            .into_iter()
+            .next()
+            .ok_or_else(|| invalid(format!("{} declaration produced no function tool", native.fields.name)))?;
+        let target = request
+            .get_mut("tools")
+            .and_then(|tools| tools.get_mut(index))
+            .ok_or_else(|| invalid("missing declared tool in upstream request"))?;
+        *target = serde_json::to_value(MessagesToolFields::from(function))?;
+        changed = true;
     }
-    let budgets = ServerToolBudgets {
-        searches: UseBudget::limited(searches),
-        fetches: UseBudget::limited(fetches),
-    };
-    Ok((budgets, rewritten))
+    Ok((budgets, changed))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::messages::tool_seam::{NATIVE_WEB_FETCH_TYPE, NATIVE_WEB_SEARCH_TYPE};
+    use crate::tool::{ToolHandler, web_fetch::WebFetchHandler, web_search::WebSearchHandler};
+    use crate::types::io::FunctionTool;
+    use crate::types::messages::tools::{NATIVE_WEB_FETCH_TYPE, NATIVE_WEB_SEARCH_TYPE};
+    use crate::types::tools::WebFetchToolParam;
     use crate::types::tools::WebSearchToolParam;
+    use serde_json::json;
 
-    // Tests exercise the gateway-run default; the upstream-run policy has its
-    // own cases that call the two-argument functions directly.
+    fn anthropic_function_tool(function: &FunctionTool) -> Value {
+        serde_json::to_value(MessagesToolFields::from(function.clone())).unwrap()
+    }
+
+    fn rewrite_native_server_tools(
+        request: &mut Value,
+        upstream: &UpstreamServerTools,
+    ) -> ExecutorResult<(ServerToolBudgets, bool)> {
+        let declarations = Vec::<ToolParam>::deserialize(&request["tools"])?;
+        super::rewrite_native_server_tools(request, &declarations, upstream)
+    }
+
     fn normalize_native_server_tools(request: &mut Value) -> ExecutorResult<ServerToolBudgets> {
         rewrite_native_server_tools(request, &UpstreamServerTools::default()).map(|(budgets, _)| budgets)
     }
 
     fn normalize_native_server_tools_for_upstream(request: &mut Value) -> ExecutorResult<bool> {
-        super::normalize_native_server_tools_for_upstream(request, &UpstreamServerTools::default())
+        rewrite_native_server_tools(request, &UpstreamServerTools::default()).map(|(_, changed)| changed)
     }
 
     fn fetch_request(extra: &Value) -> Value {
@@ -490,7 +339,7 @@ mod tests {
     fn native_web_fetch_is_rewritten_into_the_function_tool_with_its_budget() {
         let mut request = fetch_request(&json!({"max_uses": 3, "allowed_domains": ["example.com"],
             "max_content_tokens": 5000, "citations": {"enabled": false}, "allowed_callers": ["direct"]}));
-        assert!(declares_gateway_native_web_fetch(
+        assert!(declares_gateway_native_server_tool(
             &request,
             &UpstreamServerTools::default()
         ));
@@ -529,7 +378,7 @@ mod tests {
         assert!(!normalize_native_server_tools_for_upstream(&mut request).unwrap());
         let mut plain = json!({"model": "m", "max_tokens": 8, "messages": [],
             "tools": [{"name": "web_fetch", "input_schema": {"type": "object"}}]});
-        assert!(!declares_gateway_native_web_fetch(
+        assert!(!declares_gateway_native_server_tool(
             &plain,
             &UpstreamServerTools::default()
         ));
@@ -575,10 +424,10 @@ mod tests {
         assert_eq!(request, before, "the upstream keeps the native declaration");
         assert!(budgets.searches.admit(1000), "no gateway budget is enforced");
         assert!(
-            !super::normalize_native_server_tools_for_upstream(&mut request, &policy).unwrap(),
+            !rewrite_native_server_tools(&mut request, &policy).unwrap().1,
             "nothing to rewrite for the upstream"
         );
-        assert!(!declares_gateway_native_web_fetch(&request, &policy));
+        assert!(!declares_gateway_native_server_tool(&request, &policy));
     }
 
     #[test]
@@ -601,12 +450,12 @@ mod tests {
             {"type": "web_fetch_20250910", "name": "web_fetch"}
         ]});
         let both = upstream(&["web_search_20250305", "web_fetch_20250910"]);
-        assert!(!declares_gateway_native_web_fetch(&fetched, &both));
-        assert!(declares_gateway_native_web_fetch(&fetched, &policy));
+        assert!(!declares_gateway_native_server_tool(&fetched, &both));
+        assert!(declares_gateway_native_server_tool(&fetched, &policy));
         // An unsupported future fetch version is not upstream-run and stays on
         // the gateway's validation path.
         let future = json!({"tools": [{"type": "web_fetch_20990101", "name": "web_fetch"}]});
-        assert!(declares_gateway_native_web_fetch(&future, &both));
+        assert!(declares_gateway_native_server_tool(&future, &both));
     }
 
     #[test]

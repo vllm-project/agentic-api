@@ -7,7 +7,8 @@ use crate::events::{EventFrame, EventPayload, SSEEventType, SSEItemType};
 use crate::executor::accumulator::AccumulatedFunctionCall;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::tool::{
-    CodexNamespaceHandler, CustomHandler, FunctionHandler, ShellHandler, ToolSearchHandler, ToolType, tool_search,
+    CodexNamespaceHandler, ComputerHandler, CustomHandler, FunctionHandler, ShellHandler, ToolSearchHandler, ToolType,
+    tool_search,
 };
 use crate::types::io::{OutputMessage, ReasoningOutput};
 use crate::utils::common::serialize_to_string;
@@ -217,6 +218,7 @@ impl TranslationDispatcher {
             ToolType::CodexNamespace => Box::new(CodexNamespaceHandler::new_translator(execution)),
             ToolType::Custom => Box::new(CustomHandler::new_translator(execution)),
             ToolType::Shell => Box::new(ShellHandler::new_translator(execution)),
+            ToolType::Computer => Box::new(ComputerHandler::new_translator(execution)),
             ToolType::ToolSearch => Box::new(ToolSearchHandler::new_translator(execution)),
             ToolType::Mcp
             | ToolType::WebSearch

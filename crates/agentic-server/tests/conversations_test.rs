@@ -47,9 +47,6 @@ async fn test_state_with_storage(llm_url: &str, api_key: Option<&str>) -> AppSta
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token: tokio_util::sync::CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base.clone(),
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key.clone(),
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     }
 }
@@ -414,6 +411,95 @@ async fn test_list_items_in_conversation() {
         .await
         .unwrap();
     assert_eq!(unsupported.status(), StatusCode::BAD_REQUEST);
+    let unsupported_body: serde_json::Value = unsupported.json().await.unwrap();
+    assert_eq!(
+        unsupported_body,
+        json!({
+            "type": "error",
+            "error": {
+                "type": "invalid_request",
+                "message": "unsupported include value"
+            }
+        })
+    );
+}
+
+#[tokio::test]
+async fn test_list_items_shows_computer_screenshots_only_when_included() {
+    let (llm_url, _h1) = spawn_mock_llm().await;
+    let (gw_url, _h2) = spawn_gateway(test_state_with_storage(&llm_url, None).await).await;
+    let client = reqwest::Client::new();
+    let screenshot =
+        json!({"type": "computer_screenshot", "image_url": "data:image/png;base64,AA==", "detail": "original"});
+    let created: serde_json::Value = client
+        .post(format!("{gw_url}/v1/conversations"))
+        .json(&json!({"items": [
+            {"type": "computer_call", "id": "cu_1", "call_id": "call_1", "actions": [{"type": "screenshot"}]},
+            {"type": "computer_call_output", "id": "cuo_1", "call_id": "call_1", "output": screenshot}
+        ]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let conv_id = created["id"].as_str().unwrap();
+    let items_url = format!("{gw_url}/v1/conversations/{conv_id}/items");
+    for (query, expected) in [
+        (
+            vec![("order", "asc")],
+            json!({"type": "computer_screenshot", "file_id": null, "image_url": null, "detail": "original"}),
+        ),
+        (
+            vec![("order", "asc"), ("include[]", "computer_call_output.output.image_url")],
+            screenshot.clone(),
+        ),
+    ] {
+        let listed = client.get(&items_url).query(&query).send().await.unwrap();
+        assert_eq!(listed.status(), StatusCode::OK, "{query:?}");
+        let body: serde_json::Value = listed.json().await.unwrap();
+        assert_eq!(body["data"][1]["output"], expected, "{query:?}");
+    }
+}
+
+#[tokio::test]
+async fn test_conversation_writes_reject_computer_items_that_could_not_be_replayed() {
+    let (llm_url, _h1) = spawn_mock_llm().await;
+    let (gw_url, _h2) = spawn_gateway(test_state_with_storage(&llm_url, None).await).await;
+    let client = reqwest::Client::new();
+    let without_actions = json!({"type": "computer_call", "call_id": "call_1", "status": "incomplete"});
+    let created = client
+        .post(format!("{gw_url}/v1/conversations"))
+        .json(&json!({"items": [without_actions.clone()]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = created.json().await.unwrap();
+    assert_eq!(body["error"]["param"], "items");
+
+    let conversation: serde_json::Value = client
+        .post(format!("{gw_url}/v1/conversations"))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let conv_id = conversation["id"].as_str().unwrap();
+    for item in [
+        without_actions,
+        json!({"type": "computer_call_output", "call_id": "call_1", "output": {"type": "computer_screenshot"}}),
+    ] {
+        let added = client
+            .post(format!("{gw_url}/v1/conversations/{conv_id}/items"))
+            .json(&json!({"items": [item.clone()]}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(added.status(), StatusCode::BAD_REQUEST, "{item}");
+    }
 }
 
 #[tokio::test]

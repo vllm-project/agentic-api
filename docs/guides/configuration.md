@@ -84,6 +84,15 @@ For structured Responses output, set `text.format` to `{"type":"json_object"}` o
 `json_schema` format with a `name` and `schema`. The managed Rust frontend uses XGrammar.
 Each request selects its own format, including turns continued with `previous_response_id`.
 
+Native Responses requests can also use vLLM's `stop` (a nonempty string or a list of nonempty strings)
+and `stop_token_ids` (IDs in the served model's vocabulary). The default limits are four stop strings and
+128 distinct token IDs, configurable through `VLLM_MAX_STOP_STRINGS` and `VLLM_MAX_STOP_TOKEN_IDS`.
+A match ends generation with status `completed`. Set `include_stop_str_in_output: true` to include the matched
+text or the decoded stop token in the answer. Special tokens follow the model's decoding rules.
+Each continuation selects its own stop conditions.
+If native inference rejects a stop field before the first streaming event, the gateway returns HTTP 400
+with the field name in `error.param`.
+
 ## Gateway settings
 
 On startup, Agentic API creates `~/.agentic-api` and loads `~/.agentic-api/config.toml` when that file exists. On the
@@ -200,10 +209,11 @@ when the catalog says the model is text-only, so a missing override blocks image
 upstream.
 
 `supported_reasoning_levels` lists the reasoning effort levels Codex offers and Responses requests may explicitly
-select for that served model, in catalog order. Levels use the shared vocabulary (`none`, `minimal`, `low`, `medium`,
-`high`, `xhigh`, and `max`); unknown names, empty lists, and repeated levels are rejected at startup. Each level's
-Codex-facing description comes from a fixed table. Without this setting, the catalog displays `["low", "medium",
-"high"]`, but that fallback does not restrict requests.
+select for that served model, in catalog order. These are the accepted configuration names from the shared vocabulary
+(`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`); they are not a promise that every served model
+supports every name. Select only the levels the served model and its chat template support. Unknown names, empty
+lists, and repeated levels are rejected at startup. Each level's Codex-facing description comes from a fixed table.
+Without this setting, the catalog displays `["low", "medium", "high"]`, but that fallback does not restrict requests.
 
 Existing explicit `supported_reasoning_levels` lists now also govern request admission, rather than only catalog
 display. Check that deployed lists include every effort clients should be allowed to request.

@@ -1,0 +1,3953 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: function
+          name: get_weather
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0ede292fc6827e14016b129b6c32e487d08c1c931252b4cf33
+      object: response
+      created_at: 1796381548
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796381551
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_0ede292fc6827e14016b129b6c6fd887d098ecbacbee2237dc
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_0ede292fc6827e14016b129b6f4a3487d095f11f1d5894e1a0
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: function
+          name: get_weather
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: function
+        defer_loading: true
+        description: Get a stock price.
+        name: get_stock_price
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+          additionalProperties: false
+        strict: true
+      - type: web_search
+        return_token_budget: default
+        search_content_types:
+        - text
+        search_context_size: medium
+        user_location:
+          type: approximate
+          city: null
+          country: US
+          region: null
+          timezone: null
+      - type: image_generation
+        background: auto
+        model: gpt-image-2.6-sunburst
+        moderation: auto
+        n: 1
+        output_compression: 100
+        output_format: png
+        quality: auto
+        size: auto
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      - type: custom
+        description: Apply a raw patch.
+        format:
+          type: text
+        name: raw_patch
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: namespace
+        description: Customer records.
+        name: crm
+        tools:
+        - type: function
+          description: Look up a customer by id.
+          name: lookup_customer
+          output_schema: null
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+            additionalProperties: false
+          strict: true
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5813
+        input_tokens_details:
+          cache_write_tokens: 5810
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 5810
+          cached_tokens: 0
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5818
+      user: null
+      metadata: {}
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: function
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Missing required parameter: ''tool_choice.tools[0].name''.'
+        type: invalid_request_error
+        param: tool_choice.tools[0].name
+        code: missing_required_parameter
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: function
+          name: not_declared
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Tool choice 'not_declared' not found in 'tools' parameter.
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: custom
+          name: raw_patch
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_098b3997da5f4dca016b129b7093d087d0874d8d69554b9676
+      object: response
+      created_at: 1796381552
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796381554
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_098b3997da5f4dca016b129b70a69087d0941f0c238103edd3
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_098b3997da5f4dca016b129b72bc4887d08ced359d04ff37b9
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: custom
+          name: raw_patch
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: function
+        defer_loading: true
+        description: Get a stock price.
+        name: get_stock_price
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+          additionalProperties: false
+        strict: true
+      - type: web_search
+        return_token_budget: default
+        search_content_types:
+        - text
+        search_context_size: medium
+        user_location:
+          type: approximate
+          city: null
+          country: US
+          region: null
+          timezone: null
+      - type: image_generation
+        background: auto
+        model: gpt-image-2.6-sunburst
+        moderation: auto
+        n: 1
+        output_compression: 100
+        output_format: png
+        quality: auto
+        size: auto
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      - type: custom
+        description: Apply a raw patch.
+        format:
+          type: text
+        name: raw_patch
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: namespace
+        description: Customer records.
+        name: crm
+        tools:
+        - type: function
+          description: Look up a customer by id.
+          name: lookup_customer
+          output_schema: null
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+            additionalProperties: false
+          strict: true
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5813
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 5810
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5818
+      user: null
+      metadata: {}
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: namespace
+          name: crm
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid value: ''namespace''. Supported values are: ''file_search'',
+          ''web_search'', ''web_search_preview'', ''image_generation'', ''computer'',
+          ''computer_use_preview'', ''code_interpreter'', ''programmatic_tool_calling'',
+          ''function'', ''mcp'', ''local_shell'', ''shell'', ''container_web_search'',
+          ''custom'', and ''apply_patch''.'
+        type: invalid_request_error
+        param: tool_choice.tools[0]
+        code: invalid_value
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: tool_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid value: ''tool_search''. Supported values are: ''file_search'',
+          ''web_search'', ''web_search_preview'', ''image_generation'', ''computer'',
+          ''computer_use_preview'', ''code_interpreter'', ''programmatic_tool_calling'',
+          ''function'', ''mcp'', ''local_shell'', ''shell'', ''container_web_search'',
+          ''custom'', and ''apply_patch''.'
+        type: invalid_request_error
+        param: tool_choice.tools[0]
+        code: invalid_value
+- filename: t7
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: shell
+        environment:
+          type: local
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: shell
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_033d0504529a6585016b129b73e56c87d0a938419c8281ed60
+      object: response
+      created_at: 1796381556
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796381558
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_033d0504529a6585016b129b74113c87d0814848c62aa1c24f
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_033d0504529a6585016b129b76a77887d0afff24defe2992e8
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: shell
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: function
+        defer_loading: true
+        description: Get a stock price.
+        name: get_stock_price
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+          additionalProperties: false
+        strict: true
+      - type: web_search
+        return_token_budget: default
+        search_content_types:
+        - text
+        search_context_size: medium
+        user_location:
+          type: approximate
+          city: null
+          country: US
+          region: null
+          timezone: null
+      - type: image_generation
+        background: auto
+        model: gpt-image-2.6-sunburst
+        moderation: auto
+        n: 1
+        output_compression: 100
+        output_format: png
+        quality: auto
+        size: auto
+      - type: shell
+        environment:
+          type: local
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      - type: custom
+        description: Apply a raw patch.
+        format:
+          type: text
+        name: raw_patch
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: namespace
+        description: Customer records.
+        name: crm
+        tools:
+        - type: function
+          description: Look up a customer by id.
+          name: lookup_customer
+          output_schema: null
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+            additionalProperties: false
+          strict: true
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 6034
+        input_tokens_details:
+          cache_write_tokens: 6031
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 6031
+          cached_tokens: 0
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 6039
+      user: null
+      metadata: {}
+- filename: t8
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: shell
+        environment:
+          type: local
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: shell
+          name: shell
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Unknown parameter: ''tool_choice.tools[0].name''.'
+        type: invalid_request_error
+        param: tool_choice.tools[0].name
+        code: unknown_parameter
+- filename: t9
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: code_interpreter
+        container:
+          type: auto
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: code_interpreter
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0d1707faf61fa424016b129b77a0e087d0a6b8c0e5338e3be3
+      object: response
+      created_at: 1796381559
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796381562
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_0d1707faf61fa424016b129b7882dc87d0a39296e93b7c0e40
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_0d1707faf61fa424016b129b7a895087d0b728686e2708ffc1
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: code_interpreter
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: code_interpreter
+        container:
+          type: auto
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: function
+        defer_loading: true
+        description: Get a stock price.
+        name: get_stock_price
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+          additionalProperties: false
+        strict: true
+      - type: web_search
+        return_token_budget: default
+        search_content_types:
+        - text
+        search_context_size: medium
+        user_location:
+          type: approximate
+          city: null
+          country: US
+          region: null
+          timezone: null
+      - type: image_generation
+        background: auto
+        model: gpt-image-2.6-sunburst
+        moderation: auto
+        n: 1
+        output_compression: 100
+        output_format: png
+        quality: auto
+        size: auto
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      - type: custom
+        description: Apply a raw patch.
+        format:
+          type: text
+        name: raw_patch
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: namespace
+        description: Customer records.
+        name: crm
+        tools:
+        - type: function
+          description: Look up a customer by id.
+          name: lookup_customer
+          output_schema: null
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+            additionalProperties: false
+          strict: true
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 6946
+        input_tokens_details:
+          cache_write_tokens: 6943
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 6943
+          cached_tokens: 0
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 6951
+      user: null
+      metadata: {}
+- filename: t10
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: code_interpreter
+        container:
+          type: auto
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: code_interpreter
+          name: code_interpreter
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Unknown parameter: ''tool_choice.tools[0].name''.'
+        type: invalid_request_error
+        param: tool_choice.tools[0].name
+        code: unknown_parameter
+- filename: t11
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0e29525dbd54f4b0016b129b7bb37087d0bd4d1d795af08d58
+      object: response
+      created_at: 1796381563
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796381565
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_0e29525dbd54f4b0016b129b7beba087d0a2e0a51c3142aee2
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_0e29525dbd54f4b0016b129b7db72087d0aa507c4e5dd5b788
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search_preview
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: function
+        defer_loading: true
+        description: Get a stock price.
+        name: get_stock_price
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+          additionalProperties: false
+        strict: true
+      - type: web_search
+        return_token_budget: default
+        search_content_types:
+        - text
+        search_context_size: medium
+        user_location:
+          type: approximate
+          city: null
+          country: US
+          region: null
+          timezone: null
+      - type: image_generation
+        background: auto
+        model: gpt-image-2.6-sunburst
+        moderation: auto
+        n: 1
+        output_compression: 100
+        output_format: png
+        quality: auto
+        size: auto
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      - type: custom
+        description: Apply a raw patch.
+        format:
+          type: text
+        name: raw_patch
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: namespace
+        description: Customer records.
+        name: crm
+        tools:
+        - type: function
+          description: Look up a customer by id.
+          name: lookup_customer
+          output_schema: null
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+            additionalProperties: false
+          strict: true
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5813
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 5810
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5818
+      user: null
+      metadata: {}
+- filename: t12
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search
+          name: web_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Unknown parameter: ''tool_choice.tools[0].name''.'
+        type: invalid_request_error
+        param: tool_choice.tools[0].name
+        code: unknown_parameter
+- filename: t13
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search_preview
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0cc6aef9f4054693016b129b7f4e7487d0993cdf3b2cf81f28
+      object: response
+      created_at: 1796381567
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796381569
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_0cc6aef9f4054693016b129b7f685c87d08be00b9667af1aba
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_0cc6aef9f4054693016b129b812b5887d0a95fbbef369638ec
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search_preview
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: function
+        defer_loading: true
+        description: Get a stock price.
+        name: get_stock_price
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+          additionalProperties: false
+        strict: true
+      - type: web_search
+        return_token_budget: default
+        search_content_types:
+        - text
+        search_context_size: medium
+        user_location:
+          type: approximate
+          city: null
+          country: US
+          region: null
+          timezone: null
+      - type: image_generation
+        background: auto
+        model: gpt-image-2.6-sunburst
+        moderation: auto
+        n: 1
+        output_compression: 100
+        output_format: png
+        quality: auto
+        size: auto
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      - type: custom
+        description: Apply a raw patch.
+        format:
+          type: text
+        name: raw_patch
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: namespace
+        description: Customer records.
+        name: crm
+        tools:
+        - type: function
+          description: Look up a customer by id.
+          name: lookup_customer
+          output_schema: null
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+            additionalProperties: false
+          strict: true
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5813
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 5810
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5818
+      user: null
+      metadata: {}
+- filename: t14
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: image_generation
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0d8aafb3516bd60a016b129b81f7d087d087682af7e3d14f48
+      object: response
+      created_at: 1796381570
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796381572
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_0d8aafb3516bd60a016b129b822b1c87d08c916df84884896e
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_0d8aafb3516bd60a016b129b84330c87d092874149e3ea9716
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: image_generation
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: function
+        defer_loading: true
+        description: Get a stock price.
+        name: get_stock_price
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+          additionalProperties: false
+        strict: true
+      - type: web_search
+        return_token_budget: default
+        search_content_types:
+        - text
+        search_context_size: medium
+        user_location:
+          type: approximate
+          city: null
+          country: US
+          region: null
+          timezone: null
+      - type: image_generation
+        background: auto
+        model: gpt-image-2.6-sunburst
+        moderation: auto
+        n: 1
+        output_compression: 100
+        output_format: png
+        quality: auto
+        size: auto
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      - type: custom
+        description: Apply a raw patch.
+        format:
+          type: text
+        name: raw_patch
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: namespace
+        description: Customer records.
+        name: crm
+        tools:
+        - type: function
+          description: Look up a customer by id.
+          name: lookup_customer
+          output_schema: null
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+            additionalProperties: false
+          strict: true
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5813
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 5810
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5818
+      user: null
+      metadata: {}
+- filename: t15
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_05e320c48a529b25016b129b850b8c87d0b2affb471f3a4b0d
+      object: response
+      created_at: 1796381573
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796381575
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_05e320c48a529b25016b129b8539bc87d0b7c9006f817b7a11
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_05e320c48a529b25016b129b87439887d08c8cf416d92a84a0
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          name: null
+          server_label: microsoft_learn
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: function
+        defer_loading: true
+        description: Get a stock price.
+        name: get_stock_price
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+          additionalProperties: false
+        strict: true
+      - type: web_search
+        return_token_budget: default
+        search_content_types:
+        - text
+        search_context_size: medium
+        user_location:
+          type: approximate
+          city: null
+          country: US
+          region: null
+          timezone: null
+      - type: image_generation
+        background: auto
+        model: gpt-image-2.6-sunburst
+        moderation: auto
+        n: 1
+        output_compression: 100
+        output_format: png
+        quality: auto
+        size: auto
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      - type: custom
+        description: Apply a raw patch.
+        format:
+          type: text
+        name: raw_patch
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: namespace
+        description: Customer records.
+        name: crm
+        tools:
+        - type: function
+          description: Look up a customer by id.
+          name: lookup_customer
+          output_schema: null
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+            additionalProperties: false
+          strict: true
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5813
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 5810
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5818
+      user: null
+      metadata: {}
+- filename: t16
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+          name: microsoft_docs_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0fd6594c04748260016b129b88526887d0be977350b5b4140a
+      object: response
+      created_at: 1796381576
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796381579
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 64
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_0fd6594c04748260016b129b88843887d0acd7dab70bf051e4
+        type: mcp_list_tools
+        server_label: microsoft_learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+        - annotations:
+            read_only: true
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type: string
+                default: null
+            required:
+            - query
+          name: microsoft_code_sample_search
+        - annotations:
+            read_only: true
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          name: microsoft_docs_fetch
+      - id: msg_0fd6594c04748260016b129b8b27f087d08dfec7a747363c41
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: OK
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: false
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          name: microsoft_docs_search
+          server_label: microsoft_learn
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: function
+        description: Get the weather for a city.
+        name: get_weather
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      - type: function
+        defer_loading: true
+        description: Get a stock price.
+        name: get_stock_price
+        output_schema: null
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+          additionalProperties: false
+        strict: true
+      - type: web_search
+        return_token_budget: default
+        search_content_types:
+        - text
+        search_context_size: medium
+        user_location:
+          type: approximate
+          city: null
+          country: US
+          region: null
+          timezone: null
+      - type: image_generation
+        background: auto
+        model: gpt-image-2.6-sunburst
+        moderation: auto
+        n: 1
+        output_compression: 100
+        output_format: png
+        quality: auto
+        size: auto
+      - type: mcp
+        allowed_tools: null
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+      - type: custom
+        description: Apply a raw patch.
+        format:
+          type: text
+        name: raw_patch
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: namespace
+        description: Customer records.
+        name: crm
+        tools:
+        - type: function
+          description: Look up a customer by id.
+          name: lookup_customer
+          output_schema: null
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+            additionalProperties: false
+          strict: true
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5813
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 5810
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 5818
+      user: null
+      metadata: {}
+- filename: t17
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: file_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Tool choice 'file_search' not found in 'tools' parameter.
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t18
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: made_up_tool
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid value: ''made_up_tool''. Supported values are: ''code_interpreter'',
+          ''programmatic_tool_calling'', ''function'', ''namespace'', ''tool_search'',
+          ''file_search'', ''web_search_preview'', ''web_search_preview_2025_03_11'',
+          ''image_generation'', ''mcp'', ''custom'', ''computer'', ''computer_use_preview'',
+          ''shell'', and ''apply_patch''.'
+        type: invalid_request_error
+        param: tool_choice.tools[0].type
+        code: invalid_value

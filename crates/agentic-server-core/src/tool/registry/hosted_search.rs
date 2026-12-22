@@ -243,17 +243,19 @@ impl ToolRegistry {
     /// call is replaced by the call result's own model input and history.
     #[must_use]
     pub fn is_hosted_tool_search_name(&self, name: &str) -> bool {
-        self.entries
-            .get(name)
-            .is_some_and(|entry| entry.tool_type == ToolType::ToolSearch && entry.ownership.is_gateway())
+        self.entries.get(name).is_some_and(is_hosted_search)
     }
 
     /// Whether an upstream output item is recorded as the model saw it. A
     /// hosted search call is recorded through its call result instead.
     #[must_use]
     pub(crate) fn records_output_item(&self, item: &OutputItem) -> bool {
-        !matches!(item, OutputItem::FunctionCall(call) if self.is_hosted_tool_search_name(&call.name))
+        !matches!(item, OutputItem::FunctionCall(call) if self.lookup_call(call).is_some_and(is_hosted_search))
     }
+}
+
+fn is_hosted_search(entry: &ToolEntry) -> bool {
+    entry.tool_type == ToolType::ToolSearch && entry.ownership.is_gateway()
 }
 
 /// A hosted search is bound to an empty catalog here; the agent turn binds the

@@ -50,10 +50,10 @@ fn owner() -> MessagesThreadOwner {
 }
 fn checkpoint() -> MessageThreadCheckpoint {
     MessageThreadCheckpoint {
-        messages: vec![MessageParam {
-            role: "user".to_owned(),
-            content: MessageContent::Text("durable history 雪".to_owned()),
-        }],
+        messages: vec![MessageParam::new(
+            "user",
+            MessageContent::Text("durable history 雪".to_owned()),
+        )],
         system: None,
         tools: None,
         fingerprint: ThreadFingerprint::from(

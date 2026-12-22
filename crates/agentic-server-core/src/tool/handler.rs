@@ -158,6 +158,46 @@ impl PlannedResult {
     }
 }
 
+/// The `tool_choice` selector that named a tool the request does not offer. The Responses API reports a
+/// function selector with the `validation_error` code and the others with no code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolChoiceSelector {
+    /// `{"type": "function", "name": ...}`.
+    Function,
+    /// A hosted tool's selector, such as `{"type": "file_search"}`.
+    HostedTool,
+    /// An entry of an `allowed_tools` selector.
+    AllowedToolsEntry,
+    /// An `mcp` selector or `allowed_tools` entry naming a server the request does not declare.
+    McpServer,
+    /// A single `mcp` selector naming a tool that its server, `server_label`, does not offer.
+    McpTool { server_label: String },
+}
+
+impl ToolChoiceSelector {
+    /// Whether the Responses API's error object carries a code.
+    #[must_use]
+    pub fn has_error_code(&self) -> bool {
+        matches!(self, Self::Function)
+    }
+
+    /// The Responses API's message for this selector naming `name`, which the request does not offer.
+    fn not_found_message(&self, name: &str) -> String {
+        match self {
+            Self::McpServer => format!("MCP server '{name}' not found in 'tools' parameter."),
+            Self::McpTool { server_label } => {
+                format!("Tool choice '{name}' MCP tool not found for MCP server '{server_label}'")
+            }
+            Self::Function | Self::HostedTool | Self::AllowedToolsEntry => {
+                format!("Tool choice '{name}' not found in 'tools' parameter.")
+            }
+        }
+    }
+}
+
+/// The error for a `tool_choice` that would pick a deferred tool before a search has loaded its definition.
+pub(crate) const NOT_LOADED_MESSAGE: &str = "tool_choice targets a function before its definition is loaded";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
     #[error("execution failed: {0}")]
@@ -181,6 +221,28 @@ pub enum ToolError {
     /// hosted tool. `param` is the request path, for example `tools[0].async`.
     #[error("Unknown parameter: '{param}'.")]
     UnknownParameter { param: String },
+    /// `tool_choice` names a tool the request does not offer. `name` is the function's name, or the selector's or
+    /// entry's type when it names no function or the request declares no tools, as the Responses API reports it; for
+    /// an `mcp` selector, the server's label or the MCP tool's name.
+    #[error("{}", .selector.not_found_message(.name))]
+    ToolChoiceNotFound { name: String, selector: ToolChoiceSelector },
+}
+
+impl ToolError {
+    /// The message a failed gateway tool call returns to the model as its output, or this error when it fails the
+    /// request instead.
+    pub(crate) fn into_call_failure_message(self) -> Result<String, Self> {
+        match self {
+            Self::FileSearch(error) => Ok(error.public_message()),
+            Self::Execution(message) | Self::Config(message) => Ok(message),
+            Self::MissingOutput { .. }
+            | Self::UnknownCallOutput { .. }
+            | Self::UnknownParameter { .. }
+            | Self::ToolChoiceNotFound { .. }
+            | Self::InvalidUpstreamToolSearch
+            | Self::UpstreamWithheldFunctionCall => Err(self),
+        }
+    }
 }
 
 /// Trait implemented by every tool type — client-owned and gateway-owned alike.

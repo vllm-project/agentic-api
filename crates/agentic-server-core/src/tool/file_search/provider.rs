@@ -10,6 +10,7 @@ use crate::storage::file_search::{
     UploadedFile,
 };
 use crate::storage::local_files::LocalFiles;
+use crate::storage::models::file_search::{self as model, blob_cleanup};
 use crate::types::file_search::{
     FileObject, FileSearchError, ListParams, SearchMode, SearchRequest, SearchResult, VectorStoreFileObject,
     VectorStoreObject,
@@ -255,7 +256,7 @@ impl FileSearchRepository for FileSearchStorage {
         id: &'a str,
         store_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        Box::pin(FileSearchStorage::delete(self, collection, id, store_id))
+        Box::pin(blob_cleanup::delete_item(self.db_pool(), collection, id, store_id))
     }
 
     fn stage_blob_cleanup<'a>(
@@ -264,12 +265,7 @@ impl FileSearchRepository for FileSearchStorage {
         owner_token: &'a str,
         lease_expires_at: i64,
     ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        Box::pin(FileSearchStorage::stage_blob_cleanup(
-            self,
-            id,
-            owner_token,
-            lease_expires_at,
-        ))
+        Box::pin(blob_cleanup::stage(self.db_pool(), id, owner_token, lease_expires_at))
     }
 
     fn refresh_blob_cleanup<'a>(
@@ -278,16 +274,13 @@ impl FileSearchRepository for FileSearchStorage {
         owner_token: &'a str,
         lease_expires_at: i64,
     ) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        Box::pin(FileSearchStorage::refresh_blob_cleanup(
-            self,
-            id,
-            owner_token,
-            lease_expires_at,
-        ))
+        Box::pin(async move {
+            Ok(blob_cleanup::refresh_upload_lease(self.db_pool(), id, owner_token, lease_expires_at).await? != 0)
+        })
     }
 
     fn pending_blob_cleanup<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<String>, FileSearchError>> {
-        Box::pin(FileSearchStorage::pending_blob_cleanup(self, id))
+        Box::pin(blob_cleanup::pending(self.db_pool(), id))
     }
 
     fn complete_blob_cleanup<'a>(
@@ -295,11 +288,11 @@ impl FileSearchRepository for FileSearchStorage {
         id: &'a str,
         owner_token: &'a str,
     ) -> BoxFuture<'a, Result<(), FileSearchError>> {
-        Box::pin(FileSearchStorage::complete_blob_cleanup(self, id, owner_token))
+        Box::pin(blob_cleanup::complete(self.db_pool(), id, owner_token))
     }
 
     fn blob_cleanup_batch(&self, limit: i64, now: i64) -> BoxFuture<'_, Result<Vec<String>, FileSearchError>> {
-        Box::pin(FileSearchStorage::blob_cleanup_batch(self, limit, now))
+        Box::pin(blob_cleanup::batch(self.db_pool(), limit, now))
     }
 
     fn claim_blob_cleanup<'a>(
@@ -309,8 +302,8 @@ impl FileSearchRepository for FileSearchStorage {
         now: i64,
         lease_expires_at: i64,
     ) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        Box::pin(FileSearchStorage::claim_blob_cleanup(
-            self,
+        Box::pin(blob_cleanup::claim(
+            self.db_pool(),
             id,
             owner_token,
             now,
@@ -343,7 +336,7 @@ impl FileSearchRepository for FileSearchStorage {
     }
 
     fn has_chunks<'a>(&'a self, store_ids: &'a [String]) -> BoxFuture<'a, Result<bool, FileSearchError>> {
-        Box::pin(FileSearchStorage::has_chunks(self, store_ids))
+        Box::pin(async move { Ok(model::has_chunks(self.db_pool(), store_ids).await?) })
     }
 
     fn search<'a>(

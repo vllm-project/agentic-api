@@ -38,6 +38,8 @@ mod compaction;
 mod messages_gateway_tools;
 #[path = "execution_trace/messages_tools.rs"]
 mod messages_tools;
+#[path = "execution_trace/multi_agent.rs"]
+mod multi_agent;
 #[path = "execution_trace/stages.rs"]
 mod stages;
 mod support;
@@ -494,7 +496,7 @@ async fn messages_fixture(responses: Vec<MockResponse>) -> MessagesFixture {
 }
 
 fn messages_request(stream: bool) -> MessagesRequestContext {
-    MessagesRequestContext::from_value(json!({
+    agentic_core::test_support::messages_context(json!({
         "model": "test-model",
         "max_tokens": 64,
         "stream": stream,

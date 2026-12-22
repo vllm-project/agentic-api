@@ -40,7 +40,28 @@ use crate::utils::common::serialize_to_string;
 
 /// Per-call budget; expiry yields a model-facing error. `Duration::ZERO` disables it.
 /// Total request latency can span multiple rounds and calls.
-const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Keep the returned permits through result conversion so materialized outputs stay bounded.
+pub(super) async fn execute_gateway_call<'a>(
+    policy: &GatewaySchedulerPolicy,
+    binding: &'a GatewayBinding,
+    execution_slots: &'a Semaphore,
+    call: &FunctionToolCall,
+    timeout: Duration,
+) -> (
+    policy::GatewayExecutionPermits<'a>,
+    Result<Result<ToolOutput, ToolError>, tokio::time::error::Elapsed>,
+) {
+    let permits = policy.acquire_execution_permits(binding, execution_slots).await;
+    let execution = binding.execute(&call.call_id, &call.name, &call.arguments);
+    let result = if timeout.is_zero() {
+        Ok(execution.await)
+    } else {
+        tokio::time::timeout(timeout, execution).await
+    };
+    (permits, result)
+}
 
 #[derive(Clone)]
 pub(super) struct GatewayCallResult {
@@ -155,7 +176,7 @@ impl GatewayScheduler {
                 let OutputItem::FunctionCall(call) = item else {
                     return None;
                 };
-                let entry = registry.lookup(&call.name)?;
+                let entry = registry.lookup_call(call)?;
                 let ToolOwnership::Gateway(binding) = &entry.ownership else {
                     return None;
                 };
@@ -370,40 +391,20 @@ impl GatewayScheduler {
             return planned_call_result(item_index, &result, events.follow_up_output, response_budget)
                 .map(|result| (result, GatewayCallStatus::Completed));
         }
-        let _permits = self.policy.acquire_execution_permits(&binding, execution_slots).await;
-
-        let dispatched = if self.timeout.is_zero() {
-            binding.execute(&call.call_id, &call.name, &call.arguments).await
-        } else {
-            match tokio::time::timeout(
-                self.timeout,
-                binding.execute(&call.call_id, &call.name, &call.arguments),
-            )
-            .await
-            {
-                Ok(output) => output,
-                Err(_elapsed) => Err(ToolError::Execution(format!(
-                    "gateway tool '{}' timed out after {:?}",
-                    call.name, self.timeout
-                ))),
-            }
-        };
+        let (_permits, result) =
+            execute_gateway_call(&self.policy, &binding, execution_slots, &call, self.timeout).await;
+        let dispatched = result.unwrap_or_else(|_| {
+            Err(ToolError::Execution(format!(
+                "gateway tool '{}' timed out after {:?}",
+                call.name, self.timeout
+            )))
+        });
         let (output, status) = match dispatched {
             Ok(output) => (output, GatewayCallStatus::Completed),
-            Err(ToolError::FileSearch(error)) => (
-                execution_error_output(&call, &error.public_message())?,
+            Err(error) => (
+                execution_error_output(&call, &error.into_call_failure_message()?)?,
                 GatewayCallStatus::Failed,
             ),
-            Err(ToolError::Execution(message) | ToolError::Config(message)) => {
-                (execution_error_output(&call, &message)?, GatewayCallStatus::Failed)
-            }
-            Err(
-                error @ (ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::InvalidUpstreamToolSearch
-                | ToolError::UpstreamWithheldFunctionCall),
-            ) => return Err(ExecutorError::from(error)),
         };
         enforce_gateway_tool_output_size(output.output.len())?;
         response_budget.consume(output.output.len())?;
@@ -1762,8 +1763,8 @@ mod tests {
             )],
         );
         let discovered_output = OutputItem::McpListTools(list_tools.clone());
-        let public_output =
-            super::public_output_items(&[discovered_output], &ToolRegistry::default(), &[]).expect("public output");
+        let public_output = super::public_output_items(&[discovered_output], false, &ToolRegistry::default(), &[])
+            .expect("public output");
         let plans = super::mcp_list_tools_event_plans(&public_output, 0);
         let (sender, mut receiver) = mpsc::channel(32);
         let mut relay = StreamRelay::client(sender, RelayLimits::default());

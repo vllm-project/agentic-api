@@ -16,10 +16,10 @@ use agentic_core::executor::{
     ExecutionContext, MessagesRequestContext, MessagesUpstream, run_messages_loop, run_messages_stream,
 };
 use agentic_core::test_support::TestContext;
+use agentic_core::tool::messages::{GatewayToolMap, UpstreamServerTools};
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{GatewayExecutorRegistration, GatewayExecutors, ToolRegistry, WebFetchHandler};
 use agentic_core::types::messages::tool_seam::NATIVE_WEB_FETCH_VERSIONS;
-use agentic_core::types::messages::{GatewayToolMap, UpstreamServerTools};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -246,7 +246,7 @@ async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegist
 
 /// Run the JSON loop and return the client-visible message.
 async fn run_json(harness: &Harness, request: Value) -> Value {
-    let ctx = MessagesRequestContext::from_value(request).expect("context");
+    let ctx = agentic_core::test_support::messages_context(request).expect("context");
     let registry = registry(harness, &ctx).await;
     let upstream = MessagesUpstream::new(&harness.url, None, reqwest::header::HeaderMap::new());
     run_messages_loop(ctx, &registry, &harness.exec_ctx, &upstream)
@@ -257,7 +257,7 @@ async fn run_json(harness: &Harness, request: Value) -> Value {
 
 /// Run the SSE loop and return the concatenated client-visible frames.
 async fn run_sse(harness: &Harness, request: Value) -> String {
-    let ctx = MessagesRequestContext::from_value(request).expect("context");
+    let ctx = agentic_core::test_support::messages_context(request).expect("context");
     let registry = registry(harness, &ctx).await;
     let upstream = MessagesUpstream::new(&harness.url, None, reqwest::header::HeaderMap::new());
     let response = run_messages_stream(ctx, Arc::new(registry), Arc::new(harness.exec_ctx.clone()), upstream)
@@ -802,7 +802,7 @@ async fn a_client_function_named_web_fetch_stays_client_owned() {
 
 #[tokio::test]
 async fn a_disabled_executor_fails_registry_construction() {
-    let ctx = MessagesRequestContext::from_value(request("x", &native_fetch(&json!({})), false)).unwrap();
+    let ctx = agentic_core::test_support::messages_context(request("x", &native_fetch(&json!({})), false)).unwrap();
     let mut tools = registry_tools(
         ctx.tools(),
         &GatewayToolMap::default(),

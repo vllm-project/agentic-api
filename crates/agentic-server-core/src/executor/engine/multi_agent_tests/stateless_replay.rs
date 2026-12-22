@@ -28,7 +28,7 @@ async fn attributed_continuation_preserves_resolved_single_agent_history() {
                         .create("default_tenant", &ConversationMetadata::new(), &[])
                         .await
                         .unwrap()
-                        .conversation_id,
+                        .id,
                 );
             }
             let previous = response(seed.clone(), exec.clone()).await;

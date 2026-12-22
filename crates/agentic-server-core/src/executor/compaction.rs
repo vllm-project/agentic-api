@@ -130,10 +130,7 @@ pub(crate) async fn summarize_items(
 ) -> ExecutorResult<CompactedWindow> {
     let timer = exec_ctx.metrics.stage(Stage::Compaction);
     let summarized = async {
-        request.ensure_supported_parameters(
-            exec_ctx.model_capabilities.for_model(&request.model),
-            exec_ctx.responses_config.prompt_cache_options_supported,
-        )?;
+        exec_ctx.validate_supported_parameters(request)?;
         // A compaction this turn made carries its window; summarize what the model saw.
         let original_items: Vec<InputItem> = expand_carried_windows(input.input_items())
             .into_iter()
@@ -248,9 +245,9 @@ pub(super) async fn maybe_compact_context(
 pub async fn compact_response(
     request: CompactRequest,
     exec_ctx: &ExecutionContext,
-    auth: Option<&str>,
+    upstream_headers: Option<http::HeaderMap>,
 ) -> ExecutorResult<CompactedResponse> {
-    let auth = auth.map(|token| Arc::new(UpstreamHeaders::Bearer(token.to_owned())));
+    let auth = upstream_headers.map(|headers| Arc::new(UpstreamHeaders::Forwarded(headers)));
     if request.input.is_none() && request.previous_response_id.is_none() {
         return Err(ExecutorError::UnsupportedValue {
             param: None,
@@ -347,7 +344,7 @@ mod tests {
     use crate::types::request_response::{CompactRequest, ContextManagement, RequestPayload};
 
     use super::{
-        build_compacted_window, compact_response, completed_summary_text, estimate_history_tokens,
+        CompactionTrigger, build_compacted_window, compact_response, completed_summary_text, estimate_history_tokens,
         estimate_input_tokens, maybe_compact_context,
     };
 
@@ -1018,10 +1015,15 @@ mod tests {
             ..RequestPayload::default()
         };
         request.prompt_cache_retention = Some(PromptCacheRetention::TwentyFourHours);
-        let plan =
-            CompactionPlan::prepare_explicit(&AgentIdentity::root(), 0, &[user_message("remember context")], &request)
-                .unwrap()
-                .unwrap();
+        let plan = CompactionPlan::resolved_prefix(
+            &AgentIdentity::root(),
+            0,
+            &[user_message("remember context")],
+            &request,
+            CompactionTrigger::InputItem,
+        )
+        .unwrap()
+        .unwrap();
         request.prompt_cache_retention = Some(PromptCacheRetention::InMemory);
         plan.execute(&exec, None).await.unwrap();
         let requests = requests.lock().unwrap();
@@ -1045,11 +1047,12 @@ mod tests {
         let mut ctx = agent.request;
         assert_eq!(ctx.enriched_request.prompt_cache_options, Some(options));
         assert_eq!(ctx.enriched_request.cache_salt.as_deref(), Some("tenant-a"));
-        let plan = CompactionPlan::prepare_explicit(
+        let plan = CompactionPlan::resolved_prefix(
             &AgentIdentity::root(),
             0,
             &[user_message("remember context")],
             &ctx.enriched_request,
+            CompactionTrigger::InputItem,
         )
         .unwrap()
         .unwrap();

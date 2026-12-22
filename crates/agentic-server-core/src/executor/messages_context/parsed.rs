@@ -3,20 +3,128 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::executor::ExecutionContext;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::messages_connector::{ConnectorMode, has_raw_mcp_servers};
 use crate::executor::messages_request::declares_gateway_native_server_tool;
-use crate::executor::messages_server_tools::replay::has_gateway_server_tool_blocks;
+use crate::executor::messages_server_tools::replay::{
+    has_gateway_server_tool_blocks, replay_native_history, replay_server_tool_blocks,
+};
+use crate::tool::messages::{GatewayToolMap, UpstreamServerTools, has_gateway_tool};
 use crate::types::messages::parameters::McpServer;
 use crate::types::messages::request::{MessagesCountTokensRequest, MessagesToolDeclarations};
-use crate::types::messages::{GatewayToolMap, MessagesRequest, ToolParam, UpstreamServerTools, has_gateway_tool};
+use crate::types::messages::{MessageParam, MessagesRequest, ToolParam};
 
-/// A typed Messages input paired with its lossless raw projection.
+/// The decoded transport body shared by session scoping, routing, and upstream preparation.
+pub struct DecodedMessagesBody {
+    raw: Value,
+    proxy_history: Option<Vec<MessageParam>>,
+}
+
+impl DecodedMessagesBody {
+    /// Undecodable bodies are forwarded to the provider for its normal validation.
+    #[must_use]
+    pub fn new(body: &[u8]) -> Self {
+        Self {
+            raw: serde_json::from_slice(body).unwrap_or(Value::Null),
+            proxy_history: None,
+        }
+    }
+
+    /// Whether the original request asked for streaming.
+    #[must_use]
+    pub fn stream(&self) -> bool {
+        self.raw.get("stream").and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// Session fallback used when neither supported session header is present.
+    #[must_use]
+    pub fn session_id(&self) -> Option<&str> {
+        self.raw
+            .get("vllm_xargs")?
+            .get("session_id")?
+            .as_str()
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Restore locally generated server-tool blocks even for otherwise transparent requests.
+    ///
+    /// # Errors
+    /// Returns a local replay error for unpaired or modified gateway blocks.
+    pub fn replay_for_proxy(mut self, exec_ctx: &ExecutionContext) -> ExecutorResult<Option<Vec<u8>>> {
+        if let Some(mut history) = self.proxy_history {
+            if !replay_native_history(&mut history, exec_ctx.messages.result_key()?)? {
+                return Ok(None);
+            }
+            self.raw["messages"] = serde_json::to_value(history)?;
+        } else if !has_gateway_server_tool_blocks(&self.raw)
+            || !replay_server_tool_blocks(&mut self.raw, exec_ctx.messages.result_key()?)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::to_vec(&self.raw)?))
+    }
+
+    /// Admit generation requests handled locally, preserving upstream validation for transparent proxy requests.
+    ///
+    /// # Errors
+    /// Returns the parse error when a thread, gateway tool, or local replay request fails validation.
+    pub fn parse_for_gateway(
+        &mut self,
+        gateway_map: &GatewayToolMap,
+        upstream: &UpstreamServerTools,
+    ) -> ExecutorResult<Option<ParsedMessagesRequest>> {
+        let raw = &self.raw;
+        match MessagesRequest::deserialize(raw) {
+            Ok(typed) => {
+                let connector_mode = generation_connector_mode(&typed);
+                let local = typed.thread.is_some()
+                    || has_gateway_tool(typed.tools.as_ref(), gateway_map, upstream)
+                    || connector_mode != ConnectorMode::Passthrough;
+                if local {
+                    return Ok(Some(ParsedMessagesRequest::new(typed, self.raw.take(), connector_mode)));
+                }
+                if has_gateway_server_tool_blocks(raw) {
+                    self.proxy_history = Some(typed.messages);
+                    self.raw["messages"].take();
+                }
+                Ok(None)
+            }
+            Err(error) => {
+                let declares_connector = ConnectorMode::probe_raw(raw) != ConnectorMode::Passthrough;
+                let declares_gateway_tool = MessagesToolDeclarations::deserialize(raw).is_ok_and(|request| {
+                    request.thread.is_some() || has_gateway_tool(request.tools.as_ref(), gateway_map, upstream)
+                });
+                if declares_connector || declares_gateway_tool {
+                    Err(ExecutorError::JsonError(error))
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+    }
+}
+
+/// An admitted Messages input and the original wire options to forward upstream.
 /// Private fields keep endpoint validation and the retained tree inseparable.
 pub struct ParsedMessagesRequest<T = MessagesRequest> {
     pub(in crate::executor) typed: T,
     pub(super) raw: Value,
     pub(super) connector_mode: ConnectorMode,
+}
+
+impl<T> ParsedMessagesRequest<T> {
+    fn new(typed: T, mut raw: Value, connector_mode: ConnectorMode) -> Self {
+        // History has a single owner from admission onwards, including during thread rehydration.
+        if let Some(options) = raw.as_object_mut() {
+            options.remove("messages");
+        }
+        Self {
+            typed,
+            raw,
+            connector_mode,
+        }
+    }
 }
 
 impl std::fmt::Debug for ParsedMessagesRequest {
@@ -36,50 +144,8 @@ impl ParsedMessagesRequest {
     pub fn parse(body: &[u8]) -> ExecutorResult<Self> {
         let raw = serde_json::from_slice(body).map_err(ExecutorError::JsonError)?;
         let typed = MessagesRequest::deserialize(&raw).map_err(ExecutorError::JsonError)?;
-        Ok(Self::from_generation(typed, raw))
-    }
-
-    pub(super) fn from_generation(typed: MessagesRequest, raw: Value) -> Self {
         let connector_mode = generation_connector_mode(&typed);
-        Self {
-            typed,
-            raw,
-            connector_mode,
-        }
-    }
-
-    /// Admit generation requests handled locally, preserving upstream validation for transparent proxy requests.
-    ///
-    /// # Errors
-    /// Returns the parse error when a thread, gateway tool, or local replay request fails validation.
-    pub fn parse_for_gateway(
-        body: &[u8],
-        gateway_map: &GatewayToolMap,
-        upstream: &UpstreamServerTools,
-    ) -> ExecutorResult<Option<Self>> {
-        let Ok(raw) = serde_json::from_slice::<Value>(body) else {
-            return Ok(None);
-        };
-        match MessagesRequest::deserialize(&raw) {
-            Ok(typed) => {
-                let parsed = Self::from_generation(typed, raw);
-                let local = parsed.is_thread()
-                    || has_gateway_tool(parsed.tools(), gateway_map, upstream)
-                    || parsed.connector_mode != ConnectorMode::Passthrough;
-                Ok(local.then_some(parsed))
-            }
-            Err(error) => {
-                let declares_connector = ConnectorMode::probe_raw(&raw) != ConnectorMode::Passthrough;
-                let declares_gateway_tool = MessagesToolDeclarations::deserialize(&raw).is_ok_and(|request| {
-                    request.thread.is_some() || has_gateway_tool(request.tools.as_ref(), gateway_map, upstream)
-                });
-                if declares_connector || declares_gateway_tool {
-                    Err(ExecutorError::JsonError(error))
-                } else {
-                    Ok(None)
-                }
-            }
-        }
+        Ok(Self::new(typed, raw, connector_mode))
     }
 
     #[must_use]
@@ -95,7 +161,7 @@ impl ParsedMessagesRequest {
             .as_object_mut()
             .ok_or_else(|| ExecutorError::InvalidRequest("expected Messages object".to_owned()))?;
         object.remove("thread");
-        object.insert("messages".to_owned(), serde_json::to_value(&typed.messages)?);
+
         if let Some(system) = typed.system.as_ref() {
             object.insert("system".to_owned(), serde_json::to_value(system)?);
         } else {
@@ -130,15 +196,13 @@ fn generation_connector_mode(request: &MessagesRequest) -> ConnectorMode {
     )
 }
 
-impl ParsedMessagesRequest<MessagesCountTokensRequest> {
+impl DecodedMessagesBody {
     /// Admit local token counting without inventing generation fields or interpreting upstream-owned servers.
     pub(in crate::executor) fn parse_count_tokens(
-        body: &[u8],
+        self,
         upstream: &UpstreamServerTools,
-    ) -> ExecutorResult<Option<Self>> {
-        let Ok(raw) = serde_json::from_slice::<Value>(body) else {
-            return Ok(None);
-        };
+    ) -> ExecutorResult<Option<ParsedMessagesRequest<MessagesCountTokensRequest>>> {
+        let raw = self.raw;
         if raw.get("thread").is_some() {
             return Err(ExecutorError::InvalidRequest(
                 "token counting does not support thread; send the full conversation".to_owned(),
@@ -162,10 +226,6 @@ impl ParsedMessagesRequest<MessagesCountTokensRequest> {
             typed.mcp_servers =
                 Option::<Vec<McpServer>>::deserialize(&raw["mcp_servers"]).map_err(ExecutorError::JsonError)?;
         }
-        Ok(Some(Self {
-            typed,
-            raw,
-            connector_mode,
-        }))
+        Ok(Some(ParsedMessagesRequest::new(typed, raw, connector_mode)))
     }
 }

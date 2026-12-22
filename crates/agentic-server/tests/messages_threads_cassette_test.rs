@@ -33,7 +33,7 @@ impl Drop for Server {
 
 #[derive(Clone)]
 struct Replay {
-    turns: Arc<Vec<Value>>,
+    turns: Arc<[Value; 2]>,
     requests: Arc<Mutex<Vec<Value>>>,
 }
 
@@ -111,21 +111,34 @@ async fn send(url: &str, request: &Value, owner: &str) -> reqwest::Response {
         .unwrap()
 }
 
-async fn replay(kind: &str, stream: bool) {
+fn capture(kind: &str, stream: bool) -> ([Value; 2], [Value; 2]) {
+    #[derive(serde::Deserialize)]
+    struct Capture {
+        turns: [Value; 2],
+    }
+
     let suffix = if stream { "streaming" } else { "nonstreaming" };
     let stem = format!("messages-thread-{kind}-Qwen-Qwen3.8-27B-FP8-{suffix}");
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../agentic-server-core/tests/cassettes/messages/threads");
-    let captured: Value =
+    let captured: Capture =
         serde_yml::from_str(&std::fs::read_to_string(root.join(format!("{stem}.yaml"))).unwrap()).unwrap();
-    let public: Value =
+    let public: Capture =
         serde_json::from_str(&std::fs::read_to_string(root.join(format!("{stem}.json"))).unwrap()).unwrap();
-    let turns = Arc::new(captured["turns"].as_array().unwrap().clone());
-    let public = public["turns"].as_array().unwrap();
-    assert_eq!(turns.len(), 2);
-    assert_eq!(public.len(), 2);
+    (captured.turns, public.turns)
+}
+
+async fn replay(kind: &str, streams: [bool; 2]) {
+    let (mut turns, mut public) = capture(kind, streams[0]);
+    if streams[0] != streams[1] {
+        // The two text recordings have the same prompt and assistant history. Use the
+        // continuation captured in the requested transport, including its public transcript.
+        let ([_, next_upstream], [_, next_public]) = capture(kind, streams[1]);
+        turns[1] = next_upstream;
+        public[1] = next_public;
+    }
     let upstream = Replay {
-        turns,
+        turns: Arc::new(turns),
         requests: Arc::default(),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -138,7 +151,7 @@ async fn replay(kind: &str, stream: bool) {
     let mut config = common::test_config(&upstream_url);
     config.db_url = Some(database_url);
     let mut previous_id = String::new();
-    for (index, turn) in public.iter().enumerate() {
+    for (index, (turn, stream)) in public.iter().zip(streams).enumerate() {
         // Create a fresh execution context/pool and HTTP server from the same database.
         let context = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
         let mut state = common::test_state(&config).await;
@@ -169,7 +182,7 @@ async fn replay(kind: &str, stream: bool) {
             assert_eq!(count, 0, "Messages state remains separate from {table}");
         }
         gateway.stop().await;
-        context.messages_threads.shutdown().await;
+        context.messages.threads.shutdown().await;
         context.storage_pool().unwrap().close().await;
     }
     let actual = upstream.requests.lock().await;
@@ -202,17 +215,23 @@ async fn replay(kind: &str, stream: bool) {
 
 #[tokio::test]
 async fn recorded_text_json_survives_restart() {
-    replay("text", false).await;
+    replay("text", [false; 2]).await;
 }
 #[tokio::test]
 async fn recorded_text_sse_survives_restart() {
-    replay("text", true).await;
+    replay("text", [true; 2]).await;
 }
 #[tokio::test]
 async fn recorded_client_tool_json_survives_restart() {
-    replay("client", false).await;
+    replay("client", [false; 2]).await;
 }
 #[tokio::test]
 async fn recorded_client_tool_sse_survives_restart() {
-    replay("client", true).await;
+    replay("client", [true; 2]).await;
+}
+
+#[tokio::test]
+async fn recorded_text_switches_transports_across_restart() {
+    replay("text", [false, true]).await;
+    replay("text", [true, false]).await;
 }

@@ -710,12 +710,8 @@ fn gateway_validation_matches_openai_except_the_intended_mcp_choice() {
     assert!(message(1).contains("tools.tool_search requires at least one deferred tool"));
     assert!(message(2).contains("defer_loading requires a tool_search declaration"));
     assert!(message(3).contains("before its definition is loaded"));
-    // The gateway does not support an MCP tool_choice; it names the parameter instead of failing to parse.
-    assert_eq!(
-        terminal(&gateway.turns[4])["error"],
-        json!({"code": "unsupported_value", "param": "tool_choice", "type": "invalid_request_error",
-            "message": "MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead"})
-    );
+    // An MCP tool_choice on a deferred server whose tools are not loaded fails as a deferred function does.
+    assert!(message(4).contains("before its definition is loaded"));
     // tool_choice=required with every tool deferred: the model must search first.
     let required = terminal(&gateway.turns[5]);
     assert_eq!(

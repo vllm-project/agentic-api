@@ -104,8 +104,9 @@ only; the session and individual executions have separate traces described below
 
 #### Execution span
 
-Every HTTP request the executor runs — Responses or Messages, streaming or not —
-produces one `agentic.execute` span as a child of the HTTP server span. It
+Every HTTP request the executor runs or proxies with tracing — Responses, Messages,
+Chat Completions, Completions, or Embeddings, streaming or not — produces one
+`agentic.execute` span as a child of the HTTP server span. It
 opens when the executor accepts the request and closes when the response
 payload has been handed back or, for a stream, when the last frame has been
 yielded or the client dropped the stream. Work done while streaming (later
@@ -113,7 +114,7 @@ inference rounds, persistence after the last round) is attributed to it.
 
 | Attribute | Value |
 | --- | --- |
-| `agentic.api` | `responses` \| `messages` |
+| `agentic.api` | `responses` \| `messages` \| `chat_completions` \| `completions` \| `embeddings` |
 | `agentic.route` | `executor` \| `proxy` |
 | `agentic.stream` | Whether the client asked for a stream |
 | `agentic.queue.wait` | WebSocket only: seconds between admission and dispatch, or discard while queued |
@@ -299,7 +300,10 @@ to finalization, so for a stream it includes client delivery.
   included), never from turn totals. When the upstream omits `usage` or a
   count, nothing is recorded — the gateway never substitutes zero. For the
   Messages API the input count adds `cache_creation_input_tokens` and
-  `cache_read_input_tokens` to `input_tokens`.
+  `cache_read_input_tokens` to `input_tokens`. A Messages round that fails
+  mid-stream still records the counters it reported before the failure, even
+  though the client receives no terminal `usage`; a cancelled stream records
+  nothing for the round in flight.
 - `gen_ai.request.model`, `gen_ai.response.model`, and `gen_ai.provider.name`
   are deliberately absent: model names are not a bounded dimension for a
   gateway, and the gateway cannot know which provider serves its upstream.

@@ -1384,7 +1384,7 @@ async fn assert_plaintext_reasoning_replay(stream: bool, conversation: bool, opa
                 .create("default_tenant", &ConversationMetadata::new(), &[])
                 .await
                 .expect("create conversation")
-                .conversation_id,
+                .id,
         )
     } else {
         None
@@ -1483,7 +1483,7 @@ async fn assert_summary_only_reasoning_not_replayed(stream: bool, conversation: 
                 .create("default_tenant", &ConversationMetadata::new(), &[])
                 .await
                 .expect("create conversation")
-                .conversation_id,
+                .id,
         )
     } else {
         None

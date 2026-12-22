@@ -7,7 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use agentic_core::executor::{ExecutionContext, normalize_native_web_search_for_upstream};
+use agentic_core::executor::ExecutionContext;
+use agentic_core::tool::ToolDeclaration;
+use agentic_core::types::messages::tools::MessagesToolFields;
+use agentic_core::types::tools::WebSearchToolParam;
 use axum::body::Body;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
@@ -292,7 +295,11 @@ async fn check_choice_with_stop(
             .extend(parameters.as_object().unwrap().clone());
     }
     let mut expected_request = request.clone();
-    assert!(normalize_native_web_search_for_upstream(&mut expected_request).unwrap());
+    let search = ToolDeclaration::WebSearch(WebSearchToolParam::default())
+        .to_function_tools()
+        .pop()
+        .unwrap();
+    expected_request["tools"][0] = serde_json::to_value(MessagesToolFields::from(search)).unwrap();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()

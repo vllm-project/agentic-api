@@ -9,9 +9,9 @@ use super::file_text::InputFileError;
 use super::window::expand_carried_windows;
 use super::{
     CustomToolCallOutputMessage, FunctionToolResultMessage, InputContent, InputItem, InputMessage, InputMessageContent,
-    ResponsesInput, ToolCallOutput, ToolOutputContent,
+    ResponsesInput, ToolCallOutput, ToolOutputContent, allows_empty_message,
 };
-use crate::types::io::{InOutItem, OutputItem};
+use crate::types::io::{ComputerItemError, InOutItem, OutputItem};
 
 impl ResponsesInput {
     /// Whether submitted messages or tool outputs contain image input, including carried windows.
@@ -29,6 +29,7 @@ impl ResponsesInput {
                     matches!(output, ToolCallOutput::Content(parts)
                     if parts.iter().any(|part| matches!(part, ToolOutputContent::InputImage(_))))
                 }
+                InputItem::ComputerCallOutput(_) => true,
                 _ => false,
             })
     }
@@ -65,6 +66,13 @@ impl fmt::Display for InputValidationError {
             }
             // The recorded envelope for a resolved file carries no request position.
             MessageContentError::ResolvedFile { reason } => f.write_str(&reason.to_string()),
+            // Both computer rejections use the recorded `OpenAI` wording.
+            MessageContentError::ComputerScreenshotSource { location } => write!(
+                f,
+                "Missing mutually exclusive parameters: '{location}'. Ensure you are providing exactly one of: \
+                 'file_id' or 'image_url'."
+            ),
+            MessageContentError::ComputerActions { .. } => write!(f, "{}", self.source),
         }
     }
 }
@@ -95,6 +103,15 @@ pub(crate) fn file_references(input: &ResponsesInput) -> Vec<FileReference> {
             }
             InputItem::CustomToolCallOutput(output) => {
                 collect_tool_output_references(&output.output, item_index, &mut references);
+            }
+            InputItem::ComputerCallOutput(output) => {
+                if let Some(file_id) = output.output.image().file_id.as_deref() {
+                    references.push(FileReference {
+                        file_id: file_id.to_owned(),
+                        part: "computer_screenshot",
+                        location: format!("input[{item_index}].output"),
+                    });
+                }
             }
             _ => {}
         }
@@ -197,16 +214,28 @@ impl InputValidationError {
         }
     }
 
-    /// Whether this is the recorded mutually exclusive parameters rejection.
-    pub(crate) fn is_mutually_exclusive(&self) -> bool {
-        matches!(&self.source, MessageContentError::MutuallyExclusive { .. })
+    /// Whether this rejection reproduces a recorded `OpenAI` message, which carries no gateway prefix.
+    pub(crate) fn has_recorded_message(&self) -> bool {
+        matches!(
+            &self.source,
+            MessageContentError::MutuallyExclusive { .. }
+                | MessageContentError::ComputerScreenshotSource { .. }
+                | MessageContentError::ComputerActions { .. }
+        )
+    }
+
+    /// Whether the recorded envelope for this rejection has `code: null`.
+    pub(crate) fn has_null_code(&self) -> bool {
+        matches!(&self.source, MessageContentError::ComputerActions { .. })
     }
 
     /// The `OpenAI` error code for this rejection, when it has a specific one.
     pub(crate) fn error_code(&self) -> Option<&'static str> {
         match &self.source {
             MessageContentError::MutuallyExclusive { .. } => Some("mutually_exclusive_parameters"),
-            MessageContentError::Empty
+            MessageContentError::ComputerScreenshotSource { .. } => Some("missing_mutually_exclusive_parameters"),
+            MessageContentError::ComputerActions { .. }
+            | MessageContentError::Empty
             | MessageContentError::UnsupportedPart { .. }
             | MessageContentError::UnsupportedFile { .. }
             | MessageContentError::EncryptedReasoning
@@ -217,7 +246,9 @@ impl InputValidationError {
     /// The request parameter this rejection points at, when it has one.
     pub(crate) fn error_param(&self) -> Option<&str> {
         match &self.source {
-            MessageContentError::MutuallyExclusive { location, .. } => Some(location),
+            MessageContentError::MutuallyExclusive { location, .. }
+            | MessageContentError::ComputerScreenshotSource { location } => Some(location),
+            MessageContentError::ComputerActions { param } => Some(param),
             MessageContentError::Empty
             | MessageContentError::UnsupportedPart { .. }
             | MessageContentError::UnsupportedFile { .. }
@@ -262,14 +293,22 @@ enum MessageContentError {
     /// A resolved file whose kind does not match the part that referenced it.
     #[error("{reason}")]
     ResolvedFile { reason: InputFileError },
+    /// A computer screenshot without exactly one of `image_url` and `file_id`.
+    #[error("a computer screenshot must name exactly one source")]
+    ComputerScreenshotSource { location: String },
+    /// A replayed computer call without its batched `actions`, or with the legacy single `action`.
+    #[error("Computer call input must include exactly one of `action` or `actions`.")]
+    ComputerActions { param: &'static str },
 }
 
-impl InputMessageContent {
+impl InputMessage {
     fn validate(&self, item_index: usize) -> Result<(), MessageContentError> {
-        match self {
-            Self::Text(_) => Ok(()),
-            Self::Parts(parts) if parts.is_empty() => Err(MessageContentError::Empty),
-            Self::Parts(parts) => parts.iter().enumerate().try_for_each(|(part_index, part)| {
+        match &self.content {
+            InputMessageContent::Text(_) => Ok(()),
+            InputMessageContent::Parts(parts) if parts.is_empty() && !allows_empty_message(&self.role, self.status) => {
+                Err(MessageContentError::Empty)
+            }
+            InputMessageContent::Parts(parts) => parts.iter().enumerate().try_for_each(|(part_index, part)| {
                 let location = content_location(item_index, part_index);
                 let kind = match part {
                     InputContent::InputFile(file) => {
@@ -293,6 +332,44 @@ impl InputMessageContent {
     }
 }
 
+impl InputItem {
+    /// The computer item rules: a call carries its batched `actions`, and a screenshot names one source.
+    fn validate_computer(&self, field: &'static str, item_index: usize) -> Result<(), MessageContentError> {
+        let result = match self {
+            Self::ComputerCall(call) => call.validate_input(),
+            Self::ComputerCallOutput(output) => output.validate_input(),
+            _ => Ok(()),
+        };
+        result.map_err(|error| match error {
+            ComputerItemError::ActionsRequired => MessageContentError::ComputerActions { param: field },
+            ComputerItemError::ScreenshotSource => MessageContentError::ComputerScreenshotSource {
+                location: format!("{field}[{item_index}].output"),
+            },
+        })
+    }
+}
+
+impl InOutItem {
+    /// Applies the computer item rules to items a client adds to a conversation, which are later replayed as input.
+    ///
+    /// # Errors
+    /// The first computer call without batched `actions` or screenshot without exactly one source.
+    pub(crate) fn validate_computer_items(items: &[Self], field: &'static str) -> Result<(), InputValidationError> {
+        items
+            .iter()
+            .enumerate()
+            .try_for_each(|(item_index, item)| match item.as_input() {
+                Some(input) => input
+                    .validate_computer(field, item_index)
+                    .map_err(|source| InputValidationError {
+                        item_index: Some(item_index),
+                        source,
+                    }),
+                None => Ok(()),
+            })
+    }
+}
+
 fn validate_image(image: &InputImageContent, location: String) -> Result<(), MessageContentError> {
     if image.file_id.is_some() && image.image_url.is_some() {
         return Err(MessageContentError::MutuallyExclusive {
@@ -306,7 +383,8 @@ fn validate_image(image: &InputImageContent, location: String) -> Result<(), Mes
 impl InputItem {
     fn validate(&self, item_index: usize) -> Result<(), MessageContentError> {
         match self {
-            Self::Message(message) => message.content.validate(item_index),
+            Self::Message(message) => message.validate(item_index),
+            Self::ComputerCall(_) | Self::ComputerCallOutput(_) => self.validate_computer("input", item_index),
             _ => Ok(()),
         }
     }
@@ -316,7 +394,11 @@ impl InOutItem {
     fn validate(&self, item_index: usize) -> Result<(), MessageContentError> {
         match self {
             Self::Input(item) => item.validate(item_index),
-            Self::Output(OutputItem::Message(message)) if message.content.is_empty() => Err(MessageContentError::Empty),
+            Self::Output(OutputItem::Message(message))
+                if message.content.is_empty() && !allows_empty_message(&message.role, Some(message.status)) =>
+            {
+                Err(MessageContentError::Empty)
+            }
             Self::Output(_) => Ok(()),
         }
     }
@@ -336,7 +418,7 @@ impl ResponsesInput {
     /// with `OpenAI`'s mutually exclusive parameters error.
     ///
     /// # Errors
-    /// Returns the item and content-part location of an empty message array, a
+    /// Returns the item and content-part location of an empty array outside a completed assistant message, a
     /// message content type the typed executor cannot convey, a message file that is
     /// not an inline base64 UTF-8 text file, or a message part that combines `file_id`
     /// with another content field.
@@ -464,8 +546,26 @@ mod tests {
     }
 
     #[test]
+    fn empty_input_parts_are_only_valid_for_a_completed_assistant() {
+        for (role, status, valid) in [
+            ("assistant", Some("completed"), true),
+            ("assistant", None, false),
+            ("assistant", Some("in_progress"), false),
+            ("user", Some("completed"), false),
+            ("developer", Some("completed"), false),
+        ] {
+            let mut message = json!({"role":role,"content":[]});
+            if let Some(status) = status {
+                message["status"] = json!(status);
+            }
+            let input: ResponsesInput = serde_json::from_value(json!([message])).unwrap();
+            assert_eq!(input.validate().is_ok(), valid, "{message}");
+        }
+    }
+
+    #[test]
     fn output_messages_are_validated_without_restricting_tool_results() {
-        let mut message = OutputMessage::new("msg_1", MessageStatus::Completed);
+        let mut message = OutputMessage::new("msg_1", MessageStatus::InProgress);
         let input = ResponsesInput::from(vec![InOutItem::Output(OutputItem::Message(message.clone()))]);
         let error = input.validate().unwrap_err();
         assert!(matches!(error.source, MessageContentError::Empty));
@@ -474,6 +574,10 @@ mod tests {
             "input[0].content: a message must contain at least one content part"
         );
 
+        message.status = MessageStatus::Completed;
+        ResponsesInput::from(vec![InOutItem::Output(OutputItem::Message(message.clone()))])
+            .validate()
+            .unwrap();
         message.content.push(OutputTextContent::new("answer").into());
         ResponsesInput::from(vec![InOutItem::Output(OutputItem::Message(message))])
             .validate()

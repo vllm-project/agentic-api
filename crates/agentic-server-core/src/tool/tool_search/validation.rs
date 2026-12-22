@@ -88,6 +88,7 @@ pub(super) fn tool_has_deferred_definition(tool: &ResponsesTool) -> bool {
         | ResponsesTool::FileSearch(_)
         | ResponsesTool::CodeInterpreter(_)
         | ResponsesTool::Shell(_)
+        | ResponsesTool::Computer(_)
         | ResponsesTool::Unknown => false,
     }
 }
@@ -119,6 +120,7 @@ pub(super) fn has_reserved_tool_search_name(tool: &ResponsesTool) -> bool {
         | ResponsesTool::FileSearch(_)
         | ResponsesTool::CodeInterpreter(_)
         | ResponsesTool::Shell(_)
+        | ResponsesTool::Computer(_)
         | ResponsesTool::Unknown => false,
     }
 }

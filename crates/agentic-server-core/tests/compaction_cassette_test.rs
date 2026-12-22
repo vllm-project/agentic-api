@@ -426,7 +426,7 @@ async fn tool_search_automatic_compaction_restores_only_loaded_definition_on_con
         .create("default_tenant", &ConversationMetadata::new(), &[])
         .await
         .expect("create compacted conversation")
-        .conversation_id;
+        .id;
     let mut request = tool_search_request(
         completed_tool_search_history(),
         Some(tool_search_declarations()),

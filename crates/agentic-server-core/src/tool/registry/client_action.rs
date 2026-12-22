@@ -1,20 +1,27 @@
 //! Which output items end a round and wait for the client.
 
-use super::ToolRegistry;
-use crate::types::io::output::OutputItem;
+use super::{ToolEntry, ToolRegistry};
+use crate::types::io::output::{FunctionToolCall, OutputItem};
 use crate::types::tools::ToolSearchExecution;
 
 impl ToolRegistry {
+    /// The entry that a call restored to its public form has under its bare name. A call with a namespace is the
+    /// client's own function, so an entry sharing its bare name is another tool's and is not returned.
+    pub(crate) fn lookup_call(&self, call: &FunctionToolCall) -> Option<&ToolEntry> {
+        if call.namespace.is_some() {
+            return None;
+        }
+        self.lookup(&call.name)
+    }
+
     /// Whether an output item waits for the client: a function call no gateway executor owns, a client-executed
-    /// tool search, or a custom or shell call.
+    /// tool search, or a custom, shell or computer call.
     #[must_use]
     pub fn requires_client_action(&self, item: &OutputItem) -> bool {
         match item {
-            OutputItem::FunctionCall(call) => self
-                .lookup(&call.name)
-                .is_none_or(|entry| !entry.ownership.is_gateway()),
+            OutputItem::FunctionCall(call) => self.lookup_call(call).is_none_or(|entry| !entry.ownership.is_gateway()),
             OutputItem::ToolSearchCall(call) => call.execution == ToolSearchExecution::Client,
-            OutputItem::CustomToolCall(_) | OutputItem::ShellCall(_) => true,
+            OutputItem::CustomToolCall(_) | OutputItem::ShellCall(_) | OutputItem::ComputerCall(_) => true,
             OutputItem::Message(_)
             | OutputItem::ToolSearchOutput(_)
             | OutputItem::CodeInterpreterCall(_)
@@ -35,6 +42,7 @@ impl ToolRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tool::registry::hosted_search::insert_tool_search_entry;
 
     #[test]
     fn requires_client_action_by_output_item_kind() {
@@ -104,6 +112,26 @@ mod tests {
         ] {
             let item: OutputItem = serde_json::from_value(wire.clone()).unwrap();
             assert_eq!(registry.requires_client_action(&item), expected, "{wire}");
+        }
+    }
+
+    #[test]
+    fn a_namespaced_call_is_the_clients_whatever_gateway_tool_shares_its_name() {
+        let mut registry = ToolRegistry::default();
+        let hosted = serde_json::from_value(serde_json::json!({"execution": "server"})).unwrap();
+        insert_tool_search_entry(&mut registry.entries, &hosted);
+        for (namespace, client) in [(None, false), (Some("inventory"), true)] {
+            let call: OutputItem = serde_json::from_value(serde_json::json!({
+                "type": "function_call", "id": "fc_1", "call_id": "call_1", "namespace": namespace,
+                "name": "tool_search", "arguments": "{}", "status": "completed"
+            }))
+            .unwrap();
+            assert_eq!(registry.requires_client_action(&call), client, "{namespace:?}");
+            assert_eq!(
+                registry.records_output_item(&call),
+                client,
+                "{namespace:?}: kept in history as the client's"
+            );
         }
     }
 }

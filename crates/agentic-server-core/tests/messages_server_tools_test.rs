@@ -17,10 +17,10 @@ use agentic_core::executor::{
     run_messages_stream,
 };
 use agentic_core::test_support::TestContext;
+use agentic_core::tool::messages::GatewayToolMap;
 use agentic_core::tool::{
     GatewayExecutorRegistration, ToolRegistry, WebFetchHandler, WebSearchHandler, registry_tools,
 };
-use agentic_core::types::messages::GatewayToolMap;
 use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -219,8 +219,8 @@ fn request(messages: &Value, tools: &Value, stream: bool) -> Value {
 async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegistry {
     let mut tools = registry_tools(
         ctx.tools(),
-        &harness.exec_ctx.messages_gateway_tools,
-        &harness.exec_ctx.messages_upstream_server_tools,
+        &harness.exec_ctx.messages.gateway_tools,
+        &harness.exec_ctx.messages.upstream_server_tools,
         &[],
     )
     .expect("valid declarations");
@@ -234,7 +234,7 @@ async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegist
 /// final usage, or the error the gateway refused it with.
 async fn run(harness: &Harness, request: Value) -> Result<(Value, Value), Box<ExecutorError>> {
     let stream = request["stream"] == true;
-    let ctx = MessagesRequestContext::from_value(request).map_err(Box::new)?;
+    let ctx = agentic_core::test_support::messages_context(request).map_err(Box::new)?;
     let registry = registry(harness, &ctx).await;
     let upstream = MessagesUpstream::new(&harness.url, None, reqwest::header::HeaderMap::new());
     if !stream {
@@ -770,7 +770,7 @@ async fn alias_and_plain_function_calls_stay_hidden() {
     ] {
         for stream in [false, true] {
             let mut harness = harness().await;
-            harness.exec_ctx.messages_gateway_tools = GatewayToolMap::from_env_str("WebSearch=web_search");
+            harness.exec_ctx.messages.gateway_tools = GatewayToolMap::from_env_str("WebSearch=web_search");
             harness.script(vec![
                 assistant(
                     &[json!({"type": "tool_use", "id": "t1", "name": name, "input": {"query": "rust"}})],

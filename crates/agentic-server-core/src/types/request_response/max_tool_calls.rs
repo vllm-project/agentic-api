@@ -162,64 +162,113 @@ impl Serialize for MaxToolCalls {
 
 impl<'de> Deserialize<'de> for MaxToolCalls {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(WireVisitor).map(Self)
+        WireJson::deserialize(deserializer).map(|json| Self(json.into()))
     }
 }
 
-struct WireVisitor;
+impl From<WireJson> for WireValue {
+    fn from(json: WireJson) -> Self {
+        match json {
+            WireJson::Unsigned(value) => match NonZeroU64::new(value) {
+                None => Self::BelowMinimum(OutOfRangeInteger::Unsigned(value)),
+                Some(_) if value > MAX_LIMIT => Self::AboveMaximum(OutOfRangeInteger::Unsigned(value)),
+                Some(limit) => Self::Limit(limit),
+            },
+            WireJson::Signed(value) => u64::try_from(value)
+                .ok()
+                .and_then(NonZeroU64::new)
+                .map_or(Self::BelowMinimum(OutOfRangeInteger::Signed(value)), Self::Limit),
+            WireJson::Float(value) => {
+                // serde_json reports integers beyond 64 bits as `f64`.
+                let integer_out_of_range = value.fract() == 0.0 && value.abs() >= OUT_OF_RANGE_MAGNITUDE;
+                match integer_out_of_range {
+                    true if value > 0.0 => Self::AboveMaximum(OutOfRangeInteger::Float(value)),
+                    true => Self::BelowMinimum(OutOfRangeInteger::Float(value)),
+                    false => Self::Decimal(value),
+                }
+            }
+            WireJson::Boolean(value) => Self::Boolean(value),
+            WireJson::String(value) => Self::String(value),
+            WireJson::Object => Self::Object,
+            WireJson::Array => Self::Array,
+        }
+    }
+}
 
-impl<'de> Visitor<'de> for WireVisitor {
-    type Value = WireValue;
+/// A request member's JSON value as a typed parameter check reads it: scalars as sent,
+/// objects and arrays by kind only. `null` is not one; it is the surrounding `Option`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WireJson {
+    Boolean(bool),
+    Unsigned(u64),
+    Signed(i64),
+    Float(f64),
+    String(String),
+    Object,
+    Array,
+}
+
+impl WireJson {
+    /// The kind an `invalid_type` error names.
+    pub(crate) const fn kind(&self) -> JsonKind {
+        match self {
+            Self::Boolean(_) => JsonKind::Boolean,
+            Self::Unsigned(_) | Self::Signed(_) => JsonKind::Integer,
+            Self::Float(_) => JsonKind::Decimal,
+            Self::String(_) => JsonKind::String,
+            Self::Object => JsonKind::Object,
+            Self::Array => JsonKind::Array,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for WireJson {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(WireJsonVisitor)
+    }
+}
+
+struct WireJsonVisitor;
+
+impl<'de> Visitor<'de> for WireJsonVisitor {
+    type Value = WireJson;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("a JSON value")
     }
 
-    fn visit_u64<E: de::Error>(self, value: u64) -> Result<WireValue, E> {
-        Ok(match NonZeroU64::new(value) {
-            None => WireValue::BelowMinimum(OutOfRangeInteger::Unsigned(value)),
-            Some(_) if value > MAX_LIMIT => WireValue::AboveMaximum(OutOfRangeInteger::Unsigned(value)),
-            Some(limit) => WireValue::Limit(limit),
-        })
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<WireJson, E> {
+        Ok(WireJson::Unsigned(value))
     }
 
-    fn visit_i64<E: de::Error>(self, value: i64) -> Result<WireValue, E> {
-        Ok(u64::try_from(value).ok().and_then(NonZeroU64::new).map_or(
-            WireValue::BelowMinimum(OutOfRangeInteger::Signed(value)),
-            WireValue::Limit,
-        ))
+    fn visit_i64<E: de::Error>(self, value: i64) -> Result<WireJson, E> {
+        Ok(WireJson::Signed(value))
     }
 
-    fn visit_f64<E: de::Error>(self, value: f64) -> Result<WireValue, E> {
-        // serde_json reports integers beyond 64 bits as `f64`.
-        let integer_out_of_range = value.fract() == 0.0 && value.abs() >= OUT_OF_RANGE_MAGNITUDE;
-        Ok(match integer_out_of_range {
-            true if value > 0.0 => WireValue::AboveMaximum(OutOfRangeInteger::Float(value)),
-            true => WireValue::BelowMinimum(OutOfRangeInteger::Float(value)),
-            false => WireValue::Decimal(value),
-        })
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<WireJson, E> {
+        Ok(WireJson::Float(value))
     }
 
-    fn visit_bool<E: de::Error>(self, value: bool) -> Result<WireValue, E> {
-        Ok(WireValue::Boolean(value))
+    fn visit_bool<E: de::Error>(self, value: bool) -> Result<WireJson, E> {
+        Ok(WireJson::Boolean(value))
     }
 
-    fn visit_str<E: de::Error>(self, value: &str) -> Result<WireValue, E> {
-        Ok(WireValue::String(value.to_owned()))
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<WireJson, E> {
+        Ok(WireJson::String(value.to_owned()))
     }
 
-    fn visit_string<E: de::Error>(self, value: String) -> Result<WireValue, E> {
-        Ok(WireValue::String(value))
+    fn visit_string<E: de::Error>(self, value: String) -> Result<WireJson, E> {
+        Ok(WireJson::String(value))
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireValue, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireJson, A::Error> {
         while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Ok(WireValue::Object)
+        Ok(WireJson::Object)
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<WireValue, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<WireJson, A::Error> {
         while seq.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(WireValue::Array)
+        Ok(WireJson::Array)
     }
 }
 

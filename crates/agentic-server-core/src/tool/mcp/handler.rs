@@ -22,8 +22,10 @@ use crate::types::io::output::{
     FunctionToolCall, GatewayCallStatus, McpCall, McpCallError, McpCallStatus, McpListTool, McpListTools, OutputItem,
 };
 use crate::types::io::{FunctionTool, FunctionToolType, ResponsesInput};
-use crate::types::tools::{McpApprovalMode, McpApprovalPolicy, McpDiscoveredToolParam, McpToolParam};
-use crate::utils::common::{deserialize_from_str, deserialize_from_str_opt, stable_name_hash};
+use crate::types::tools::{
+    McpApprovalMode, McpApprovalPolicy, McpDiscoveredToolParam, McpToolParam, ToolInputError, parse_input,
+};
+use crate::utils::common::{deserialize_from_str_opt, stable_name_hash};
 use crate::utils::uuid7_str;
 
 use super::{McpClient, McpError};
@@ -317,17 +319,7 @@ impl ToolHandler for McpHandler {
     }
 
     fn normalize(&self, params: &McpToolParam) -> Vec<FunctionTool> {
-        params
-            .discovered_tools
-            .iter()
-            .filter(|tool| {
-                params
-                    .loaded_tool_names
-                    .as_ref()
-                    .is_none_or(|loaded| loaded.contains(&tool.tool_name))
-            })
-            .map(discovered_mcp_function_tool)
-            .collect()
+        params.exposed_tools().map(discovered_mcp_function_tool).collect()
     }
 }
 
@@ -402,14 +394,12 @@ async fn execute_tool_call(
 }
 
 fn parse_tool_arguments(arguments: &str) -> Result<Map<String, Value>, ToolError> {
-    let Value::Object(arguments) = deserialize_from_str::<Value>(arguments)
-        .map_err(|error| ToolError::Execution(format!("invalid MCP tool arguments: {error}")))?
-    else {
-        return Err(ToolError::Execution(
-            "MCP tool arguments must be a JSON object".to_owned(),
-        ));
-    };
-    Ok(arguments)
+    parse_input(arguments).map_err(|error| match error {
+        ToolInputError::InvalidJson(error) => ToolError::Execution(format!("invalid MCP tool arguments: {error}")),
+        ToolInputError::MissingObject | ToolInputError::NonObject => {
+            ToolError::Execution("MCP tool arguments must be a JSON object".to_owned())
+        }
+    })
 }
 
 pub(crate) fn discovered_mcp_function_tool(param: &McpDiscoveredToolParam) -> FunctionTool {

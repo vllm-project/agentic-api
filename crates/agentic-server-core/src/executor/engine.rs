@@ -8,6 +8,7 @@ mod agent_turn;
 mod background;
 mod execute;
 mod multi_agent;
+mod non_generating;
 pub(crate) mod retained;
 mod streaming;
 mod usage;
@@ -16,7 +17,8 @@ mod usage;
 pub(crate) use multi_agent::tests::upstream_events;
 
 use crate::executor::inference::UpstreamHeaders;
-pub use execute::{ExecuteRequest, prepare_non_generating_turn};
+pub use execute::ExecuteRequest;
+pub use non_generating::NonGeneratingTurn;
 pub use retained::PreparedRetainedResponse;
 use usage::accumulate_usage;
 
@@ -42,7 +44,7 @@ use crate::executor::response_budget::test_support::test_budget;
 use crate::executor::telemetry::Api;
 use crate::executor::telemetry::metrics::RoundCounter;
 use crate::executor::telemetry::stages::CompactionTrigger;
-use crate::tool::{ToolSearchMetadata, ToolSearchState};
+use crate::tool::{McpDiscoveryState, ToolSearchMetadata, ToolSearchState};
 #[cfg(test)]
 use crate::types::io::ResponsesInput;
 use crate::types::io::{OutputItem, ResponseUsage};
@@ -56,7 +58,7 @@ use multi_agent::MultiAgentRun;
 
 pub use crate::executor::inference::BoxStream;
 
-const MAX_GATEWAY_TOOL_ROUNDS: NonZeroUsize = NonZeroUsize::new(10).unwrap();
+pub(super) const MAX_GATEWAY_TOOL_ROUNDS: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
 async fn run_until_gateway_tools_complete(
     agent: &mut AgentPipeline,
@@ -126,6 +128,9 @@ impl<'a> SingleAgentRun<'a> {
     async fn new(agent: &'a mut AgentPipeline, exec_ctx: &'a ExecutionContext) -> ExecutorResult<Self> {
         let response_budget = ExecutorResponseBudget::with_limit(exec_ctx.responses_config.max_retained_bytes);
         let root = AgentTurn::new(agent, exec_ctx, &response_budget, MAX_GATEWAY_TOOL_ROUNDS, None).await?;
+        root.pipeline
+            .request
+            .validate_function_tool_choice(McpDiscoveryState::Discovered)?;
         let output = root
             .registry
             .mcp_list_tool_items()

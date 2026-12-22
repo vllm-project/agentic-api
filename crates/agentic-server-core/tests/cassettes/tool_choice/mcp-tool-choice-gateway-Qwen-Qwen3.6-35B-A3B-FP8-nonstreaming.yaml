@@ -1,0 +1,1463 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Search Microsoft docs for Azure Functions Python v2 briefly, then reply
+        with one short sentence.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      max_output_tokens: 1024
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+        name: microsoft_docs_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e96-7f76-7172-a882-2e8d8adddd13
+      object: response
+      created_at: 1797151690
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e96-8307-78a1-9bea-290689ba1359
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_9d958dc83501b682
+        content:
+        - type: reasoning_text
+          text: 'The user wants a brief search on Azure Functions Python v2 using
+            Microsoft docs and a one-sentence reply.
+
+            I will use the `microsoft_docs_search` tool with the query "Azure Functions
+            Python v2".
+
+            Then, I will synthesize the results into a single, short sentence.
+
+            The query parameter for `microsoft_docs_search` is "Azure Functions Python
+            v2".
+
+            Language is not specified for code, so I will stick to the text search
+            first.
+
+
+            Step 1: Search Microsoft Docs.
+
+            Tool: `microsoft_docs_search`
+
+            Args: `query="Azure Functions Python v2"`
+
+
+            Step 2: Formulate response.
+
+            Based on search results, I''ll write one short sentence summarizing what
+            it is or how to get started.
+
+
+            Let''s execute the search.
+
+            '
+        summary: []
+      - type: mcp_call
+        id: mcp_9d7f3b7fd7f5b4bd
+        server_label: microsoft_learn
+        name: microsoft_docs_search
+        arguments: '{"query": "Azure Functions Python v2"}'
+        status: completed
+        approval_request_id: null
+        output: '{"results":[{"title":"Azure Functions developer reference guide for
+          Python apps (python-mode-decorators)","content":"# Azure Functions developer
+          reference guide for Python apps (python-mode-decorators)\n## Building your
+          function app\nThis section covers the essential components for creating
+          and structuring your Python function app. Topics include the programming
+          model, project structure, triggers and bindings, and dependency management.\n###
+          Programming model\nFunctions supports two versions of the Python programming
+          model:\n| Version | Description| \n|  --- | ---  |\n| 2.x | Use a decorator-based
+          approach to define triggers and bindings directly in your Python code file.
+          You implement each function as a global, stateless method in a \u0060function_app.py\u0060
+          file or a referenced blueprint file. This model version is recommended for
+          new Python apps. |\n| 1.x | You define triggers and bindings for each function
+          in a separate \u0060function.json\u0060 file. You implement each function
+          as a global, stateless method in your Python code file. This version of
+          the model supports legacy apps. |\n\nThis article targets a specific Python
+          model version. Choose your desired version at the .\nIn the Python v2 programming
+          model, Azure Functions uses a **decorator-based approach** to define triggers
+          and bindings directly in your code. Each function is implemented as a **global,
+          stateless method** within a \u0060function_app.py\u0060 file.\n**Example**\nHere\u0027s
+          a simple function that responds to an HTTP request:\n\u0060\u0060\u0060python\nimport
+          azure.functions as func\n\napp = func.FunctionApp()\n\n@app.route(\u0022hello\u0022)\ndef
+          http_trigger(req):\n    user = req.params.get(\u0022user\u0022)\n    return
+          f\u0022Hello, {user}!\u0022\n\u0060\u0060\u0060\n\u0060\u0060\u0060text\n#
+          requirements.txt\nazure-functions\n\u0060\u0060\u0060\n#### Key concepts\n1.
+          The code imports the \u0060azure-functions\u0060 package and uses decorators
+          and types to define the function app.\n2. The function has a single HTTP
+          trigger.\n3. The [HttpRequest](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.httprequest)
+          object contains request headers, query parameters, route parameters, and
+          the message body. This function gets the value of the \u0060name\u0060 query
+          parameter from the \u0060params\u0060 parameter of the [HttpRequest](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.httprequest)
+          object.\n4. To send a name in this example, append \u0060?name={name}\u0060
+          to the exposed function URL. For example, if running locally, the full URL
+          might look like \u0060http://localhost:7071/api/http_trigger?name=Test\u0060.
+          For examples using bindings, see Triggers and Bindings.\n#### The \u0060azure-functions\u0060
+          library","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},{"title":"Azure
+          Functions developer reference guide for Python apps (python-mode-decorators)","content":"#
+          Azure Functions developer reference guide for Python apps (python-mode-decorators)\n##
+          Building your function app\nInclude a \u0060requirements.txt\u0060 file
+          when you deploy with [remote build](https://learn.microsoft.com/azure/azure-functions/python-build-options#remote-build).
+          If you don\u0027t use remote build or want to use another file for defining
+          app dependencies, you can perform a [local build](https://learn.microsoft.com/azure/azure-functions/python-build-options#local-build)
+          and deploy the app with prebuilt dependencies.\nFor more information, see:\n1.
+          Unit testing\n2. [Deploy with custom containers](https://learn.microsoft.com/azure/azure-functions/functions-how-to-custom-container?pivots=azure-functions)\n###
+          Triggers and bindings\nAzure Functions uses **triggers** to start function
+          execution and **bindings** to connect your code to other services like storage,
+          queues, and databases. In the Python v2 programming model, you declare bindings
+          by using decorators.\nTwo main types of bindings exist:\n1. **Triggers**
+          (input that starts the function)\n2. **Inputs and outputs** (extra data
+          sources or destinations)\nFor more information about the available triggers
+          and bindings, see [Triggers and Bindings in Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-triggers-bindings).\n####
+          Example: Timer Trigger with Blob Input\nThis function:\n1. Triggers every
+          10 minutes\n2. Reads from a Blob by using SDK Type Bindings\n3. Caches results
+          and writes to a temporary file\n#### Key concepts\n1. Use SDK type bindings
+          to work with rich types. For more information, see SDK type bindings.\n2.
+          You can use global variables to cache expensive computations, but their
+          state isn\u0027t guaranteed to persist across function executions.\n3. Temporary
+          files are stored in \u0060tmp/\u0060 and aren\u0027t guaranteed to persist
+          across invocations or scale-out instances.\n4. You can access the invocation
+          context of a function through the [Context class](https://learn.microsoft.com/en-us/python/api/azure-functions/azure.functions.context).\n####
+          Example: HTTP Trigger with Cosmos DB Input and Event Hub Output\nThis function:\n1.
+          Triggers on an HTTP request\n2. Reads from a Cosmos DB\n3. Writes to an
+          Event Hub output\n4. Returns an HTTP response\n#### Key concepts\n1. Use
+          \u0060@route()\u0060 or trigger-specific decorators (\u0060@timer_trigger\u0060,
+          \u0060@queue_trigger\u0060, and others) to define how your function is invoked.\n2.
+          Add inputs by using decorators like \u0060@blob_input\u0060, \u0060@queue_input\u0060,
+          and others.\n3. Outputs can be:\n3.1. Returned directly (if only one output)\n3.2.
+          Assigned by using \u0060Out\u0060 bindings and the \u0060.set()\u0060 method
+          for multiple outputs.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},{"title":"Troubleshoot
+          Python errors in Azure Functions (python-mode-decorators)","content":"#
+          Troubleshoot Python errors in Azure Functions (python-mode-decorators)\nThis
+          article provides information to help you troubleshoot errors with your Python
+          functions in Azure Functions. This article supports both the v1 and v2 programming
+          models. Choose the model you want to use from the selector at the top of
+          the article.\nNote\nThe Python v2 programming model is only supported in
+          the 4.x functions runtime. For more information, see [Azure Functions runtime
+          versions overview](https://learn.microsoft.com/azure/azure-functions/functions-versions).\nHere
+          are the troubleshooting sections for common issues in Python functions:\nSpecifically
+          with the v2 model, here are some known issues and their workarounds:\n1.
+          Could not load file or assembly\n2. Unable to resolve the Azure Storage
+          connection named Storage\nGeneral troubleshooting guides for Python Functions
+          include:\n1. ModuleNotFoundError and ImportError\n2. Cannot import \u0027cygrpc\u0027\n3.
+          Python exited with code 137\n4. Python exited with code 139\n5. Sync triggers
+          failed\n6. Development issues in the Azure portal","contentUrl":"https://learn.microsoft.com/azure/azure-functions/recover-python-functions"},{"title":"Azure
+          Cosmos DB output binding for Azure Functions 2.x and higher (programming-language-python)","content":"#
+          Azure Cosmos DB output binding for Azure Functions 2.x and higher (programming-language-python)\nThe
+          Azure Cosmos DB output binding lets you write a new document to an Azure
+          Cosmos DB database using the SQL API.\nFor information on setup and configuration
+          details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.\n## Example\nUnless otherwise
+          noted, examples in this article target version 3.x of the [Azure Cosmos
+          DB extension](https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2).
+          For use with extension version 4.x, you need to replace the string \u0060collection\u0060
+          in property and attribute names with \u0060container\u0060 and \u0060connection_string_setting\u0060
+          with \u0060connection\u0060.\nThe following example demonstrates how to
+          write a document to an Azure Cosmos DB database as the output of a function.
+          The example depends on whether you use the [v1 or v2 Python programming
+          model](https://learn.microsoft.com/azure/azure-functions/functions-reference-python).\n###
+          **v2**\n### **v1**\nThe binding definition is defined in *function.json*
+          where *type* is set to \u0060cosmosDB\u0060.\nTo write to the database,
+          pass a document object to the \u0060set\u0060 method of the database parameter.\n\u0060\u0060\u0060python\nimport
+          azure.functions as func\n\ndef main(req: func.HttpRequest, doc: func.Out[func.Document])
+          -\u003E func.HttpResponse:\n\n    request_body = req.get_body()\n\n    doc.set(func.Document.from_json(request_body))\n\n    return
+          \u0027OK\u0027\n\u0060\u0060\u0060","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-cosmosdb-v2-output"},{"title":"Develop
+          Python worker extensions for Azure Functions","content":"# Develop Python
+          worker extensions for Azure Functions\nNote\nStarting with Python 3.13,
+          python worker extensions will no longer be supported.\nAzure Functions lets
+          you integrate custom behaviors as part of Python function execution. This
+          feature enables you to create business logic that customers can easily use
+          in their own function apps. Worker extensions are supported in both the
+          v1 and v2 Python programming models.\nIn this tutorial, you\u0027ll learn
+          how to:\n1. Create an application-level Python worker extension for Azure
+          Functions.\n2. Consume your extension in an app the way your customers do.\n3.
+          Package and publish an extension for consumption.\n## Prerequisites\nBefore
+          you start, you must meet these requirements:\n1. [Python 3.10 or above](https://www.python.org/downloads).
+          To check the full list of supported Python versions in Azure Functions,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python#supported-python-versions).\n2.
+          The [Azure Functions Core Tools](https://learn.microsoft.com/azure/azure-functions/functions-run-local#v2),
+          version 4.0.5095 or later, which supports using the extension with the [v2
+          Python programming model](https://learn.microsoft.com/azure/azure-functions/functions-reference-python).
+          Check your version with \u0060func --version\u0060.\n3. [Visual Studio Code](https://code.visualstudio.com/)
+          installed on one of the [supported platforms](https://code.visualstudio.com/docs/supporting/requirements#_platforms).","contentUrl":"https://learn.microsoft.com/azure/azure-functions/develop-python-worker-extensions"},{"title":"Azure
+          Functions developer reference guide for Python apps (python-mode-decorators)","content":"#
+          Azure Functions developer reference guide for Python apps (python-mode-decorators)\n##
+          Building your function app\n4. You can access request details through the
+          \u0060HttpRequest\u0060 object and construct a custom \u0060HttpResponse\u0060
+          with headers, status code, and body.\n### SDK type bindings\nFor select
+          triggers and bindings, you can work with data types implemented by the underlying
+          Azure SDKs and frameworks. By using these *SDK type bindings*, you can interact
+          with binding data as if you were using the underlying service SDK. For more
+          information, see [supported SDK type bindings](https://learn.microsoft.com/azure/azure-functions/functions-triggers-bindings?pivots=programming-language-python#sdk-types).\nImportant\nSDK
+          type bindings support for Python is only available in the Python v2 programming
+          model.\n### Agent bindings\nImportant\nAgent bindings for Python function
+          apps are currently in preview. Features, package names, and configuration
+          can change before general availability.\nAgent bindings let you inject an
+          Agent object into a function while retaining standard Azure Functions triggers,
+          bindings, and application logic. You can use Agent bindings to combine deterministic
+          code with agentic reasoning, including in Durable Functions orchestrations.
+          For more information, see [Agent bindings for Python function apps](https://learn.microsoft.com/azure/azure-functions/functions-agent-bindings).\n###
+          Environment variables\nEnvironment variables in Azure Functions let you
+          securely manage configuration values, connection strings, and app secrets
+          without hardcoding them in your function code.\nYou can define environment
+          variables:\n1. Locally: in the [local.settings.json file](https://learn.microsoft.com/azure/azure-functions/functions-develop-local#local-settings-file),
+          during local development.\n2. In Azure: as [Application Settings](https://learn.microsoft.com/azure/azure-functions/functions-how-to-use-azure-function-app-settings#settings)
+          in your Function App\u0027s configuration page in the Azure portal.\nAccess
+          the variables directly in your code by using \u0060os.environ\u0060 or \u0060os.getenv\u0060.\n\u0060\u0060\u0060python\nsetting_value
+          = os.getenv(\u0022myAppSetting\u0022, \u0022default_value\u0022)\n\u0060\u0060\u0060\nNote\nAzure
+          Functions also recognizes system environment variables that configure the
+          Functions runtime and Python worker behavior. These variables aren\u0027t
+          explicitly used in your function code but affect how your app runs. For
+          a complete list of system environment variables, see [App settings reference](https://learn.microsoft.com/azure/azure-functions/functions-app-settings).\n###
+          Package management\nTo use other Python packages in your Azure Functions
+          app, list them in a \u0060requirements.txt\u0060 file at the root of your
+          project. Python\u0027s import system imports these packages, and you can
+          reference them as usual. To learn more about building and deployment options
+          with external dependencies, see [Build Options for Python Function Apps](https://learn.microsoft.com/azure/azure-functions/python-build-options).\nFor
+          example, the following sample shows how the \u0060requests\u0060 module
+          is included and used in the function app.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-reference-python#building-your-function-app"},{"title":"Azure
+          Functions HTTP trigger (programming-language-python)","content":"# Azure
+          Functions HTTP trigger (programming-language-python)\nThe HTTP trigger lets
+          you invoke a function with an HTTP request. You can use an HTTP trigger
+          to build serverless APIs and respond to webhooks.\nThe default return value
+          for an HTTP-triggered function is \u0060HTTP 204 No Content\u0060 with an
+          empty body.\nTo modify the HTTP response, configure an [output binding](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-output).\nFor
+          more information about HTTP bindings, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook)
+          and [output binding reference](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-output).\nTip\nIf
+          you plan to use the HTTP or WebHook bindings, plan to avoid port exhaustion
+          that can be caused by improper instantiation of \u0060HttpClient\u0060.
+          For more information, see [How to manage connections in Azure Functions](https://learn.microsoft.com/azure/azure-functions/manage-connections).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-trigger"},{"title":"Azure
+          Functions HTTP trigger (programming-language-python)","content":"# Azure
+          Functions HTTP trigger (programming-language-python)\n## Example\n### **v2**\nThis
+          example is an HTTP triggered function that uses [HTTP streams](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-trigger?tabs=python-v2\u0026pivots=programming-language-python#http-streams-1)
+          to return chunked response data. You might use these capabilities to support
+          scenarios like sending event data through a pipeline for real time visualization
+          or detecting anomalies in large sets of data and providing instant notifications.\nTo
+          learn more, including how to enable HTTP streams in your project, see [HTTP
+          streams](https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-trigger?tabs=python-v2\u0026pivots=programming-language-python#http-streams-1).\nThis
+          example shows a trigger binding and a Python function that uses the binding.
+          The function looks for a \u0060name\u0060 parameter either in the query
+          string or the body of the HTTP request.\n\u0060\u0060\u0060python\nimport
+          azure.functions as func\nimport logging\n\napp = func.FunctionApp()\n\n@app.function_name(name=\u0022HttpTrigger1\u0022)\n@app.route(route=\u0022hello\u0022,
+          auth_level=func.AuthLevel.ANONYMOUS)\ndef test_function(req: func.HttpRequest)
+          -\u003E func.HttpResponse:\n    logging.info(\u0027Python HTTP trigger function
+          processed a request.\u0027)\n    return func.HttpResponse(\n        \u0022This
+          HTTP triggered function executed successfully.\u0022,\n        status_code=200\n        )\n\u0060\u0060\u0060\n###
+          **v1**\nThis example shows a trigger binding and a Python function that
+          uses the binding. The function looks for a \u0060name\u0060 parameter either
+          in the query string or the body of the HTTP request.\nHere\u0027s the *function.json*
+          file:\n\u0060\u0060\u0060json\n{\n    \u0022scriptFile\u0022: \u0022__init__.py\u0022,\n    \u0022disabled\u0022:
+          false,    \n    \u0022bindings\u0022: [\n        {\n            \u0022authLevel\u0022:
+          \u0022function\u0022,\n            \u0022type\u0022: \u0022httpTrigger\u0022,\n            \u0022direction\u0022:
+          \u0022in\u0022,\n            \u0022name\u0022: \u0022req\u0022\n        },\n        {\n            \u0022type\u0022:
+          \u0022http\u0022,\n            \u0022direction\u0022: \u0022out\u0022,\n            \u0022name\u0022:
+          \u0022$return\u0022\n        }\n    ]\n}\n\u0060\u0060\u0060\nThe configuration
+          section explains these properties.\nHere\u0027s the Python code:","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-http-webhook-trigger#example"},{"title":"Azure
+          Service Bus output binding for Azure Functions (programming-language-python)","content":"#
+          Azure Service Bus output binding for Azure Functions (programming-language-python)\nUse
+          Azure Service Bus output binding to send queue or topic messages.\nFor information
+          on setup and configuration details, see the [overview](https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus).\nAzure
+          Functions supports two programming models for Python. The way that you define
+          your bindings depends on your chosen programming model.\n### **v2**\nThe
+          Python v2 programming model lets you define bindings using decorators directly
+          in your Python function code. For more information, see the [Python developer
+          guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-decorators#programming-model).\n###
+          **v1**\nThe Python v1 programming model requires you to define bindings
+          in a separate *function.json* file in the function folder. For more information,
+          see the [Python developer guide](https://learn.microsoft.com/azure/azure-functions/functions-reference-python?pivots=python-mode-configuration#programming-model).\nThis
+          article supports both programming models.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-service-bus-output"},{"title":"Dapr
+          Service Invocation trigger for Azure Functions (programming-language-python)","content":"#
+          Dapr Service Invocation trigger for Azure Functions (programming-language-python)\n##
+          Usage\nTo use a Dapr Service Invocation trigger, learn more about which
+          components to use with the Service Invocation trigger and how to set them
+          up in the official Dapr documentation.\n1. [Dapr component specs](https://docs.dapr.io/reference/components-reference/)\n2.
+          [Dapr service invocation](https://docs.dapr.io/developing-applications/building-blocks/service-invocation/)\n###
+          **Python v2**\nTo use the \u0060daprServiceInvocationTrigger\u0060 in Python
+          v2, set up your project with the correct dependencies.\n1. [Create and activate
+          a virtual environment](https://learn.microsoft.com/azure/azure-functions/how-to-create-function-azure-cli?pivots=programming-language-python#create-venv).\n2.
+          In your \u0060requirements.text\u0060 file, add the following line:\n\u0060\u0060\u0060txt\n
+          azure-functions==1.18.0b3\n\u0060\u0060\u0060\n3. In the terminal, install
+          the Python library.\n\u0060\u0060\u0060bash\n pip install -r .\\requirements.txt\n\u0060\u0060\u0060\n4.
+          Modify your \u0060local.setting.json\u0060 file with the following configuration:\n\u0060\u0060\u0060json\n
+          \u0022PYTHON_ISOLATE_WORKER_DEPENDENCIES\u0022:1\n\u0060\u0060\u0060\n###
+          **Python v1**\nThe Python v1 model requires no additional changes, aside
+          from setting up the service invocation component.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-dapr-trigger-svc-invoke#usage"}]}'
+        error: null
+      - type: reasoning
+        id: rs_a10cff8f02bdd593
+        content:
+        - type: reasoning_text
+          text: 'The user wants a short summary of Azure Functions Python v2 based
+            on the search results.
+
+            The search results indicate that the Python v2 programming model uses
+            a **decorator-based approach** to define triggers and bindings directly
+            in the Python code file (like `function_app.py`), as opposed to the v1
+            model which used separate `function.json` files. It is the recommended
+            model for new Python apps and is supported in the 4.x functions runtime.
+
+
+            I will formulate the response as a single short sentence covering these
+            key points.
+
+            '
+        summary: []
+      - type: message
+        id: msg_ab16fb1bddbe5d7e
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            Azure Functions Python v2 is the recommended programming model that uses
+            decorators to define triggers and bindings directly within your Python
+            code, replacing the older `function.json` configuration files.'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 8209
+        output_tokens: 352
+        total_tokens: 8561
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+        name: microsoft_docs_search
+      completed_at: 1797151690
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Search Microsoft docs for Azure Functions Python v2 briefly, then reply
+        with one short sentence.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      max_output_tokens: 1024
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e96-9025-7030-9f12-c91f8a7dd217
+      object: response
+      created_at: 1797151697
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: incomplete
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e96-942b-76c0-b5fe-ceb8072cc138
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_9ee75a964dd0a4bd
+        content:
+        - type: reasoning_text
+          text: "Thinking Process:\n1.  **Analyze the Request**:\n    *   **Topic**:\
+            \ Azure Functions Python v2 (Isolated worker model, likely the new v2\
+            \ programming model introduced recently).\n    *   **Action**: Search\
+            \ Microsoft docs.\n    *   **Output Constraint**: Briefly search, then\
+            \ reply with *one short sentence*.\n\n2.  **Formulate Query**: `Azure\
+            \ Functions Python v2 programming model` or `Azure Functions Python v2\
+            \ isolated worker`.\n\n3.  **Execute Tool**: `microsoft_docs_search` with\
+            \ query \"Azure Functions Python v2 programming model\".\n\n4.  **Process\
+            \ Results**: Review the search snippets to understand what \"v2\" refers\
+            \ to (likely the new Python v2 programming model released in late 2023/2024,\
+            \ utilizing the isolated worker model with decorators like `@app.function_name`).\n\
+            \n5.  **Draft Response**: Ensure it's exactly one short sentence summarizing\
+            \ the brief search.\n    *   *Draft 1*: The Azure Functions Python v2\
+            \ programming model introduces a simplified, decorator-based isolated\
+            \ worker environment that enables advanced features like HTTP triggers\
+            \ and durable functions with modern Python type hinting.\n    *   *Check\
+            \ length*: It's a bit long. Let's make it shorter.\n    *   *Draft 2*:\
+            \ The new Azure Functions Python v2 programming model provides a simplified,\
+            \ decorator-based isolated worker approach that brings modern Python capabilities\
+            \ and easier local debugging to serverless development.\n\n6.  **Final\
+            \ Polish**: Check constraints. \"Search Microsoft docs for Azure Functions\
+            \ Python v2 briefly, then reply with one short sentence.\"\n    *   Execute\
+            \ search.\n    *   Output exactly one short sentence based on the results.\n\
+            \    *   *Result*: The search shows it's a new isolated worker model using\
+            \ decorators.\n    *   Sentence: The Azure Functions Python v2 programming\
+            \ model offers a modern, decorator-based isolated worker approach that\
+            \ simplifies serverless development and supports advanced features like\
+            \ local debugging and type hinting. (Still a bit long).\n    *   Let's\
+            \ go with: The Azure Functions Python v2 programming model introduces\
+            \ a simplified, decorator-based isolated worker environment that streamlines\
+            \ serverless development with modern Python features.\n\n    Wait, constraint\
+            \ says: \"Search Microsoft docs for Azure Functions Python v2 briefly,\
+            \ then reply with one short sentence.\" It implies the search itself should\
+            \ be brief/quick, but the output must be one short sentence. I will just\
+            \ do the search and then output the sentence.\n\n    Let's call the search\
+            \ tool. \n    Query: \"Azure Functions Python v2\"\n    I will make the\
+            \ search query precise. \"Azure Functions Python v2 programming model\"\
+            \ or just \"Azure Functions Python v2\". I'll use \"Azure Functions Python\
+            \ v2 programming model\".\n\n    *Self-Correction/Verification during\
+            \ thought*: The prompt asks me to *search* briefly, then reply. I will\
+            \ do the tool call first.\n    Tool: `microsoft_docs_search` with `query`:\
+            \ \"Azure Functions Python v2 programming model\"\n    After tool response,\
+            \ I will write one short sentence. I can output the sentence immediately.\
+            \ I will structure the final response to just be the one sentence.\n\n\
+            \    Let's trigger the tool. \n    Wait, I need to output the tool call\
+            \ first. Then in the final response, I'll provide the sentence. I will\
+            \ combine the tool call and the final response structure. Actually, the\
+            \ system handles tool calls first. I will just output the tool call. Then\
+            \ in the final answer, I will write the sentence. I will ensure the final\
+            \ answer is strictly one short sentence.\n    Actually, to be safe, I\
+            \ will provide the tool call now, and my final response will be the single\
+            \ sentence.\n\n    Query: \"Azure Functions Python v2\"\n    Language:\
+            \ not specified, default is fine.\n    Let's go. \n    *Action*: Call\
+            \ `mcp__microsoft_learn__microsoft_docs_search` with `query`=\"Azure Functions\
+            \ Python v2 programming model\".\n    *Output*: Just the tool call. (Wait,\
+            \ the prompt says \"Search ... briefly, then reply with one short sentence.\"\
+            \ This means the final message from me should be just the sentence. I'll\
+            \ execute the search first.)\n    Proceed. \n    [Tool Call] -> `mcp__microsoft_learn__microsoft_docs_search(query=\"\
+            Azure Functions Python v2 programming model\")`\n    [Wait for tool response]\
+            \ -> [Final Response: One short sentence] -> I will generate the final\
+            \ response in the same turn if I were an LLM, but here I just output the\
+            \ tool call first. Then in the next turn, I'll output the sentence.\n\
+            \    Actually, the user prompt is a single turn instruction. I will execute\
+            \ the search tool now.\n    \"Search Microsoft docs for Azure Functions\
+            \ Python v2 briefly, then reply with one short sentence.\" -> I will do\
+            \ exactly that."
+        summary: []
+      usage:
+        input_tokens: 1234
+        output_tokens: 1024
+        total_tokens: 2258
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details:
+        reason: max_output_tokens
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+      completed_at: null
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: mcp
+        server_label: no_such_server
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: MCP server 'no_such_server' not found in 'tools' parameter.
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+        name: no_such_tool
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Tool choice 'no_such_tool' MCP tool not found for MCP server 'microsoft_learn'
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+        allowed_tools:
+        - microsoft_docs_fetch
+      max_output_tokens: 64
+      tool_choice:
+        type: mcp
+        server_label: microsoft_learn
+        name: microsoft_docs_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Tool choice 'microsoft_docs_search' MCP tool not found for MCP server
+          'microsoft_learn'
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Search Microsoft docs for Azure Functions Python v2 briefly, then reply
+        with one short sentence.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      max_output_tokens: 1024
+      tool_choice:
+        type: allowed_tools
+        mode: required
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+          name: microsoft_docs_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e96-b580-7a71-8e92-9a7153e34885
+      object: response
+      created_at: 1797151701
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e96-b884-72d2-aa31-720fb3702d6d
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_9a18bdc1881d2b89
+        content:
+        - type: reasoning_text
+          text: 'The user wants a brief search for "Azure Functions Python v2" in
+            Microsoft docs and then a reply with one short sentence.
+
+
+            1.  **Search**: Use `mcp__microsoft_learn__microsoft_docs_search` with
+            the query "Azure Functions Python v2".
+
+            2.  **Reply**: Formulate a single short sentence summarizing the result.
+
+
+            Let''s execute the search first.
+
+            '
+        summary: []
+      - type: message
+        id: msg_933823b5710877d9
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            <tool_call>
+
+            <function=mcp__microsoft_learn__microsoft_docs_search>
+
+            <parameter=query>
+
+            Azure Functions Python v2
+
+            </parameter>
+
+            </function>
+
+            </tool_call>'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 1234
+        output_tokens: 120
+        total_tokens: 1354
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      tool_choice:
+        type: allowed_tools
+        mode: required
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+          name: microsoft_docs_search
+      completed_at: 1797151701
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 1024
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t7
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+          name: no_such_tool
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e96-bc5b-7083-af55-c7df080a7934
+      object: response
+      created_at: 1797151703
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: incomplete
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e96-bf8b-7650-950d-525e93ca8a26
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_80376333eb7b70fd
+        content:
+        - type: reasoning_text
+          text: "Here's a thinking process:\n\n1.  **Analyze User Input:**\n   - User\
+            \ says: \"Reply with only OK. Do not call any tool.\"\n   - Constraints:\
+            \ \n     - Reply must be exactly \"OK\"\n     - No extra text\n     -\
+            \ Do not call any tools\n\n"
+        summary: []
+      usage:
+        input_tokens: 21
+        output_tokens: 64
+        total_tokens: 85
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details:
+        reason: max_output_tokens
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+          name: no_such_tool
+      completed_at: null
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t8
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK.
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: no_such_server
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: MCP server 'no_such_server' not found in 'tools' parameter.
+        type: invalid_request_error
+        param: tool_choice
+        code: null

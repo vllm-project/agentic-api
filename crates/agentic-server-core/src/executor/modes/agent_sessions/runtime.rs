@@ -290,6 +290,7 @@ impl AgentSessionHandler {
                 .history
                 .create_items(DEFAULT_TENANT_ID, conversation, batch)
                 .await?
+                .data
                 .into_iter()
                 .zip(errors)
             {

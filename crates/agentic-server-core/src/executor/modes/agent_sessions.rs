@@ -170,16 +170,14 @@ impl AgentSessionHandler {
             }
             if let Err(error) = self
                 .history
-                .create_items(DEFAULT_TENANT_ID, &conversation.conversation_id, batch)
+                .create_items(DEFAULT_TENANT_ID, &conversation.id, batch)
                 .await
             {
-                self.history
-                    .delete(DEFAULT_TENANT_ID, &conversation.conversation_id)
-                    .await?;
+                self.history.delete(DEFAULT_TENANT_ID, &conversation.id).await?;
                 return Err(error.into());
             }
         }
-        Ok(conversation.conversation_id)
+        Ok(conversation.id)
     }
 
     /// # Errors

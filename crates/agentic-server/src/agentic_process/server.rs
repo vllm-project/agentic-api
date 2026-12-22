@@ -66,11 +66,12 @@ pub fn server_binary_path(current_exe: &Path, source: &SourceOptions) -> std::pa
     })
 }
 
-pub(super) fn server_command(
-    current_exe: &Path,
-    source: &SourceOptions,
-    common: &CommonOptions,
-) -> Result<Command, Error> {
+/// Locate the gateway binary next to `current_exe` and verify it exists.
+///
+/// # Errors
+///
+/// Returns a configuration error when the expected gateway binary is missing.
+pub fn ensure_server_binary(current_exe: &Path, source: &SourceOptions) -> Result<std::path::PathBuf, Error> {
     let path = server_binary_path(current_exe, source);
     if !path.is_file() {
         return Err(Error::Config(format!(
@@ -78,6 +79,15 @@ pub(super) fn server_command(
             path.display()
         )));
     }
+    Ok(path)
+}
+
+pub(super) fn server_command(
+    current_exe: &Path,
+    source: &SourceOptions,
+    common: &CommonOptions,
+) -> Result<Command, Error> {
+    let path = ensure_server_binary(current_exe, source)?;
     let mut command = Command::new(path);
     command
         .args(server_args(source, common))

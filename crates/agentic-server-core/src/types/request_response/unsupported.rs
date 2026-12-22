@@ -6,12 +6,10 @@
 //! The HTTP background driver takes `background: true` before admission; every other entry
 //! point still rejects it.
 
-use std::fmt;
-
-use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use super::max_tool_calls::WireJson;
 use super::{JsonKind, RequestPayload};
 use crate::types::io::ItemInclude;
 use crate::types::model_capabilities::ModelOverride;
@@ -22,8 +20,6 @@ pub const BACKGROUND_PARAM: &str = "background";
 pub const BACKGROUND_OPTIONS_PARAM: &str = "background_options";
 /// Request parameter name for a reusable prompt reference.
 pub const PROMPT_PARAM: &str = "prompt";
-/// Request parameter name for the tool selector.
-pub const TOOL_CHOICE_PARAM: &str = "tool_choice";
 /// vLLM extension that renders a client-supplied item history before `input`.
 const PREVIOUS_INPUT_MESSAGES_PARAM: &str = "previous_input_messages";
 /// vLLM extension that returns the rendered upstream messages in the response.
@@ -55,47 +51,12 @@ enum WireBackground {
 
 impl<'de> Deserialize<'de> for Background {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(BackgroundVisitor).map(Self)
-    }
-}
-
-struct BackgroundVisitor;
-
-impl<'de> Visitor<'de> for BackgroundVisitor {
-    type Value = WireBackground;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a JSON value")
-    }
-
-    fn visit_bool<E: de::Error>(self, value: bool) -> Result<WireBackground, E> {
-        Ok(WireBackground::Boolean(value))
-    }
-
-    fn visit_i64<E: de::Error>(self, _: i64) -> Result<WireBackground, E> {
-        Ok(WireBackground::Other(JsonKind::Integer))
-    }
-
-    fn visit_u64<E: de::Error>(self, _: u64) -> Result<WireBackground, E> {
-        Ok(WireBackground::Other(JsonKind::Integer))
-    }
-
-    fn visit_f64<E: de::Error>(self, _: f64) -> Result<WireBackground, E> {
-        Ok(WireBackground::Other(JsonKind::Decimal))
-    }
-
-    fn visit_str<E: de::Error>(self, _: &str) -> Result<WireBackground, E> {
-        Ok(WireBackground::Other(JsonKind::String))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireBackground, A::Error> {
-        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Ok(WireBackground::Other(JsonKind::Object))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<WireBackground, A::Error> {
-        while seq.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(WireBackground::Other(JsonKind::Array))
+        WireJson::deserialize(deserializer).map(|json| {
+            Self(match json {
+                WireJson::Boolean(value) => WireBackground::Boolean(value),
+                other => WireBackground::Other(other.kind()),
+            })
+        })
     }
 }
 
@@ -113,8 +74,6 @@ pub enum UnsupportedParameterError {
     BackgroundOptions,
     #[error("reusable prompt templates are not supported; send `instructions` and `input` instead of `prompt`")]
     PromptTemplate,
-    #[error("MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead")]
-    McpToolChoice,
     #[error("image input is not supported by the configured model policy")]
     ImageInput,
     #[error("temperature is not supported by the configured model policy")]
@@ -157,7 +116,6 @@ impl UnsupportedParameterError {
             Self::BackgroundMode | Self::BackgroundType(_) => BACKGROUND_PARAM,
             Self::BackgroundOptions => BACKGROUND_OPTIONS_PARAM,
             Self::PromptTemplate => PROMPT_PARAM,
-            Self::McpToolChoice => TOOL_CHOICE_PARAM,
             Self::ImageInput => "input",
             Self::Temperature => "temperature",
             Self::TopP => "top_p",
@@ -178,7 +136,6 @@ impl UnsupportedParameterError {
     pub const fn code(self) -> &'static str {
         match self {
             Self::BackgroundMode
-            | Self::McpToolChoice
             | Self::ImageInput
             | Self::Temperature
             | Self::TopP
@@ -200,7 +157,7 @@ impl UnsupportedParameterError {
 }
 
 impl RequestPayload {
-    pub(super) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
+    pub(crate) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
         if self.extra.contains_key("top_logprobs") {
             return Err(UnsupportedParameterError::TopLogprobsExtension);
         }
@@ -321,10 +278,7 @@ impl RequestPayload {
         if self.prompt.is_some() {
             return Err(UnsupportedParameterError::PromptTemplate);
         }
-        match &self.tool_choice {
-            Some(choice) if !choice.is_supported() => Err(UnsupportedParameterError::McpToolChoice),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 }
 

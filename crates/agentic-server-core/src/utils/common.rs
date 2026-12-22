@@ -14,6 +14,26 @@ pub fn utcnow_str() -> i64 {
     Utc::now().timestamp()
 }
 
+/// Trim `value`, returning `None` when absent or empty after trimming.
+#[must_use]
+pub fn trim_non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+/// Split a comma-separated string into trimmed, non-empty items.
+pub fn split_comma_list(value: &str) -> impl Iterator<Item = &str> {
+    value.split(',').map(str::trim).filter(|entry| !entry.is_empty())
+}
+
+/// Collect a comma-separated string into trimmed, non-empty owned strings.
+#[must_use]
+pub fn parse_comma_list(value: &str) -> Vec<String> {
+    split_comma_list(value).map(str::to_owned).collect()
+}
+
 /// `bytes` as lowercase hex, two digits per byte.
 #[must_use]
 pub fn lowercase_hex(bytes: &[u8]) -> String {

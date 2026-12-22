@@ -15,6 +15,10 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+fn decode_body(request: &Value) -> DecodedMessagesBody {
+    DecodedMessagesBody::new(&serde_json::to_vec(request).unwrap())
+}
+
 async fn execution_context() -> ExecutionContext {
     let mut exec = TestContext::new("http://upstream.invalid")
         .client(Arc::new(reqwest::Client::new()))
@@ -64,7 +68,7 @@ async fn prepare(stream: bool) -> (MessagesRequestContext, ToolRegistry) {
 }
 
 async fn prepare_fixture(raw: Value) -> (MessagesRequestContext, ToolRegistry) {
-    let mut ctx = MessagesRequestContext::from_value(raw).unwrap();
+    let mut ctx = messages_context(raw).unwrap();
     let client = Arc::new(
         McpClient::connect_stdio(
             if cfg!(windows) { "python" } else { "python3" },
@@ -106,7 +110,7 @@ async fn prepare_fixture(raw: Value) -> (MessagesRequestContext, ToolRegistry) {
     let registry = ToolRegistry::build_with_handlers(&mut tools, &mut executors)
         .await
         .unwrap();
-    normalize_connector(&mut ctx.raw, &tools).unwrap();
+    normalize_connector(&mut ctx.input.options, &tools).unwrap();
     (ctx, registry)
 }
 
@@ -115,8 +119,8 @@ async fn discovered_ownership_configuration_credentials_and_replay() {
     let (mut ctx, registry) = prepare(false).await;
     assert_eq!(registry.lookup("mcp__counter__echo").unwrap().tool_type, ToolType::Mcp);
     assert!(registry.lookup("mcp__counter__disabled").is_none());
-    assert_eq!(ctx.raw["tools"].as_array().unwrap().len(), 3);
-    let deferred = ctx.raw["tools"]
+    assert_eq!(ctx.input.options["tools"].as_array().unwrap().len(), 3);
+    let deferred = ctx.input.options["tools"]
         .as_array()
         .unwrap()
         .iter()
@@ -133,13 +137,14 @@ async fn discovered_ownership_configuration_credentials_and_replay() {
         )
         .contains("connector-secret")
     );
-    let normalized_tools = ctx.raw["tools"].clone();
-    ctx.raw = request(false);
-    ctx.raw["messages"] = json!([{"role":"assistant", "content":[
+    let normalized_tools = ctx.input.options["tools"].clone();
+    let mut replay = request(false);
+    replay["messages"] = json!([{"role":"assistant", "content":[
         {"type":"mcp_tool_use", "id":"call", "server_name":"counter", "name":"echo", "input":{"text":"hello"}},
         {"type":"mcp_tool_result", "tool_use_id":"call", "is_error":false, "content":[{"type":"text", "text":"hello"}]},
         {"type":"text", "text":"done", "cache_control":{"type":"ephemeral"}}
     ]}]);
+    ctx = messages_context(replay).unwrap();
     // Replay lowering uses the same normalized tools and preserves extension fields.
     let mut tools = registry_tools(
         ctx.tools(),
@@ -166,17 +171,20 @@ async fn discovered_ownership_configuration_credentials_and_replay() {
             })
             .collect();
     }
-    normalize_connector(&mut ctx.raw, &tools).unwrap();
-    normalize_replayed_mcp(&mut ctx.raw, &registry).unwrap();
-    assert_eq!(ctx.raw["messages"][0]["content"][0]["type"], "tool_use");
-    assert_eq!(ctx.raw["messages"][0]["content"][0]["name"], "mcp__counter__echo");
-    assert_eq!(
-        ctx.raw["messages"][2]["content"][0]["cache_control"]["type"],
-        "ephemeral"
-    );
-    assert_eq!(ctx.raw["messages"][1]["role"], "user");
-    assert_eq!(ctx.raw["messages"][1]["content"][0]["type"], "tool_result");
-    assert_eq!(ctx.raw["messages"][1]["content"][0]["tool_use_id"], "call");
+    normalize_connector(&mut ctx.input.options, &tools).unwrap();
+    normalize_replayed_mcp(
+        &mut ctx.input.messages,
+        ctx.input.options["tools"].as_array(),
+        &registry,
+    )
+    .unwrap();
+    let body = upstream_json(&ctx);
+    assert_eq!(body["messages"][0]["content"][0]["type"], "tool_use");
+    assert_eq!(body["messages"][0]["content"][0]["name"], "mcp__counter__echo");
+    assert_eq!(body["messages"][2]["content"][0]["cache_control"]["type"], "ephemeral");
+    assert_eq!(body["messages"][1]["role"], "user");
+    assert_eq!(body["messages"][1]["content"][0]["type"], "tool_result");
+    assert_eq!(body["messages"][1]["content"][0]["tool_use_id"], "call");
 }
 
 async fn inference_fixture(

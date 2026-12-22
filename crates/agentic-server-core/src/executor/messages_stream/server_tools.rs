@@ -12,7 +12,7 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::ingestion::Frame;
+use super::wire::Frame;
 use super::wire::serialize_sse;
 use super::{MessagesRoundDecision, MessagesStreamAccumulator, sse};
 use crate::executor::error::ExecutorResult;
@@ -21,6 +21,7 @@ use crate::executor::messages_server_tools::{ClientToolUse, ServerToolView, proj
 use crate::executor::messages_tools::ExecutedCall;
 use crate::executor::messages_tools::resume_pending_mcp;
 use crate::executor::request::ExecutionContext;
+use crate::tool::messages::RoundBlockKind;
 use crate::types::messages::GatewayToolResult;
 use crate::types::messages::tool_call::MessagesToolInputError;
 
@@ -33,7 +34,7 @@ impl MessagesStreamAccumulator {
     ) -> ExecutorResult<()> {
         let view = ServerToolView {
             native: self.native,
-            key: exec_ctx.messages_result_key()?,
+            key: exec_ctx.messages.result_key()?,
         };
         self.pending_mcp_results = resume_pending_mcp(
             ctx,
@@ -51,13 +52,7 @@ impl MessagesStreamAccumulator {
     pub(super) fn mcp_inputs(&self) -> impl Iterator<Item = Result<(), &MessagesToolInputError>> {
         self.blocks
             .values()
-            .filter(move |block| {
-                block.is_gateway_tool
-                    && self
-                        .registry
-                        .mcp_tool(block.block["name"].as_str().unwrap_or_default())
-                        .is_some()
-            })
+            .filter(|block| block.kind == RoundBlockKind::McpTool)
             .map(|block| match &block.parsed_input {
                 Some(Ok(_)) => Ok(()),
                 Some(Err(error)) => Err(error),
@@ -83,13 +78,12 @@ impl MessagesStreamAccumulator {
     /// Release the blocks held since the round's first native call, showing
     /// the native calls when `show_native_calls` (the round runs them).
     pub(super) fn release_held(&mut self, show_native_calls: bool, show_mcp_calls: bool) -> ExecutorResult<Vec<Frame>> {
-        let held = std::mem::take(&mut self.held);
+        let held = std::mem::take(&mut self.delivery.held);
         let mut frames = Vec::with_capacity(held.len());
-        for event in held {
-            let up_index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
-            if self.suppressed_indices.contains(&up_index) {
+        for (event, kind) in held {
+            if kind.is_gateway() {
                 // Only a native call's start is held, to keep its place.
-                let call = self.blocks.get_mut(&up_index).and_then(|block| {
+                let call = self.blocks.get_mut(&event.index).and_then(|block| {
                     if !show_native_calls && block.input().is_err() {
                         return None;
                     }
@@ -97,12 +91,12 @@ impl MessagesStreamAccumulator {
                         .client_tool_use(&block.completed_block(), &self.registry, show_native_calls)
                 });
                 if let Some(call) = call.filter(|call| show_mcp_calls || matches!(call, ClientToolUse::Native(_))) {
-                    let index = self.next_client_index();
+                    let index = self.delivery.next_client_index();
                     frames.extend(server_tool_use_frames(index, call)?);
                 }
                 continue;
             }
-            frames.extend(self.forward(event));
+            frames.extend(self.delivery.forward(event));
         }
         Ok(frames)
     }
@@ -126,7 +120,7 @@ impl MessagesStreamAccumulator {
         for call in executed {
             self.usage.add_server_tool_uses(call.uses);
             if let Some(result) = call.server_result {
-                let index = self.next_client_index();
+                let index = self.delivery.next_client_index();
                 let start = json!({"type": "content_block_start", "index": index, "content_block": result});
                 frames.push((sse("content_block_start", &start), false));
                 frames.push((stop_frame(index), false));
@@ -137,12 +131,12 @@ impl MessagesStreamAccumulator {
     }
     /// A resumed response starts with the prior calls' results, never repeats calls.
     pub(super) fn release_pending_results(&mut self) -> Vec<Frame> {
-        if !self.message_started {
+        if !self.delivery.started {
             return Vec::new();
         }
         let mut frames = Vec::new();
         for result in std::mem::take(&mut self.pending_mcp_results) {
-            let index = self.next_client_index();
+            let index = self.delivery.next_client_index();
             let event = json!({"type":"content_block_start", "index":index,
                 "content_block":result});
             frames.push((sse("content_block_start", &event), false));

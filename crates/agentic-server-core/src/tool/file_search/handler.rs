@@ -11,7 +11,7 @@ use crate::tool::declaration::ToolDeclaration;
 use crate::tool::handler::MAX_GATEWAY_TOOL_OUTPUT_BYTES;
 use crate::tool::ownership::GatewayBinding;
 use crate::tool::registry::{ToolEntry, ToolType};
-use crate::tool::{GatewayExecutor, ToolError, ToolHandler, ToolOutput};
+use crate::tool::{GatewayExecutor, ToolChoiceSelector, ToolError, ToolHandler, ToolOutput};
 use crate::types::file_search::{SearchQuery, SearchRequest};
 use crate::types::io::output::file_search::FileSearchToolOutput;
 use crate::types::io::output::{
@@ -21,8 +21,8 @@ use crate::types::io::output::{
 use crate::types::io::{
     FunctionTool, FunctionToolType, InputItem, OutputItem, ResponsesInput, ToolCallOutput, ToolChoice,
 };
-use crate::types::tools::FileSearchToolParam;
 use crate::types::tools::names::FILE_SEARCH_TOOL_NAME;
+use crate::types::tools::{BuiltInTool, FileSearchToolParam};
 
 pub type FileSearchExecutor =
     dyn GatewayExecutor<ToolParams = FileSearchToolParam, ExecutionParams = FileSearchExecutionParams>;
@@ -53,20 +53,27 @@ impl FileSearchHandler {
         declarations: Option<&[ToolDeclaration]>,
         choice: &ToolChoice,
     ) -> Result<(), ToolError> {
-        let selected = match choice {
-            ToolChoice::FileSearch => true,
-            ToolChoice::AllowedTools { tools, .. } => tools.iter().any(|tool| tool.type_.as_str() == "file_search"),
-            _ => false,
+        let selector = match choice {
+            ToolChoice::FileSearch => Some(ToolChoiceSelector::HostedTool),
+            ToolChoice::AllowedTools { tools, .. }
+                if tools.iter().any(|tool| tool.selects(BuiltInTool::FileSearch)) =>
+            {
+                Some(ToolChoiceSelector::AllowedToolsEntry)
+            }
+            _ => None,
         };
-        if selected
-            && !declarations
-                .is_some_and(|tools| tools.iter().any(|tool| matches!(tool, ToolDeclaration::FileSearch(_))))
-        {
-            return Err(ToolError::Config(
-                "file_search tool_choice requires a declared file_search tool".to_owned(),
-            ));
+        match selector {
+            Some(selector)
+                if !declarations
+                    .is_some_and(|tools| tools.iter().any(|tool| matches!(tool, ToolDeclaration::FileSearch(_)))) =>
+            {
+                Err(ToolError::ToolChoiceNotFound {
+                    name: BuiltInTool::FileSearch.wire_type().to_owned(),
+                    selector,
+                })
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     async fn execute_search(

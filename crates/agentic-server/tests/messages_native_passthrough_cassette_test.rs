@@ -19,7 +19,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use agentic_core::types::messages::UpstreamServerTools;
+use agentic_core::tool::messages::UpstreamServerTools;
 use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::routing::post;
@@ -116,7 +116,7 @@ async fn harness(cassette: &str) -> Harness {
     // test_state builds its ExecutionContext with the default policy, so set
     // the ownership policy directly, as a live gateway does from the env var.
     let mut exec_ctx = state.exec_ctx.as_ref().clone();
-    exec_ctx.messages_upstream_server_tools = UpstreamServerTools::parse("web_search_20250305").unwrap();
+    exec_ctx.messages.upstream_server_tools = UpstreamServerTools::parse("web_search_20250305").unwrap();
     state.exec_ctx = Arc::new(exec_ctx);
     let (gateway_url, gateway_server) = common::spawn_gateway(state).await;
     assert!(!gateway_server.is_finished(), "gateway must stay up");

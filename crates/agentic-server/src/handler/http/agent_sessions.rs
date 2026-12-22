@@ -6,10 +6,9 @@ use std::sync::Arc;
 
 #[cfg(feature = "openapi")]
 use agentic_core::types::agent_sessions::SessionResource;
+use axum::Json;
 use axum::extract::{Path, RawQuery, Request, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
 use http::{Extensions, StatusCode, request::Parts};
 use rand::distributions::{Alphanumeric, DistString};
 use serde::{Serialize, de::DeserializeOwned};
@@ -25,17 +24,6 @@ use agentic_core::types::session_id::ScopedSessionId;
 use super::super::common::{read_bytes, sse_response};
 use super::session_identity::session_tenant;
 use crate::app::AppState;
-
-pub(crate) fn router() -> Router<AppState> {
-    Router::new()
-        .route("/v1/agents/sessions", post(create).get(pages::sessions))
-        .route("/v1/agents/sessions/{id}", get(retrieve).post(update).delete(delete))
-        .route("/v1/agents/sessions/{id}/events", get(events).post(submit))
-        .route("/v1/agents/sessions/{id}/turns", get(pages::turns))
-        .route("/v1/agents/sessions/{id}/turns/{turn_id}", get(pages::turn))
-        .route("/v1/agents/sessions/{id}/items", get(pages::items))
-        .route("/v1/agents/sessions/{id}/turns/{turn_id}/items", get(pages::turn_items))
-}
 
 fn owner(extensions: &Extensions) -> String {
     ScopedSessionId::new(session_tenant(extensions), "agents")

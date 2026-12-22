@@ -1,4 +1,4 @@
-use crate::tool::{ToolDeclaration, declares_async, responses_declarations};
+use crate::tool::{ToolDeclaration, responses_declarations};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -255,7 +255,7 @@ fn async_is_accepted_on_function_custom_and_namespace_member_tools() {
     GatewayExecutors::default()
         .validate_declarations(Some(&tools))
         .expect("async is accepted on client function, custom, and namespace member tools");
-    assert!(raw.iter().all(declares_async));
+    assert!(raw.iter().all(ResponsesTool::declares_async));
 }
 
 /// Matches the recorded `OpenAI` behavior: `async` anywhere else is an unknown parameter at its

@@ -135,6 +135,7 @@ nav:
     - Messages Gateway Tool Classification: design/messages-gateway-tool-classification.md
     - OIDC Bearer Authentication: design/oidc-bearer-authentication.md
     - Shell Tool: design/shell-tool.md
+    - Computer Use: design/computer-use.md
     - Tool Framework: design/tool-framework.md
   - Deploying:
     - Container: deploying/container.md

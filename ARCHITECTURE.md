@@ -259,9 +259,9 @@ travel through every inference and compaction round, without entering stored sta
 initial upstream failures to retain their HTTP status and processed response headers.
 Later failures remain SSE events. Embedded `run` callers keep lazy stream startup.
 
-The Messages handler selects `run_messages_loop`/`run_messages_stream` for requests
-that need gateway execution. Other requests and pass-through endpoints forward to
-the upstream through `agentic_core::proxy`.
+For a locally executed Messages turn, the handler passes the admitted request to
+`MessagesRequestContext::execute`. Core prepares the request-scoped registry, then selects the JSON
+or SSE loop. Pass-through requests reach the upstream through `agentic_core::proxy`.
 
 ### WebSocket transport (`handler/websocket/`)
 
@@ -727,25 +727,8 @@ access happen — those live in `tool/`, `executor/`, and `storage/` respectivel
 goes through it, so it lowers the public records the model never read (search items, compaction checkpoints).
 
 - **`types/request_response.rs`** — `RequestPayload` is the deserialized incoming
-  request. Its `to_upstream_request(&self, stream: bool, files: &ResolvedFiles) -> Result<UpstreamRequest<'_>, UpstreamRequestError>`
-  is the seam between the OpenAI-shaped request and vLLM's contract. It validates
-  message content through `ResponsesInput::validate()` before normalization, then flattens Codex
-  namespace tool members to model-visible names (into the tool layer's `ToolDeclaration`s),
-  validates every declared tool (`ToolDeclaration::validate()`), and normalizes each
-  supported model-visible tool to `UpstreamTool::Function`
-  (`ToolDeclaration::to_function_tools()`). File search normalizes to a function taking `queries`;
-  unknown typed declarations normalize to no upstream tool. A code interpreter
-  declaration normalizes to a fixed function contract. The server request path
-  checks runtime availability before it calls this conversion. Every
-  declaration that does reach vLLM is `type: "function"`, because that's the only
-  tool type it speaks. The conversion also resolves/validates `tool_choice`
-  and applies `ResponsesInput::normalized_model_input`, the model projection: each
-  `tool_search_call`/`tool_search_output` becomes the function call and output the model saw. It's called from
-  `executor/upstream.rs`'s `fetch_blocking_payload` and `fetch_stream_payload` — the
-  two functions that actually build the outbound request to vLLM.
-  Input validation also runs before and after rehydration. It is separate from
-  deserialization because raw proxy routing preserves unsupported content for the
-  upstream to interpret; typed construction reports input and tool errors separately.
+  request, and `UpstreamRequest` the outbound wire shape. Its upstream conversion,
+  `to_upstream_request`, is implemented in the tool layer; see `tool/upstream.rs` below.
 - **`types/model_capabilities.rs`** — shared model settings and resolution for catalog
   presentation and Responses admission. Only explicit overrides restrict requests;
   the catalog's default reasoning levels are presentation defaults.
@@ -836,11 +819,9 @@ goes through it, so it lowers the public records the model never read (search it
   without becoming supported native versions.
   New supported kinds extend the enum and its explicit deserialization/serialization
   mapping, then add the corresponding tool-layer conversion and validation.
-  `tool_seam.rs` is the pure, I/O-free
-  adapter for `tool_use`/`tool_result` blocks and the gateway-ownership map; the
-  declarations themselves are mapped by `tool::registry_tools` into the tool layer's
-  `ToolDeclaration`, so both APIs build a `ToolRegistry` through one path without the
-  Messages loop depending on `RequestPayload`/`ResponsePayload`.
+  `ContentBlock` and `MessageParam` represent client input, upstream history, and thread checkpoints.
+  `tool/messages.rs` owns aliases and call routing. `tool::registry_tools` converts Messages declarations
+  into the shared `ToolDeclaration` used to build the request-scoped registry.
 - **`types/event.rs`** — small status enums (`ResponseStatus`, `MessageStatus`).
 
 #### Output-to-input conversion for continuation rounds
@@ -870,6 +851,10 @@ ResponsesInput::model_input()          ← final upstream-visibility filter
 - `types/io/item.rs::InOutItem::into_input_items` uses the same method when
   rebuilding continuation input from persisted history. Already stored `InputItem`s
   pass through unchanged.
+
+A completed assistant message can have no content parts when generation stops immediately.
+Both client-submitted and stored history retain its ID and empty content array.
+`ResponsesInput::normalized_model_input` converts that array to empty text so the model receives the assistant turn.
 
 Every output item keeps its public type: messages, reasoning, function, custom and shell
 calls, `file_search_call`, `web_search_call`, `mcp_call`, `code_interpreter_call`, tool-search calls and
@@ -1151,8 +1136,10 @@ all persisted data comes from the enriched copy. Use the field-specific rules be
 `original_request` retains the client input and request policy, but it is not an
 immutable wire capture. The deliberate selector exception is
 `RequestContext::relax_tool_choice()`: it replaces the enriched selector with
-`"auto"` and moves the previous resolved selector into the original request if that
-field was absent. This transition does not clone the selector. After this step,
+`"auto"`, or an `allowed_tools` selector with the same tools in `auto` mode (the
+Responses API keeps that restriction for every round of a response), and moves the
+previous resolved selector into the original request if that field was absent. Only
+an `allowed_tools` list is cloned. After this step,
 `original_request.tool_choice.is_some()` no longer proves that the client explicitly
 supplied the field. Make inheritance and omission decisions during rehydration,
 before this mutation. Persistence may also
@@ -1165,7 +1152,9 @@ separate `UpstreamRequest`, lowering tool declarations and selectors into the fo
 the model understands and omitting gateway-managed state fields. It does not replace
 `enriched_request.tools` with those lowered schemas. `upstream.rs` can then filter
 withheld tools or append agent guidance to the temporary upstream request without
-changing the retained public declarations or canonical history.
+changing the retained public declarations or canonical history. When it withholds
+tools, it also narrows an `allowed_tools` selector to the functions still sent: `none`
+when the list allowed only withheld tools, and no selector when no tools are left.
 
 `AgentPipeline` owns ingestion and delivery across inference rounds. Request settings
 remain on `RequestContext`; the pipeline has no separate `tool_choice` field.
@@ -1519,8 +1508,10 @@ Only received usage is retained; a cut round may lack terminal usage accounting.
 The pipeline's HTTP/SSE streaming entry is `RoundIngestion::push(ClassifiedSseLine)`.
 It normalizes the data using the accumulator's fixed validation policy, then calls
 `RoundIngestion::push_frame(EventFrame)`. Already normalized events enter at that
-same method. Both paths use `ResponseAccumulator::process_event_frame` for validation
-and assembly, followed by the existing tool translator. `GatewayStreamAccumulator`
+same method. Each frame goes through `ResponseAccumulator::process_event_frame` for validation
+and assembly, then through the tool translator. When a sampled stop completes before an item
+opens, ingestion supplies the missing message events and matching terminal snapshot. The message
+goes through the usual output-index slots under either validation policy. `GatewayStreamAccumulator`
 continues to own client sequence numbers and output offsets. Native adapters should
 produce the existing `EventFrame`/`EventPayload`/`SSEEventType` representations; a second
 inference-event enum or output-item assembler is unnecessary. `ExecutionContext::with_direct_inference`
@@ -1814,23 +1805,23 @@ the per-round execution permit limit and each handler's same-tool safety policy.
 
 #### `messages_context.rs` / `messages_loop.rs` / `messages_request.rs` / `messages_stream.rs` / `messages_tools.rs`
 
-A **parallel, independent implementation** of the same shape of loop for the Anthropic
-Messages API. `messages_stream.rs`'s own header comment describes it as "structurally
-the Anthropic-native analogue of `GatewayStreamAccumulator`, kept deliberately parallel
-for a future consolidation" — it never touches `RequestPayload`/`ResponsePayload`/
-`AgentPipeline`/`ResponseAccumulator`/`GatewayStreamAccumulator`/`TranslationDispatcher`, operating
-directly on Anthropic-shaped JSON. The two loops share only the protocol-neutral
-pieces: typed gateway bindings, `GatewaySchedulerPolicy`, and `types::messages::tool_seam`. The round/timeout
-constants (`MAX_GATEWAY_TOOL_ROUNDS`, `GATEWAY_TOOL_TIMEOUT`) are duplicated and
-manually kept in sync with the Responses-side ones rather than shared — a known seam,
-not an oversight, per the future-consolidation note.
+Messages sends Anthropic requests to the upstream `/v1/messages` endpoint. Both JSON and SSE
+use the shared HTTP inference transport and execute admitted tool bindings through
+`gateway::execute_gateway_call`. The round limit lives in
+`executor/engine.rs` and the execution timeout in `executor/gateway.rs`, shared with Responses.
 
-The JSON and SSE loops read a model turn differently but use `messages_round.rs`
-for the completed round's decision: continue with gateway-executed tools, return
-client-executed function calls, or finish. That policy also owns the client-call
-`end_turn` correction. SSE ingestion must establish completion before consulting
-it; partial or invalid rounds never execute tools. Text still streams during
-ingestion rather than waiting for the decision.
+After a complete round, `messages_round.rs` decides whether to execute gateway tools, return client
+calls (including pending MCP calls), or finish. It also owns the client-visible stop correction
+and thread retention policy. Streaming can deliver text as it arrives, but a round must reach
+`message_stop` before it can trigger tool execution or checkpoint publication.
+
+```mermaid
+classDiagram
+    MessagesStreamAccumulator ..> MessagesEvent : ingests
+    MessagesStreamAccumulator ..> IngestedEvent : returns
+    MessagesStreamAccumulator ..> MessagesRoundDecision : completes round
+    MessagesRoundDecision ..> ThreadRetention : selects checkpoint state
+```
 
 Both paths dispatch `types/messages/tool_call.rs`'s `MessagesToolCall` through
 `messages_tools.rs`'s `execute_gateway_calls`, so admission, execution, and the
@@ -1868,13 +1859,12 @@ charged.
 A native `web_fetch` declaration is handled the same way (`tool/web_fetch`,
 #408): the upstream sees an ordinary `web_fetch` function tool with a single `url`
 argument, and the gateway executes the call. The Messages adapter
-(`messages_request.rs`) judges the Anthropic-specific settings — tool version,
-`citations`, cache settings, `allowed_callers`, `max_uses` — reads the shared parameters
-into `WebFetchToolParam`, and routes them through `WebFetchHandler::validate` and
-`normalize`; the registry seam reads a declaration through the same parser.
+(`messages_request.rs`) checks the version, citations, cache settings, allowed callers,
+and budget on the typed native declaration. The shared declaration conversion supplies
+`WebFetchToolParam`; its `to_function_tools` path produces the upstream function schema.
 `GatewayExecutors::require_web_fetch` is the one owner of the operator switch, used by
 registry construction and by `count_tokens` alike. Ownership is request-scoped and
-derived from the registry (`messages_tools::request_gateway_map`): the `web_fetch` name
+derived from the registry (`GatewayToolMap::for_registry`): the `web_fetch` name
 is gateway-owned only when the request-scoped registry bound it to the gateway executor,
 which only a native declaration does, so a client function that happens to be named
 `web_fetch` stays client-owned. The fetch budget is separate from the search budget and
@@ -1890,7 +1880,7 @@ ceiling on fetches in flight — and answers documented failures in the
 loop reports as `is_error` without reading the output. Retrieval sits behind the
 crate-private `WebFetchBackend` trait; the built-in HTTP backend is the default.
 
-Both tools are executed in every version `tool_seam` lists (`NATIVE_WEB_SEARCH_VERSIONS`,
+Both tools are executed in every version `types/messages/tools/versions.rs` lists (`NATIVE_WEB_SEARCH_VERSIONS`,
 `NATIVE_WEB_FETCH_VERSIONS`; #419). Each `NativeToolVersion` records what its version
 defines beyond the basic one, as Anthropic documents it, and the adapter reads those
 fields rather than comparing version strings. A dynamic-filtering version's default
@@ -1904,17 +1894,10 @@ version, so a later version keeps its domain lists and location, and the rewrite
 reports whether it changed a declaration, which is what `count_tokens` uses to decide
 whether to forward the rewritten body.
 
-Both loops take a `MessagesRequestContext` (`messages_context.rs`), the per-request
-type that replaced a bare `serde_json::Value` at that boundary. It holds two views of
-one request: typed fields for reading `tools`/`mcp_servers`/`stream`/`model`, the current
-`MessagesToolChoice`, and the raw JSON body that is actually forwarded upstream. The raw body is deliberately *not*
-re-serialized from the typed view — `ContentBlock` catches unmodeled block types in
-`#[serde(other)] Unknown` and models only the fields the gateway reads, so a typed
-round-trip would drop `cache_control` and `is_error` and collapse `image`/
-`redacted_thinking` into `{"type":"unknown"}`. The context owns every mutation the
-loops make to that body (`force_stream`, `append_round`) and the native web-search
-budget, so the two views cannot drift apart uncontrolled; `messages` and `system` are
-reachable only through the raw body, never the typed view.
+Both loops take a `MessagesRequestContext`. `MessagesRoundInput` holds the conversation as
+`Vec<MessageParam>`, the selected tool choice, the stream setting, and the remaining upstream
+options. Native and MCP replay update that same conversation. Each inference round serializes it
+with those options. Provider blocks and extension fields survive replay and thread rehydration.
 
 `append_round` also changes a fulfilled forced `tool_choice` (`any`, or `tool`
 matching a returned gateway call result) to `auto`. The first round retains the
@@ -1925,11 +1908,10 @@ the resulting conversation in the independent Messages database store.
 
 `MessagesToolChoice` models `auto`, `any`, `tool` with a non-empty name, and
 `none` as an exhaustive enum. It retains parallel-use settings and flattened
-extension fields. The context performs fulfillment checks and transitions using
-that enum, then serializes the changed selector into the raw body. Malformed
-gateway-tool requests return HTTP 400 before inference; a parse failure cannot
-bypass validation by falling back to the proxy. Requests without gateway tools or
-`thread` retain the transparent proxy contract and upstream validation.
+extension fields. The context updates the selector in the round input when a forced call has
+been fulfilled. Malformed gateway-tool requests return HTTP 400 before inference. Pass-through
+requests retain their original bytes unless earlier gateway server-tool blocks need replay;
+the upstream validates the forwarded request.
 
 vLLM can label a completed, explicitly named tool call `end_turn`. The shared
 request context accepts that stop only when the selected gateway tool appears in
@@ -1988,10 +1970,9 @@ conversation. A failed search shows its documented code, with the executor's det
 logged; a fetch result also carries the content type, truncation flag, and refusal message
 the model read.
 
-Each round's `usage` is folded into `messages_usage.rs`'s `MessagesUsageTotals`, so when
-hidden gateway rounds ran, the returned message (JSON) and the terminal `message_delta` (SSE)
-report the saturating sum of the Anthropic token counters across every round rather than the
-final round alone. A streamed round counts its `message_start.usage` overlaid by its
+`MessagesUsage` reads known counters from each round's `usage`. `MessagesUsageTotals` folds them across
+rounds, including hidden gateway rounds. The JSON message and final SSE `message_delta` report those
+saturating sums. A streamed round counts its `message_start.usage` overlaid by its
 `message_delta.usage`. Counters no round reported stay absent, the remaining `usage` fields
 pass through from the final round, a single-round turn is returned unchanged, and a final
 round that omits `usage` still reports the hidden rounds' counters. `usage.server_tool_use`
@@ -2028,9 +2009,9 @@ connector contract and upstream support requirement.
 
 `modes/messages_threads.rs` owns local Anthropic message-thread admission, rehydration,
 exclusive continuation reservations, and bounded durable checkpoints.
-`ParsedMessagesRequest` decodes the JSON body once and derives the shared typed
-`MessagesRequest` from that tree. Thread admission branches on its typed `thread`
-field; it has no probe decoder or parallel request/history model. The shared
+`DecodedMessagesBody` decodes the HTTP body once for session scoping, routing, and
+typed admission. For local generation, `ParsedMessagesRequest` carries the typed
+`MessagesRequest`. Thread admission branches on its `thread` field. The shared
 `ContentBlock` validates known blocks and preserves opaque provider blocks, including
 media and upstream server-tool content. Explicit null and omission remain distinct
 for create-only fields and retained block metadata.
@@ -2039,27 +2020,25 @@ fingerprint, and error contracts. Checkpoints reuse `MessageParam`, `SystemPromp
 and `ToolParam`; MCP fingerprints exclude the authorization token by construction.
 `storage/messages.rs` owns lease policy and cancellation; all thread queries live in
 `storage/models/message_thread.rs`, with row-state and checkpoint-column conversions in `storage/types/`.
-The Messages mode owns production access to the store; `executor::messages_threads` reexports that mode.
+`ExecutionContext::messages` holds the Messages settings, replay key, and thread store.
 The common schema verification and readiness paths include `message_threads`, its
 columns, primary key, three CHECK constraints, and backend privileges. No Responses items, sessions, or stores are involved. The HTTP
-adapter supplies an opaque owner derived from credentials, workspace, and verified
-OIDC identity, plus the beta set. Core strips `thread`, restores `system` and `tools`,
-and passes the full conversation to the existing stateless Messages loop.
+adapter supplies the verified tenant and the received and forwarded headers. Thread admission
+derives the owner, consumes the thread beta locally, and forwards the remaining betas. Core strips
+`thread`, restores the checkpointed conversation, `system` and `tools`, and runs the Messages loop.
 `modes/messages_threads/claude_code.rs` handles the explicit `claude-code-20250219`
 compatibility extension: it removes reserved billing attribution before retaining
 the prompt, permits unchanged repeated prompt/tool fields, and rejects mutations
 before reserving the parent. This shares the same checkpoint and execution path
 as ordinary Messages threads.
 
-`messages_stream/ingestion.rs` validates Messages SSE events and fills the existing
-`MessagesStreamAccumulator`; `messages_stream/blocks.rs` assembles content blocks.
-The streaming runner uses its completed round to publish the thread
-checkpoint before emitting the public terminal. The existing block assembler also
-retains streamed citation deltas. Both loops decide retention from the unfiltered
-round, so hiding a truncated tool call cannot make it continuable; fallback status
-is retained across every inference round. JSON execution success is recorded only
-after checkpoint publication succeeds. It adds no second SSE parser,
-channel, or ingestion worker. Publication consumes the parent's token-fenced lease
+`events/messages.rs` normalizes upstream SSE data into Anthropic event kinds and block indexes.
+`messages_stream/ingestion.rs` validates lifecycle order and updates the round state;
+`messages_stream/blocks.rs` assembles content, including streamed citations. The wire adapter
+in `messages_stream/wire.rs` handles client framing and index remapping. The runner publishes a
+thread checkpoint before releasing the public terminal. Both loops decide retention from the
+unfiltered round and remember fallback across rounds, so a hidden, truncated tool call cannot
+seed a continuation. Publication consumes the parent's token-fenced lease
 and inserts the child's checkpoint in one database transaction. Dropping an unfinished
 reservation schedules a lease release in a `TaskTracker`; shutdown joins these
 cleanup operations. A stale lease cannot publish a child or release its replacement.
@@ -2136,7 +2115,7 @@ Retrieval reads by response ID with no principal check, like every stored-respon
   the conversation so Responses-persisted items are visible too. Item writes share `lock_in_tx` with
   turn persistence, so concurrent writers get distinct sequence numbers.
   Removal detaches items rather than destroying history referenced by stored responses.
-- **`models/`** — one `sqlx::FromRow` row struct per table (`Conversation`, `Item`,
+- **`models/` (private)** — one `sqlx::FromRow` row struct per table (`Conversation`, `Item`,
   `Response`) plus one SQL function per table operation (`create_in_tx`, `get`,
   `lock_in_tx`, ...). This is the literal DB row shape: JSON columns are still strings
   here. Query SQL is portable across SQLite and PostgreSQL; `lock_in_tx` is the one
@@ -2202,6 +2181,43 @@ lists the history without the snapshot's output. Only the retrieval reads decode
 `get_input_items`, which counts its outputs), so a continuation, and a session checkpoint built from it, never
 carries the parent's full response. A response stored without a snapshot, such as a `store: false` session checkpoint, remains
 usable for continuation, but GET retrieval reports a conflict rather than fabricating status, usage, or output.
+
+#### Enforcing storage ownership
+
+Raw row models are not part of the public crate API; store pool accessors are private; `ResponseStore::get` returns `ResponseData`, so HTTP handlers and
+executor callers cannot decode database columns themselves. Raw-row transaction and concurrency tests live
+inside `storage/tests/`. Public integration tests use typed stores and inspect SQL only to verify persisted facts.
+
+`scripts/check_storage_boundaries.py` runs in pre-commit and its CI job. It parses Rust syntax, excludes test-only
+items, and rejects response/conversation store access outside their executor modes and request bootstrap, history JSON codecs in stores or models,
+SQL outside storage or in the file-search service, duplicate default-tenant constants, Rust backup files, duplicate `ResponseCheckpoint` definitions,
+and additional `persist*`/`rehydrate*` store entry points. This is an ownership check, not a Rust name resolver or a
+proof that two arbitrary algorithms are equivalent; private modules and owner review enforce the remaining boundary.
+
+`storage_contract_test` runs in Rust CI against SQLite and PostgreSQL. Its unchanged OpenAI recordings supply public
+web-search, MCP, and code-interpreter records. It checks plain item JSON and typed metadata, order and identity through
+both continuation paths, snapshot isolation, model-only lowering, and actual SQL statement budgets. The counter
+observes SQLx query events and calibrates itself before assertions; a disabled logger fails the test. Budgets exclude
+transaction control and connection housekeeping. They currently allow two statements for response rehydration, one
+for conversation rehydration, three for persisting a continued response, and five/four for a SQLite/PostgreSQL
+conversation persist. Complete executor turns are also measured: a `previous_response_id` turn allows five statements;
+a plain-text conversation turn allows six/five on SQLite/PostgreSQL: one rehydration statement plus the five/four
+persistence statements above. The response baseline includes the parent read still present in response persistence.
+RFC #500's checkpoint follow-up can lower these budgets. A lower count is allowed. Increase a budget only with an
+explicit owner-reviewed explanation.
+
+The storage paths and the checks have explicit `.github/CODEOWNERS` entries. For merge enforcement, a repository
+administrator must enable **Require review from Code Owners**, **Dismiss stale pull request approvals when new commits
+are pushed**, and required successful checks for **pre-commit**, **rust**, and **postgres** in the `main` ruleset.
+The inspected ruleset currently requires one approval but has code-owner review disabled and no required status
+checks. Adding CODEOWNERS or a workflow does not itself change those repository settings.
+
+The manually triggered `Storage performance` workflow runs the existing `storage_crud` Criterion benchmarks on the selected branch and `origin/main`
+on the same runner, for 3, 30, and 300 history items. It uploads raw measurements and the statistical comparison as
+`storage-performance`, and warns on reported regressions. Hosted runner timing is advisory: confirm a regression on a
+stable machine before treating it as a timing gate.
+For concurrency investigations, use the existing `storage_concurrent` benchmarks with matching database configuration. SQL budgets are deterministic CI gates; latency measurements
+must include history size, concurrency, backend, and run variance before changing a hot path or adding a threshold.
 
 #### What a turn persists
 
@@ -2353,6 +2369,26 @@ the operator enables it, and Eryx runtime readiness succeeds.
 | `GatewayExecutor` and `gateway.rs` | Execute gateway-owned calls and map their start, completion, failure, result, and public output lifecycle. |
 | `GatewayStreamAccumulator` | Project gateway and upstream lifecycle frames into one continuous, correctly indexed and sequenced client stream. |
 
+- **`upstream.rs`** — the request's upstream view.
+  `RequestPayload::to_upstream_request(&self, stream: bool, files: &ResolvedFiles)
+  -> Result<UpstreamRequest<'_>, UpstreamRequestError>`, an inherent impl defined here because every step reads tool
+  declarations, is the seam between the OpenAI-shaped request and vLLM's contract. It validates
+  message content through `ResponsesInput::validate()` before normalization, then flattens Codex
+  namespace tool members to model-visible names (into the tool layer's `ToolDeclaration`s),
+  validates every declared tool (`ToolDeclaration::validate()`), and normalizes each
+  supported model-visible tool to `UpstreamTool::Function`
+  (`ToolDeclaration::to_function_tools()`). File search normalizes to a function taking `queries`;
+  unknown typed declarations normalize to no upstream tool. A code interpreter
+  declaration normalizes to a fixed function contract. The server request path
+  checks runtime availability before it calls this conversion. Every
+  declaration that does reach vLLM is `type: "function"`, because that's the only
+  tool type it speaks. The conversion also resolves and validates `tool_choice`, lowers it once
+  (`UpstreamRequest.tool_choice` holds the result), and applies `ResponsesInput::normalized_model_input`, the model
+  projection: each `tool_search_call`/`tool_search_output` becomes the function call and output the model saw.
+  It's called from `executor/upstream.rs`'s `model_request`, which builds the outbound request to vLLM.
+  Input validation also runs before and after rehydration. It is separate from
+  deserialization because raw proxy routing preserves unsupported content for the
+  upstream to interpret; typed construction reports input and tool errors separately.
 - **`declaration.rs`** — the protocol-neutral `ToolDeclaration`, the one concrete type the
   registry and the declaration helpers accept, and each API's conversion into it at its
   adapter boundary: `responses_declarations` (and `From<ResponsesTool>`) for the Responses
@@ -2372,7 +2408,8 @@ the operator enables it, and Eryx runtime readiness succeeds.
   The code interpreter normalizes to one fixed function contract in every build, while
   request validation rejects unavailable runtimes before upstream inference.
   Feature-enabled builds bind the ready private `CodeInterpreterExecutor` to the provider.
-  `ToolDeclaration::declares_async` and `declares_unsupported_async` answer which
+  `ResponsesTool::declares_async` (a property of the wire declaration) and
+  `ToolDeclaration::declares_unsupported_async` answer which
   declarations make a tool async and which carry `async` where it is not accepted;
   `GatewayExecutors::validate_declarations` rejects the latter with its declared index.
 - **`file_search/`** — `FileSearchHandler` normalizes the built-in declaration and

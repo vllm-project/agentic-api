@@ -13,15 +13,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agentic_core::executor::{
-    BoxStream, ConversationHandler, ExecutionContext, MessagesRequestContext, MessagesUpstream, ResponseHandler,
-    run_messages_stream,
+    BoxStream, ConversationHandler, ExecutionContext, MessagesUpstream, ResponseHandler, run_messages_stream,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
 use agentic_core::test_support::TestContext;
+use agentic_core::tool::messages::{GatewayToolMap, UpstreamServerTools};
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{ToolRegistry, WebSearchHandler};
+use agentic_core::types::messages::ToolParam;
 use agentic_core::types::messages::tool_seam::NATIVE_WEB_SEARCH_VERSIONS;
-use agentic_core::types::messages::{GatewayToolMap, ToolParam, UpstreamServerTools};
 use axum::extract::State;
 use axum::http::Uri;
 use axum::response::{IntoResponse, Response};
@@ -133,7 +133,9 @@ async fn streamed_text_is_live_and_cancellation_before_terminal_never_dispatches
 
 #[tokio::test]
 async fn streamed_round_decisions_preserve_execution_history_and_terminal_policy() {
-    for case in messages_round_cases::cases() {
+    for mut case in messages_round_cases::cases() {
+        case.content
+            .insert(0, serde_json::json!({"type":"text", "text":"proof", "citations":[{}]}));
         let streams = vec![
             messages_round_cases::stream(&case.message()),
             messages_round_cases::stream(&messages_round_cases::final_message()),
@@ -405,7 +407,7 @@ async fn run_test_messages_stream(
     exec_ctx: Arc<ExecutionContext>,
 ) -> BoxStream {
     let upstream = MessagesUpstream::new(&exec_ctx.llm_base_url, None, reqwest::header::HeaderMap::new());
-    let ctx = MessagesRequestContext::from_value(request).expect("request context");
+    let ctx = agentic_core::test_support::messages_context(request).expect("request context");
     run_messages_stream(ctx, registry, exec_ctx, upstream)
         .await
         .map(|response| response.body)
@@ -799,6 +801,48 @@ async fn every_native_web_search_version_streams_as_the_basic_search() {
     );
 }
 
+/// Mirrors `MAX_MESSAGES_TOOL_CALLS_PER_ROUND` in
+/// `executor/messages_stream/ingestion.rs`; the integration test cannot import
+/// the `pub(super)` constant, so keep the two values in sync.
+const TOOL_CALLS_PER_ROUND: usize = 128;
+
+/// A synthetic round that starts `count` gateway `tool_use` blocks. The
+/// handler must stop at the block that crosses the per-round limit. No model
+/// is asked to emit 129 calls, so only the boundary round is synthetic.
+fn over_limit_round_stream(count: usize) -> String {
+    let mut body = String::new();
+    write!(
+        body,
+        "data: {}\n\n",
+        serde_json::json!({"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"qwen3","content":[],"stop_reason":null,"usage":{"input_tokens":5,"output_tokens":0}}})
+    )
+    .unwrap();
+    for index in 0..count {
+        write!(
+            body,
+            "data: {}\n\n",
+            serde_json::json!({"type":"content_block_start","index":index,
+                "content_block":{"type":"tool_use","id":format!("call_{index}"),
+                    "name":"web_search","input":{}}})
+        )
+        .unwrap();
+        write!(
+            body,
+            "data: {}\n\n",
+            serde_json::json!({"type":"content_block_delta","index":index,
+                "delta":{"type":"input_json_delta","partial_json":format!(r#"{{"query":"q{index}"}}"#)}})
+        )
+        .unwrap();
+        write!(
+            body,
+            "data: {}\n\n",
+            serde_json::json!({"type":"content_block_stop","index":index})
+        )
+        .unwrap();
+    }
+    body
+}
+
 /// One upstream SSE round whose assistant turn is the gateway calls `calls`
 /// (`tool_use` id and input), or the final answer when there are none.
 fn round_stream(calls: &[(&str, Value)]) -> String {
@@ -1114,6 +1158,70 @@ async fn messages_stream_multiround_single_lifecycle() {
     );
 }
 
+/// The per-round tool-call limit is a client-visible failure: round one is the
+/// recorded multi-round cassette's gateway-tool turn, and round two crosses the
+/// limit. The handler must deliver `api_error`, stop the tool loop, and never
+/// emit a successful terminal; the recorded round's tools still execute and
+/// their results are fed back before the boundary fails.
+#[tokio::test]
+async fn messages_stream_over_tool_call_limit_after_a_gateway_round_errors_without_terminal() {
+    let first = streams_at(MULTIROUND).remove(0);
+    let over_limit = over_limit_round_stream(TOOL_CALLS_PER_ROUND + 1);
+    let (vllm_url, upstream, _v) = spawn_mock_vllm_stream(vec![first, over_limit]).await;
+    let (search_url, captured, _search) = spawn_recording_search().await;
+    let exec_ctx = build_exec_ctx(&vllm_url, &search_url).await;
+
+    let request = serde_json::json!({
+        "model": "qwen3", "max_tokens": 1024, "stream": true,
+        "messages": [{"role": "user", "content": "Use web_search twice, one at a time."}],
+        "tools": [{"name": "web_search", "description": "s",
+            "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}]
+    });
+    let registry = registry_for(&request, &exec_ctx).await;
+    let stream = run_test_messages_stream(request, registry, Arc::clone(&exec_ctx)).await;
+    let sse = stream.collect::<Vec<_>>().await.join("");
+
+    assert_eq!(
+        upstream.calls.load(Ordering::SeqCst),
+        2,
+        "the tool loop stops after the over-limit round"
+    );
+    assert!(
+        sse.contains("event: error") && sse.contains(r#""type":"api_error""#) && sse.contains("tool-call limit"),
+        "the handler delivers the ingestion api_error: {sse}"
+    );
+    assert!(
+        !sse.contains("event: message_stop"),
+        "the error must not be followed by a successful terminal: {sse}"
+    );
+    assert!(
+        !sse.contains(r#""stop_reason":"end_turn""#),
+        "no successful stop reason is emitted: {sse}"
+    );
+
+    // Only the recorded round's two searches ran; the over-limit round never
+    // reaches dispatch.
+    assert_eq!(
+        captured.lock().unwrap().len(),
+        2,
+        "the recorded gateway round executed its two searches"
+    );
+
+    // The second inference carries the recorded round's tool results, proving
+    // the loop continued past that round before the boundary failed.
+    let requests = upstream.requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    let tool_results = requests[1]["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .and_then(|message| message["content"].as_array())
+        .expect("tool results fed back")
+        .iter()
+        .filter(|block| block["type"] == "tool_result")
+        .count();
+    assert_eq!(tool_results, 2, "both recorded tool results reached the next round");
+}
+
 #[tokio::test]
 async fn messages_stream_preserves_multi_block_system_across_rounds() {
     let (vllm_url, upstream, _v) = spawn_mock_vllm_stream(cassette_turn_streams()).await;
@@ -1176,7 +1284,7 @@ async fn messages_stream_preserves_claude_code_cache_control_across_rounds() {
     let (vllm_url, upstream, _v) = spawn_mock_vllm_stream(streams).await;
     let (search_url, _s) = spawn_mock_search().await;
     let mut exec_ctx = build_exec_ctx(&vllm_url, &search_url).await;
-    Arc::get_mut(&mut exec_ctx).unwrap().messages_gateway_tools =
+    Arc::get_mut(&mut exec_ctx).unwrap().messages.gateway_tools =
         GatewayToolMap::from_pairs([("WebSearch", "web_search")]);
 
     let mut request: Value = serde_json::from_str(CLAUDE_CODE_CACHE_CONTROL_REQUEST).unwrap();
@@ -1187,8 +1295,8 @@ async fn messages_stream_preserves_claude_code_cache_control_across_rounds() {
     let tools: Vec<ToolParam> = serde_json::from_value(original_tools.clone()).unwrap();
     let mut registry_tool_params = registry_tools(
         Some(&tools),
-        &exec_ctx.messages_gateway_tools,
-        &exec_ctx.messages_upstream_server_tools,
+        &exec_ctx.messages.gateway_tools,
+        &exec_ctx.messages.upstream_server_tools,
         &[],
     )
     .expect("valid declarations");
