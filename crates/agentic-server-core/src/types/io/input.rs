@@ -33,9 +33,6 @@ use serde::{Deserialize, Serialize};
 use crate::types::event::MessageStatus;
 use crate::types::tools::names::SHELL_FUNCTION_NAME;
 
-use super::{InOutItem, OutputItem};
-
-use super::code_interpreter::CodeInterpreterCall;
 use super::computer::{ComputerCall, ComputerCallOutputMessage};
 use super::multi_agent::{AgentAttribution, InputAgentMessage, InputMultiAgentCall, InputMultiAgentCallOutput};
 use super::output::{
@@ -43,6 +40,7 @@ use super::output::{
     WebSearchCall,
 };
 use super::shell::{ShellCall, ShellCallOutputMessage, ShellCallStatus};
+use super::{InOutItem, OutputItem, code_interpreter::CodeInterpreterCall};
 
 /// The optional wire discriminator of a message input item.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -280,6 +278,9 @@ pub struct CustomToolCallOutputMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum InputItem {
+    /// A stored public item resolved before model input is constructed.
+    #[serde(rename = "item_reference")]
+    ItemReference { id: String },
     #[serde(rename = "multi_agent_call")]
     MultiAgentCall(InputMultiAgentCall),
     #[serde(rename = "multi_agent_call_output")]

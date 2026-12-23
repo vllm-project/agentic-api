@@ -8,8 +8,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::storage::models::Item;
 use crate::storage::models::{conversation as conversation_model, item as item_model, response as response_model};
+use crate::storage::types::item::encode;
 use agentic_core::executor::{ConversationHandler, ExecutorError};
-use agentic_core::storage::{ConversationStore, DbPool, ResponseMetadata, ResponseStore, create_pool_with_schema};
+use agentic_core::storage::{
+    ConversationStore, DbPool, ResponseMetadata, ResponseStore, StoreResult, create_pool_with_schema,
+};
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::io::ItemOrder;
 use serde_json::json;
@@ -230,17 +233,14 @@ async fn insert_with_ids(
 ) -> agentic_core::storage::StoreResult<()> {
     let items = items
         .into_iter()
-        .map(|(id, data)| Item {
-            public_id: id.clone(),
-            id,
-            metadata: r#"{"kind":"input"}"#.to_owned(),
-            data,
-            created_at: 0,
-            conversation_id: None,
-            seq: None,
-            tenant_id: None,
+        .map(|(id, data)| {
+            let mut row = encode(&serde_json::from_str(&data)?)?;
+            row.public_id.clone_from(&id);
+            row.id = id;
+            row.created_at = 0;
+            Ok(row)
         })
-        .collect();
+        .collect::<StoreResult<Vec<_>>>()?;
     let mut tx = pool.begin().await?;
     crate::storage::models::conversation::lock_in_tx(&mut tx, id).await?;
     item_model::create_in_tx(&mut tx, items, Some(id)).await?;

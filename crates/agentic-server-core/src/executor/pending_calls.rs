@@ -152,6 +152,7 @@ impl CallLedger {
                 | InputItem::Reasoning(_)
                 | InputItem::McpListTools(_)
                 | InputItem::Compaction(_)
+                | InputItem::ItemReference { .. }
                 | InputItem::CompactionTrigger
                 | InputItem::MultiAgentCall(_)
                 | InputItem::MultiAgentCallOutput(_)

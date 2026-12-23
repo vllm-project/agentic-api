@@ -1,0 +1,5344 @@
+turns:
+- scenario: lifecycle
+  filename: t1
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      object: agent.session
+      created_at: 1797938628
+      last_active_at: 1797938628
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: lifecycle
+  filename: t2
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: retrieve
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      object: agent.session
+      created_at: 1797938628
+      last_active_at: 1797938628
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage:
+        input_tokens: 25
+        output_tokens: 2
+        total_tokens: 27
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: lifecycle
+  filename: t3
+  request:
+    method: GET
+    path: /v1/agents/sessions
+    query_params:
+      limit: '1'
+      metadata[suite]: agentic-api-sessions-parity
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: list
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+        object: agent.session
+        created_at: 1797938628
+        last_active_at: 1797938628
+        expires_after: null
+        status: idle
+        required_actions: []
+        error: null
+        agent:
+          id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+          name: null
+          model: Qwen/Qwen2.5-7B-Instruct
+          instructions: Answer briefly.
+          reasoning:
+            effort: medium
+            summary: null
+          text:
+            format:
+              type: text
+            verbosity: medium
+          service_tier: auto
+          tools: []
+          multi_agent:
+            enabled: false
+            max_concurrent_subagents: null
+          compaction:
+            async: false
+          experimental:
+            time_awareness: false
+        environment:
+          type: none
+        metadata:
+          suite: agentic-api-sessions-parity
+        vault_ids: []
+        usage:
+          input_tokens: 25
+          output_tokens: 2
+          total_tokens: 27
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        spend_control:
+          limit: null
+          consumed: null
+        review: none
+      first_id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      last_id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      has_more: false
+- scenario: lifecycle
+  filename: t4
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+        object: agent.session.turn
+        session_id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+        agent_id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+        subagent_id: null
+        status: completed
+        created_at: 1797938628
+        started_at: 1797938628
+        completed_at: 1797938628
+        error: null
+        usage:
+          input_tokens: 25
+          output_tokens: 2
+          total_tokens: 27
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+      last_id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+      has_more: false
+- scenario: lifecycle
+  filename: t5
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7e-4654-7503-92c4-72af9123fa68
+        turn_id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_804d20eb767d4de3
+        turn_id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7e-4654-7503-92c4-72af9123fa68
+      last_id: msg_804d20eb767d4de3
+      has_more: false
+- scenario: lifecycle
+  filename: t6
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03/turns/turn_01a29d7e-4654-7503-92c4-72818b48251d
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: retrieve-turn
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+      object: agent.session.turn
+      session_id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      agent_id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+      subagent_id: null
+      status: completed
+      created_at: 1797938628
+      started_at: 1797938628
+      completed_at: 1797938628
+      error: null
+      usage:
+        input_tokens: 25
+        output_tokens: 2
+        total_tokens: 27
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      prompt_cache_options: null
+- scenario: lifecycle
+  filename: t7
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03/turns/turn_01a29d7e-4654-7503-92c4-72818b48251d/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: turn-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_804d20eb767d4de3
+        turn_id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7e-4654-7503-92c4-72af9123fa68
+        turn_id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      first_id: msg_804d20eb767d4de3
+      last_id: msg_01a29d7e-4654-7503-92c4-72af9123fa68
+      has_more: false
+- scenario: lifecycle
+  filename: t8
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body:
+      metadata:
+        updated: 'yes'
+      agent:
+        reasoning:
+          effort: low
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: update
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      object: agent.session
+      created_at: 1797938628
+      last_active_at: 1797938628
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: low
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        updated: 'yes'
+      vault_ids: []
+      usage:
+        input_tokens: 25
+        output_tokens: 2
+        total_tokens: 27
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: lifecycle
+  filename: t9
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: retrieve-updated
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      object: agent.session
+      created_at: 1797938628
+      last_active_at: 1797938628
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: low
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        updated: 'yes'
+      vault_ids: []
+      usage:
+        input_tokens: 25
+        output_tokens: 2
+        total_tokens: 27
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: lifecycle
+  filename: t10
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: What word did I ask you to remember?
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: lifecycle
+  filename: t11
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: followup-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7e-4654-7503-92c4-72af9123fa68
+        turn_id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_804d20eb767d4de3
+        turn_id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7e-4a34-7b60-a197-ea8b32ab9b8e
+        turn_id: turn_01a29d7e-4a31-7fb3-83e6-6d0741ff0ec1
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: What word did I ask you to remember?
+        status: completed
+        phase: null
+      - id: msg_b8eea845b2f86072
+        turn_id: turn_01a29d7e-4a31-7fb3-83e6-6d0741ff0ec1
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: violet
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7e-4654-7503-92c4-72af9123fa68
+      last_id: msg_b8eea845b2f86072
+      has_more: false
+- scenario: lifecycle
+  filename: t12
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: followup-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7e-4a31-7fb3-83e6-6d0741ff0ec1
+        object: agent.session.turn
+        session_id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+        agent_id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+        subagent_id: null
+        status: completed
+        created_at: 1797938629
+        started_at: 1797938629
+        completed_at: 1797938630
+        error: null
+        usage:
+          input_tokens: 45
+          output_tokens: 3
+          total_tokens: 48
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      - id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+        object: agent.session.turn
+        session_id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+        agent_id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+        subagent_id: null
+        status: completed
+        created_at: 1797938628
+        started_at: 1797938628
+        completed_at: 1797938628
+        error: null
+        usage:
+          input_tokens: 25
+          output_tokens: 2
+          total_tokens: 27
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7e-4a31-7fb3-83e6-6d0741ff0ec1
+      last_id: turn_01a29d7e-4654-7503-92c4-72818b48251d
+      has_more: false
+- scenario: lifecycle
+  filename: t13
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body:
+      metadata: null
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: clear-metadata
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      object: agent.session
+      created_at: 1797938628
+      last_active_at: 1797938630
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: low
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata: {}
+      vault_ids: []
+      usage:
+        input_tokens: 70
+        output_tokens: 5
+        total_tokens: 75
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: lifecycle
+  filename: t14
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body:
+      agent:
+        tools:
+        - type: function
+          name: get_weather
+          parameters:
+            type: object
+            properties: {}
+            additionalProperties: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: update-tools-missing-description
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: missing_required_parameter
+        message: 'Missing required parameter: ''agent.tools[0].description''.'
+        param: agent.tools[0].description
+- scenario: lifecycle
+  filename: t15
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body:
+      agent:
+        tools:
+        - type: function
+          name: get_weather
+          parameters:
+            type: object
+            properties: {}
+            additionalProperties: false
+          description: Get the weather.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: update-tools
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      object: agent.session
+      created_at: 1797938628
+      last_active_at: 1797938630
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-4654-7503-92c4-726410cbbc59
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: low
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools:
+        - type: function
+          name: get_weather
+          description: Get the weather.
+          parameters:
+            type: object
+            properties: {}
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata: {}
+      vault_ids: []
+      usage:
+        input_tokens: 70
+        output_tokens: 5
+        total_tokens: 75
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: lifecycle
+  filename: t16
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body:
+      unexpected: true
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: unknown-update-field
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''unexpected''.'
+        param: unexpected
+- scenario: lifecycle
+  filename: t17
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body:
+      agent:
+        instructions: changed
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: immutable-instructions
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''agent.instructions''.'
+        param: agent.instructions
+- scenario: lifecycle
+  filename: t18
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.cancel
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: cancel-idle
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: lifecycle
+  filename: t19
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      object: agent.session.deleted
+      deleted: true
+- scenario: lifecycle
+  filename: t20
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: retrieve-deleted
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: 'No managed agent session found: sess_01a29d7e-4654-7503-92c4-727bf8418c03'
+        param: null
+- scenario: lifecycle
+  filename: t21
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7e-4654-7503-92c4-727bf8418c03
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: delete-again
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-4654-7503-92c4-727bf8418c03
+      object: agent.session.deleted
+      deleted: true
+- scenario: history
+  filename: t22
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input:
+      - role: developer
+        content: Answer briefly.
+      - role: user
+        content: What is the weather in Paris?
+      - role: assistant
+        content:
+        - type: output_text
+          text: I will check.
+        phase: commentary
+      - type: function_call
+        call_id: call_historical
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      - type: function_call_output
+        call_id: call_historical
+        output: Sunny, 20 C
+      - role: user
+        content: Summarize the weather result in one sentence.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: create-history
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-53de-7341-9b45-db8a4ca063be
+      object: agent.session
+      created_at: 1797938631
+      last_active_at: 1797938631
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-53de-7341-9b45-db7e983996b4
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: history
+  filename: t23
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-53de-7341-9b45-db8a4ca063be/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: history-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7e-53de-7341-9b45-dbb010eb173d
+        turn_id: turn_01a29d7e-53de-7341-9b45-db957ed934ca
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Summarize the weather result in one sentence.
+        status: completed
+        phase: null
+      - id: msg_bdc3261c79d550b5
+        turn_id: turn_01a29d7e-53de-7341-9b45-db957ed934ca
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: The weather in Paris is sunny with a temperature of 20°C.
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7e-53de-7341-9b45-dbb010eb173d
+      last_id: msg_bdc3261c79d550b5
+      has_more: false
+- scenario: history
+  filename: t24
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-53de-7341-9b45-db8a4ca063be/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: history-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7e-53de-7341-9b45-db957ed934ca
+        object: agent.session.turn
+        session_id: sess_01a29d7e-53de-7341-9b45-db8a4ca063be
+        agent_id: agent_01a29d7e-53de-7341-9b45-db7e983996b4
+        subagent_id: null
+        status: completed
+        created_at: 1797938631
+        started_at: 1797938631
+        completed_at: 1797938637
+        error: null
+        usage:
+          input_tokens: 90
+          output_tokens: 16
+          total_tokens: 106
+          input_tokens_details:
+            cached_tokens: 64
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7e-53de-7341-9b45-db957ed934ca
+      last_id: turn_01a29d7e-53de-7341-9b45-db957ed934ca
+      has_more: false
+- scenario: history
+  filename: t25
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-53de-7341-9b45-db8a4ca063be/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - content: Repeat the temperature only.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: missing-role
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: missing_required_parameter
+        message: 'Missing required parameter: ''events[0].input[0].role''.'
+        param: events[0].input[0].role
+- scenario: history
+  filename: t26
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-53de-7341-9b45-db8a4ca063be/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - content: Repeat the temperature only.
+          role: user
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: string-content
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_type
+        message: 'Invalid type for ''events[0].input[0].content'': expected an array
+          of objects, but got a string instead.'
+        param: events[0].input[0].content
+- scenario: history
+  filename: t27
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-53de-7341-9b45-db8a4ca063be/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - content:
+          - type: input_text
+            text: Repeat the temperature only.
+          role: user
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: history
+  filename: t28
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-53de-7341-9b45-db8a4ca063be/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: continued-history-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7e-53de-7341-9b45-dbb010eb173d
+        turn_id: turn_01a29d7e-53de-7341-9b45-db957ed934ca
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Summarize the weather result in one sentence.
+        status: completed
+        phase: null
+      - id: msg_bdc3261c79d550b5
+        turn_id: turn_01a29d7e-53de-7341-9b45-db957ed934ca
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: The weather in Paris is sunny with a temperature of 20°C.
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7e-6bca-7ac1-b172-249fc7cd5f50
+        turn_id: turn_01a29d7e-6bc7-79e0-9d85-6ef29a9d5da9
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Repeat the temperature only.
+        status: completed
+        phase: null
+      - id: msg_b0a947100b585546
+        turn_id: turn_01a29d7e-6bc7-79e0-9d85-6ef29a9d5da9
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: 20°C
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7e-53de-7341-9b45-dbb010eb173d
+      last_id: msg_b0a947100b585546
+      has_more: false
+- scenario: history
+  filename: t29
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7e-53de-7341-9b45-db8a4ca063be
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-53de-7341-9b45-db8a4ca063be
+      object: agent.session.deleted
+      deleted: true
+- scenario: initial-input
+  filename: t30
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: []
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: empty
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: agent.session.input.message must include at least one content item
+        param: input
+- scenario: initial-input
+  filename: t31
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input:
+      - role: user
+        content: Remember violet.
+      - role: user
+        content: Reply OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: two-users
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-76b4-7c83-a2b2-f8756869b663
+      object: agent.session
+      created_at: 1797938640
+      last_active_at: 1797938640
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-76b4-7c83-a2b2-f864cbf6bd6f
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: initial-input
+  filename: t32
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-76b4-7c83-a2b2-f8756869b663/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: two-users-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7e-76b4-7c83-a2b2-f8b1bdd8c92f
+        turn_id: turn_01a29d7e-76b4-7c83-a2b2-f88d607b96d8
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember violet.
+        - type: input_text
+          text: Reply OK.
+        status: completed
+        phase: null
+      - id: msg_8b31b43dca19e20e
+        turn_id: turn_01a29d7e-76b4-7c83-a2b2-f88d607b96d8
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK.
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7e-76b4-7c83-a2b2-f8b1bdd8c92f
+      last_id: msg_8b31b43dca19e20e
+      has_more: false
+- scenario: initial-input
+  filename: t33
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-76b4-7c83-a2b2-f8756869b663/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: two-users-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7e-76b4-7c83-a2b2-f88d607b96d8
+        object: agent.session.turn
+        session_id: sess_01a29d7e-76b4-7c83-a2b2-f8756869b663
+        agent_id: agent_01a29d7e-76b4-7c83-a2b2-f864cbf6bd6f
+        subagent_id: null
+        status: completed
+        created_at: 1797938640
+        started_at: 1797938640
+        completed_at: 1797938641
+        error: null
+        usage:
+          input_tokens: 22
+          output_tokens: 3
+          total_tokens: 25
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7e-76b4-7c83-a2b2-f88d607b96d8
+      last_id: turn_01a29d7e-76b4-7c83-a2b2-f88d607b96d8
+      has_more: false
+- scenario: initial-input
+  filename: t34
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7e-76b4-7c83-a2b2-f8756869b663
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-76b4-7c83-a2b2-f8756869b663
+      object: agent.session.deleted
+      deleted: true
+- scenario: initial-input
+  filename: t35
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input:
+      - role: user
+        content: Say OK.
+      - role: assistant
+        content: OK
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: final-assistant
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-7b91-7af0-9a71-83ed9afb7291
+      object: agent.session
+      created_at: 1797938641
+      last_active_at: 1797938641
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-7b91-7af0-9a71-83d2a00681e2
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: initial-input
+  filename: t36
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-7b91-7af0-9a71-83ed9afb7291/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: final-assistant-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_91081c66ca268c46
+        turn_id: turn_01a29d7e-7b91-7af0-9a71-83fc6f963423
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: Understood. Is there anything specific you need help with or any other
+            questions you have?
+        status: completed
+        phase: final_answer
+      first_id: msg_91081c66ca268c46
+      last_id: msg_91081c66ca268c46
+      has_more: false
+- scenario: initial-input
+  filename: t37
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-7b91-7af0-9a71-83ed9afb7291/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: final-assistant-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7e-7b91-7af0-9a71-83fc6f963423
+        object: agent.session.turn
+        session_id: sess_01a29d7e-7b91-7af0-9a71-83ed9afb7291
+        agent_id: agent_01a29d7e-7b91-7af0-9a71-83d2a00681e2
+        subagent_id: null
+        status: completed
+        created_at: 1797938641
+        started_at: 1797938641
+        completed_at: 1797938649
+        error: null
+        usage:
+          input_tokens: 25
+          output_tokens: 19
+          total_tokens: 44
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7e-7b91-7af0-9a71-83fc6f963423
+      last_id: turn_01a29d7e-7b91-7af0-9a71-83fc6f963423
+      has_more: false
+- scenario: initial-input
+  filename: t38
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7e-7b91-7af0-9a71-83ed9afb7291
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-7b91-7af0-9a71-83ed9afb7291
+      object: agent.session.deleted
+      deleted: true
+- scenario: controls
+  filename: t39
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-9d32-7933-86a9-fbc964adee48
+      object: agent.session
+      created_at: 1797938650
+      last_active_at: 1797938650
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7e-9d32-7933-86a9-fbb76509faa8
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: controls
+  filename: t40
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/events
+    query_params:
+      include_obfuscation: 'false'
+    body: {}
+    headers:
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: live-stream
+      accept: text/event-stream
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a0dd-7a02-be24-bdd5393268b7","type":"agent.session.turn.created","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","turn":{"id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","object":"agent.session.turn","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","agent_id":"agent_01a29d7e-9d32-7933-86a9-fbb76509faa8","subagent_id":null,"status":"queued","created_at":1797938651,"started_at":null,"completed_at":null,"error":null,"usage":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a0e0-7343-b794-11b7db40e22e","type":"agent.session.turn.item.added","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","output_index":null,"item":{"id":"msg_01a29d7e-a0dd-7a02-be24-bde26f1b9380","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","type":"message","role":"user","content":[{"type":"input_text","text":"Write
+      the numbers 1 through 200 in words, one per line."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a0e1-7eb3-8cb2-e75545814e31","type":"agent.session.in_progress","session":{"id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","object":"agent.session","created_at":1797938650,"last_active_at":1797938651,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_01a29d7e-9d32-7933-86a9-fbb76509faa8","name":null,"model":"Qwen/Qwen2.5-7B-Instruct","instructions":"Answer
+      briefly.","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"metadata":{"suite":"agentic-api-sessions-parity"},"vault_ids":[],"usage":{"input_tokens":25,"output_tokens":2,"total_tokens":27,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":0}},"spend_control":{"limit":null,"consumed":null},"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a0e2-7401-be4d-82c0665d166f","type":"agent.session.turn.in_progress","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","turn":{"id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","object":"agent.session.turn","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","agent_id":"agent_01a29d7e-9d32-7933-86a9-fbb76509faa8","subagent_id":null,"status":"in_progress","created_at":1797938651,"started_at":1797938651,"completed_at":null,"error":null,"usage":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a2f4-7de0-93ae-4d6b7f614522","type":"agent.session.turn.item.added","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","output_index":0,"item":{"id":"msg_b87899684490e44f","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","type":"message","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a2f5-7a31-bc21-1117a189b071","type":"agent.session.turn.content_part.added","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[],"logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a2f5-7a31-bc21-1123f7cdabed","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"I"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a46c-7460-bbbc-d3ca2aceb62d","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"''ll"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a5e4-7e83-8133-24e51c51900a","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      provide"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a759-7b21-8eb7-93d7be66af79","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      a"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-a8d1-7ff1-a65c-0cd1ca17ccdb","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      sample"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-aa4b-7f63-9012-83e2038b5700","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      for"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-abc3-7110-ae59-6f1a5ff6ec41","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      the"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-ad3e-7f02-a981-d561a37087fe","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      first"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-aee6-76e3-9790-11626eaf1e9f","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      few"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-b067-7b92-b5b3-028e1dafd1e3","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      and"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-b1df-7a03-a471-1782d6450192","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      the"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-b359-7a91-8bc4-b5efe844be5c","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      last"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-b4cf-7f20-bdaf-7b4956c82bda","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      few"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-b64a-7c71-8c07-52030a4c5f6d","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      numbers"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-b7c4-7ee1-822f-f2513c8a8164","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      to"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-b93d-7b20-8a35-95b89a9503e7","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      give"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-bab6-7410-98d2-8c9f2e44dc6a","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      you"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-bc2f-7a72-bbde-6401c2ac8659","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      an"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-bda8-7213-bec8-93ba5ee471b4","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      idea"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-bf21-76a2-964d-d1a9db645e61","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      of"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-c099-7a63-aaf8-9ff8df8512fc","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      the"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-c212-7b60-b322-5c0939f23919","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      format"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-c38c-78b0-8d1f-652200da34c3","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":":\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-c505-7ce2-b028-1a6cec40e396","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-c67e-7001-ba77-ada3f69c9109","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-c7f7-79d1-9fc8-c814d1bd741f","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"Two"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-c972-7030-b4e4-d570b9bf4444","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-cae9-7150-a65e-23e5c0939664","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"Three"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-cc64-7e91-aba5-bfa186a3600b","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-cddc-7bb1-9817-9a6efa716683","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"...\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-cf54-7702-9837-abd9b7b1fe0d","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Nin"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-d0cd-7d70-a032-6242e1288b3e","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"ete"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-d246-72c1-b468-39f4677f2f65","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"en"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-d3bd-7af3-9a3b-1aaf0083a6f5","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-d537-7343-aa73-ba0c7de2e662","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"Twenty"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-d6b0-7f03-a078-13b47ab9f6dd","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-d829-77e0-ab26-6df2f1987e1f","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"Twenty"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-d9a3-7d92-b9f6-fdd0d771a2c2","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"-One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-db1d-70d1-b5c9-b3656e9fff78","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-dc97-77f1-8d43-9dcb51ee8357","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"...\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-de10-7660-8061-ef1636abe175","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Nin"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-df89-7892-89fa-b97ac94872a2","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"ety"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-e102-7a32-b9a7-7e6c73e633d6","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"-N"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-e27a-7162-a822-b0d90d194874","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"ine"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-e3f5-7c72-8767-ac92556cf896","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-e56e-7a21-b9bb-4260e17e1e49","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-e6e7-7c83-a986-c522a6b5d77d","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Hundred"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-e85f-7f70-ae76-fb5e379d8ab1","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-e9d8-7a11-88a5-6162668c8001","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-eb53-79e3-a225-ba36f8838c52","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Hundred"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-ecce-7831-8f88-a31e240c9e16","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-ee47-7fd0-abad-8b93b9222003","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-efc1-7fb2-ba3e-ee98aaabddeb","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"...\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-f13a-7521-9a6a-3506e459591a","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-f2b3-75d0-b572-de1953b92f58","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Hundred"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-f42d-7990-8ff5-d2b4a3a72e60","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Nin"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-f5a6-7ec0-b679-29cfb80fb188","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"ete"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-f720-7662-9c87-9c8b1390c5d6","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"en"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-f898-7761-9bcc-bac704a116ac","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-fa12-75a1-8bc7-b88d5a922d43","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-fb8b-77a3-9d21-548bb775b3bb","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Hundred"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-fd04-7330-b22a-3e70fb4df1a7","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Twenty"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-fe7c-7921-ab98-0789426e00b3","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7e-fff5-78b2-a3e0-48535bd0e4f3","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"...\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-016e-7112-8321-dc459054fffb","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-02e9-7142-8bd3-e2c49d0be066","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Hundred"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-0461-7aa0-b9a5-09e1176530ad","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Nin"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-05de-7752-a094-217da08332bd","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"ety"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-0756-7f32-90fe-149987a9a35b","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"-N"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-08d0-7e12-8ede-ac7083b1c890","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"ine"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-0a48-7cc2-9b4b-19515f869a4a","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-0bc2-7193-8191-5a4c45a33007","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-0d3c-76d3-bd9b-1948f2cd8f17","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Hundred"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-0eb6-7423-abeb-b686b0b6ce64","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Twenty"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-102f-74c3-addd-10c9118c7c88","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"-One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-11a8-7d90-ba12-5579b621b703","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-1321-73d3-be32-d3fde048431d","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"...\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-1499-7d62-a83e-5bb7fc25089b","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      One"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-1613-73c3-aa54-fdae667eaf29","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Hundred"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-178e-74d3-bd16-619bd40c6915","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Nin"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-1907-7441-b5ac-0ed5065b077b","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"ety"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-1a80-7d50-9438-a86a5965600b","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"-N"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-1bfa-7cd2-8617-9cb825651750","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"ine"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-1d74-7f72-8919-eaf1ea96ce14","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-1eec-77a3-acb4-29a8fe271de8","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"Two"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-2068-7713-8aaa-92ae0d370170","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      Hundred"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-21e1-7b91-99b0-dfada6f94520","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-235a-72d3-a3af-8732e5bae99e","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"Please"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-24d3-72d0-b8a6-c1c0cd7eb16f","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      note"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-264d-7701-ad36-c4d1a9a30140","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      that"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-27c7-76a0-a01a-3244a97f090a","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      writing"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-293f-72a1-9106-8aa702dce4e2","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      out"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-2ab9-7ce1-99ca-d4c930e1cb65","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      all"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-2c32-78f1-954c-d8d6f4f8b384","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      "}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-2dae-7783-88d5-6cb40e830537","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"2"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-2f27-7592-8094-dd62c545e666","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"0"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-30a0-76d1-92a0-4496502f28f4","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"0"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-321a-71e3-8bd4-be1136228e1e","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      numbers"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-3394-71d2-800e-4ced7b56e625","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      would"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-350f-7443-8725-ac01ed2301c6","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      be"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-3689-7363-bc8a-2d3c208d7975","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      quite"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-3804-7a12-a34a-c9f65d3e1fc6","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      lengthy"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-397d-7e71-9378-1dfee6aee45e","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-3af4-70f3-b366-4ef258da2f50","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      so"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-3c6e-7071-b80e-45f425b9172b","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      I"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-3de6-7572-a5f2-c44f078b26c7","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"''ve"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-3f60-7ad0-8a5d-ee4a6249fc3a","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      only"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-40d7-7d73-956f-201c020ddc7f","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      provided"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4250-7c21-b13d-4d1e38d5e4ec","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      a"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-43ca-7123-9049-a58d697103a3","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"
+      sampling"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4545-7862-8f96-26760a62bb41","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"delta":"."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-46bc-78b1-b931-f3deeffacb49","type":"agent.session.turn.output_text.done","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"text":"I''ll
+      provide a sample for the first few and the last few numbers to give you an idea
+      of the format:\n\nOne\nTwo\nThree\n...\n Nineteen\nTwenty\nTwenty-One\n...\n
+      Ninety-Nine\nOne Hundred\nOne Hundred One\n...\n One Hundred Nineteen\nOne Hundred
+      Twenty\n...\n One Hundred Ninety-Nine\nOne Hundred Twenty-One\n...\n One Hundred
+      Ninety-Nine\nTwo Hundred\n\nPlease note that writing out all 200 numbers would
+      be quite lengthy, so I''ve only provided a sampling."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-46bc-78b1-b931-f3e734b523f9","type":"agent.session.turn.content_part.done","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_b87899684490e44f","output_index":0,"content_index":0,"part":{"type":"output_text","text":"I''ll
+      provide a sample for the first few and the last few numbers to give you an idea
+      of the format:\n\nOne\nTwo\nThree\n...\n Nineteen\nTwenty\nTwenty-One\n...\n
+      Ninety-Nine\nOne Hundred\nOne Hundred One\n...\n One Hundred Nineteen\nOne Hundred
+      Twenty\n...\n One Hundred Ninety-Nine\nOne Hundred Twenty-One\n...\n One Hundred
+      Ninety-Nine\nTwo Hundred\n\nPlease note that writing out all 200 numbers would
+      be quite lengthy, so I''ve only provided a sampling.","annotations":[],"logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-46be-7b41-b3ee-95a962f1a3c6","type":"agent.session.turn.item.done","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","output_index":0,"item":{"id":"msg_b87899684490e44f","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","type":"message","role":"assistant","content":[{"type":"output_text","text":"I''ll
+      provide a sample for the first few and the last few numbers to give you an idea
+      of the format:\n\nOne\nTwo\nThree\n...\n Nineteen\nTwenty\nTwenty-One\n...\n
+      Ninety-Nine\nOne Hundred\nOne Hundred One\n...\n One Hundred Nineteen\nOne Hundred
+      Twenty\n...\n One Hundred Ninety-Nine\nOne Hundred Twenty-One\n...\n One Hundred
+      Ninety-Nine\nTwo Hundred\n\nPlease note that writing out all 200 numbers would
+      be quite lengthy, so I''ve only provided a sampling."}],"status":"completed","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-46c6-7da2-b528-02f4916ec29a","type":"agent.session.turn.item.added","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","output_index":null,"item":{"id":"msg_01a29d7f-46c4-77d3-8afc-a94a9587b11d","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","type":"message","role":"user","content":[{"type":"input_text","text":"Change
+      of plan: stop listing numbers and reply with STEERED."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4992-7c03-943f-2dcb1c14df73","type":"agent.session.turn.item.added","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","output_index":1,"item":{"id":"msg_adb809d1ae36444c","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","type":"message","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4993-7fc2-b327-c9aaac0c2ec3","type":"agent.session.turn.content_part.added","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_adb809d1ae36444c","output_index":1,"content_index":0,"part":{"type":"output_text","text":"","annotations":[],"logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4994-7160-a2d0-3e74e89b7a0d","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_adb809d1ae36444c","output_index":1,"content_index":0,"delta":"STE"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4b0c-7042-9013-008b7b62285e","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_adb809d1ae36444c","output_index":1,"content_index":0,"delta":"ER"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4c84-7861-9608-0474707b9bd3","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_adb809d1ae36444c","output_index":1,"content_index":0,"delta":"ED"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4dfe-7293-9ff0-135a8eabdff7","type":"agent.session.turn.output_text.done","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_adb809d1ae36444c","output_index":1,"content_index":0,"text":"STEERED"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4dfe-7293-9ff0-136620108456","type":"agent.session.turn.content_part.done","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","item_id":"msg_adb809d1ae36444c","output_index":1,"content_index":0,"part":{"type":"output_text","text":"STEERED","annotations":[],"logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4dff-77e3-a453-83a22bd25b7f","type":"agent.session.turn.item.done","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","output_index":1,"item":{"id":"msg_adb809d1ae36444c","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","type":"message","role":"assistant","content":[{"type":"output_text","text":"STEERED"}],"status":"completed","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4e08-72e3-8c62-d1fc9102fac1","type":"agent.session.turn.completed","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","turn_id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","turn":{"id":"turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf","object":"agent.session.turn","session_id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","agent_id":"agent_01a29d7e-9d32-7933-86a9-fbb76509faa8","subagent_id":null,"status":"completed","created_at":1797938651,"started_at":1797938651,"completed_at":1797938695,"error":null,"usage":{"input_tokens":241,"output_tokens":116,"total_tokens":357,"input_tokens_details":{"cached_tokens":128,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":0}},"prompt_cache_options":null},"usage":{"input_tokens":241,"output_tokens":116,"total_tokens":357,"input_tokens_details":{"cached_tokens":128,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"event_id":"evt_01a29d7f-4e08-72e3-8c62-d20e90f4de86","type":"agent.session.idle","session":{"id":"sess_01a29d7e-9d32-7933-86a9-fbc964adee48","object":"agent.session","created_at":1797938650,"last_active_at":1797938695,"expires_after":null,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_01a29d7e-9d32-7933-86a9-fbb76509faa8","name":null,"model":"Qwen/Qwen2.5-7B-Instruct","instructions":"Answer
+      briefly.","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"metadata":{"suite":"agentic-api-sessions-parity"},"vault_ids":[],"usage":{"input_tokens":266,"output_tokens":118,"total_tokens":384,"input_tokens_details":{"cached_tokens":128,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":0}},"spend_control":{"limit":null,"consumed":null},"review":"none"}}
+
+      '
+    - '
+
+      '
+    client_closed: true
+- scenario: controls
+  filename: t41
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Write the numbers 1 through 200 in words, one per line.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: start
+      idempotency-key: agentic-sessions-parity-controls
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: controls
+  filename: t42
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Write the numbers 1 through 200 in words, one per line.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: retry
+      idempotency-key: agentic-sessions-parity-controls
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: controls
+  filename: t43
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: 'Change of plan: stop listing numbers and reply with STEERED.'
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: conflicting-key
+      idempotency-key: agentic-sessions-parity-controls
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: controls
+  filename: t44
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: 'Change of plan: stop listing numbers and reply with STEERED.'
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: steer
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: controls
+  filename: t45
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: steered-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        object: agent.session.turn
+        session_id: sess_01a29d7e-9d32-7933-86a9-fbc964adee48
+        agent_id: agent_01a29d7e-9d32-7933-86a9-fbb76509faa8
+        subagent_id: null
+        status: completed
+        created_at: 1797938651
+        started_at: 1797938651
+        completed_at: 1797938695
+        error: null
+        usage:
+          input_tokens: 241
+          output_tokens: 116
+          total_tokens: 357
+          input_tokens_details:
+            cached_tokens: 128
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      - id: turn_01a29d7e-9d32-7933-86a9-fbd55ae72bde
+        object: agent.session.turn
+        session_id: sess_01a29d7e-9d32-7933-86a9-fbc964adee48
+        agent_id: agent_01a29d7e-9d32-7933-86a9-fbb76509faa8
+        subagent_id: null
+        status: completed
+        created_at: 1797938650
+        started_at: 1797938650
+        completed_at: 1797938651
+        error: null
+        usage:
+          input_tokens: 25
+          output_tokens: 2
+          total_tokens: 27
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+      last_id: turn_01a29d7e-9d32-7933-86a9-fbd55ae72bde
+      has_more: false
+- scenario: controls
+  filename: t46
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: steered-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7e-9d32-7933-86a9-fbfdb70f5ed0
+        turn_id: turn_01a29d7e-9d32-7933-86a9-fbd55ae72bde
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_a758515d81c65482
+        turn_id: turn_01a29d7e-9d32-7933-86a9-fbd55ae72bde
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7e-a0dd-7a02-be24-bde26f1b9380
+        turn_id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Write the numbers 1 through 200 in words, one per line.
+        status: completed
+        phase: null
+      - id: msg_b87899684490e44f
+        turn_id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: "I'll provide a sample for the first few and the last few numbers\
+            \ to give you an idea of the format:\n\nOne\nTwo\nThree\n...\n Nineteen\n\
+            Twenty\nTwenty-One\n...\n Ninety-Nine\nOne Hundred\nOne Hundred One\n\
+            ...\n One Hundred Nineteen\nOne Hundred Twenty\n...\n One Hundred Ninety-Nine\n\
+            One Hundred Twenty-One\n...\n One Hundred Ninety-Nine\nTwo Hundred\n\n\
+            Please note that writing out all 200 numbers would be quite lengthy, so\
+            \ I've only provided a sampling."
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7f-46c4-77d3-8afc-a94a9587b11d
+        turn_id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: 'Change of plan: stop listing numbers and reply with STEERED.'
+        status: completed
+        phase: null
+      - id: msg_adb809d1ae36444c
+        turn_id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: STEERED
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7e-9d32-7933-86a9-fbfdb70f5ed0
+      last_id: msg_adb809d1ae36444c
+      has_more: false
+- scenario: controls
+  filename: t47
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Write the numbers 1 through 200 in words, one per line.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: cancel-start
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: controls
+  filename: t48
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.cancel
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: cancel
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: controls
+  filename: t49
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: cancelled-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7f-4e1a-7d11-9ca9-2adef34910c5
+        object: agent.session.turn
+        session_id: sess_01a29d7e-9d32-7933-86a9-fbc964adee48
+        agent_id: agent_01a29d7e-9d32-7933-86a9-fbb76509faa8
+        subagent_id: null
+        status: cancelled
+        created_at: 1797938695
+        started_at: 1797938695
+        completed_at: 1797938695
+        error: null
+        usage: null
+        prompt_cache_options: null
+      - id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        object: agent.session.turn
+        session_id: sess_01a29d7e-9d32-7933-86a9-fbc964adee48
+        agent_id: agent_01a29d7e-9d32-7933-86a9-fbb76509faa8
+        subagent_id: null
+        status: completed
+        created_at: 1797938651
+        started_at: 1797938651
+        completed_at: 1797938695
+        error: null
+        usage:
+          input_tokens: 241
+          output_tokens: 116
+          total_tokens: 357
+          input_tokens_details:
+            cached_tokens: 128
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      - id: turn_01a29d7e-9d32-7933-86a9-fbd55ae72bde
+        object: agent.session.turn
+        session_id: sess_01a29d7e-9d32-7933-86a9-fbc964adee48
+        agent_id: agent_01a29d7e-9d32-7933-86a9-fbb76509faa8
+        subagent_id: null
+        status: completed
+        created_at: 1797938650
+        started_at: 1797938650
+        completed_at: 1797938651
+        error: null
+        usage:
+          input_tokens: 25
+          output_tokens: 2
+          total_tokens: 27
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7f-4e1a-7d11-9ca9-2adef34910c5
+      last_id: turn_01a29d7e-9d32-7933-86a9-fbd55ae72bde
+      has_more: false
+- scenario: controls
+  filename: t50
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: cancelled-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7e-9d32-7933-86a9-fbfdb70f5ed0
+        turn_id: turn_01a29d7e-9d32-7933-86a9-fbd55ae72bde
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_a758515d81c65482
+        turn_id: turn_01a29d7e-9d32-7933-86a9-fbd55ae72bde
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7e-a0dd-7a02-be24-bde26f1b9380
+        turn_id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Write the numbers 1 through 200 in words, one per line.
+        status: completed
+        phase: null
+      - id: msg_b87899684490e44f
+        turn_id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: "I'll provide a sample for the first few and the last few numbers\
+            \ to give you an idea of the format:\n\nOne\nTwo\nThree\n...\n Nineteen\n\
+            Twenty\nTwenty-One\n...\n Ninety-Nine\nOne Hundred\nOne Hundred One\n\
+            ...\n One Hundred Nineteen\nOne Hundred Twenty\n...\n One Hundred Ninety-Nine\n\
+            One Hundred Twenty-One\n...\n One Hundred Ninety-Nine\nTwo Hundred\n\n\
+            Please note that writing out all 200 numbers would be quite lengthy, so\
+            \ I've only provided a sampling."
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7f-46c4-77d3-8afc-a94a9587b11d
+        turn_id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: 'Change of plan: stop listing numbers and reply with STEERED.'
+        status: completed
+        phase: null
+      - id: msg_adb809d1ae36444c
+        turn_id: turn_01a29d7e-a0da-71d3-ae9b-7116f2795fdf
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: STEERED
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7f-4e1e-7883-aa48-214ec5d6ecc7
+        turn_id: turn_01a29d7f-4e1a-7d11-9ca9-2adef34910c5
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Write the numbers 1 through 200 in words, one per line.
+        status: completed
+        phase: null
+      first_id: msg_01a29d7e-9d32-7933-86a9-fbfdb70f5ed0
+      last_id: msg_01a29d7f-4e1e-7883-aa48-214ec5d6ecc7
+      has_more: false
+- scenario: controls
+  filename: t51
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7e-9d32-7933-86a9-fbc964adee48
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7e-9d32-7933-86a9-fbc964adee48
+      object: agent.session.deleted
+      deleted: true
+- scenario: cross-api-history
+  filename: t52
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the marker session-cobalt. Reply OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: session-create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-5380-7701-988a-9d4d5b502249
+      object: agent.session
+      created_at: 1797938697
+      last_active_at: 1797938697
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7f-5380-7701-988a-9d31f838e4ba
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: cross-api-history
+  filename: t53
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-5380-7701-988a-9d4d5b502249/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: session-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7f-5380-7701-988a-9d7ef97090dc
+        turn_id: turn_01a29d7f-5380-7701-988a-9d5b9922c95f
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the marker session-cobalt. Reply OK.
+        status: completed
+        phase: null
+      - id: msg_8f635df2ba835c3e
+        turn_id: turn_01a29d7f-5380-7701-988a-9d5b9922c95f
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7f-5380-7701-988a-9d7ef97090dc
+      last_id: msg_8f635df2ba835c3e
+      has_more: false
+- scenario: cross-api-history
+  filename: t54
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body:
+      items:
+      - type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the marker conversation-amber.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      x-run-id: conversation-create
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: conv_01a29d7f-571d-77c2-80af-e3238fe0a176
+      object: conversation
+      created_at: 1797938698
+      metadata: {}
+- scenario: cross-api-history
+  filename: t55
+  request:
+    method: GET
+    path: /v1/conversations/conv_01a29d7f-571d-77c2-80af-e3238fe0a176/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      x-run-id: conversation-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a29d7f-571d-77c2-80af-e303f94dc11b
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: Remember the marker conversation-amber.
+      has_more: false
+      first_id: msg_01a29d7f-571d-77c2-80af-e303f94dc11b
+      last_id: msg_01a29d7f-571d-77c2-80af-e303f94dc11b
+- scenario: cross-api-history
+  filename: t56
+  request:
+    method: POST
+    path: /v1/conversations/conv_01a29d7f-571d-77c2-80af-e3238fe0a176/items
+    query_params: {}
+    body:
+      items:
+      - type: item_reference
+        id: msg_01a29d7f-5380-7701-988a-9d7ef97090dc
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      x-run-id: session-reference-in-conversation
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Item with id 'msg_01a29d7f-5380-7701-988a-9d7ef97090dc' not found.
+        type: invalid_request_error
+        param: input
+        code: null
+- scenario: cross-api-history
+  filename: t57
+  request:
+    method: POST
+    path: /v1/conversations/conv_01a29d7f-571d-77c2-80af-e3238fe0a176/items
+    query_params: {}
+    body:
+      items:
+      - id: msg_01a29d7f-5380-7701-988a-9d7ef97090dc
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the marker session-cobalt. Reply OK.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      x-run-id: session-message-id-in-conversation
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a29d7f-572c-7d61-af4e-9a64a165132f
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: Remember the marker session-cobalt. Reply OK.
+      has_more: false
+      first_id: msg_01a29d7f-572c-7d61-af4e-9a64a165132f
+      last_id: msg_01a29d7f-572c-7d61-af4e-9a64a165132f
+- scenario: cross-api-history
+  filename: t58
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-7B-Instruct
+      input:
+      - type: item_reference
+        id: msg_01a29d7f-5380-7701-988a-9d7ef97090dc
+      max_output_tokens: 64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      x-run-id: session-reference-in-responses
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Item with id 'msg_01a29d7f-5380-7701-988a-9d7ef97090dc' not found.
+        type: invalid_request_error
+        param: input
+        code: null
+- scenario: cross-api-history
+  filename: t59
+  request:
+    method: POST
+    path: /v1/conversations/conv_01a29d7f-571d-77c2-80af-e3238fe0a176/items
+    query_params: {}
+    body:
+      items:
+      - type: item_reference
+        id: msg_01a29d7f-571d-77c2-80af-e303f94dc11b
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      x-run-id: existing-conversation-reference
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Item already in conversation
+        type: invalid_request_error
+        param: items
+        code: item_already_in_conversation
+- scenario: cross-api-history
+  filename: t60
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen2.5-7B-Instruct
+      input:
+      - type: item_reference
+        id: msg_01a29d7f-571d-77c2-80af-e303f94dc11b
+      max_output_tokens: 64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      x-run-id: conversation-reference-in-responses
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a29d7f-5739-7541-ac5c-17ac6c370302
+      object: response
+      created_at: 1797938722
+      model: Qwen/Qwen2.5-7B-Instruct
+      status: incomplete
+      output: []
+      usage:
+        input_tokens: 36
+        output_tokens: 64
+        total_tokens: 100
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details:
+        reason: max_output_tokens
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools: []
+      tool_choice: auto
+      completed_at: null
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- scenario: cross-api-history
+  filename: t61
+  request:
+    method: DELETE
+    path: /v1/responses/resp_01a29d7f-5739-7541-ac5c-17ac6c370302
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-reference-response
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a29d7f-5739-7541-ac5c-17ac6c370302
+      object: response.deleted
+      deleted: true
+- scenario: cross-api-history
+  filename: t62
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input:
+      - type: item_reference
+        id: msg_01a29d7f-571d-77c2-80af-e303f94dc11b
+      - type: message
+        role: user
+        content:
+        - type: input_text
+          text: What marker was mentioned?
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: conversation-reference-in-session
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: missing_required_parameter
+        message: 'Missing required parameter: ''input[0].role''.'
+        param: input[0].role
+- scenario: cross-api-history
+  filename: t63
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input:
+      - id: msg_01a29d7f-571d-77c2-80af-e303f94dc11b
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the marker conversation-amber.
+      - type: message
+        role: user
+        content:
+        - type: input_text
+          text: What marker was mentioned?
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: conversation-message-id-in-session
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''input[0].id''.'
+        param: input[0].id
+- scenario: cross-api-history
+  filename: t64
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7f-5380-7701-988a-9d4d5b502249
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: delete-session
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-5380-7701-988a-9d4d5b502249
+      object: agent.session.deleted
+      deleted: true
+- scenario: cross-api-history
+  filename: t65
+  request:
+    method: DELETE
+    path: /v1/conversations/conv_01a29d7f-571d-77c2-80af-e3238fe0a176
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      x-run-id: delete-conversation
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: conv_01a29d7f-571d-77c2-80af-e3238fe0a176
+      object: conversation.deleted
+      deleted: true
+- scenario: compaction
+  filename: t66
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        compaction:
+          async: false
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: blocking-create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-babc-7a42-b64c-182f3cc57b00
+      object: agent.session
+      created_at: 1797938723
+      last_active_at: 1797938723
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7f-babc-7a42-b64c-18152f481689
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: compaction
+  filename: t67
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-babc-7a42-b64c-182f3cc57b00
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: blocking-effective
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-babc-7a42-b64c-182f3cc57b00
+      object: agent.session
+      created_at: 1797938723
+      last_active_at: 1797938724
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7f-babc-7a42-b64c-18152f481689
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage:
+        input_tokens: 25
+        output_tokens: 2
+        total_tokens: 27
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: compaction
+  filename: t68
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-babc-7a42-b64c-182f3cc57b00/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: blocking-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7f-babc-7a42-b64c-185c99744277
+        turn_id: turn_01a29d7f-babc-7a42-b64c-183ccbb18929
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_9023bf55ae415c19
+        turn_id: turn_01a29d7f-babc-7a42-b64c-183ccbb18929
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7f-babc-7a42-b64c-185c99744277
+      last_id: msg_9023bf55ae415c19
+      has_more: false
+- scenario: compaction
+  filename: t69
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7f-babc-7a42-b64c-182f3cc57b00/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: What word did I ask you to remember? Answer with that word only.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: blocking-followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: compaction
+  filename: t70
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-babc-7a42-b64c-182f3cc57b00/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: blocking-followup-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7f-babc-7a42-b64c-185c99744277
+        turn_id: turn_01a29d7f-babc-7a42-b64c-183ccbb18929
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_9023bf55ae415c19
+        turn_id: turn_01a29d7f-babc-7a42-b64c-183ccbb18929
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7f-be66-7c72-8893-507446edf754
+        turn_id: turn_01a29d7f-be64-7f73-99bc-6cf338fd8e0c
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: What word did I ask you to remember? Answer with that word only.
+        status: completed
+        phase: null
+      - id: msg_8cd49166cb10cb63
+        turn_id: turn_01a29d7f-be64-7f73-99bc-6cf338fd8e0c
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: Violet
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7f-babc-7a42-b64c-185c99744277
+      last_id: msg_8cd49166cb10cb63
+      has_more: false
+- scenario: compaction
+  filename: t71
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-babc-7a42-b64c-182f3cc57b00/turns
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: blocking-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7f-babc-7a42-b64c-183ccbb18929
+        object: agent.session.turn
+        session_id: sess_01a29d7f-babc-7a42-b64c-182f3cc57b00
+        agent_id: agent_01a29d7f-babc-7a42-b64c-18152f481689
+        subagent_id: null
+        status: completed
+        created_at: 1797938723
+        started_at: 1797938723
+        completed_at: 1797938724
+        error: null
+        usage:
+          input_tokens: 25
+          output_tokens: 2
+          total_tokens: 27
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      - id: turn_01a29d7f-be64-7f73-99bc-6cf338fd8e0c
+        object: agent.session.turn
+        session_id: sess_01a29d7f-babc-7a42-b64c-182f3cc57b00
+        agent_id: agent_01a29d7f-babc-7a42-b64c-18152f481689
+        subagent_id: null
+        status: completed
+        created_at: 1797938724
+        started_at: 1797938724
+        completed_at: 1797938725
+        error: null
+        usage:
+          input_tokens: 51
+          output_tokens: 3
+          total_tokens: 54
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7f-babc-7a42-b64c-183ccbb18929
+      last_id: turn_01a29d7f-be64-7f73-99bc-6cf338fd8e0c
+      has_more: false
+- scenario: compaction
+  filename: t72
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7f-babc-7a42-b64c-182f3cc57b00
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: blocking-delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-babc-7a42-b64c-182f3cc57b00
+      object: agent.session.deleted
+      deleted: true
+- scenario: compaction
+  filename: t73
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        compaction:
+          async: true
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: async-compatibility-create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1
+      object: agent.session
+      created_at: 1797938725
+      last_active_at: 1797938725
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7f-c46f-7022-b5af-db3316e41a42
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: compaction
+  filename: t74
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: async-compatibility-effective
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1
+      object: agent.session
+      created_at: 1797938725
+      last_active_at: 1797938726
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7f-c46f-7022-b5af-db3316e41a42
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage:
+        input_tokens: 25
+        output_tokens: 2
+        total_tokens: 27
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: compaction
+  filename: t75
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: async-compatibility-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7f-c46f-7022-b5af-db74c136b10e
+        turn_id: turn_01a29d7f-c46f-7022-b5af-db5eaf2ab041
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_bc9b4a282014b77e
+        turn_id: turn_01a29d7f-c46f-7022-b5af-db5eaf2ab041
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7f-c46f-7022-b5af-db74c136b10e
+      last_id: msg_bc9b4a282014b77e
+      has_more: false
+- scenario: compaction
+  filename: t76
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: What word did I ask you to remember? Answer with that word only.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: async-compatibility-followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: compaction
+  filename: t77
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: async-compatibility-followup-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7f-c46f-7022-b5af-db74c136b10e
+        turn_id: turn_01a29d7f-c46f-7022-b5af-db5eaf2ab041
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_bc9b4a282014b77e
+        turn_id: turn_01a29d7f-c46f-7022-b5af-db5eaf2ab041
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7f-c81b-7e60-8d46-6aa2be5ed604
+        turn_id: turn_01a29d7f-c818-7fe0-b590-61af7d12013b
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: What word did I ask you to remember? Answer with that word only.
+        status: completed
+        phase: null
+      - id: msg_b380dfc8ef30ef25
+        turn_id: turn_01a29d7f-c818-7fe0-b590-61af7d12013b
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: Violet
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7f-c46f-7022-b5af-db74c136b10e
+      last_id: msg_b380dfc8ef30ef25
+      has_more: false
+- scenario: compaction
+  filename: t78
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1/turns
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: async-compatibility-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7f-c46f-7022-b5af-db5eaf2ab041
+        object: agent.session.turn
+        session_id: sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1
+        agent_id: agent_01a29d7f-c46f-7022-b5af-db3316e41a42
+        subagent_id: null
+        status: completed
+        created_at: 1797938725
+        started_at: 1797938726
+        completed_at: 1797938726
+        error: null
+        usage:
+          input_tokens: 25
+          output_tokens: 2
+          total_tokens: 27
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      - id: turn_01a29d7f-c818-7fe0-b590-61af7d12013b
+        object: agent.session.turn
+        session_id: sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1
+        agent_id: agent_01a29d7f-c46f-7022-b5af-db3316e41a42
+        subagent_id: null
+        status: completed
+        created_at: 1797938726
+        started_at: 1797938726
+        completed_at: 1797938728
+        error: null
+        usage:
+          input_tokens: 51
+          output_tokens: 3
+          total_tokens: 54
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7f-c46f-7022-b5af-db5eaf2ab041
+      last_id: turn_01a29d7f-c818-7fe0-b590-61af7d12013b
+      has_more: false
+- scenario: compaction
+  filename: t79
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: async-compatibility-delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-c46f-7022-b5af-db4c0233d0f1
+      object: agent.session.deleted
+      deleted: true
+- scenario: compaction
+  filename: t80
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        compaction:
+          async: null
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-async-create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-ce24-7940-965e-0944cd4c217d
+      object: agent.session
+      created_at: 1797938728
+      last_active_at: 1797938728
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7f-ce24-7940-965e-09355d3b8989
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: compaction
+  filename: t81
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-ce24-7940-965e-0944cd4c217d
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-async-effective
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-ce24-7940-965e-0944cd4c217d
+      object: agent.session
+      created_at: 1797938728
+      last_active_at: 1797938729
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7f-ce24-7940-965e-09355d3b8989
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage:
+        input_tokens: 25
+        output_tokens: 2
+        total_tokens: 27
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: compaction
+  filename: t82
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-ce24-7940-965e-0944cd4c217d/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-async-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7f-ce24-7940-965e-09737f042690
+        turn_id: turn_01a29d7f-ce24-7940-965e-0958430429b7
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_89c2baab0ced1bcb
+        turn_id: turn_01a29d7f-ce24-7940-965e-0958430429b7
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7f-ce24-7940-965e-09737f042690
+      last_id: msg_89c2baab0ced1bcb
+      has_more: false
+- scenario: compaction
+  filename: t83
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7f-ce24-7940-965e-0944cd4c217d/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: What word did I ask you to remember? Answer with that word only.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-async-followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: compaction
+  filename: t84
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-ce24-7940-965e-0944cd4c217d/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-async-followup-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7f-ce24-7940-965e-09737f042690
+        turn_id: turn_01a29d7f-ce24-7940-965e-0958430429b7
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_89c2baab0ced1bcb
+        turn_id: turn_01a29d7f-ce24-7940-965e-0958430429b7
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7f-d303-7201-9ddf-eeb3f13bed8b
+        turn_id: turn_01a29d7f-d300-7910-bb47-d165e16a5296
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: What word did I ask you to remember? Answer with that word only.
+        status: completed
+        phase: null
+      - id: msg_aebc9839dac496b9
+        turn_id: turn_01a29d7f-d300-7910-bb47-d165e16a5296
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: Violet
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7f-ce24-7940-965e-09737f042690
+      last_id: msg_aebc9839dac496b9
+      has_more: false
+- scenario: compaction
+  filename: t85
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-ce24-7940-965e-0944cd4c217d/turns
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-async-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7f-ce24-7940-965e-0958430429b7
+        object: agent.session.turn
+        session_id: sess_01a29d7f-ce24-7940-965e-0944cd4c217d
+        agent_id: agent_01a29d7f-ce24-7940-965e-09355d3b8989
+        subagent_id: null
+        status: completed
+        created_at: 1797938728
+        started_at: 1797938728
+        completed_at: 1797938729
+        error: null
+        usage:
+          input_tokens: 25
+          output_tokens: 2
+          total_tokens: 27
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      - id: turn_01a29d7f-d300-7910-bb47-d165e16a5296
+        object: agent.session.turn
+        session_id: sess_01a29d7f-ce24-7940-965e-0944cd4c217d
+        agent_id: agent_01a29d7f-ce24-7940-965e-09355d3b8989
+        subagent_id: null
+        status: completed
+        created_at: 1797938729
+        started_at: 1797938729
+        completed_at: 1797938730
+        error: null
+        usage:
+          input_tokens: 51
+          output_tokens: 3
+          total_tokens: 54
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7f-ce24-7940-965e-0958430429b7
+      last_id: turn_01a29d7f-d300-7910-bb47-d165e16a5296
+      has_more: false
+- scenario: compaction
+  filename: t86
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7f-ce24-7940-965e-0944cd4c217d
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-async-delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-ce24-7940-965e-0944cd4c217d
+      object: agent.session.deleted
+      deleted: true
+- scenario: compaction
+  filename: t87
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        compaction: null
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-compaction-create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da
+      object: agent.session
+      created_at: 1797938730
+      last_active_at: 1797938730
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7f-d7e2-7911-be9c-2c3cd8218aec
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: compaction
+  filename: t88
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-compaction-effective
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da
+      object: agent.session
+      created_at: 1797938730
+      last_active_at: 1797938732
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a29d7f-d7e2-7911-be9c-2c3cd8218aec
+        name: null
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage:
+        input_tokens: 25
+        output_tokens: 2
+        total_tokens: 27
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: compaction
+  filename: t89
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-compaction-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7f-d7e2-7911-be9c-2c7290297e9d
+        turn_id: turn_01a29d7f-d7e2-7911-be9c-2c5f9cb13d33
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_957c9cf9e39dd8a1
+        turn_id: turn_01a29d7f-d7e2-7911-be9c-2c5f9cb13d33
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7f-d7e2-7911-be9c-2c7290297e9d
+      last_id: msg_957c9cf9e39dd8a1
+      has_more: false
+- scenario: compaction
+  filename: t90
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: What word did I ask you to remember? Answer with that word only.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-compaction-followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: compaction
+  filename: t91
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-compaction-followup-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29d7f-d7e2-7911-be9c-2c7290297e9d
+        turn_id: turn_01a29d7f-d7e2-7911-be9c-2c5f9cb13d33
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - id: msg_957c9cf9e39dd8a1
+        turn_id: turn_01a29d7f-d7e2-7911-be9c-2c5f9cb13d33
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - id: msg_01a29d7f-dcc1-7902-b80f-4e30622777c9
+        turn_id: turn_01a29d7f-dcbe-7bb2-a76e-961ae0a4ac22
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: What word did I ask you to remember? Answer with that word only.
+        status: completed
+        phase: null
+      - id: msg_b85d6c486d572502
+        turn_id: turn_01a29d7f-dcbe-7bb2-a76e-961ae0a4ac22
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: Violet
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29d7f-d7e2-7911-be9c-2c7290297e9d
+      last_id: msg_b85d6c486d572502
+      has_more: false
+- scenario: compaction
+  filename: t92
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da/turns
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-compaction-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29d7f-d7e2-7911-be9c-2c5f9cb13d33
+        object: agent.session.turn
+        session_id: sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da
+        agent_id: agent_01a29d7f-d7e2-7911-be9c-2c3cd8218aec
+        subagent_id: null
+        status: completed
+        created_at: 1797938730
+        started_at: 1797938730
+        completed_at: 1797938732
+        error: null
+        usage:
+          input_tokens: 25
+          output_tokens: 2
+          total_tokens: 27
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      - id: turn_01a29d7f-dcbe-7bb2-a76e-961ae0a4ac22
+        object: agent.session.turn
+        session_id: sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da
+        agent_id: agent_01a29d7f-d7e2-7911-be9c-2c3cd8218aec
+        subagent_id: null
+        status: completed
+        created_at: 1797938732
+        started_at: 1797938732
+        completed_at: 1797938733
+        error: null
+        usage:
+          input_tokens: 51
+          output_tokens: 3
+          total_tokens: 54
+          input_tokens_details:
+            cached_tokens: 0
+            cache_write_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29d7f-d7e2-7911-be9c-2c5f9cb13d33
+      last_id: turn_01a29d7f-dcbe-7bb2-a76e-961ae0a4ac22
+      has_more: false
+- scenario: compaction
+  filename: t93
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: null-compaction-delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29d7f-d7e2-7911-be9c-2c45e7e2c4da
+      object: agent.session.deleted
+      deleted: true
+- scenario: compaction
+  filename: t94
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen2.5-7B-Instruct
+        instructions: Answer briefly.
+        compaction:
+          compact_threshold: 1024
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      x-run-id: threshold-create
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''agent.compaction.compact_threshold''.'
+        param: agent.compaction.compact_threshold

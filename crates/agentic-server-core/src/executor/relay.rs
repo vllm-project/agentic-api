@@ -14,6 +14,7 @@ mod agent_sink;
 mod agents;
 mod deferred;
 mod projection;
+mod session;
 #[cfg(test)]
 mod tests;
 
@@ -31,12 +32,16 @@ use crate::executor::gateway::{
 use crate::executor::gateway_accumulator::{GatewayStreamAccumulator, StreamEvent};
 use crate::executor::request::RequestContext;
 use crate::executor::response_events::ResponseEventSink;
+use crate::executor::response_events::session::SessionChannel;
 use crate::executor::translate::Translation;
 use crate::tool::ToolRegistry;
+use crate::types::agent_sessions::SessionTurnIdentity;
 use crate::types::io::OutputItem;
 use deferred::DeferredFrames;
 use projection::SourceProjection;
 use serde_json::Value;
+use session::SessionPresentation;
+use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 
 /// Bounds on what one relay holds or sends. Exceeding a limit is an error that
@@ -72,6 +77,7 @@ impl Default for RelayLimits {
 enum RelaySink {
     /// Collect-only and JSON execution present nothing and defer nothing.
     Detached,
+    Session(SessionPresentation),
     /// SSE: this relay stamps each frame and awaits the bounded client queue.
     Client(Sender<StreamEvent>),
     /// A retained WebSocket response: the sink shares its sequence with
@@ -118,6 +124,18 @@ impl StreamRelay {
     /// A multi-agent round task: forward to the response owner, which projects and stamps.
     pub(super) fn agent(sink: AgentFrameSink, limits: RelayLimits) -> Self {
         Self::with_sink(RelaySink::Agent(sink), limits)
+    }
+
+    pub(super) fn session(
+        identity: SessionTurnIdentity,
+        channel: Arc<SessionChannel>,
+        output_offset: usize,
+        limits: RelayLimits,
+    ) -> Self {
+        Self::with_sink(
+            RelaySink::Session(SessionPresentation::new(identity, channel, output_offset)),
+            limits,
+        )
     }
 
     fn with_sink(sink: RelaySink, limits: RelayLimits) -> Self {
@@ -234,8 +252,13 @@ impl StreamRelay {
     /// receiver, or cancelled wait consumes no sequence number or response-start
     /// event.
     async fn send(&mut self, frame: &mut EventFrame) -> ExecutorResult<bool> {
-        let sent = match &self.sink {
+        let sent = match &mut self.sink {
             RelaySink::Detached => false,
+            RelaySink::Session(presentation) => {
+                presentation.present(frame)?;
+                // Response start still opens shared gateway tool delivery, even though Sessions owns its lifecycle.
+                true
+            }
             RelaySink::Agent(sink) => {
                 sink.send(frame, self.limits.event_bytes).await?;
                 true

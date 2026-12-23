@@ -4,11 +4,13 @@
 //! `items.metadata` holds its [`ItemMetadata`].
 
 use std::convert::TryFrom;
+use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 
 use crate::storage::models::Item as StorageDbItem;
 use crate::storage::{StorageError, StoreResult};
+use crate::types::agent_sessions::SessionItem;
 use crate::types::io::{ApplyInclude, InOutItem, InputItem, ItemInclude, OutputItem};
 use crate::utils::common::{utcnow_str, uuid7_str};
 
@@ -24,6 +26,38 @@ pub enum ItemKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemMetadata {
     pub kind: ItemKind,
+}
+
+impl TryFrom<&str> for ItemMetadata {
+    type Error = StorageError;
+    fn try_from(value: &str) -> StoreResult<Self> {
+        serde_json::from_str(value).map_err(|_| StorageError::Validation("invalid item metadata".into()))
+    }
+}
+
+/// `items.metadata` of an Agents session row. A function call or result that failed also records the failure and
+/// its error, if any; every other row stores only its kind, as the shared codec does.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionItemMetadata {
+    pub kind: ItemKind,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_error: Option<String>,
+}
+
+impl TryFrom<&str> for SessionItemMetadata {
+    type Error = StorageError;
+    fn try_from(value: &str) -> StoreResult<Self> {
+        serde_json::from_str(value).map_err(|_| StorageError::Validation("invalid session item metadata".into()))
+    }
+}
+
+impl TryFrom<&SessionItemMetadata> for String {
+    type Error = StorageError;
+    fn try_from(metadata: &SessionItemMetadata) -> StoreResult<Self> {
+        Ok(serde_json::to_string(metadata)?)
+    }
 }
 
 /// Decode a stored row. A row whose metadata or data does not decode is invalid history; errors never include
@@ -91,8 +125,42 @@ pub(in crate::storage) fn encode(item: &InOutItem) -> StoreResult<StorageDbItem>
         created_at: utcnow_str(),
         conversation_id: None,
         seq: None,
+        session_id: None,
+        turn_id: None,
+        agent_id: None,
+        session_visibility: None,
         tenant_id: None,
     })
+}
+
+/// A session row stores its item like any other row, with [`SessionItemMetadata`] as its metadata.
+pub(in crate::storage) fn encode_session(item: &SessionItem) -> StoreResult<StorageDbItem> {
+    let mut row = encode(&item.data)?;
+    row.public_id.clone_from(&item.id);
+    let output = matches!(item.data, InOutItem::Output(_));
+    row.metadata = String::try_from(&SessionItemMetadata {
+        kind: if output { ItemKind::Output } else { ItemKind::Input },
+        failed: item.failed,
+        tool_error: item.tool_error.clone(),
+    })?;
+    row.session_visibility = Some(if output { "pending" } else { "published" }.into());
+    Ok(row)
+}
+
+impl TryFrom<&StorageDbItem> for SessionItem {
+    type Error = StorageError;
+    fn try_from(row: &StorageDbItem) -> StoreResult<Self> {
+        let metadata = SessionItemMetadata::try_from(row.metadata.as_str())?;
+        Ok(Self {
+            id: row.public_id.clone(),
+            turn_id: row.turn_id.clone().ok_or_else(|| StorageError::InvalidHistoryItem {
+                item_id: row.id.clone(),
+            })?,
+            data: decode_public(row)?,
+            failed: metadata.failed,
+            tool_error: metadata.tool_error,
+        })
+    }
 }
 
 #[cfg(test)]

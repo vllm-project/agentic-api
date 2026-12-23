@@ -1,0 +1,365 @@
+//! Managed-session orchestration over the shared Responses execution path.
+
+mod execution;
+mod input;
+mod runtime;
+#[cfg(test)]
+mod tests;
+
+use http::HeaderMap;
+use serde_json::Error as JsonError;
+use std::sync::Arc;
+
+use crate::executor::ExecutorResult;
+use crate::executor::request::RequestContext;
+use crate::executor::{ExecutionContext, ExecutorError};
+use crate::storage::{AgentStore, ResponseCheckpoint, ResponseMetadata, StorageError};
+use crate::types::agent_sessions::SessionTurnIdentity;
+use crate::types::agent_sessions::requests::SessionRequestError;
+use crate::types::agent_sessions::tools::AgentTool;
+use crate::types::agent_sessions::{
+    AgentsRequestPayload, ReviewMode, SessionEnvironment, SessionEventData, SessionItem, SessionResource,
+    SessionStatus, SessionTurn, SpendControl, UpdateSession,
+};
+use crate::types::io::{FunctionToolResultMessage, InOutItem, InputItem, McpCall, OutputItem};
+use crate::types::tools::mcp_result_text;
+use crate::types::{ReasoningEffortLevel, RequestField, ServiceTier};
+use crate::utils::common::{deserialize_from_str, utcnow_str, uuid7_str};
+use rmcp::model::CallToolResult;
+
+pub use runtime::SessionSubscription;
+use runtime::TurnTask;
+
+pub type SessionResult<T> = Result<T, SessionError>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error(transparent)]
+    Request(#[from] SessionRequestError),
+    #[error("No managed agent {kind} found: {id}")]
+    NotFound { kind: &'static str, id: String },
+    #[error("Session changed while the request was being processed")]
+    Conflict,
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[error(transparent)]
+    Executor(Box<ExecutorError>),
+    #[error("Session serialization failed")]
+    Serialization(#[from] JsonError),
+    #[error("Session execution capacity is unavailable")]
+    Unavailable,
+}
+
+impl From<ExecutorError> for SessionError {
+    fn from(error: ExecutorError) -> Self {
+        Self::Executor(Box::new(error))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AgentSessionHandler {
+    store: AgentStore,
+    runtime: Arc<runtime::SessionRuntime>,
+}
+
+impl AgentSessionHandler {
+    #[must_use]
+    pub fn new(store: AgentStore) -> Self {
+        Self {
+            store,
+            runtime: Arc::new(runtime::SessionRuntime::default()),
+        }
+    }
+
+    /// # Errors
+    /// Returns an error if the session is missing, belongs to another tenant, or storage fails.
+    pub async fn retrieve(&self, tenant: &str, id: &str) -> SessionResult<SessionResource> {
+        self.current(tenant, id).await.map(|(session, _)| session)
+    }
+
+    async fn current(&self, tenant: &str, id: &str) -> SessionResult<(SessionResource, i64)> {
+        self.store.recover_session(tenant, id).await?;
+        match self.store.get(tenant, id).await? {
+            Some((session, revision, false)) => Ok((session, revision)),
+            Some((_, _, true)) => Err(SessionError::NotFound {
+                kind: "session",
+                id: id.into(),
+            }),
+            None => Err(SessionError::NotFound {
+                kind: "resource",
+                id: id.into(),
+            }),
+        }
+    }
+
+    /// # Errors
+    /// Returns an error if storage fails.
+    pub async fn list(&self, tenant: &str) -> SessionResult<Vec<SessionResource>> {
+        Ok(self.store.list(tenant).await?)
+    }
+
+    /// # Errors
+    /// Returns an error for invalid input, unavailable execution capacity, or persistence failures.
+    pub async fn create(
+        &self,
+        tenant: String,
+        request: AgentsRequestPayload,
+        exec: Arc<ExecutionContext>,
+        headers: HeaderMap,
+    ) -> SessionResult<(SessionResource, Option<SessionSubscription>)> {
+        request.validate()?;
+        let agent = request
+            .agent
+            .into_option()
+            .ok_or_else(|| SessionRequestError::invalid("agent or agent_id must be provided", None))?
+            .into_configuration()?;
+        let now = utcnow_str();
+        let session = SessionResource {
+            id: uuid7_str("sess_"),
+            object: "agent.session".into(),
+            created_at: now,
+            last_active_at: now,
+            expires_after: None,
+            status: SessionStatus::InProgress,
+            required_actions: Vec::new(),
+            error: None,
+            agent,
+            environment: SessionEnvironment::None,
+            metadata: request.metadata.unwrap_or_default(),
+            vault_ids: Vec::new(),
+            usage: None,
+            spend_control: SpendControl::default(),
+            review: ReviewMode::None,
+        };
+        let input = request.input.ok_or_else(|| {
+            SessionRequestError::invalid("conversation-only sessions currently require initial input", None)
+        })?;
+        let turn = SessionTurn::new(&session);
+        let (context, items) = input.into_initial(&turn.id)?;
+        let channel = self
+            .runtime
+            .channel(&session.id, exec.responses_config.max_stream_event_bytes);
+        let subscription = request.stream.then(|| channel.subscribe(true));
+        let permit = self.runtime.reserve()?;
+        channel.emit(SessionEventData::Created {
+            session: session.clone(),
+        })?;
+        self.store.create(&tenant, &session, &turn, &context).await?;
+        if let Err(error) = self
+            .start_turn(TurnTask {
+                permit: Some(permit),
+                tenant: tenant.clone(),
+                session: session.clone(),
+                turn,
+                items,
+                channel,
+                exec,
+                headers,
+            })
+            .await
+        {
+            self.store.discard(&tenant, &session.id).await?;
+            return Err(error);
+        }
+        Ok((session, subscription))
+    }
+
+    /// # Errors
+    /// Returns an error for invalid fields, a missing session, or a conflicting update.
+    pub async fn update(&self, tenant: &str, id: &str, request: UpdateSession) -> SessionResult<SessionResource> {
+        SessionRequestError::reject_unknown(&request.extra, "")?;
+        if request.agent.is_null() {
+            return Err(SessionRequestError::null_object("agent").into());
+        }
+        if let Some(agent) = request.agent.as_ref() {
+            SessionRequestError::reject_unknown(&agent.extra, "agent.")?;
+            if let Some(tools) = agent.tools.as_ref() {
+                for (index, tool) in tools.iter().enumerate() {
+                    tool.validate(index)?;
+                }
+            }
+            if agent.reasoning.is_null() {
+                return Err(SessionRequestError::null_object("agent.reasoning").into());
+            }
+            if let Some(reasoning) = agent.reasoning.as_ref() {
+                SessionRequestError::reject_unknown(&reasoning.extra, "agent.reasoning.")?;
+            }
+        }
+        for _ in 0..8 {
+            let (mut session, revision) = self.current(tenant, id).await?;
+            match &request.metadata {
+                RequestField::Value(metadata) => session.metadata.clone_from(metadata),
+                RequestField::Null => session.metadata.clear(),
+                RequestField::Missing => {}
+            }
+            if let Some(agent) = request.agent.as_ref() {
+                match &agent.model {
+                    RequestField::Value(model) => session.agent.model.clone_from(model),
+                    RequestField::Null => {
+                        return Err(SessionRequestError::invalid(
+                            "A session model must remain set.",
+                            Some("agent.model"),
+                        )
+                        .into());
+                    }
+                    RequestField::Missing => {}
+                }
+                if let Some(reasoning) = agent.reasoning.as_ref() {
+                    match reasoning.effort {
+                        RequestField::Value(effort) => session.agent.reasoning.effort = effort,
+                        RequestField::Null => session.agent.reasoning.effort = ReasoningEffortLevel::Medium,
+                        RequestField::Missing => {}
+                    }
+                }
+                match agent.service_tier {
+                    RequestField::Value(tier) => session.agent.service_tier = tier,
+                    RequestField::Null => session.agent.service_tier = ServiceTier::Auto,
+                    RequestField::Missing => {}
+                }
+                match &agent.tools {
+                    RequestField::Value(tools) => {
+                        session.agent.tools = tools.iter().cloned().map(AgentTool::with_defaults).collect();
+                    }
+                    RequestField::Null => session.agent.tools.clear(),
+                    RequestField::Missing => {}
+                }
+            }
+            if self.store.update(tenant, revision, &session).await? {
+                return Ok(session);
+            }
+        }
+        Err(SessionError::Conflict)
+    }
+
+    /// # Errors
+    /// Returns an error for an unknown session or a persistence failure.
+    pub async fn delete(&self, tenant: &str, id: &str) -> SessionResult<()> {
+        // Resolve ownership before touching a live task.
+        if self.store.get(tenant, id).await?.is_none() {
+            return Err(SessionError::NotFound {
+                kind: "resource",
+                id: id.into(),
+            });
+        }
+        self.runtime.cancel(id).await;
+        self.store.delete(tenant, id).await?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// Returns an error for an unknown session or a persistence failure.
+    pub async fn turns(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionTurn>> {
+        self.retrieve(tenant, id).await?;
+        Ok(self.store.turns(id).await?)
+    }
+
+    /// # Errors
+    /// Returns an error for an unknown session, unavailable history, or a persistence failure.
+    pub async fn items(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionItem>> {
+        self.retrieve(tenant, id).await?;
+        Ok(self
+            .store
+            .items(id, false)
+            .await?
+            .into_iter()
+            .map(|record| record.item)
+            .collect())
+    }
+
+    /// # Errors
+    /// Returns an error if the session is missing or storage is unavailable.
+    pub async fn subscribe(&self, tenant: &str, id: &str, max_bytes: usize) -> SessionResult<SessionSubscription> {
+        self.retrieve(tenant, id).await?;
+        Ok(self.runtime.channel(id, max_bytes).subscribe(false))
+    }
+
+    pub fn begin_shutdown(&self) {
+        self.runtime.begin_shutdown();
+    }
+
+    /// Recover interrupted turns whose gateway owner stopped renewing its lease.
+    /// Waiting client calls retain their required actions and resume on client input.
+    /// # Errors
+    /// Returns an error if recovery cannot read or update session storage.
+    pub async fn recover(&self) -> SessionResult<usize> {
+        Ok(self.store.recover().await?)
+    }
+
+    pub async fn shutdown(&self) {
+        self.runtime.shutdown().await;
+    }
+}
+
+impl AgentSessionHandler {
+    pub(crate) async fn rehydrate(&self, ctx: &RequestContext) -> ExecutorResult<ResponseCheckpoint> {
+        let session_id = ctx
+            .original_request
+            .session_id
+            .as_deref()
+            .ok_or_else(|| ExecutorError::InvalidRequest("session_id is required for agent rehydration".into()))?;
+        let (mut checkpoint, items) = self.store.rehydrate(session_id).await?;
+        let answered = SessionItem::answered_calls(&items);
+        let mut history = Vec::with_capacity(items.len());
+        for mut item in items {
+            let result = match &mut item.data {
+                // Session MCP results are structured; the model reads their text, as Responses gives it.
+                InOutItem::Output(OutputItem::McpCall(McpCall {
+                    output: Some(output), ..
+                })) => {
+                    if let Ok(text) =
+                        deserialize_from_str::<CallToolResult>(output).and_then(|result| mcp_result_text(&result))
+                    {
+                        *output = text;
+                    }
+                    None
+                }
+                InOutItem::Output(OutputItem::FunctionCall(call))
+                    if item.failed && !answered.contains(&call.call_id) =>
+                {
+                    Some(InputItem::FunctionCallOutput(FunctionToolResultMessage {
+                        id: None,
+                        status: None,
+                        call_id: call.call_id.clone(),
+                        output: item
+                            .tool_error
+                            .clone()
+                            .unwrap_or_else(|| "Function call ended without a result.".into())
+                            .into(),
+                    }))
+                }
+                _ => None,
+            };
+            history.push(item.data);
+            // Lower results only in the inference copy; no fabricated tool output is stored.
+            history.extend(result.map(InOutItem::Input));
+        }
+        checkpoint.history = InOutItem::into_input_items(history);
+        Ok(checkpoint)
+    }
+
+    pub(crate) async fn persist(
+        &self,
+        identity: &SessionTurnIdentity,
+        items: &[InOutItem],
+        metadata: &ResponseMetadata,
+    ) -> ExecutorResult<()> {
+        let turn = self.execution_turn(identity).await?;
+        self.store.persist(&identity.tenant_id, &turn, items, metadata).await?;
+        Ok(())
+    }
+
+    async fn execution_turn(&self, identity: &SessionTurnIdentity) -> ExecutorResult<SessionTurn> {
+        let owner = self.store.get(&identity.tenant_id, &identity.session_id).await?;
+        if !owner.is_some_and(|(session, _, deleted)| !deleted && session.agent.id == identity.agent_id) {
+            return Err(StorageError::not_found("Session", &identity.session_id).into());
+        }
+        self.store
+            .turns(&identity.session_id)
+            .await?
+            .into_iter()
+            .find(|turn| {
+                turn.id == identity.turn_id && turn.agent_id == identity.agent_id && turn.completed_at.is_none()
+            })
+            .ok_or_else(|| ExecutorError::Conflict("session turn is no longer active".into()))
+    }
+}

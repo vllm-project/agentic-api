@@ -30,6 +30,7 @@ use crate::utils::uuid7_str;
 /// and ID resolution.
 ///
 /// Dispatches based on the supplied history source, independently of `store`:
+/// - internal `session_id`:  rehydrate through the Agents session handler
 /// - `previous_response_id`: rehydrate from the prior response checkpoint
 /// - `conversation`:         rehydrate from the conversation
 /// - no ids:                 normalize the complete history supplied by the client
@@ -51,6 +52,7 @@ pub async fn rehydrate(
     rehydrate_with_continuation(request, exec_ctx, continuation).await
 }
 
+/// Rehydrate Responses or Agents session history with a continuation already admitted by the WebSocket session.
 #[tracing::instrument(name = "agentic.rehydrate", skip_all, fields(
     agentic.rehydrate.source = super::telemetry::stages::StateSource::from_request(&request).as_str()
 ))]
@@ -88,16 +90,27 @@ pub(crate) async fn rehydrate_with_continuation(
 
         let conversation = ctx.original_request.conversation.is_some();
         let previous = ctx.original_request.previous_response_id.is_some();
+        let agent_session = ctx.original_request.session_id.is_some();
         if conversation && previous {
             return Err(ExecutorError::InvalidRequest(
                 "provide only one of conversation or previous_response_id".into(),
             ));
         }
+        if agent_session && (conversation || previous || ctx.continuation.is_some()) {
+            return Err(ExecutorError::InvalidRequest(
+                "agent session history cannot be combined with response or conversation continuation".into(),
+            ));
+        }
         let snapshot = OptionFuture::from(conversation.then(|| exec_ctx.conv_handler.rehydrate(&ctx)))
             .await
             .transpose()?;
-        match exec_ctx.resp_handler.rehydrate(&mut ctx, snapshot).await? {
-            Some(checkpoint) if conversation => from_conversation(&mut ctx, checkpoint, exec_ctx)?,
+        let loaded = if agent_session {
+            Some(exec_ctx.agent_sessions.rehydrate(&ctx).await?)
+        } else {
+            exec_ctx.resp_handler.rehydrate(&mut ctx, snapshot).await?
+        };
+        match loaded {
+            Some(checkpoint) if conversation || agent_session => from_conversation(&mut ctx, checkpoint, exec_ctx)?,
             loaded if previous => from_response(&mut ctx, loaded, exec_ctx)?,
             _ => from_responses(&mut ctx)?,
         }
