@@ -64,7 +64,7 @@ Stored responses are owned by the tenant derived from the verified principal as 
 requests authenticated with the shared API key, or with authentication disabled, use `default_tenant`. Conversations and
 their items use the same ownership: the `/v1/conversations` routes derive the tenant from the verified principal, and a
 conversation-backed response and its turn items are written under that tenant. Another tenant receives not-found for the
-conversation, its items, and its turns. Rows written before migration `0015_response_tenant_scoping.sql` record no owner
+conversation, its items, and its turns. Rows written before migration `0016_response_tenant_scoping.sql` record no owner
 and are assigned to `default_tenant`. An OIDC principal therefore receives not-found for its pre-upgrade responses and
 conversations until an operator reassigns them with `agentic-server reassign-tenant --issuer <issuer> --subject
 <subject> --response-id <id>...` or `--conversation-id <id>...`, which moves the selected responses, their

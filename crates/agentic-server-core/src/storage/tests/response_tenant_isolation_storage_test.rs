@@ -279,6 +279,7 @@ async fn legacy_database_before_tenant_scoping() -> Arc<DbPool> {
         include_str!("../../../migrations/0012_message_threads.sql"),
         include_str!("../../../migrations/0013_file_search_purpose.sql"),
         include_str!("../../../migrations/0014_background_responses.sql"),
+        include_str!("../../../migrations/0015_agent_sessions.sql"),
     ] {
         sqlx::raw_sql(migration).execute(pool.as_ref()).await.unwrap();
     }
@@ -318,7 +319,7 @@ async fn pre_upgrade_oidc_response_is_recovered_by_operator_reassignment() {
         .execute(pool.as_ref())
         .await
         .unwrap();
-    sqlx::raw_sql(include_str!("../../../migrations/0015_response_tenant_scoping.sql"))
+    sqlx::raw_sql(include_str!("../../../migrations/0016_response_tenant_scoping.sql"))
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -400,7 +401,7 @@ async fn pre_upgrade_oidc_conversation_is_recovered_by_operator_reassignment() {
         )
         .await
         .unwrap();
-    sqlx::raw_sql(include_str!("../../../migrations/0015_response_tenant_scoping.sql"))
+    sqlx::raw_sql(include_str!("../../../migrations/0016_response_tenant_scoping.sql"))
         .execute(pool.as_ref())
         .await
         .unwrap();

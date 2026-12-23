@@ -7,7 +7,7 @@ use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::request_response::{RejectedValue, UnsupportedParameterError};
 #[cfg(feature = "openapi")]
 use agentic_core::types::{ConversationResponse, CreateConversationRequest};
-use agentic_core::types::{DeletedResponse, InOutItem, UpdateConversationRequest};
+use agentic_core::types::{DeletedResponse, InOutItem, RequestField, UpdateConversationRequest};
 
 use super::super::common::{executor_error_response, extract_json, read_bytes, read_json};
 use super::super::tenant::tenant_for;
