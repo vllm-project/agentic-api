@@ -1089,7 +1089,7 @@ forwarded verbatim.
 | Gateway `web_search`/`web_fetch` declarations | Forwarded when the upstream owns the declared version | Declaration lowered to a function tool; the gateway executes the call and appends the result | Same as the gateway loop |
 | `mcp_toolset` declarations | Gateway discovers and executes enabled tools; the client sees `mcp_tool_use`/`mcp_tool_result` | Same | Same, with the declaration persisted |
 | `tool_choice` | Forwarded | Forwarded; a fulfilled forced choice becomes `auto` in later rounds | Persisted and checked for change |
-| `stream` | The route decides the client mode; the upstream is pinned to the loop's mode | Pinned to streaming | Pinned to the loop's mode |
+| `stream` | Forwarded | Pinned to the selected loop's mode (streaming or non-streaming) | Pinned to the selected loop's mode |
 | `temperature`, `top_p`, `top_k`, `metadata`, `stop_sequences`, other unmodeled fields | Forwarded, including `extra` | Forwarded, including `extra` | Persisted where the fingerprint covers the field; otherwise forwarded |
 | `thinking`, `output_config` | Forwarded | Forwarded | Persisted and checked for change |
 | `cache_control` | Forwarded | Forwarded | At most 4 breakpoints; more is rejected with `400 unsupported` |
