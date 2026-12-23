@@ -2218,7 +2218,7 @@ tenant. Rehydration and turn persistence treat another tenant's conversation as 
 and items are written under the conversation's tenant, and background turn completion verifies the conversation belongs
 to the response's tenant. Split execution carries the tenant in the signed `SplitContext`. Public item-ID lookups and
 response history items are tenant-scoped to the response's owner.
-Migration `0015_response_tenant_scoping.sql` assigns rows written before scoping to `default_tenant` because those rows
+Migration `0016_response_tenant_scoping.sql` assigns rows written before scoping to `default_tenant` because those rows
 record no owner: API-key deployments keep access, while an OIDC principal receives not-found for its pre-upgrade
 responses and conversations until an operator runs `agentic-server reassign-tenant --issuer <issuer> --subject <subject>
 --response-id <id>...` or `--conversation-id <id>...`. That command reassigns the selected responses, their full

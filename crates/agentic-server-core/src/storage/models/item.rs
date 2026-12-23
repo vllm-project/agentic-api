@@ -347,8 +347,11 @@ pub async fn reassign_legacy_tenant_in_tx(
 
 /// Resolve each Responses or Conversations public ID to its original row, ordered by creation time and row ID.
 ///
+/// Only tests need the unscoped lookup; production reads resolve public IDs within the caller's tenant.
+///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
+#[cfg(test)]
 pub async fn get_items_by_public_id(pool: &DbPool, ids: &[String]) -> DbResult<Vec<Item>> {
     let mut rows = Vec::with_capacity(ids.len());
     for batch in ids.chunks(MAX_BIND_PARAMETERS) {
@@ -649,7 +652,9 @@ mod tests {
         let original = found.iter().find(|item| item.public_id == public_id).unwrap();
         assert_eq!(original.id, format!("{prefix}_a"));
         assert_eq!(original.data, r#"{"original":"a"}"#);
-        let tenant_found = get_tenant_items_by_public_id(&pool, DEFAULT_TENANT_ID, &ids).await.unwrap();
+        let tenant_found = get_tenant_items_by_public_id(&pool, DEFAULT_TENANT_ID, &ids)
+            .await
+            .unwrap();
         assert_eq!(tenant_found.len(), MAX_BIND_PARAMETERS + 1);
         assert!(
             get_tenant_items_by_public_id(&pool, "tenant_b", &ids)

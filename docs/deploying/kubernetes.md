@@ -300,7 +300,7 @@ the older pods reject `background: true`, answer `POST /v1/responses/{response_i
 continue from a running background response as if it had no history; finish the rollout before clients rely on
 background mode.
 
-The response tenant-scoping migration (`0015_response_tenant_scoping.sql`) is a data-only update: it assigns every
+The response tenant-scoping migration (`0016_response_tenant_scoping.sql`) is a data-only update: it assigns every
 existing `responses` row to `default_tenant` because pre-upgrade rows record no owner. Shared-API-key and
 unauthenticated deployments keep access to those rows. An OIDC principal reads under its issuer/subject-derived tenant,
 so after the upgrade it gets not-found for its own pre-upgrade responses and conversations and cannot continue them
@@ -334,8 +334,9 @@ must agree to within a few seconds. See [background mode](../api/index.md#backgr
 
 For a supervisor-managed schema:
 
-1. apply all missing repository migrations in order through `0015_response_tenant_scoping.sql`, including
-   `0013_file_search_purpose.sql` and `0014_background_responses.sql`, in a release job before updating the Deployment;
+1. apply all missing repository migrations in order through `0016_response_tenant_scoping.sql`, including
+   `0013_file_search_purpose.sql`, `0014_background_responses.sql`, and `0015_agent_sessions.sql`, in a release job before
+   updating the Deployment;
 2. verify the target schema and any required compatibility upgrades;
 3. set `AGENTIC_API_SCHEMA_READY=1` in the gateway ConfigMap; and
 4. roll out the gateway only after the release job succeeds.
