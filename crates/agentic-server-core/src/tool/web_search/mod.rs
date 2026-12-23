@@ -230,55 +230,18 @@ impl WebSearchHandler {
             .max_concurrent_queries
             .or(config.provider.default_max_concurrent_queries())
             .unwrap_or(max_concurrent_gateway_calls);
+        let (key, url, cap) = (config.api_key.clone(), config.base_url.clone(), provider_ceiling);
         let provider: Arc<dyn WebSearchProvider> = match config.provider {
-            WebSearchProviderKind::You => Arc::new(YouSearchProvider::from_values(
-                client,
-                config.api_key.clone(),
-                config.base_url.clone(),
-            )),
-            WebSearchProviderKind::Brave => Arc::new(BraveSearchProvider::from_values(
-                client,
-                config.api_key.clone(),
-                config.base_url.clone(),
-                provider_ceiling,
-            )),
-            WebSearchProviderKind::Tavily => Arc::new(TavilySearchProvider::from_values(
-                client,
-                config.api_key.clone(),
-                config.base_url.clone(),
-                provider_ceiling,
-            )),
+            WebSearchProviderKind::You => Arc::new(YouSearchProvider::from_values(client, key, url)),
+            WebSearchProviderKind::Brave => Arc::new(BraveSearchProvider::from_values(client, key, url, cap)),
+            WebSearchProviderKind::Tavily => Arc::new(TavilySearchProvider::from_values(client, key, url, cap)),
             // SearXNG deliberately does not take `client`: it builds its own
             // client with redirects disabled (see `redirect_free_client`).
-            WebSearchProviderKind::Searxng => Arc::new(SearxngSearchProvider::from_values(
-                config.api_key.clone(),
-                config.base_url.clone(),
-                provider_ceiling,
-            )),
-            WebSearchProviderKind::Serply => Arc::new(SerplySearchProvider::from_values(
-                client,
-                config.api_key.clone(),
-                config.base_url.clone(),
-                provider_ceiling,
-            )),
-            WebSearchProviderKind::Keenable => Arc::new(KeenableSearchProvider::from_values(
-                client,
-                config.api_key.clone(),
-                config.base_url.clone(),
-                provider_ceiling,
-            )),
-            WebSearchProviderKind::Sofya => Arc::new(SofyaSearchProvider::from_values(
-                client,
-                config.api_key.clone(),
-                config.base_url.clone(),
-                provider_ceiling,
-            )),
-            WebSearchProviderKind::Specstream => Arc::new(SpecstreamSearchProvider::from_values(
-                client,
-                config.api_key.clone(),
-                config.base_url.clone(),
-                provider_ceiling,
-            )),
+            WebSearchProviderKind::Searxng => Arc::new(SearxngSearchProvider::from_values(key, url, cap)),
+            WebSearchProviderKind::Serply => Arc::new(SerplySearchProvider::from_values(client, key, url, cap)),
+            WebSearchProviderKind::Keenable => Arc::new(KeenableSearchProvider::from_values(client, key, url, cap)),
+            WebSearchProviderKind::Sofya => Arc::new(SofyaSearchProvider::from_values(client, key, url, cap)),
+            WebSearchProviderKind::Specstream => Arc::new(SpecstreamSearchProvider::from_values(client, key, url, cap)),
         };
         let effective = effective_query_concurrency(provider.as_ref(), requested);
         Self::with_provider_and_query_concurrency(provider, effective)
