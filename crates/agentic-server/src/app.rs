@@ -1,6 +1,7 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::Router;
 use axum::middleware;
@@ -20,6 +21,7 @@ use axum::extract::DefaultBodyLimit;
 
 use crate::auth::api_key::require_api_key;
 use crate::auth::{OidcAuthenticator, require_oidc};
+use crate::handler::keep_alive;
 use crate::rate_limit::{RateLimitConfig, RateLimiter, enforce_rate_limit};
 use crate::server::DirectInferenceStatus;
 use crate::server::direct::unsupported_endpoint;
@@ -229,6 +231,26 @@ pub struct ServerConfig {
     pub enable_openapi_docs: bool,
     /// Per-caller request rate on protected routes; `None` disables it.
     pub rate_limit: Option<RateLimitConfig>,
+    /// Interval between SSE keep-alive comments; `None` disables them.
+    pub sse_keep_alive: Option<Duration>,
+}
+
+/// Default interval between SSE keep-alive comments, in seconds.
+const DEFAULT_SSE_KEEP_ALIVE_SECONDS: u64 = 15;
+/// Environment variable that overrides the interval; `0` disables comments.
+const SSE_KEEP_ALIVE_ENV: &str = "AGENTIC_SSE_KEEP_ALIVE_SECONDS";
+
+fn sse_keep_alive_interval() -> Option<Duration> {
+    sse_keep_alive_from(std::env::var(SSE_KEEP_ALIVE_ENV).ok().as_deref())
+}
+
+/// Parse the configured interval; an unset or invalid value keeps the default,
+/// and `0` disables comments.
+fn sse_keep_alive_from(value: Option<&str>) -> Option<Duration> {
+    let seconds = value
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_SSE_KEEP_ALIVE_SECONDS);
+    (seconds > 0).then(|| Duration::from_secs(seconds))
 }
 
 impl ServerConfig {
@@ -247,6 +269,7 @@ impl ServerConfig {
             #[cfg(feature = "openapi")]
             enable_openapi_docs,
             rate_limit: None,
+            sse_keep_alive: sse_keep_alive_interval(),
         }
     }
 
@@ -373,6 +396,10 @@ pub fn build_router_with_auth(
         )),
         None => protected_routes,
     };
+    let protected_routes = match server_config.sse_keep_alive {
+        Some(interval) => protected_routes.route_layer(middleware::from_fn_with_state(interval, keep_alive)),
+        None => protected_routes,
+    };
     let protected_routes = if let Some(authenticator) = authenticator {
         protected_routes.route_layer(middleware::from_fn_with_state(authenticator, require_oidc))
     } else if let (Some(_), Some(key)) = (&state.direct_status, api_key) {
@@ -417,10 +444,24 @@ mod tests {
     /// A wildcard origin must not reach `AllowOrigin::list`, which panics on it.
     /// Building the layer is enough to catch the regression without a server.
     #[test]
+    fn sse_keep_alive_defaults_to_fifteen_seconds_and_zero_disables_it() {
+        assert_eq!(sse_keep_alive_from(None), Some(Duration::from_secs(15)));
+        assert_eq!(sse_keep_alive_from(Some("2")), Some(Duration::from_secs(2)));
+        assert_eq!(sse_keep_alive_from(Some(" 2 ")), Some(Duration::from_secs(2)));
+        assert_eq!(sse_keep_alive_from(Some("0")), None);
+        assert_eq!(
+            sse_keep_alive_from(Some("not-a-number")),
+            Some(Duration::from_secs(15)),
+            "an invalid value falls back to the default"
+        );
+    }
+
+    #[test]
     fn cors_layer_accepts_wildcard_without_panicking() {
         let config = ServerConfig {
             cors_allowed_origins: parse_comma_list("*"),
             rate_limit: None,
+            sse_keep_alive: None,
             #[cfg(feature = "openapi")]
             enable_openapi_docs: false,
         };
@@ -432,6 +473,7 @@ mod tests {
         let config = ServerConfig {
             cors_allowed_origins: parse_comma_list("https://a.example,https://b.example"),
             rate_limit: None,
+            sse_keep_alive: None,
             #[cfg(feature = "openapi")]
             enable_openapi_docs: false,
         };
