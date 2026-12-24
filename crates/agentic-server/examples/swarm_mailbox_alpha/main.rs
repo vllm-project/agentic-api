@@ -1,9 +1,9 @@
 //! Opt-in local Swarm API alpha HTTP prototype. Requires explicit startup.
 mod store;
 
-use std::{collections::HashMap, env, net::SocketAddr, sync::Arc};
+use std::{collections::HashMap, env, net::SocketAddr, sync::Arc, time::SystemTimeError};
 
-use agentic_core::types::swarm_alpha::{Broadcast, Complete, EventQuery, Send};
+use agentic_core::types::swarm_alpha::{Broadcast, ClaimQuery, Complete, EventQuery, SendMessage};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -30,6 +30,8 @@ enum Error {
     Invalid,
     #[error("mailbox or review history is at capacity")]
     Full,
+    #[error("mailbox clock unavailable")]
+    Clock(#[from] SystemTimeError),
     #[error("mailbox storage unavailable")]
     Storage(#[from] sqlx::Error),
 }
@@ -42,7 +44,14 @@ impl IntoResponse for Error {
             Self::Conflict => StatusCode::CONFLICT,
             Self::Invalid => StatusCode::BAD_REQUEST,
             Self::Full => StatusCode::TOO_MANY_REQUESTS,
-            Self::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Storage(ref source) => {
+                tracing::error!(%source, "mailbox storage operation failed");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+            Self::Clock(ref source) => {
+                tracing::error!(%source, "mailbox timestamp unavailable");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         };
         (status, self.to_string()).into_response()
     }
@@ -175,7 +184,7 @@ async fn send(
     State(service): State<Arc<Service>>,
     Path(swarm): Path<String>,
     headers: HeaderMap,
-    Json(input): Json<Send>,
+    Json(input): Json<SendMessage>,
 ) -> Result<Response, Error> {
     let worker = service.worker(&swarm, &headers)?;
     if !content_valid(&input.content) || !service.workers.values().any(|agent| agent.agent == input.recipient) {
@@ -217,9 +226,14 @@ async fn claim(
     State(service): State<Arc<Service>>,
     Path(swarm): Path<String>,
     headers: HeaderMap,
+    Query(query): Query<ClaimQuery>,
 ) -> Result<Response, Error> {
     let worker = service.worker(&swarm, &headers)?;
-    Ok(match service.store.claim(worker).await? {
+    let delivery = service
+        .store
+        .claim(worker, query.expected_broadcast_id.as_deref())
+        .await?;
+    Ok(match delivery {
         Some(delivery) => Json(delivery).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
@@ -289,6 +303,10 @@ async fn serve(addr: SocketAddr, configuration: Configuration, database: &str) -
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::ERROR)
+        .with_writer(std::io::stderr)
+        .init();
     let path = env::var("SWARM_ALPHA_CONFIG")?;
     let database = env::var("SWARM_ALPHA_DATABASE")?;
     let addr: SocketAddr = env::var("SWARM_ALPHA_BIND")

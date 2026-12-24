@@ -3,9 +3,16 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Send {
+pub struct SendMessage {
     pub recipient: String,
     pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimQuery {
+    /// Only lease the queue head if it belongs to this broadcast.
+    pub expected_broadcast_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -4,7 +4,9 @@ mod broadcast;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agentic_core::types::swarm_alpha::{Complete, Completed, Delivery, Event, EventKind, EventPage, Message, Send};
+use agentic_core::types::swarm_alpha::{
+    Complete, Completed, Delivery, Event, EventKind, EventPage, Message, SendMessage,
+};
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction, sqlite::SqlitePoolOptions};
 use uuid::Uuid;
 
@@ -66,9 +68,7 @@ struct EventRow {
 }
 
 fn timestamp() -> Result<i64, Error> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Invalid)?;
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH)?;
     i64::try_from(elapsed.as_secs()).map_err(|_| Error::Invalid)
 }
 
@@ -216,7 +216,7 @@ impl Store {
         Ok(Self(pool))
     }
 
-    pub async fn send(&self, worker: &Identity, key: &str, input: &Send) -> Result<(Message, bool), Error> {
+    pub async fn send(&self, worker: &Identity, key: &str, input: &SendMessage) -> Result<(Message, bool), Error> {
         let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         assert_current_attempt(&mut tx, worker).await?;
         let existing = sqlx::query_as::<_, MailRow>(&format!(
@@ -240,7 +240,11 @@ impl Store {
         Ok((message, true))
     }
 
-    pub async fn claim(&self, worker: &Identity) -> Result<Option<Delivery>, Error> {
+    pub async fn claim(
+        &self,
+        worker: &Identity,
+        expected_broadcast_id: Option<&str>,
+    ) -> Result<Option<Delivery>, Error> {
         let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         assert_current_attempt(&mut tx, worker).await?;
         let row = sqlx::query_as::<_, DeliveryRow>(&format!(
@@ -253,6 +257,10 @@ impl Store {
         let Some(row) = row else {
             return Ok(None);
         };
+        // Test the head before returning or issuing any lease. Never skip an older task.
+        if expected_broadcast_id.is_some() && row.message.broadcast_id.as_deref() != expected_broadcast_id {
+            return Err(Error::Conflict);
+        }
         let now = timestamp()?;
         if let (Some(receipt), Some(attempt), Some(until)) = (&row.receipt, &row.attempt, row.lease_until)
             && attempt == &worker.attempt
@@ -297,12 +305,11 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Error::Missing)?;
-        if row.receipt.as_deref() != Some(&input.receipt)
-            || row.attempt.as_deref() != Some(&worker.attempt)
-            || row.delivery_generation != Some(worker.generation)
-        {
+        if row.receipt.as_deref() != Some(&input.receipt) {
             return Err(Error::Conflict);
         }
+        // The current recipient may recover a committed result across replacement.
+        // Only a live lease from the current attempt can change pending work.
         if row.settled {
             if row.complete_key.as_deref() != Some(key) || row.completion_reply != input.reply {
                 return Err(Error::Conflict);
@@ -313,7 +320,10 @@ impl Store {
             });
         }
         let now = timestamp()?;
-        if row.lease_until.is_none_or(|until| until <= now) {
+        if row.attempt.as_deref() != Some(&worker.attempt)
+            || row.delivery_generation != Some(worker.generation)
+            || row.lease_until.is_none_or(|until| until <= now)
+        {
             return Err(Error::Conflict);
         }
         // The replacement reply is net-zero for the pending limit; do both in this transaction.

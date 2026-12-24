@@ -71,8 +71,8 @@ rsa = "0.9"
 serde_json.workspace = true
 sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "any", "migrate", "sqlite"] }
 serde_yml = "0.0.12"
-sha2.workspace = true
 serde_yaml = "0.9"
+sha2.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
 tokio-tungstenite.workspace = true
@@ -98,3 +98,7 @@ path = "src/bin/agentic.rs"
 [[example]]
 name = "export_openapi"
 required-features = ["openapi"]
+
+[[example]]
+name = "swarm_mailbox_alpha"
+test = true

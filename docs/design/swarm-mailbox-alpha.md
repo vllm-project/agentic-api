@@ -14,16 +14,21 @@ swarm. Worker identity is inferred from its bearer token, never from the submitt
 | `POST /messages` | Worker | Enqueue `{"recipient":"worker-b","content":"..." }` and return the committed record. |
 | `POST /broadcasts` | Worker | Push `{"content":"..."}` to every registered peer except the author; return the committed broadcast and its recipients. |
 | `GET /broadcasts/{id}` | Reviewer | Read the immutable recipient snapshot and per-recipient message IDs, without message bodies or any delivery side effects. |
-| `POST /deliveries/claim` | Worker | Pull (lease) the oldest pending message for the caller, or return 204. |
+| `POST /deliveries/claim` | Worker | Lease the oldest pending message for the caller, or return 204 if the queue is empty. |
 | `POST /messages/{id}/complete` | Recipient | Settle the message using `{"receipt":"...","reply":"..."}`; the reply is optional. |
 | `GET /events?after=0` | Reviewer | Page an ordered, body-free timeline. Use the returned `next_cursor` for the next page. |
 | `GET /messages/{id}` | Reviewer | Read an addressed message and its optional `reply_to_message_id`, without claiming or settling it. |
 
+When recovering a broadcast, use `POST /deliveries/claim?expected_broadcast_id={id}`. The broker checks the
+head of the queue in the claim transaction. A different broadcast or a directed message returns 409 without
+leasing that message or skipping ahead. Omit the parameter to accept any message at the head.
+
 Send, broadcast, and complete require an `Idempotency-Key` header. Repeating an identical send returns the original message
 ID (200 instead of 201); reusing its key with different content or a different recipient returns 409. Repeating a
-settled completion with the same key, delivery receipt and reply returns the original reply ID. A live claim
-returns the existing receipt to the same worker attempt; expiration or replacement makes the message available with
-a fresh receipt. A valid optional reply, completion and review events commit in one SQLite transaction. GET never
+settled completion with the same key, delivery receipt and reply returns the original reply ID to the current
+recipient, even after a worker replacement. Replay writes no new events. Pending work requires a live lease from
+the current attempt. Repeated claims by that attempt return its receipt until the 30-second lease expires.
+Expiration or replacement makes the message available with a fresh receipt. A valid optional reply, completion and review events commit in one SQLite transaction. GET never
 changes delivery state. The single-writer transaction allocates cursor positions in committed order. No pruning is
 implemented, so current cursors are valid for the lifetime of this database. This slice does not guarantee exactly
 once worker execution or atomicity with effects outside the broker.
@@ -40,7 +45,7 @@ Here, push means submitting data to the broker. Workers pull via `POST /deliveri
 notification (for example, SSE) could let a worker poll promptly, but would not count as delivery, replace catch-up
 polling, or start an agent turn.
 
-A harness adapter can expose `send_message({target, message})` as a normal Open Responses function tool. Its handler
+As an example, a future harness adapter could expose `send_message({target, message})` as a normal Open Responses function tool. Its handler
 would translate to REST, provide credentials and a stable retry key, and return the mailbox message ID in the
 function call output linked by `call_id`. Sending only enqueues work; it does not start a turn. Neither this wrapper
 nor `followup_task` is implemented by this example; there is no dependency on MCP, gRPC, Codex trace labels, or the
@@ -83,6 +88,9 @@ curl -fsS -X POST http://127.0.0.1:8089/v1alpha1/swarms/demo/messages \
 Worker B claims with `POST /deliveries/claim`, then completes using the returned message ID and receipt. A reviewer
 queries `GET /events` with the separate reviewer credential. Run the executable example's integration tests with
 `cargo test -p agentic-server --example swarm_mailbox_alpha`.
+
+The example accepts 2 to 64 worker identities. The full-swarm test holds 63 recipient leases at once,
+retries each completion concurrently and checks every reply and event page.
 
 The same swarm and membership may reopen a database. To replace a worker, bootstrap the broker with that worker's
 new token, attempt ID and greater generation. These changes take effect transactionally; an old server process
