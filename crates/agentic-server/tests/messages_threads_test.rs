@@ -39,6 +39,9 @@ async fn infer(State(requests): State<Requests>, headers: HeaderMap, Json(reques
             .is_none_or(|value| !value.to_str().unwrap().contains(MESSAGE_THREADS_BETA))
     );
     requests.lock().await.push(request.clone());
+    if request["metadata"]["stall"] == true {
+        std::future::pending::<()>().await;
+    }
     let last_content = &request["messages"].as_array().unwrap().last().unwrap()["content"];
     let content = if request["metadata"]["gateway_tool"] == true && last_content[0]["type"] != "tool_result" {
         json!([{"type":"tool_use","id":"gateway-call","name":"web_search","input":{"query":"local proof"}}])
@@ -132,6 +135,10 @@ async fn setup() -> (String, Requests, Server, Server) {
 }
 
 async fn setup_database() -> (String, Requests, Server, Server, String) {
+    setup_database_with(std::time::Duration::ZERO).await
+}
+
+async fn setup_database_with(upstream_json_timeout: std::time::Duration) -> (String, Requests, Server, Server, String) {
     let requests = Requests::default();
     let app = Router::new()
         .route("/v1/messages", post(infer))
@@ -144,6 +151,9 @@ async fn setup_database() -> (String, Requests, Server, Server, String) {
         None,
     );
     let mut state = common::test_state(&common::test_config(&upstream)).await;
+    Arc::make_mut(&mut state.exec_ctx)
+        .responses_config
+        .upstream_json_timeout = upstream_json_timeout;
     let (database_url, directory) = messages_database::database().await;
     let pool = agentic_core::storage::create_pool_with_schema(Some(&database_url))
         .await
@@ -448,6 +458,22 @@ async fn client_disconnect_releases_the_continuation_reservation() {
     .await
     .unwrap();
     assert_eq!(requests.lock().await.len(), 3);
+}
+
+#[tokio::test]
+async fn upstream_json_timeout_releases_the_continuation_lease() {
+    let (url, requests, _upstream, _gateway, _) = setup_database_with(std::time::Duration::from_millis(200)).await;
+    let first = send(&url, &create(false)).await.json::<Value>().await.unwrap();
+    let mut next = continuation(first["id"].as_str().unwrap(), false);
+    next["metadata"] = json!({"stall":true});
+    let response = tokio::time::timeout(std::time::Duration::from_secs(5), send(&url, &next))
+        .await
+        .expect("upstream_json_timeout must end the stalled round");
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(response.json::<Value>().await.unwrap()["error"]["type"], "api_error");
+    next.as_object_mut().unwrap().remove("metadata");
+    assert_eq!(send_after_lease_release(&url, &next).await.status(), StatusCode::OK);
+    assert_eq!(requests.lock().await.len(), 3, "the same parent must be retryable");
 }
 
 #[tokio::test]

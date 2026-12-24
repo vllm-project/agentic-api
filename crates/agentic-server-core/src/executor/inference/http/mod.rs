@@ -135,7 +135,7 @@ pub(in crate::executor) async fn send_request(
     upstream_headers: Option<&UpstreamHeaders>,
     chunk_timeout: Duration,
 ) -> ExecutorResult<reqwest::Response> {
-    send_request_traced(client, url, body, upstream_headers, chunk_timeout)
+    send_request_traced(client, url, body, upstream_headers, chunk_timeout, None)
         .instrument(stages::http_client(url))
         .await
 }
@@ -146,6 +146,7 @@ async fn send_request_traced(
     body: String,
     upstream_headers: Option<&UpstreamHeaders>,
     chunk_timeout: Duration,
+    deadline: Option<tokio::time::Instant>,
 ) -> ExecutorResult<reqwest::Response> {
     let mut headers = match upstream_headers {
         Some(UpstreamHeaders::Forwarded(forwarded)) => forwarded.clone(),
@@ -160,10 +161,10 @@ async fn send_request_traced(
         req = req.bearer_auth(key);
     }
 
-    let sent = if chunk_timeout.is_zero() {
-        Ok(req.send().await)
-    } else {
-        tokio::time::timeout(chunk_timeout, req.send()).await
+    let sent = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, req.send()).await,
+        None if chunk_timeout.is_zero() => Ok(req.send().await),
+        None => tokio::time::timeout(chunk_timeout, req.send()).await,
     };
     let resp = match sent {
         Ok(Ok(resp)) => resp,
@@ -188,8 +189,14 @@ async fn send_request_traced(
         let headers = processed_response_headers(resp.headers());
         // Log and discard any error reading the error body — the status code
         // is the primary signal; an empty body is acceptable here.
-        let body = response_text_limited(resp, chunk_timeout, MAX_ERROR_RESPONSE_BYTES)
-            .await
+        let body = response_text_limited(resp, chunk_timeout, MAX_ERROR_RESPONSE_BYTES);
+        let body = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, body)
+                .await
+                .unwrap_or_else(|_| Err(llm_transport_error(true))),
+            None => body.await,
+        };
+        let body = body
             .inspect_err(|error| tracing::debug!(%error, "failed to read bounded error response body"))
             .unwrap_or_default();
         return Err(ExecutorError::LLMRequest {
@@ -204,16 +211,29 @@ async fn send_request_traced(
 
 /// Fetch a size-bounded JSON body and filtered response headers.
 /// Generation may finish before headers arrive, so JSON has no header or body idle timeout.
+/// A non-zero `round_timeout` bounds the send, headers, and body, success or error, together. Zero disables it.
 pub(in crate::executor) async fn fetch_response_json(
     upstream_json: String,
     url: &str,
     client: &reqwest::Client,
     headers: Option<&UpstreamHeaders>,
     max_upstream_json_bytes: usize,
+    round_timeout: Duration,
 ) -> ExecutorResult<(String, http::HeaderMap)> {
-    let resp = send_request(client, url, upstream_json, headers, Duration::ZERO).await?;
+    let deadline = (!round_timeout.is_zero())
+        .then(|| tokio::time::Instant::now().checked_add(round_timeout))
+        .flatten();
+    let resp = send_request_traced(client, url, upstream_json, headers, Duration::ZERO, deadline)
+        .instrument(stages::http_client(url))
+        .await?;
     let response_headers = processed_response_headers(resp.headers());
-    let body = response_text_limited(resp, Duration::ZERO, max_upstream_json_bytes).await?;
+    let body = response_text_limited(resp, Duration::ZERO, max_upstream_json_bytes);
+    let body = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, body)
+            .await
+            .map_err(|_| llm_transport_error(true))??,
+        None => body.await?,
+    };
     Ok((body, response_headers))
 }
 

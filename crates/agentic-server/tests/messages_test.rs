@@ -2,6 +2,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -396,6 +397,41 @@ async fn messages_gateway_loop_returns_anthropic_error_for_unreachable_upstream(
             "error": {
                 "type": "api_error",
                 "message": "LLM unavailable",
+            },
+        })
+    );
+}
+
+#[tokio::test]
+async fn messages_gateway_loop_returns_anthropic_timeout_for_a_stalled_upstream_round() {
+    let app = Router::new().route("/v1/messages", post(std::future::pending::<&'static str>));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let llm_url = format!("http://{}", listener.local_addr().unwrap());
+    let _upstream = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut config = test_config(&llm_url);
+    config.responses.upstream_json_timeout = Duration::from_millis(100);
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&config).await).await;
+    let body = br#"{"model":"qwen3","max_tokens":256,"stream":false,"messages":[{"role":"user","content":"search"}],"tools":[{"name":"web_search","input_schema":{"type":"object"}}]}"#;
+
+    let response = tokio::time::timeout(
+        Duration::from_secs(3),
+        reqwest::Client::new()
+            .post(format!("{gateway_url}/v1/messages"))
+            .body(body.to_vec())
+            .send(),
+    )
+    .await
+    .expect("upstream_json_timeout must end the round")
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(
+        response.json::<serde_json::Value>().await.unwrap(),
+        serde_json::json!({
+            "type": "error",
+            "error": {
+                "type": "api_error",
+                "message": "LLM timeout",
             },
         })
     );

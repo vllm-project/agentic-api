@@ -13,6 +13,8 @@ All notable changes to Agentic API are documented here.
   response storage or after those responses expire.
 - A response to a request with `top_logprobs: -1`, which vLLM accepts, is stored with `-1`, where it used to hold `0`
   (#434). An earlier version cannot read that value, so the same rollback condition applies to those responses.
+- `agentic_core`'s `ResponsesConfig` gains `upstream_json_timeout`; struct literals must set it or use
+  `..ResponsesConfig::default()`.
 
 ### Added
 
@@ -23,6 +25,10 @@ All notable changes to Agentic API are documented here.
   drops when that field is missing.
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
 - Native Responses inference supports `presence_penalty` and `frequency_penalty`, which it used to reject (#434).
+- `[responses] upstream_json_timeout_seconds` (`AGENTIC_UPSTREAM_JSON_TIMEOUT_SECONDS`) puts an opt-in limit on one
+  non-streaming upstream round. The send, headers and body share one deadline. A round still waiting for headers or a
+  successful body fails with `LLM timeout` (`504` on a non-streaming request); an upstream error status keeps its
+  status with an empty body. The default, 0, keeps today's unbounded behavior (#654).
 - Responses accepts the client-executed `computer` tool (#676). The model receives a `computer` function, its call is
   returned as a `computer_call`, and the client answers with a `computer_call_output` screenshot. `tool_choice` and
   `allowed_tools` accept `{"type":"computer"}`. `multi_agent` requests reject the tool. In `agentic_core`,
