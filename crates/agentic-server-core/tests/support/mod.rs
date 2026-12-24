@@ -751,6 +751,7 @@ pub fn output_text(payload: &ResponsePayload) -> String {
             | OutputItem::WebSearchCall(_)
             | OutputItem::McpCall(_)
             | OutputItem::McpListTools(_)
+            | OutputItem::McpApprovalRequest(_)
             | OutputItem::Reasoning(_)
             | OutputItem::Compaction(_)
             | OutputItem::MultiAgentCall(_)

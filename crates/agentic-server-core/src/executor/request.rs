@@ -126,15 +126,16 @@ impl RequestContext {
     /// Allow a follow-up inference to finish after tool execution, retaining the
     /// submitted or inherited selector on the public request. A forced selector becomes `auto`; an `allowed_tools`
     /// selector keeps its tools in `auto` mode, since the Responses API limits every round of the response to them.
+    /// `none` stays: a request can approve an MCP call and forbid further ones.
     pub(super) fn relax_tool_choice(&mut self) {
         let tool_choice = self.enriched_request.tool_choice.take();
-        let relaxed = if let Some(ToolChoice::AllowedTools { tools, .. }) = &tool_choice {
-            ToolChoice::AllowedTools {
+        let relaxed = match &tool_choice {
+            Some(ToolChoice::AllowedTools { tools, .. }) => ToolChoice::AllowedTools {
                 mode: AllowedToolsMode::Auto,
                 tools: tools.clone(),
-            }
-        } else {
-            ToolChoice::Auto
+            },
+            Some(ToolChoice::None) => ToolChoice::None,
+            _ => ToolChoice::Auto,
         };
         self.enriched_request.tool_choice = Some(relaxed);
         if self.original_request.tool_choice.is_none() {

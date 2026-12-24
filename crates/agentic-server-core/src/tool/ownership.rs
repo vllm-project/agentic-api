@@ -79,6 +79,8 @@ pub struct GatewayBinding {
     /// at registration time); `None` when it's safe to call itself concurrently.
     /// Never gates against other tool names.
     pub self_exclusion: Option<Arc<tokio::sync::Semaphore>>,
+    /// The client must approve each call before it runs: an MCP tool its declaration's `require_approval` gates.
+    pub needs_approval: bool,
 }
 
 impl Clone for GatewayBinding {
@@ -86,6 +88,7 @@ impl Clone for GatewayBinding {
         Self {
             executor: Arc::clone(&self.executor),
             self_exclusion: self.self_exclusion.clone(),
+            needs_approval: self.needs_approval,
         }
     }
 }
@@ -101,7 +104,14 @@ impl GatewayBinding {
         Self {
             executor: Arc::new(TypedGatewayExecutor { executor, params }),
             self_exclusion,
+            needs_approval: false,
         }
+    }
+
+    #[must_use]
+    pub(crate) fn with_approval(mut self, needs_approval: bool) -> Self {
+        self.needs_approval = needs_approval;
+        self
     }
 
     pub(crate) fn execute(

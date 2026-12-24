@@ -238,6 +238,7 @@ impl TranslationContext {
             | OutputItem::WebSearchCall(_)
             | OutputItem::McpCall(_)
             | OutputItem::McpListTools(_)
+            | OutputItem::McpApprovalRequest(_)
             | OutputItem::Compaction(_)
             | OutputItem::Unknown => {}
         }
@@ -346,6 +347,7 @@ pub(super) fn mark_async_call(item: &mut OutputItem) -> ExecutorResult<()> {
         | OutputItem::WebSearchCall(_)
         | OutputItem::McpCall(_)
         | OutputItem::McpListTools(_)
+        | OutputItem::McpApprovalRequest(_)
         | OutputItem::Reasoning(_)
         | OutputItem::Compaction(_)
         | OutputItem::Unknown => {

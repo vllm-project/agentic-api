@@ -57,6 +57,22 @@ pub(crate) fn internal_mcp_tool_name(
     }
 }
 
+/// The item ID of the function call that a client tool call is lowered to.
+pub(super) fn function_call_item_id(item_id: &str) -> Option<String> {
+    if item_id.is_empty() {
+        return None;
+    }
+    if let Some(suffix) = item_id
+        .strip_prefix("ctc_")
+        .or_else(|| item_id.strip_prefix("sh_"))
+        .or_else(|| item_id.strip_prefix("cu_"))
+        .filter(|suffix| !suffix.is_empty())
+    {
+        return Some(format!("fc_{suffix}"));
+    }
+    Some(item_id.to_owned())
+}
+
 impl From<ShellCallOutputMessage> for FunctionToolResultMessage {
     fn from(output: ShellCallOutputMessage) -> Self {
         Self {
@@ -85,7 +101,7 @@ impl From<ComputerCall> for InputFunctionToolCall {
     fn from(call: ComputerCall) -> Self {
         Self {
             agent: call.agent,
-            id: call.id.as_deref().and_then(super::function_call_item_id),
+            id: call.id.as_deref().and_then(function_call_item_id),
             call_id: call.call_id,
             name: COMPUTER_FUNCTION_NAME.to_owned(),
             namespace: None,
@@ -232,6 +248,19 @@ impl ResponsesInput {
             }),
         ]
     }
+
+    /// The refused approval requests by ID, each with the client's reason.
+    fn mcp_denials(&self) -> HashMap<String, Option<String>> {
+        self.input_items()
+            .filter_map(|item| match item.as_ref() {
+                InputItem::McpApprovalResponse(answer) if !answer.approve => {
+                    Some((answer.approval_request_id.clone(), answer.reason.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Append a history item, preserving shorthand text as the first user message.
     pub(crate) fn push(&mut self, item: impl Into<InOutItem>) {
         match self {
@@ -265,11 +294,11 @@ impl ResponsesInput {
     }
 
     /// The model-facing copy of canonical history; the public history is unchanged. Every tool reaches the model as a
-    /// function tool (MCP, file search, web search and code interpreter records as a call and its output, MCP with the discovery
-    /// naming rule), message files become `input_text` parts and images without a detail get `auto`. Reasoning keeps
-    /// only its plaintext, joined into one part: vLLM's generic conversion reads the first part and its Harmony
-    /// conversion joins them all, and neither can use a summary or provider-encrypted state, so a summary-only item
-    /// is dropped.
+    /// function tool (MCP, file search, web search and code interpreter records as a call and its output, MCP with the
+    /// discovery naming rule and a refused approval as a call that was not approved), message files become `input_text`
+    /// parts and images without a detail get `auto`. Reasoning keeps only its plaintext, joined into one part: vLLM's
+    /// generic conversion reads the first part and its Harmony conversion joins them all, and neither can use a summary
+    /// or provider-encrypted state, so a summary-only item is dropped.
     ///
     /// A `file_id` reference is resolved from `files` only here, for this model-facing copy; the client's history and
     /// every stored shape keep the reference. `files` is built from this same input, so every reference has an entry.
@@ -287,9 +316,17 @@ impl ResponsesInput {
         let Self::Items(_) = input else {
             return Ok(input);
         };
+        let denials = self.mcp_denials();
         let mut model = Vec::new();
         for item in Vec::<InputItem>::from(input) {
             match item {
+                // An approved call is in the input as the `mcp_call` that ran it; one still waiting never happened.
+                InputItem::McpApprovalResponse(_) => {}
+                InputItem::McpApprovalRequest(request) => {
+                    if let Some(reason) = denials.get(&request.id) {
+                        model.extend(self.mcp_call_input(request.denied_call(reason.as_deref()), tools));
+                    }
+                }
                 InputItem::McpCall(call) => model.extend(self.mcp_call_input(call, tools)),
                 InputItem::FileSearchCall(call) => model.extend([
                     InputItem::FunctionCall((&call).into()),

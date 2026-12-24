@@ -151,6 +151,9 @@ impl CallLedger {
                 | InputItem::CodeInterpreterCall(_)
                 | InputItem::Reasoning(_)
                 | InputItem::McpListTools(_)
+                // An approval is answered by its own item: see `ApprovalLedger`.
+                | InputItem::McpApprovalRequest(_)
+                | InputItem::McpApprovalResponse(_)
                 | InputItem::Compaction(_)
                 | InputItem::ItemReference { .. }
                 | InputItem::CompactionTrigger

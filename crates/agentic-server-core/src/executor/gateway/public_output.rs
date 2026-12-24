@@ -64,6 +64,9 @@ pub(in crate::executor) fn public_output_items(
                         })?
                 }
                 OutputItem::FunctionCall(call) if registry.is_gateway_owned_name(&call.name) => {
+                    if let Some(request) = registry.approval_request(call) {
+                        return Ok([Some(request), None]);
+                    }
                     let result = gateway_results.iter().find(|result| result.item_index == item_index);
                     let public = result
                         .and_then(|result| result.public_output.clone())

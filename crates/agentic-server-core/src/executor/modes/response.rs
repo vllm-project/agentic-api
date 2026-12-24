@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use crate::storage::{
     ConversationSnapshot, ResponseCheckpoint, ResponseData, ResponseMetadata, ResponseStore, StorageError,
 };
+use crate::tool::{McpApprovalError, ToolError};
 use crate::types::io::input::retain_window;
 use crate::types::io::{InOutItem, InputItem};
 use crate::types::io::{ItemOrder, ItemPage, ListItemsResponse};
@@ -58,7 +59,8 @@ impl ResponseHandler {
     }
 
     /// Resolve client references without overwriting the stored item with supplied content. An item ID may occur once
-    /// in the input and the `history` it continues together.
+    /// in the input and the `history` it continues together. A stored MCP approval request sent back with another call is
+    /// refused: its approval was given for the call the client shows.
     pub(crate) async fn resolve_input_items<'a>(
         &self,
         items: &mut [InOutItem],
@@ -86,6 +88,12 @@ impl ResponseHandler {
             .await?;
         for item in items {
             if let Some(stored) = item.id().and_then(|id| stored.remove(id)) {
+                if let (Some(sent), Some(asked)) = (item.as_mcp_approval_request(), stored.as_mcp_approval_request())
+                    && !sent.asks_for_same_call(asked)
+                {
+                    let id = asked.id.clone();
+                    return Err(ToolError::from(McpApprovalError::RequestMismatch { id }).into());
+                }
                 *item = stored.into_replayed_input();
             } else if let InOutItem::Input(InputItem::ItemReference { id }) = item {
                 return Err(StorageError::ItemReferenceNotFound { id: id.clone() }.into());

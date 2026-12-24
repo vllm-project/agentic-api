@@ -6,6 +6,7 @@ use super::{GatewayExecutorRegistration, GatewayExecutors, validate_mcp_approval
 use crate::config::ToolRuntimeConfig;
 use crate::tool::ToolError;
 use crate::tool::mcp::McpServerEntry;
+use crate::tool::mcp::approval::MCP_APPROVAL_SCOPE;
 use crate::tool::mcp::{McpDiscoveredHandler, McpHandler};
 use crate::types::tools::{McpDiscoveredToolParam, McpToolParam, ResponsesTool};
 
@@ -112,10 +113,10 @@ fn mcp_execution_rejects_omitted_approval_policy() {
     assert!(error.to_string().contains("gateway configuration or the request"));
 }
 
-/// Discovery accepts a `require_approval` filter only when every tool the request can call runs without approval;
-/// the gateway has no approval step, so a gated tool rejects the declaration instead of running unapproved.
+/// A caller without an approval step gets a `require_approval` filter accepted only when every tool the request can call
+/// runs without approval, so that a gated tool never runs unapproved. A caller with one gets any filter accepted.
 #[tokio::test]
-async fn mcp_discovery_rejects_tools_the_approval_filter_gates() {
+async fn mcp_discovery_rejects_gated_tools_without_an_approval_step() {
     let config = ToolRuntimeConfig {
         mcp_servers: HashMap::from([(
             "counter".to_owned(),
@@ -170,10 +171,12 @@ async fn mcp_discovery_rejects_tools_the_approval_filter_gates() {
             panic!("{policy} gates a callable tool");
         };
         assert!(
-            message.contains("requires approval for tool '")
-                && message.contains("approval gating is not yet supported"),
+            message.contains("requires approval for tool '") && message.contains(MCP_APPROVAL_SCOPE),
             "{message}"
         );
+        executors.mcp_approvals = true;
+        let tools = executors.mcp_server_tools(&param, Some(listing())).await.unwrap();
+        assert_eq!(tools.discovered_handlers.len(), 2, "{policy}");
     }
 }
 
@@ -183,8 +186,8 @@ async fn mcp_discovery_rejects_what_the_declaration_check_rejects() {
     for (param, message) in [
         (
             serde_json::json!({"server_label": "counter", "server_url": "http://localhost:8000/mcp",
-                "require_approval": "always"}),
-            "approval gating is not yet supported",
+                "require_approval": {"never": {"read_only": true}}}),
+            "read_only is not supported",
         ),
         (
             serde_json::json!({"server_label": "counter", "connector_id": "connector_dropbox"}),

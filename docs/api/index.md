@@ -270,6 +270,32 @@ without one.
 `defer_loading` and `description` as defaults; with `defer_loading = true`, a request that uses the server must declare
 hosted tool search or set `defer_loading: false`, and the defaults appear in the response's `tools` echo.
 
+#### MCP approval
+
+A call to an MCP tool that needs approval (`require_approval`, see the
+[configuration guide](../guides/configuration.md)) does not run. The response completes with an `mcp_approval_request`
+item holding the server, the tool and the arguments. Answer it in a later non-streaming request, with
+`previous_response_id` or in the same `conversation`:
+
+```json
+{
+  "model": "MODEL",
+  "previous_response_id": "resp_...",
+  "input": [{"type": "mcp_approval_response", "approval_request_id": "mcpr_...", "approve": true}]
+}
+```
+
+An approved call runs with the arguments of the stored request before the model continues, and counts toward
+`max_tool_calls`; its `mcp_call` item carries the `approval_request_id`. A refused call never runs, and the model
+reads the refusal with the optional `reason`.
+
+A turn answers every open request of the history it continues, each once: a request left open or answered twice
+returns `400`, as on OpenAI. A stored request sent back with another tool or other arguments also returns `400`; OpenAI
+ignores the change and runs the stored call. Two turns that both continue the asking response are separate histories:
+each can approve the call, and each approval runs it. A `conversation` request must declare the MCP server again. With
+`store: false`, send the `mcp_approval_request` item back together with its answer. Streaming and `multi_agent`
+requests do not support approval yet.
+
 #### Multi-agent
 
 `multi_agent: {"enabled": true, "max_concurrent_subagents": 3}` makes the

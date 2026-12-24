@@ -41,6 +41,7 @@ impl ToolRegistry {
                     param,
                     handler: Arc::new(McpHandler::discovered_tool_spec_only()),
                 },
+                None,
             );
         }
         registry

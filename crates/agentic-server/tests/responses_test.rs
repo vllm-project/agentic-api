@@ -797,18 +797,20 @@ async fn unsupported_mcp_options_reject_before_the_stream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
     let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
-    for (server, message) in [
+    for (server, streams, message) in [
         (
             serde_json::json!({"type": "mcp", "server_label": "docs", "connector_id": "connector_dropbox"}),
+            &[false, true][..],
             "MCP connector_id is not supported; configure server_url instead",
         ),
         (
             serde_json::json!({"type": "mcp", "server_label": "docs", "server_url": "https://docs.example/mcp",
                 "require_approval": "always"}),
-            "MCP require_approval supports only 'never'; approval gating is not yet supported",
+            &[true][..],
+            "MCP server 'docs' sets require_approval to 'always'; MCP approval works only in non-streaming",
         ),
     ] {
-        for stream in [false, true] {
+        for &stream in streams {
             let response = reqwest::Client::new()
                 .post(format!("{gateway_url}/v1/responses"))
                 .json(&serde_json::json!({
