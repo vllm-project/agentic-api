@@ -16,6 +16,9 @@ use agentic_core::types::file_search::ListResponse;
 use super::{error_response, owner};
 use crate::app::AppState;
 
+/// The page size of a list request without `limit`.
+pub(super) const DEFAULT_LIMIT: usize = 20;
+
 struct Page {
     limit: usize,
     ascending: bool,
@@ -23,34 +26,37 @@ struct Page {
     metadata: BTreeMap<String, String>,
 }
 
+/// The page size a list request asks for.
+pub(super) fn parse_limit(value: &str) -> SessionResult<usize> {
+    let limit: i64 = value
+        .parse()
+        .map_err(|_| SessionRequestError::invalid("Invalid integer for 'limit'.", Some("limit")))?;
+    if !(1..=100).contains(&limit) {
+        let bound = if limit < 1 {
+            "below minimum value. Expected a value >= 1"
+        } else {
+            "above maximum value. Expected a value <= 100"
+        };
+        return Err(SessionRequestError::invalid(
+            format!("Invalid 'limit': integer {bound}, but got {limit} instead."),
+            Some("limit"),
+        )
+        .into());
+    }
+    usize::try_from(limit).map_err(|_| SessionError::Unavailable)
+}
+
 impl Page {
     fn parse(query: Option<&str>) -> SessionResult<Self> {
         let mut page = Self {
-            limit: 20,
+            limit: DEFAULT_LIMIT,
             ascending: false,
             after: None,
             metadata: BTreeMap::new(),
         };
         for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
             match key.as_ref() {
-                "limit" => {
-                    let limit: i64 = value
-                        .parse()
-                        .map_err(|_| SessionRequestError::invalid("Invalid integer for 'limit'.", Some("limit")))?;
-                    if !(1..=100).contains(&limit) {
-                        let bound = if limit < 1 {
-                            "below minimum value. Expected a value >= 1"
-                        } else {
-                            "above maximum value. Expected a value <= 100"
-                        };
-                        return Err(SessionRequestError::invalid(
-                            format!("Invalid 'limit': integer {bound}, but got {limit} instead."),
-                            Some("limit"),
-                        )
-                        .into());
-                    }
-                    page.limit = usize::try_from(limit).map_err(|_| SessionError::Unavailable)?;
-                }
+                "limit" => page.limit = parse_limit(&value)?,
                 "order" => {
                     page.ascending = match value.as_ref() {
                         "asc" => true,

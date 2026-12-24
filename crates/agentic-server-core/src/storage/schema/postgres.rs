@@ -2,8 +2,8 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 98;
-pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 32;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 103;
+pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 33;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
 pub(super) async fn postgres_required_schema_column_count<'e, E>(executor: E) -> DbResult<i64>
@@ -33,6 +33,7 @@ where
                  ('agent_session_requests', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
                  ('agent_session_requests', 'f', 'FOREIGN KEY (cancel_turn_id) REFERENCES agent_session_turns(id) ON DELETE CASCADE'), \
                  ('agent_session_requests', 'u', 'UNIQUE (session_id, request_key)'), \
+                 ('agent_memory_stores', 'p', 'PRIMARY KEY (id)'), \
                  ('items', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
                  ('items', 'f', 'FOREIGN KEY (turn_id) REFERENCES agent_session_turns(id) ON DELETE CASCADE'), \
                  ('items', 'c', 'CHECK (((session_id IS NULL) OR (conversation_id IS NULL)))'), \
@@ -169,6 +170,11 @@ const REQUIRED_COLUMN_QUERY: &str = "WITH required(table_name, column_name, data
                  ('agent_session_requests', 'payload', 'text', 'YES'), \
                  ('agent_session_requests', 'held', 'bigint', 'NO'), \
                  ('agent_session_requests', 'cancel_turn_id', 'text', 'YES'), \
+                 ('agent_memory_stores', 'id', 'text', 'NO'), \
+                 ('agent_memory_stores', 'tenant_id', 'text', 'NO'), \
+                 ('agent_memory_stores', 'created_at', 'bigint', 'NO'), \
+                 ('agent_memory_stores', 'name', 'text', 'YES'), \
+                 ('agent_memory_stores', 'metadata', 'text', 'YES'), \
                  ('items', 'session_id', 'text', 'YES'), \
                  ('items', 'turn_id', 'text', 'YES'), \
                  ('items', 'agent_id', 'text', 'YES'), \

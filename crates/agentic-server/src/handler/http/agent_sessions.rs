@@ -1,5 +1,6 @@
 //! HTTP transport for managed agent sessions.
 
+pub(crate) mod memory_stores;
 pub(crate) mod pages;
 
 use std::sync::Arc;
@@ -39,7 +40,7 @@ struct ErrorEnvelope {
 fn error_response(error: SessionError) -> Response {
     let (status, error) = match error {
         SessionError::Request(error) => (StatusCode::BAD_REQUEST, error),
-        SessionError::NotFound { .. } => (
+        SessionError::NotFound { .. } | SessionError::MemoryStoreNotFound => (
             StatusCode::NOT_FOUND,
             SessionRequestError {
                 kind: "not_found_error".into(),

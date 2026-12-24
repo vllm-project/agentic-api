@@ -1,5 +1,6 @@
 //! Domain types for storage operations.
 
+pub mod agent_memory_store;
 pub mod agent_session;
 pub mod background;
 pub mod conversation;

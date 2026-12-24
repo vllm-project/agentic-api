@@ -131,10 +131,27 @@ buffer fills, after an `error` event identifies the interrupted delivery; client
 retrieve saved items and turns afterward. Waiting for client tool results releases
 the inference slot until execution resumes.
 
+## Memory stores
+
+A memory store belongs to a project and outlives its sessions. The gateway serves the store routes; the notes in a
+store and the `memory` tool are not supported yet.
+
+| Route | Result |
+| --- | --- |
+| `POST /v1/agents/memory_stores` | Creates a store. `name` and `metadata` are optional and start as `null`. |
+| `GET /v1/agents/memory_stores` | Lists the stores, oldest first. |
+| `GET /v1/agents/memory_stores/{id}` | Returns a store. |
+| `POST /v1/agents/memory_stores/{id}` | Changes the fields it is sent; `metadata` replaces the stored map. |
+
+The list takes `limit` (1 to 100, 20 by default) and `page`, the `next` value of the page before; it ignores other
+parameters. No page is empty while `has_more` is true. A field cannot be set back to `null`, and a store cannot be
+deleted: `DELETE` answers 405, as on OpenAI. Stores follow the tenant rules of sessions.
+
 ## Memory and history extension plan
 
 Memory and history APIs are tracked in [#689](https://github.com/vllm-project/agentic-api/issues/689)
 and [#690](https://github.com/vllm-project/agentic-api/issues/690), including their tool integration.
+[Memory stores](#memory-stores) are in place; the rest of this section is still a plan.
 The current session schema keeps
 their future ownership independent of session history. The contracts below come from the
 [OpenAI memory and history guide](https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history)
@@ -142,7 +159,7 @@ and API references; table names and indexes are implementation proposals, not Op
 
 | Resource | Proposed persistence | Existing data reused |
 | --- | --- | --- |
-| Memory store | `agent_memory_stores`: tenant, ID, creation time, nullable name and typed metadata | Common store management types and pagination infrastructure |
+| Memory store | `agent_memory_stores` (in place): tenant, ID, creation time, nullable name and typed metadata | Common store management types and pagination infrastructure |
 | History store | `agent_history_stores`: the same management fields | Common store management types and pagination infrastructure |
 | Memory note | `agent_memory_notes`: store, ID, path, content, revision, creation/update times | Existing storage transaction and typed codec conventions |
 | History membership | `agent_history_store_sessions`: tenant, store and session identifiers | Session resources and the canonical `items` rows |
@@ -196,11 +213,12 @@ and [history-store deletion](https://developers.openai.com/api/reference/resourc
 ## Parity evidence
 
 The recorder in `crates/agentic-server-core/tests/cassettes/record_agent_sessions.py`
-records the same scenarios against OpenAI and the gateway. Eight YAML files group the
-twenty scenarios into lifecycle, streaming, tools, and validation for each provider.
+records the same scenarios against OpenAI and the gateway. Twelve YAML files group the
+twenty-four scenarios into lifecycle, streaming, tools, validation, requires-action, and
+memory-stores for each provider.
 The tools group includes function calls and failures, optional result fields, tool search,
 reconnection while awaiting a tool result, and mixed web search/MCP/function scenarios
-reused from Responses fixtures. Fixtures cover lifecycle,
+reused from Responses fixtures. The memory-stores group calls no model. Fixtures cover lifecycle,
 streaming, continuation, historical input, client-tool success/failure, web search,
 MCP, cancellation, steering, idempotency, disconnects, and stream options. Inference
 text, token usage, model-specific reasoning, identifiers, timestamps, and pricing

@@ -2,6 +2,7 @@
 
 mod execution;
 mod input;
+mod memory_stores;
 mod runtime;
 #[cfg(test)]
 mod tests;
@@ -38,6 +39,8 @@ pub enum SessionError {
     Request(#[from] SessionRequestError),
     #[error("No managed agent {kind} found: {id}")]
     NotFound { kind: &'static str, id: String },
+    #[error("Memory store not found.")]
+    MemoryStoreNotFound,
     #[error("Session changed while the request was being processed")]
     Conflict,
     #[error(transparent)]
