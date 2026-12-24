@@ -60,6 +60,7 @@ The JSON response contains an `output` array. To continue a stored response, see
 
 ## Next steps
 
+- To add web search to a Responses request, try the [remote MCP example](configuration.md#example-web-search-with-a-remote-mcp-server).
 - For a coding client, install Codex or Claude Code separately and use the packaged `agentic` CLI's `run codex` or
   `run claude` command. These commands launch a gateway for the client; see the
   [Rust CLI reference](../reference/rust-cli.md) and [Claude Code guide](harness-cli-testing.md).
