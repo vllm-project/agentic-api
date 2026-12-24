@@ -351,7 +351,7 @@ impl ToolRegistry {
                     }
                     for discovered in handlers {
                         insert_unique_tool_entries(&mut entries, |resolved| {
-                            insert_discovered_mcp_entry(resolved, discovered);
+                            insert_discovered_mcp_entry(resolved, discovered, p.require_approval.as_ref());
                         })?;
                     }
                 }

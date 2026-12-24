@@ -29,6 +29,7 @@ impl OutputItem {
             Self::McpCall(call) => Some(InputItem::McpCall(call.clone())),
             Self::CodeInterpreterCall(call) => Some(InputItem::CodeInterpreterCall(call.clone())),
             Self::McpListTools(list_tools) => Some(InputItem::McpListTools(list_tools.clone())),
+            Self::McpApprovalRequest(request) => Some(InputItem::McpApprovalRequest(request.clone())),
             Self::Compaction(item) => Some(InputItem::Compaction(item.clone())),
             Self::MultiAgentCall(item) => Some(InputItem::MultiAgentCall(item.clone().into())),
             Self::MultiAgentCallOutput(item) => Some(InputItem::MultiAgentCallOutput(item.clone().into())),

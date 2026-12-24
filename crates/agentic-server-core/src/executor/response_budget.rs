@@ -11,6 +11,7 @@ mod client_outputs;
 mod computer;
 mod file_search;
 mod input;
+mod mcp_approval;
 mod reasoning;
 
 use std::sync::Arc;
@@ -480,6 +481,7 @@ impl RetainedSize for OutputItem {
             Self::WebSearchCall(item) => item.retained_bytes(),
             Self::McpCall(item) => item.retained_bytes(),
             Self::McpListTools(item) => item.retained_bytes(),
+            Self::McpApprovalRequest(item) => item.retained_bytes(),
             Self::Compaction(item) => item.retained_bytes(),
             Self::MultiAgentCall(item) => item.retained_bytes(),
             Self::MultiAgentCallOutput(item) => item.retained_bytes(),

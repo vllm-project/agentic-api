@@ -647,10 +647,11 @@ fn forecast_request_with_approval(stream: bool, server_url: &str, policy: &Value
 }
 
 /// A `require_approval` filter that lets every exposed tool run without approval executes the call and echoes the
-/// filter, in the response and the stored one, as `OpenAI` does; one that gates an exposed tool is a 400 before any
-/// inference request (in a stream, its only event).
+/// filter, in the response and the stored one, as `OpenAI` does. A stream has no approval step yet: a filter that gates
+/// an exposed tool is a 400 before any inference request, as its only event. Without a stream such a call waits for
+/// approval: see `mcp_approval_test`.
 #[tokio::test]
-async fn mcp_approval_filters_run_ungated_tools_and_reject_gated_ones() {
+async fn mcp_approval_filters_run_ungated_tools_and_streams_reject_gated_ones() {
     let mcp_url = spawn_forecast_mcp().await;
     let ungated = json!({"never": {"tool_names": ["forecast"]}});
     let echoed = json!({"always": null, "never": {"read_only": null, "tool_names": ["forecast"]}});
@@ -690,37 +691,28 @@ async fn mcp_approval_filters_run_ungated_tools_and_reject_gated_ones() {
         json!({"always": {"tool_names": ["forecast"]}}),
         json!({}),
     ] {
-        for stream in [false, true] {
-            let fixture = support::TestFixture::new_with_responses(Vec::new()).await;
-            let gated = "MCP server 'stub' requires approval for tool 'forecast'";
-            match ExecuteRequest::new(
-                forecast_request_with_approval(stream, &mcp_url, &policy),
-                Arc::clone(&fixture.exec_ctx),
-            )
-            .run()
-            .await
-            {
-                Err(error) => {
-                    assert!(!stream, "{policy}: discovery runs inside the stream");
-                    assert_eq!(error.http_status(), StatusCode::BAD_REQUEST, "{policy}");
-                    assert!(error.to_string().contains(gated), "{error}");
-                }
-                Ok(Either::Right(events)) => {
-                    let chunks: Vec<_> = events.collect().await;
-                    let events = support::streamed_sse_events(&chunks);
-                    assert_eq!(events.len(), 1, "{policy}: {events:?}");
-                    assert_eq!(events[0]["type"], "error");
-                    assert_eq!(events[0]["status"], 400);
-                    assert!(
-                        events[0]["error"]["message"].as_str().unwrap().contains(gated),
-                        "{}",
-                        events[0]
-                    );
-                }
-                Ok(Either::Left(response)) => panic!("{policy} gates forecast: {}", response.id),
-            }
-            assert!(fixture.request_bodies().await.is_empty(), "no inference for {policy}");
-        }
+        let fixture = support::TestFixture::new_with_responses(Vec::new()).await;
+        let result = ExecuteRequest::new(
+            forecast_request_with_approval(true, &mcp_url, &policy),
+            Arc::clone(&fixture.exec_ctx),
+        )
+        .run()
+        .await
+        .expect("discovery runs inside the stream");
+        let Either::Right(events) = result else {
+            panic!("{policy}: expected a stream");
+        };
+        let chunks: Vec<_> = events.collect().await;
+        let events = support::streamed_sse_events(&chunks);
+        assert_eq!(events.len(), 1, "{policy}: {events:?}");
+        assert_eq!(events[0]["type"], "error");
+        assert_eq!(events[0]["status"], 400);
+        let message = events[0]["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("MCP server 'stub' requires approval for tool 'forecast'"),
+            "{message}"
+        );
+        assert!(fixture.request_bodies().await.is_empty(), "no inference for {policy}");
     }
 }
 
@@ -813,55 +805,6 @@ fn approval_policy_echo_matches_openai() {
                 "{name}"
             );
         }
-    }
-}
-
-/// The gateway completes the forms that leave every callable tool ungated (t1, t3) with `OpenAI`'s listing and call,
-/// and answers the others with a 400 where `OpenAI` returned an `mcp_approval_request` (t2, t4, t6, t8) or ran a
-/// tool the filter leaves ungated (t5, t7): with no approval step yet, a request is refused when a tool it can call
-/// needs approval.
-#[test]
-fn gateway_approval_recordings_complete_ungated_forms_and_reject_the_rest() {
-    let (openai, gateway) = approval_recordings();
-    let gated = |tool: &str| format!("MCP server 'microsoft_learn' requires approval for tool '{tool}'");
-    let expected = [
-        ("t1", None),
-        ("t2", Some("MCP require_approval supports only 'never'".to_owned())),
-        ("t3", None),
-        ("t4", Some(gated("microsoft_docs_fetch"))),
-        ("t5", Some(gated("microsoft_code_sample_search"))),
-        ("t6", Some(gated("microsoft_docs_search"))),
-        ("t7", Some("read_only is not supported".to_owned())),
-        (
-            "t8",
-            Some("lists tool 'microsoft_docs_search' under both always and never".to_owned()),
-        ),
-    ];
-    for ((openai, gateway), (name, rejection)) in openai.turns.iter().zip(&gateway.turns).zip(expected) {
-        assert_eq!(gateway.filename, name);
-        let Some(message) = rejection else {
-            assert_eq!(gateway.response.status_code, Some(200), "{name}");
-            let openai_output = response_output(openai);
-            let gateway_output = response_output(gateway);
-            assert_list_tools_output_matches_openai(&openai_output, &gateway_output);
-            let (openai_calls, gateway_calls) = (mcp_calls(&openai_output), mcp_calls(&gateway_output));
-            assert_eq!((openai_calls.len(), gateway_calls.len()), (1, 1), "{name}");
-            assert_eq!(gateway_calls[0].name, openai_calls[0].name, "{name}");
-            assert_eq!(gateway_calls[0].status, openai_calls[0].status, "{name}");
-            assert_eq!(
-                normalized_json_string(&gateway_calls[0].arguments),
-                normalized_json_string(&openai_calls[0].arguments),
-                "{name}"
-            );
-            continue;
-        };
-        assert_eq!(gateway.response.status_code, Some(400), "{name}");
-        let error = &recorded_body(gateway)["error"];
-        assert_eq!(error["type"], "invalid_request_error", "{name}");
-        assert!(
-            error["message"].as_str().expect("error message").contains(&message),
-            "{name}: {error}"
-        );
     }
 }
 

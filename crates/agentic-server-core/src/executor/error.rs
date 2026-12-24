@@ -236,15 +236,9 @@ impl ExecutorError {
                 StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
             }
             Self::Background(error) => error.http_status(),
+            Self::Tool(error) if error.is_request_error() => StatusCode::BAD_REQUEST,
             Self::Storage(StorageError::PreviousResponseNotFound { .. })
             | Self::ConversationLocked { .. }
-            | Self::Tool(
-                ToolError::Config(_)
-                | ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. },
-            )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
             | Self::ClientItem(_)
@@ -291,14 +285,8 @@ impl ExecutorError {
                 },
             },
             Self::Background(error) => error.error_type(),
+            Self::Tool(error) if error.is_request_error() => "invalid_request_error",
             Self::ConversationLocked { .. }
-            | Self::Tool(
-                ToolError::Config(_)
-                | ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. },
-            )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
             | Self::ClientItem(_)
@@ -415,7 +403,8 @@ impl ExecutorError {
                 error @ (ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
                 | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. }),
+                | ToolError::ToolChoiceNotFound { .. }
+                | ToolError::McpApproval(_)),
             ) => error.to_string(),
             other => other.to_string(),
         }
@@ -428,6 +417,7 @@ impl ExecutorError {
             Self::Tool(
                 ToolError::MissingOutput { .. }
                     | ToolError::UnknownCallOutput { .. }
+                    | ToolError::McpApproval(_)
                     | ToolError::FileSearch(
                         FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. }
                     )
@@ -453,7 +443,10 @@ impl ExecutorError {
                 | Self::UnsupportedValue { param: None, .. }
                 | Self::FileReferencesNotFound { .. }
                 | Self::FileSearch(FileSearchError::FileRejected { param: None, .. })
-                | Self::Tool(ToolError::FileSearch(FileSearchError::FileRejected { param: None, .. }))
+                | Self::Tool(
+                    ToolError::McpApproval(_)
+                        | ToolError::FileSearch(FileSearchError::FileRejected { param: None, .. })
+                )
                 | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
         );
         OpenAiErrorBody {

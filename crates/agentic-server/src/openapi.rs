@@ -96,6 +96,8 @@ use utoipa::OpenApi;
         agentic_core::types::io::McpToolExecutionError,
         agentic_core::types::io::McpToolExecutionErrorContent,
         agentic_core::types::io::McpListTools,
+        agentic_core::types::io::McpApprovalRequest,
+        agentic_core::types::io::McpApprovalResponse,
         agentic_core::types::io::McpListTool,
         agentic_core::types::io::ReasoningOutput,
         agentic_core::types::io::ReasoningTextContent,

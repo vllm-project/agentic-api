@@ -271,6 +271,10 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
         if self.input.has_computer_items() {
             return Some("computer items");
         }
+        // The gateway runs an approved call, and lowers a refused one, before the model reads the input.
+        if self.input.has_mcp_approval_items() {
+            return Some("MCP approval items");
+        }
         // Resolved file content comes from the gateway's file store before inference.
         if !file_references(&self.input).is_empty() {
             return Some("file_id references");

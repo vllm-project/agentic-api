@@ -1048,8 +1048,71 @@ def _record_mcp_approval(client: httpx.Client, proxy_url: str, model: str, strea
         })
 
 
+MCP_APPROVAL_GATED = {**MCP_APPROVAL_SERVER, "require_approval": "always", "allowed_tools": [MCP_APPROVAL_SEARCH]}
+
+
+def _mcp_approval_request(response: dict) -> dict:
+    """Return the single `mcp_approval_request` item of a response; stop the recording when there is none."""
+    requests = [item for item in response.get("output") or [] if item.get("type") == "mcp_approval_request"]
+    if len(requests) != 1:
+        raise RuntimeError(
+            f"expected one mcp_approval_request in response {response.get('id')}, found {len(requests)}: "
+            f"{json.dumps(response)[:1000]}"
+        )
+    return requests[0]
+
+
+def _mcp_approval_response(request_id: str, approve: bool, **extra: str) -> dict:
+    return {"type": "mcp_approval_response", "approval_request_id": request_id, "approve": approve, **extra}
+
+
+def _record_mcp_approval_resume(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record answers to MCP approval requests, resumed by `previous_response_id` and by `conversation`.
+
+    Responses API: t1 gets approval request A for a gated microsoft_docs_search call and t2 approves it with t1 as
+    `previous_response_id`; t3 gets request B and t4 denies it with a reason; t5 approves A again on top of t2, after
+    it was answered. t6 gets request C, t7 approves C on t1's chain, which does not hold it, and t8 sends C inline
+    without `previous_response_id`, its arguments changed, followed by an approval. Conversations API: t9 creates a
+    conversation, t10 gets request D in it, t11 approves D with only `conversation` set, t12 lists the conversation's
+    items and t13 approves D again. Rejected turns are kept as evidence.
+    """
+    base = {"model": model, "store": True, "stream": stream, "tools": [MCP_APPROVAL_GATED], "max_output_tokens": 4096}
+    prompt = MCP_APPROVAL_PROMPTS[MCP_APPROVAL_SEARCH]
+    approve = _mcp_approval_response
+
+    first = _observed_turn(client, proxy_url, {**base, "input": prompt})
+    request_a = _mcp_approval_request(first)
+    approved = _observed_turn(client, proxy_url, {**base, "previous_response_id": first["id"],
+                                                   "input": [approve(request_a["id"], True)]})
+    if approved.get("status") != "completed":
+        raise RuntimeError(f"approving {request_a['id']} did not complete: {json.dumps(approved)[:1000]}")
+    second = _observed_turn(client, proxy_url, {**base, "input": prompt})
+    request_b = _mcp_approval_request(second)
+    _observed_turn(client, proxy_url, {**base, "previous_response_id": second["id"],
+                                       "input": [approve(request_b["id"], False, reason="Not needed.")]})
+    _observed_turn(client, proxy_url, {**base, "previous_response_id": approved["id"],
+                                       "input": [approve(request_a["id"], True)]})
+    third = _observed_turn(client, proxy_url, {**base, "input": prompt})
+    request_c = _mcp_approval_request(third)
+    _observed_turn(client, proxy_url, {**base, "previous_response_id": first["id"],
+                                       "input": [approve(request_c["id"], True)]})
+    changed = {**request_c, "arguments": json.dumps({"query": "Azure Functions HTTP trigger"})}
+    _observed_turn(client, proxy_url, {**base, "input": [{"role": "user", "content": prompt}, changed,
+                                                         approve(request_c["id"], True)]})
+    conversation = _item_request(client, proxy_url, "POST", "/v1/conversations", body={})
+    fourth = _observed_turn(client, proxy_url, {**base, "conversation": conversation["id"], "input": prompt})
+    request_d = _mcp_approval_request(fourth)
+    _observed_turn(client, proxy_url, {**base, "conversation": conversation["id"],
+                                       "input": [approve(request_d["id"], True)]})
+    _item_request(client, proxy_url, "GET", f"/v1/conversations/{conversation['id']}/items",
+                  params={"order": "asc"})
+    _observed_turn(client, proxy_url, {**base, "conversation": conversation["id"],
+                                       "input": [approve(request_d["id"], True)]})
+
+
 MCP_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
     "mcp-approval": (_record_mcp_approval, len(MCP_APPROVAL_CASES)),
+    "mcp-approval-resume": (_record_mcp_approval_resume, 13),
 }
 
 

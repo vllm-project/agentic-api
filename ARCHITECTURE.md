@@ -1818,10 +1818,17 @@ The round decision remains in `engine.rs`, after gateway execution:
 
 | Decision | Condition and state transition |
 |---|---|
-| `RequiresClientAction` | At least one synchronous client-owned call exists. Any gateway calls from the mixed round have already executed; their internal calls/results are recorded before returning. |
+| `RequiresClientAction` | At least one synchronous client-owned call exists, or a call to an MCP tool that needs approval, which becomes an `mcp_approval_request`. Any gateway calls from the mixed round have already executed; their internal calls/results are recorded before returning. |
 | `Done` | No gateway result and no client-owned call remains, or only async client calls remain on the last permitted round or after two consecutive async-only continuations. Finalize accumulated output and usage; a multi-agent turn finishes with the calls pending. |
 | `Continue` | Gateway calls ran, or the only client calls are async (`ClientCalls`), and round budget remains. Append the upstream output plus gateway results, set `tool_choice: auto`, and infer again; pending async calls stay in the input, and `tool/async_execution.rs` adds a note after each one in the upstream copy. |
 | `Incomplete` | Gateway calls ran on the tenth round. Record the final calls/results and return `status: incomplete` instead of leaving a dangling call. |
+
+The next request answers an `mcp_approval_request` with an `mcp_approval_response`. History is the only approval state:
+`executor/mcp_approval.rs` scans the rehydrated items, whether they come from a stored response, a conversation or the
+request itself, refuses a turn that does not answer every open request once, and finds the approved calls that have not
+run.
+`AgentTurn::run_approved_calls` runs those before the first inference round, through the same scheduler, and their
+`mcp_call` items name the request in `approval_request_id`.
 
 `parallel_tool_calls` is an upstream model-generation preference, not a gateway
 scheduler switch. It is forwarded to vLLM for all supported declaration mixtures and

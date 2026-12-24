@@ -22,9 +22,7 @@ use crate::types::io::output::{
     FunctionToolCall, GatewayCallStatus, McpCall, McpCallError, McpCallStatus, McpListTool, McpListTools, OutputItem,
 };
 use crate::types::io::{FunctionTool, FunctionToolType, ResponsesInput};
-use crate::types::tools::{
-    McpApprovalMode, McpApprovalPolicy, McpDiscoveredToolParam, McpToolParam, ToolInputError, parse_input,
-};
+use crate::types::tools::{McpDiscoveredToolParam, McpToolParam, ToolInputError, parse_input};
 use crate::utils::common::{deserialize_from_str_opt, stable_name_hash};
 use crate::utils::uuid7_str;
 
@@ -307,11 +305,6 @@ impl ToolHandler for McpHandler {
             ));
         }
         if let Some(policy) = &params.require_approval {
-            if *policy == McpApprovalPolicy::Mode(McpApprovalMode::Always) {
-                return Err(ToolError::Config(
-                    "MCP require_approval supports only 'never'; approval gating is not yet supported".to_owned(),
-                ));
-            }
             policy
                 .validate()
                 .map_err(|error| ToolError::Config(error.to_string()))?;
@@ -480,19 +473,8 @@ mod tests {
             ),
             (
                 serde_json::json!({"server_label": "counter", "server_url": "http://127.0.0.1:8000/mcp",
-                    "require_approval": "always"}),
-                "MCP require_approval supports only 'never'; approval gating is not yet supported",
-            ),
-            (
-                serde_json::json!({"server_label": "counter", "server_url": "http://127.0.0.1:8000/mcp",
                     "require_approval": {"never": {"read_only": true}}}),
                 "MCP require_approval filters match tools by tool_names only; read_only is not supported",
-            ),
-            (
-                serde_json::json!({"server_label": "counter", "server_url": "http://127.0.0.1:8000/mcp",
-                    "require_approval": {"always": {"tool_names": ["increment"]},
-                        "never": {"tool_names": ["increment"]}}}),
-                "MCP require_approval lists tool 'increment' under both always and never",
             ),
         ] {
             let params = serde_json::from_value::<McpToolParam>(param).expect("MCP tool param");
@@ -504,12 +486,18 @@ mod tests {
         handler
             .validate(&unset)
             .expect("whether the server is configured is the executors' check");
-        let filtered = serde_json::from_value::<McpToolParam>(serde_json::json!({"server_label": "counter",
-            "server_url": "http://127.0.0.1:8000/mcp", "require_approval": {"never": {"tool_names": ["increment"]}}}))
-        .expect("MCP tool param");
-        handler
-            .validate(&filtered)
-            .expect("whether the filter covers the server's tools is the discovery check");
+        for policy in [
+            serde_json::json!("always"),
+            serde_json::json!({"never": {"tool_names": ["increment"]}}),
+            serde_json::json!({"always": {"tool_names": ["increment"]}, "never": {"tool_names": ["increment"]}}),
+        ] {
+            let gating = serde_json::from_value::<McpToolParam>(serde_json::json!({"server_label": "counter",
+                "server_url": "http://127.0.0.1:8000/mcp", "require_approval": policy}))
+            .expect("MCP tool param");
+            handler
+                .validate(&gating)
+                .expect("whether the request can wait for an approval is not the declaration's check");
+        }
     }
 
     #[test]

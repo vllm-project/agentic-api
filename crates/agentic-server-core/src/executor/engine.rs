@@ -148,6 +148,11 @@ impl<'a> SingleAgentRun<'a> {
     }
 
     async fn run(mut self) -> ExecutorResult<(ResponsePayload, Option<ToolSearchMetadata>)> {
+        let approved = self
+            .root
+            .run_approved_calls(self.output.len(), &self.response_budget)
+            .await?;
+        self.output.extend(approved);
         loop {
             self.rounds.begin_round();
             let RoundResult { mut payload, decision } =

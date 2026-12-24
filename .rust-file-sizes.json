@@ -3,7 +3,7 @@
   "baseline": {
     "crates/agentic-server-core/src/tool/registry.rs": 515,
     "crates/agentic-server-core/src/tool/tool_search.rs": 1015,
-    "crates/agentic-server-core/src/types/io/output.rs": 1015,
+    "crates/agentic-server-core/src/types/io/output.rs": 981,
     "crates/agentic-server/src/auth.rs": 714
   },
   "exceptions": {
@@ -18,10 +18,6 @@
     "crates/agentic-server-core/src/tool/tool_search.rs": {
       "limit": 1020,
       "reason": "Its exhaustive ResponsesTool matches name the client-executed computer declaration, which tool search neither searches nor defers, as they name shell."
-    },
-    "crates/agentic-server-core/src/types/io/output.rs": {
-      "limit": 1023,
-      "reason": "The computer_call output item joins OutputItem and its exhaustive attribution accessors and schema; its event conversion lives in output/computer_call.rs."
     }
   },
   "generated": {}

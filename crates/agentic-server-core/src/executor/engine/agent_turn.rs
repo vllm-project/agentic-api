@@ -5,6 +5,7 @@
 //! pipeline. The pipeline owns ingestion, not tool-loop or agent-tree decisions.
 //! These steps neither spawn agents nor finalize/persist a public response.
 
+mod approvals;
 mod hosted_search;
 mod round_policy;
 
@@ -71,6 +72,7 @@ pub(super) async fn build_tool_registry(
         .include
         .as_ref()
         .is_some_and(|include| include.iter().any(|field| field == "file_search_call.results"));
+    executors.mcp_approvals = !agent.is_streaming() && !agent.request.enriched_request.multi_agent_enabled();
     let history = history.unwrap_or(&agent.request.enriched_request.input);
     let mut registry: ToolRegistry = match agent.request.enriched_request.tools.as_mut() {
         Some(tools) => {

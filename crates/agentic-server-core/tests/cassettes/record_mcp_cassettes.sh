@@ -11,11 +11,13 @@
 #   Blocking happy path:
 #     5. call say_hello successfully
 #
-# MCP_RECORD_CASE=approval records the `mcp-approval` items scenario of
-# record_cassette.py instead: one non-streaming turn per `require_approval`
-# form against the public Microsoft Learn MCP server, so no counter server is
-# needed. Every turn is kept, including the ones a provider rejects; only the
-# "never" turn must complete. The gateway must allow learn.microsoft.com
+# MCP_RECORD_CASE=approval records two items scenarios of record_cassette.py
+# instead, against the public Microsoft Learn MCP server, so no counter server
+# is needed: `mcp-approval`, one non-streaming turn per `require_approval` form,
+# and `mcp-approval-resume`, the answers to approval requests through
+# `previous_response_id` and `conversation`. Every turn is kept, including the
+# ones a provider rejects; only the first turn of each must complete. The
+# gateway must allow learn.microsoft.com
 # (AGENTIC_MCP_ALLOWED_HOSTS=learn.microsoft.com).
 #
 # MCP resources are intentionally not recorded here. Agentic API implements
@@ -290,17 +292,19 @@ record_approval_case() {
   local endpoint_flag="$2"
   local endpoint="$3"
   local model="$4"
-  local output="$5"
+  local scenario="$5"
+  local turns="$6"
+  local output="$7"
   local temporary_output
 
-  bold "$provider MCP cassette — require_approval forms (Microsoft Learn MCP)"
+  bold "$provider MCP cassette — $scenario (Microsoft Learn MCP)"
   bold "Endpoint: $endpoint"
   bold "Model:    $model"
   temporary_output="$(mktemp "$BASE_DIR/.mcp-cassette.XXXXXX")"
   if ! python "$SCRIPTS_DIR/record_cassette.py" \
       --mode items \
-      --items-scenario mcp-approval \
-      --turns 8 \
+      --items-scenario "$scenario" \
+      --turns "$turns" \
       --no-stream \
       --model "$model" \
       "$endpoint_flag" "$endpoint" \
@@ -309,20 +313,20 @@ record_approval_case() {
     rm -f -- "$temporary_output"
     return 1
   fi
-  if ! python - "$temporary_output" <<'PY'
+  if ! python - "$temporary_output" "$turns" <<'PY'
 import sys
 from pathlib import Path
 
 import yaml
 
-path = Path(sys.argv[1])
+path, expected = Path(sys.argv[1]), int(sys.argv[2])
 turns = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("turns") or []
-if len(turns) != 8:
-    raise SystemExit(f"ERROR: expected 8 recorded turns in {path}, found {len(turns)}")
+if len(turns) != expected:
+    raise SystemExit(f"ERROR: expected {expected} recorded turns in {path}, found {len(turns)}")
 first = turns[0].get("response") or {}
 body = first.get("body") or {}
 if first.get("status_code") != 200 or not isinstance(body, dict) or body.get("status") != "completed":
-    raise SystemExit(f"ERROR: the require_approval \"never\" turn did not complete: {body}")
+    raise SystemExit(f"ERROR: the first turn did not complete: {body}")
 PY
   then
     rm -f -- "$temporary_output"
@@ -339,14 +343,18 @@ if [[ "$MCP_RECORD_CASE" == "approval" ]]; then
     exit 1
   fi
   mkdir -p "$BASE_DIR"
-  if [[ "$MCP_RECORD_SET" == "openai" || "$MCP_RECORD_SET" == "all" ]]; then
-    record_approval_case OpenAI --openai https://api.openai.com "$OPENAI_MODEL" \
-      "$BASE_DIR/mcp-approval-openai-${OPENAI_MODEL_SLUG}-nonstreaming.yaml"
-  fi
-  if [[ "$MCP_RECORD_SET" == "gateway" || "$MCP_RECORD_SET" == "all" ]]; then
-    record_approval_case Gateway --gateway "$GATEWAY_URL" "$MODEL" \
-      "$BASE_DIR/mcp-approval-gateway-${MODEL_SLUG}-nonstreaming.yaml"
-  fi
+  for scenario_turns in mcp-approval:8 mcp-approval-resume:13; do
+    scenario="${scenario_turns%:*}"
+    turns="${scenario_turns#*:}"
+    if [[ "$MCP_RECORD_SET" == "openai" || "$MCP_RECORD_SET" == "all" ]]; then
+      record_approval_case OpenAI --openai https://api.openai.com "$OPENAI_MODEL" "$scenario" "$turns" \
+        "$BASE_DIR/${scenario}-openai-${OPENAI_MODEL_SLUG}-nonstreaming.yaml"
+    fi
+    if [[ "$MCP_RECORD_SET" == "gateway" || "$MCP_RECORD_SET" == "all" ]]; then
+      record_approval_case Gateway --gateway "$GATEWAY_URL" "$MODEL" "$scenario" "$turns" \
+        "$BASE_DIR/${scenario}-gateway-${MODEL_SLUG}-nonstreaming.yaml"
+    fi
+  done
   exit 0
 elif [[ "$MCP_RECORD_CASE" != "counter" ]]; then
   echo "ERROR: MCP_RECORD_CASE must be counter or approval" >&2
