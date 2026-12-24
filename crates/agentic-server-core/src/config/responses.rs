@@ -1,5 +1,7 @@
 //! Responses resource limits and operator-configured upstream capabilities.
 
+use std::time::Duration;
+
 use super::BackgroundConfig;
 use crate::error::Error;
 
@@ -14,6 +16,7 @@ pub const MAX_RETAINED_RESPONSE_BYTES_ENV: &str = "AGENTIC_MAX_RETAINED_RESPONSE
 pub const MAX_UPSTREAM_JSON_BYTES_ENV: &str = "AGENTIC_MAX_UPSTREAM_JSON_BYTES";
 pub const MAX_UPSTREAM_SSE_LINE_BYTES_ENV: &str = "AGENTIC_MAX_UPSTREAM_SSE_LINE_BYTES";
 pub const MAX_STREAM_EVENT_BYTES_ENV: &str = "AGENTIC_MAX_STREAM_EVENT_BYTES";
+pub const UPSTREAM_JSON_TIMEOUT_SECONDS_ENV: &str = "AGENTIC_UPSTREAM_JSON_TIMEOUT_SECONDS";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResponsesConfig {
@@ -23,6 +26,8 @@ pub struct ResponsesConfig {
     pub max_upstream_json_bytes: usize,
     pub max_upstream_sse_line_bytes: usize,
     pub max_stream_event_bytes: usize,
+    /// Bound on one non-streaming upstream round: send, headers, and body. Zero disables it.
+    pub upstream_json_timeout: Duration,
     pub background: BackgroundConfig,
 }
 
@@ -34,6 +39,7 @@ impl Default for ResponsesConfig {
             max_upstream_json_bytes: DEFAULT_MAX_UPSTREAM_JSON_BYTES,
             max_upstream_sse_line_bytes: DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES,
             max_stream_event_bytes: DEFAULT_MAX_STREAM_EVENT_BYTES,
+            upstream_json_timeout: Duration::ZERO,
             background: BackgroundConfig::default(),
         }
     }

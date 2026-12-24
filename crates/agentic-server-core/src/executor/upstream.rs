@@ -191,6 +191,7 @@ pub(super) async fn fetch_blocking_payload(
         &exec_ctx.client,
         auth,
         exec_ctx.responses_config.max_upstream_json_bytes,
+        exec_ctx.responses_config.upstream_json_timeout,
     )
     .await?;
     agent.run_with_json_body(
@@ -325,6 +326,7 @@ pub(super) mod tests {
     use crate::types::io::ResponsesInput;
     use crate::types::request_response::RequestPayload;
     use serde_json::Value;
+    use std::time::Duration;
 
     #[tokio::test]
     async fn agent_guidance_is_last_and_never_mutates_canonical_history() {
@@ -1386,6 +1388,41 @@ pub(super) mod tests {
             error,
             ExecutorError::ResourceLimitExceeded {
                 limit: ResourceLimit::UpstreamJsonBody,
+                ..
+            }
+        ));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn upstream_json_timeout_bounds_a_blocking_round() {
+        let app = axum::Router::new().route(
+            "/v1/responses",
+            axum::routing::post(std::future::pending::<&'static str>),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
+        let mut exec_ctx = TestContext::new(format!("http://{address}"))
+            .client(Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()))
+            .build()
+            .await;
+        exec_ctx.responses_config.upstream_json_timeout = Duration::from_millis(100);
+
+        let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
+        let error = tokio::time::timeout(
+            Duration::from_secs(3),
+            fetch_blocking_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), None),
+        )
+        .await
+        .expect("upstream_json_timeout must end the round")
+        .expect_err("a stalled round must fail");
+        assert!(matches!(
+            error,
+            ExecutorError::LLMTransport {
+                status: http::StatusCode::GATEWAY_TIMEOUT,
                 ..
             }
         ));

@@ -11,10 +11,15 @@ All notable changes to Agentic API are documented here.
 - Responses stored by earlier versions with `allowed_tools` entries still continue. A response stored by this version
   may hold an entry such as `{"type":"shell"}`, which an earlier version cannot read, so roll back only with fresh
   response storage or after those responses expire.
+- `agentic_core`'s `ResponsesConfig` gains `upstream_json_timeout`; struct literals must set it or use
+  `..ResponsesConfig::default()`.
 
 ### Added
 
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+- `[responses] upstream_json_timeout_seconds` (`AGENTIC_UPSTREAM_JSON_TIMEOUT_SECONDS`) puts an opt-in limit on one
+  non-streaming upstream round. A successful response's send, headers and body share one deadline, and a round past it
+  fails with `LLM timeout` (`504` on a non-streaming request). The default, 0, keeps today's unbounded behavior (#654).
 - Responses accepts the client-executed `computer` tool (#676). The model receives a `computer` function, its call is
   returned as a `computer_call`, and the client answers with a `computer_call_output` screenshot. `tool_choice` and
   `allowed_tools` accept `{"type":"computer"}`. `multi_agent` requests reject the tool. In `agentic_core`,
