@@ -1,4 +1,5 @@
 mod client_action;
+mod history;
 mod hosted_search;
 mod mcp_listing;
 
@@ -57,6 +58,7 @@ pub enum ToolType {
     WebFetch,
     FileSearch,
     CodeInterpreter,
+    History,
 }
 
 impl ToolType {
@@ -74,6 +76,7 @@ impl ToolType {
             Self::WebFetch => "web fetch tool",
             Self::FileSearch => "file search tool",
             Self::CodeInterpreter => "code interpreter tool",
+            Self::History => "history tool",
         }
     }
 
@@ -473,19 +476,8 @@ impl ToolRegistry {
         let entry = self.entries.get(TOOL_SEARCH_NAME).ok_or_else(|| {
             ToolError::Config("prepared tool-search declaration is missing from the private registry".to_owned())
         })?;
-        let valid = match entry.tool_type {
-            ToolType::ToolSearch => matches!(entry.ownership, ToolOwnership::Client | ToolOwnership::Gateway(Some(_))),
-            ToolType::Function
-            | ToolType::Custom
-            | ToolType::Shell
-            | ToolType::Computer
-            | ToolType::CodexNamespace
-            | ToolType::Mcp
-            | ToolType::WebSearch
-            | ToolType::WebFetch
-            | ToolType::FileSearch
-            | ToolType::CodeInterpreter => false,
-        };
+        let valid = entry.tool_type == ToolType::ToolSearch
+            && matches!(entry.ownership, ToolOwnership::Client | ToolOwnership::Gateway(Some(_)));
         if !valid {
             return Err(ToolError::Config(
                 "prepared tool-search declaration has invalid private registry ownership".to_owned(),

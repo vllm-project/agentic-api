@@ -1,5 +1,7 @@
 //! Managed Sessions use the same execution and canonical history as Responses.
 mod common;
+#[path = "agent_sessions_test/history_stores.rs"]
+mod history_stores;
 #[path = "../../agentic-server-core/tests/support/mod.rs"]
 mod support;
 
@@ -211,7 +213,7 @@ async fn lifecycle_continuation_and_history_share_responses_storage() {
     assert_eq!(data[3]["content"][0]["text"], "violet");
     assert_ne!(data[0]["turn_id"], data[2]["turn_id"]);
     assert_item_pagination(&client, &path, data).await;
-    assert_session_storage(directory.path(), id).await;
+    assert_session_storage(directory.path(), id, 4).await;
     let requests = model.request_bodies().await;
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[1]["input"].as_array().unwrap().len(), 3, "{}", requests[1]);
@@ -261,7 +263,7 @@ async fn lifecycle_continuation_and_history_share_responses_storage() {
     server.abort();
 }
 
-async fn assert_session_storage(directory: &Path, session: &str) {
+async fn assert_session_storage(directory: &Path, session: &str, item_count: i64) {
     let pool = create_pool_with_schema(Some(&format!("sqlite://{}", directory.join("sessions.db").display())))
         .await
         .unwrap();
@@ -270,7 +272,7 @@ async fn assert_session_storage(directory: &Path, session: &str) {
         .fetch_all(pool.as_ref())
         .await
         .unwrap();
-    assert_eq!(sequences, vec![0, 1, 2, 3]);
+    assert_eq!(sequences, (0..item_count).collect::<Vec<_>>());
     let metadata: Vec<String> = sqlx::query_scalar(
         "SELECT execution_metadata FROM agent_session_turns WHERE session_id = $1 ORDER BY created_at, id",
     )
@@ -412,6 +414,9 @@ async fn sessions_routes_require_configured_authentication() {
     let (url, server) = spawn_gateway(state).await;
     let anonymous = reqwest::Client::new();
     for path in [
+        "/v1/agents/history_stores".to_owned(),
+        "/v1/agents/history_stores/histstore_missing".to_owned(),
+        "/v1/agents/history_stores/histstore_missing/sessions".to_owned(),
         PATH.to_owned(),
         format!("{PATH}/sess_missing"),
         format!("{PATH}/sess_missing/events"),
@@ -428,11 +433,15 @@ async fn sessions_routes_require_configured_authentication() {
 }
 
 fn function_response() -> MockResponse {
-    let call = json!({"id":"fc_weather", "type":"function_call", "call_id":"call_weather", "name":"get_weather", "arguments":"{\"city\":\"Paris\"}", "status":"completed"});
+    named_function_response("fc_weather", "call_weather", "get_weather", r#"{"city":"Paris"}"#)
+}
+
+fn named_function_response(id: &str, call_id: &str, name: &str, arguments: &str) -> MockResponse {
+    let call = json!({"id":id, "type":"function_call", "call_id":call_id, "name":name, "arguments":arguments, "status":"completed"});
     let events = [
         json!({"type":"response.created", "response":{"id":"resp_tool", "status":"in_progress"}}),
-        json!({"type":"response.output_item.added", "output_index":0, "item":{ "id":"fc_weather", "type":"function_call", "call_id":"call_weather", "name":"get_weather", "arguments":"", "status":"in_progress"}}),
-        json!({"type":"response.function_call_arguments.delta", "output_index":0, "item_id":"fc_weather", "delta":"{\"city\":\"Paris\"}"}),
+        json!({"type":"response.output_item.added", "output_index":0, "item":{ "id":id, "type":"function_call", "call_id":call_id, "name":name, "arguments":"", "status":"in_progress"}}),
+        json!({"type":"response.function_call_arguments.delta", "output_index":0, "item_id":id, "delta":arguments}),
         json!({"type":"response.output_item.done", "output_index":0, "item":call}),
         json!({"type":"response.completed", "response":{"id":"resp_tool", "status":"completed", "output":[call]}}),
     ];

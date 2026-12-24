@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod events;
+pub mod history;
 mod initial;
 pub mod items;
 pub mod message;

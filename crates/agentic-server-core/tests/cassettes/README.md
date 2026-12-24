@@ -1617,7 +1617,7 @@ memory until it completes, without creating temporary files. Successful captures
 preserving the group's other scenarios. Each turn carries a `scenario` label alongside its
 captured request and response; `filename: tN` numbers requests within the combined file.
 
-There are five groups, each with an OpenAI and gateway YAML:
+Each group has a separate output path for each provider.
 
 | Group | Scenarios |
 | --- | --- |
@@ -1626,6 +1626,21 @@ There are five groups, each with an OpenAI and gateway YAML:
 | `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
 | `validation` | validation |
 | `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
+| `history-stores` | history-stores, history-retrieval |
+
+Use an isolated project and database for the history scenarios. The recorder lists
+stores and stops before saving a page with unrelated resources. It probes metadata
+replacement, cursor handling, membership changes, source retention, cross-session
+references and follow-up turns. It also requests a mixed tool turn and records
+whether the provider accepts multi-agent configuration. Inspect actual tool calls
+and results in each capture, including the public IDs before and after continuation.
+An accepted request alone does not demonstrate retrieval. For a focused run, pass
+`--group history-stores` instead of `--scenario all` to both commands.
+After recording both providers, run
+`python crates/agentic-server-core/tests/cassettes/validate_agent_history.py`.
+It fails on missing captures, changed status codes, missing calls and broken public
+references. Inspect differences against the original traffic before revising the
+gateway. The mixed and multi-agent probes still require review of tool attribution.
 
 ```bash
 # OPENAI_API_KEY must be set in the environment.
@@ -1634,7 +1649,7 @@ python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
   --provider gateway --base-url http://localhost:9026 --model Qwen/Qwen2.5-7B-Instruct --scenario all
 ```
 
-`--scenario all` records all twenty-one scenarios. Use `--group tools` to refresh all tool
+`--scenario all` records all scenario groups. Use `--group tools` to refresh all tool
 cases or `--scenario mcp` to refresh only MCP within `sessions-tools-PROVIDER.yaml`.
 Web search requires the gateway's configured search
 provider credentials; MCP uses the public OpenAI developer documentation server and the tiktoken server from the

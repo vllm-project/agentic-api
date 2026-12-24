@@ -13,6 +13,7 @@ use crate::executor::telemetry::metrics::Stage;
 use crate::storage::models::background::Claim;
 use crate::storage::{BackgroundStatus, FinishedTurn, QueuedTurn, ResponseMetadata, StorageError};
 use crate::tool::{ToolSearchMetadata, ToolSearchState};
+use crate::types::agent_sessions::SessionItem;
 use crate::types::agent_sessions::SessionTurnIdentity;
 use crate::types::event::ResponseStatus;
 use crate::types::io::InOutItem;
@@ -130,7 +131,7 @@ async fn write_turn(
                 "session persistence identity does not match the request".into(),
             ));
         }
-        let items = turn_items(&mut ctx, &payload.output, None);
+        let items = SessionItem::order_turn(turn_items(&mut ctx, &payload.output, None));
         return exec_ctx.agent_sessions.persist(identity, &items, &metadata).await;
     }
     if let TurnOutput::Background(payload, run) = output {

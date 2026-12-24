@@ -1,3 +1,5 @@
+mod history_stores;
+
 use super::*;
 use crate::storage::types::agent_session::Admission;
 use crate::storage::{DbPool, create_pool_with_schema};
@@ -118,8 +120,16 @@ async fn terminal_queue_contract(pool: Arc<DbPool>) {
             })
             .collect();
         assert_eq!(messages, ["first queued message", "second queued message"]);
-        handler.store.discard("owner", &session.id).await.unwrap();
+        discard_session(&handler, &session).await;
     }
+}
+
+async fn discard_session(handler: &AgentSessionHandler, session: &SessionResource) {
+    handler
+        .store
+        .discard("owner", &session.id, &Enrollment::default())
+        .await
+        .unwrap();
 }
 
 /// `OpenAI` holds a message sent while calls wait for results and adds it after them (requires-action cassette). The
@@ -215,7 +225,11 @@ async fn waiting_session(handler: &AgentSessionHandler) -> (SessionResource, Ses
         })
         .into();
     session.required_actions = calls.iter().filter_map(SessionItem::required_action).collect();
-    handler.store.create("owner", &session, &turn, &[]).await.unwrap();
+    handler
+        .store
+        .create("owner", &session, &turn, &[], &Enrollment::default())
+        .await
+        .unwrap();
     let channel = handler.runtime.channel(&session.id, 1024 * 1024);
     handler.append_input("owner", &turn, calls, &channel).await.unwrap();
     (session, turn)

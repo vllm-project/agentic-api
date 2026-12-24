@@ -2,8 +2,8 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 98;
-pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 32;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 106;
+pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 36;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
 pub(super) async fn postgres_required_schema_column_count<'e, E>(executor: E) -> DbResult<i64>
@@ -26,6 +26,10 @@ where
                  ('message_threads', 'c', 'CHECK ((state = ANY (ARRAY[''ready''::text, ''in_flight''::text, ''consumed''::text])))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''consumed''::text) AND (checkpoint IS NULL)) OR ((state <> ''consumed''::text) AND (checkpoint IS NOT NULL))))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''in_flight''::text) AND (lease_token IS NOT NULL)) OR ((state <> ''in_flight''::text) AND (lease_token IS NULL))))'), \
+                 ('agent_history_stores', 'p', 'PRIMARY KEY (tenant_id, id)'), \
+                 ('agent_history_store_sessions', 'p', 'PRIMARY KEY (tenant_id, store_id, session_id)'), \
+                 ('agent_history_store_sessions', 'f', 'FOREIGN KEY (tenant_id, store_id) REFERENCES agent_history_stores(tenant_id, id) ON DELETE CASCADE'), \
+                 ('agent_history_store_sessions', 'f', 'FOREIGN KEY (tenant_id, session_id) REFERENCES agent_sessions(tenant_id, id) ON DELETE CASCADE'), \
                  ('agent_sessions', 'p', 'PRIMARY KEY (id)'), \
                  ('agent_session_turns', 'p', 'PRIMARY KEY (id)'), \
                  ('agent_session_turns', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
@@ -138,6 +142,14 @@ pub(super) fn validate_supervisor_schema(
 
 const REQUIRED_COLUMN_QUERY: &str = "WITH required(table_name, column_name, data_type, is_nullable) AS ( \
              VALUES \
+                 ('agent_history_stores', 'tenant_id', 'text', 'NO'), \
+                 ('agent_history_stores', 'id', 'text', 'NO'), \
+                 ('agent_history_stores', 'created_at', 'bigint', 'NO'), \
+                 ('agent_history_stores', 'name', 'text', 'YES'), \
+                 ('agent_history_stores', 'metadata', 'text', 'YES'), \
+                 ('agent_history_store_sessions', 'tenant_id', 'text', 'NO'), \
+                 ('agent_history_store_sessions', 'store_id', 'text', 'NO'), \
+                 ('agent_history_store_sessions', 'session_id', 'text', 'NO'), \
                  ('agent_sessions', 'id', 'text', 'NO'), \
                  ('agent_sessions', 'tenant_id', 'text', 'NO'), \
                  ('agent_sessions', 'created_at', 'bigint', 'NO'), \

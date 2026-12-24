@@ -116,6 +116,8 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
                 return Err(sqlx::Error::Configuration("SQLite persistence is read-only".into()));
             }
             for statement in [
+                "SELECT tenant_id, id, created_at, name, metadata FROM agent_history_stores LIMIT 0",
+                "SELECT tenant_id, store_id, session_id FROM agent_history_store_sessions LIMIT 0",
                 "SELECT id, tenant_id, agent_id, agent_settings, created_at, last_active_at, revision, deleted, status, metadata, required_actions, error, usage, execution_owner, lease_expires_at FROM agent_sessions LIMIT 0",
                 "SELECT id, session_id, agent_id, created_at, started_at, completed_at, status, error, usage, execution_metadata FROM agent_session_turns LIMIT 0",
                 "SELECT id, session_id, request_key, payload, held, cancel_turn_id FROM agent_session_requests LIMIT 0",
@@ -142,6 +144,13 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
 
 const REQUIRED_PRIVILEGES_QUERY: &str = "WITH required(table_name, privilege) AS ( \
                      VALUES \
+                         ('agent_history_stores', 'SELECT'), \
+                         ('agent_history_stores', 'INSERT'), \
+                         ('agent_history_stores', 'UPDATE'), \
+                         ('agent_history_stores', 'DELETE'), \
+                         ('agent_history_store_sessions', 'SELECT'), \
+                         ('agent_history_store_sessions', 'INSERT'), \
+                         ('agent_history_store_sessions', 'DELETE'), \
                          ('agent_sessions', 'SELECT'), \
                          ('agent_sessions', 'INSERT'), \
                          ('agent_sessions', 'UPDATE'), \
@@ -189,7 +198,7 @@ const REQUIRED_PRIVILEGES_QUERY: &str = "WITH required(table_name, privilege) AS
                          ('file_search_vec_map', 'DELETE') \
                  ) \
                  SELECT current_setting('transaction_read_only') = 'off' \
-                    AND COUNT(table_relation.oid) = 45 \
+                    AND COUNT(table_relation.oid) = 52 \
                     AND COALESCE(BOOL_AND( \
                         has_table_privilege(current_user, table_relation.oid, required.privilege) \
                     ), false) \

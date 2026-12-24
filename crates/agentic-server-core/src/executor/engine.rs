@@ -45,7 +45,7 @@ use crate::executor::telemetry::Api;
 use crate::executor::telemetry::metrics::RoundCounter;
 use crate::executor::telemetry::stages::CompactionTrigger;
 use crate::tool::{McpDiscoveryState, ToolSearchMetadata, ToolSearchState};
-use crate::types::agent_sessions::SessionTurnIdentity;
+use crate::types::agent_sessions::{SessionItem, SessionTurnIdentity};
 #[cfg(test)]
 use crate::types::io::ResponsesInput;
 use crate::types::io::{OutputItem, ResponseUsage};
@@ -269,6 +269,9 @@ async fn run_blocking(
     let (ctx, mut payload, tool_search_metadata) =
         execute_prepared(ctx, tool_search_state, exec_ctx, auth, relay).await?;
 
+    // Persist both halves of a hosted call. The session scheduler only needs calls still awaiting the client.
+    let answered =
+        matches!(target, TurnTarget::AgentSession(_)).then(|| SessionItem::answered_calls(&ctx.new_input_items));
     let output = match target {
         TurnTarget::Background(run) => {
             run.apply(&mut payload);
@@ -278,6 +281,11 @@ async fn run_blocking(
         TurnTarget::AgentSession(identity) => TurnOutput::AgentSession(&payload, identity),
     };
     Box::pin(persist(ctx, output, tool_search_metadata, exec_ctx)).await?;
+    if let Some(answered) = answered {
+        payload
+            .output
+            .retain(|item| !matches!(item, OutputItem::FunctionCall(call) if answered.contains(&call.call_id)));
+    }
 
     Ok(payload)
 }

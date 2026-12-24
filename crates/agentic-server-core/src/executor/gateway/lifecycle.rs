@@ -260,6 +260,14 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
             | OutputItem::ComputerCall(_)
             | OutputItem::ToolSearchCall(_)
             | OutputItem::ToolSearchOutput(_) => None,
+            OutputItem::FunctionCall(_)
+                if results
+                    .get(index)
+                    .and_then(GatewayPublicOutputSource::function_output)
+                    .is_some() =>
+            {
+                None
+            }
             OutputItem::Message(_)
             | OutputItem::FunctionCall(_)
             | OutputItem::CustomToolCall(_)
@@ -292,6 +300,11 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
         }
         let mut done_event = item_done_frame(public_output, u64::from(output_index))?;
         relay.emit_local(&mut done_event).await?;
+        if let OutputItem::FunctionCall(call) = public_output
+            && let Some(output) = results.get(index).and_then(GatewayPublicOutputSource::function_output)
+        {
+            relay.complete_function(output_index, call, output)?;
+        }
         if let Some(follow_up) = &plan.follow_up_output {
             emit_follow_up_events(output_index.saturating_add(1), follow_up, relay).await?;
         }

@@ -142,10 +142,10 @@ impl SessionItem {
     }
 
     /// Call IDs that have a function call output among `items`.
-    pub(crate) fn answered_calls<'a>(items: impl IntoIterator<Item = &'a Self>) -> HashSet<String> {
+    pub(crate) fn answered_calls<'a>(items: impl IntoIterator<Item = &'a InOutItem>) -> HashSet<String> {
         items
             .into_iter()
-            .filter_map(|item| match &item.data {
+            .filter_map(|item| match item {
                 InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(output.call_id.clone()),
                 _ => None,
             })
@@ -175,6 +175,7 @@ impl SessionItem {
             InOutItem::Output(output) => Self::from_output(output, turn_id),
             InOutItem::Input(InputItem::Message(message)) => Self::from_message(message, turn_id).map(Some),
             InOutItem::Input(InputItem::FunctionCallOutput(mut result)) => {
+                result.call_id = execution_id(&result.call_id);
                 let id = result.id.get_or_insert_with(|| uuid7_str("fco_")).clone();
                 Ok(Some(Self {
                     id,
@@ -226,4 +227,32 @@ fn tool_output(output: Option<ToolCallOutput>) -> Result<ToolCallOutput, Session
         }
     }
     Ok(output)
+}
+
+impl SessionItem {
+    /// The engine collects new inputs before outputs. Put hosted answers next to
+    /// their matching calls while leaving client-provided input in its original order.
+    pub(crate) fn order_turn(mut items: Vec<InOutItem>) -> Vec<InOutItem> {
+        let Some(first_output) = items.iter().position(|item| matches!(item, InOutItem::Output(_))) else {
+            return items;
+        };
+        if first_output == 0 {
+            return items;
+        }
+        let mut ordered = Vec::with_capacity(items.len());
+        for output in items.split_off(first_output) {
+            let answer = match &output {
+                InOutItem::Output(OutputItem::FunctionCall(call)) => items.iter().position(|item| {
+                    matches!(item, InOutItem::Input(InputItem::FunctionCallOutput(result)) if call.call_id == result.call_id)
+                }),
+                _ => None,
+            };
+            ordered.push(output);
+            if let Some(index) = answer {
+                ordered.push(items.remove(index));
+            }
+        }
+        items.extend(ordered);
+        items
+    }
 }

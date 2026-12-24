@@ -80,16 +80,22 @@ pub(crate) async fn update_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSession)
     Ok(changed.rows_affected() == 1)
 }
 
+#[cfg(test)]
 pub(crate) async fn discard(pool: &DbPool, id: &str, tenant: &str) -> DbResult<()> {
     let mut tx = pool.begin().await?;
+    discard_in_tx(&mut tx, id, tenant).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(crate) async fn discard_in_tx(tx: &mut DbTransaction<'_>, id: &str, tenant: &str) -> DbResult<()> {
     sqlx::query("DELETE FROM items WHERE session_id = $1 AND EXISTS (SELECT 1 FROM agent_sessions WHERE id = $1 AND tenant_id = $2)")
-        .bind(id).bind(tenant).execute(&mut *tx).await?;
+        .bind(id).bind(tenant).execute(&mut **tx).await?;
     sqlx::query("DELETE FROM agent_sessions WHERE id = $1 AND tenant_id = $2")
         .bind(id)
         .bind(tenant)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    tx.commit().await?;
     Ok(())
 }
 

@@ -1,6 +1,8 @@
+use super::agent_sessions::history::HistoryAccess;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -80,6 +82,9 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     /// Internal Agents history address, set after session authorization. Not a Responses API parameter.
     #[serde(skip)]
     pub session_id: Option<String>,
+    /// Granted only by an admitted Sessions turn, never by a model or a Responses request.
+    #[serde(skip)]
+    pub history_access: Option<Arc<HistoryAccess>>,
     pub tools: Option<Vec<ResponsesTool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
@@ -319,6 +324,7 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             previous_response_id: self.previous_response_id,
             conversation: self.conversation,
             session_id: self.session_id,
+            history_access: self.history_access,
             tools: self.tools,
             tool_choice: self.tool_choice,
             stream: self.stream,

@@ -17,7 +17,7 @@ use tracing::Instrument as _;
 use crate::executor::compaction::maybe_compact_context;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::gateway::{
-    BuiltInToolCallBudget, GatewayCallResult, GatewayScheduler, emit_gateway_start_events,
+    BuiltInToolCallBudget, GatewayCallResult, GatewayPublicOutputSource, GatewayScheduler, emit_gateway_start_events,
     execute_and_emit_output_calls, public_output_items, relay_round_events,
 };
 use crate::executor::pipeline::AgentPipeline;
@@ -28,7 +28,7 @@ use crate::executor::telemetry::metrics::Stage;
 use crate::executor::telemetry::stages::inference_round;
 use crate::executor::upstream::{fetch_blocking_payload, fetch_stream_payload};
 use crate::tool::{ToolRegistry, record_discovered_mcp_tools, responses_declarations};
-use crate::types::io::{OutputItem, ResponseUsage, ResponsesInput};
+use crate::types::io::{InputItem, OutputItem, ResponseUsage, ResponsesInput};
 use crate::types::request_response::ResponsePayload;
 
 /// Outcome of inspecting one inference round's output, deciding whether the
@@ -93,6 +93,9 @@ pub(super) async fn build_tool_registry(
         }
         None => ToolRegistry::default(),
     };
+    if let Some(access) = &agent.request.original_request.history_access {
+        exec_ctx.agent_sessions.bind_history(&mut registry, access)?;
+    }
     registry.cache_listed_mcp_tools(history);
     hosted_search::attach_tool_search(agent, &mut registry)?;
     Ok(registry)
@@ -408,6 +411,14 @@ impl<'a> AgentTurn<'a> {
     /// Give the model each built-in tool's output; history keeps the public output items.
     fn record_gateway_results(&mut self, results: Vec<GatewayCallResult>) {
         for result in results {
+            if self.pipeline.request.original_request.session_id.is_some()
+                && let Some(output) = result.function_output()
+            {
+                self.pipeline
+                    .request
+                    .new_input_items
+                    .push(InputItem::FunctionCallOutput(output.clone()).into());
+            }
             self.pipeline.request.enriched_request.input.extend(result.input);
         }
     }

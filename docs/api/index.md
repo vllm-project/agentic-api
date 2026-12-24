@@ -1,7 +1,8 @@
 # API Reference
 
 See [Agents sessions](agent-sessions.md) for managed conversation sessions, live events,
-client-tool continuation, and saved turn history.
+client-tool continuation, and saved turn history. [History stores](agent-sessions.md#history-stores)
+let an agent find the original message in another enrolled session.
 
 See [Files, vector stores, and file search](file-search.md) for document ingestion,
 retrieval, and the Responses `file_search` built-in tool.
