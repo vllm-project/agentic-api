@@ -343,6 +343,7 @@ pub enum WebSearchProviderKind {
     Serply,
     Keenable,
     Sofya,
+    Specstream,
 }
 
 impl WebSearchProviderKind {
@@ -355,6 +356,7 @@ impl WebSearchProviderKind {
         Self::Serply,
         Self::Keenable,
         Self::Sofya,
+        Self::Specstream,
     ];
 
     /// Environment variable that conventionally carries this provider's API key.
@@ -368,6 +370,7 @@ impl WebSearchProviderKind {
             Self::Serply => "SERPLY_API_KEY",
             Self::Keenable => "KEENABLE_API_KEY",
             Self::Sofya => "SOFYA_API_KEY",
+            Self::Specstream => "SPECSTREAM_API_KEY",
         }
     }
 
@@ -384,18 +387,25 @@ impl WebSearchProviderKind {
             Self::Serply => Some("https://api.serply.io"),
             Self::Keenable => Some("https://api.keenable.ai"),
             Self::Sofya => Some("https://sofya.co"),
+            Self::Specstream => Some("https://api.specstream.ai"),
         }
     }
 
     /// Provider-imposed default ceiling on concurrent search requests. `None`
     /// inherits the gateway-wide limit. Brave's free plan allows roughly one
     /// request per second, so it defaults to serial queries; Tavily's plans
-    /// are metered per minute, Serply's, Keenable's and Sofya's per request, and
-    /// SearXNG is operator-hosted, so all five inherit the gateway limit.
+    /// are metered per minute, Serply's, Keenable's, Sofya's and SpecStream's per
+    /// request, and SearXNG is operator-hosted, so all six inherit the gateway limit.
     #[must_use]
     pub const fn default_max_concurrent_queries(self) -> Option<NonZeroUsize> {
         match self {
-            Self::You | Self::Tavily | Self::Searxng | Self::Serply | Self::Keenable | Self::Sofya => None,
+            Self::You
+            | Self::Tavily
+            | Self::Searxng
+            | Self::Serply
+            | Self::Keenable
+            | Self::Sofya
+            | Self::Specstream => None,
             Self::Brave => Some(DEFAULT_BRAVE_MAX_CONCURRENT_QUERIES),
         }
     }
@@ -411,11 +421,12 @@ impl WebSearchProviderKind {
             Self::Serply => "Serply",
             Self::Keenable => "Keenable",
             Self::Sofya => "Sofya",
+            Self::Specstream => "SpecStream",
         }
     }
 
-    /// Configuration label (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`) matching the
-    /// serialized form.
+    /// Configuration label (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`, `specstream`)
+    /// matching the serialized form.
     #[must_use]
     pub const fn config_name(self) -> &'static str {
         match self {
@@ -426,6 +437,7 @@ impl WebSearchProviderKind {
             Self::Serply => "serply",
             Self::Keenable => "keenable",
             Self::Sofya => "sofya",
+            Self::Specstream => "specstream",
         }
     }
 
@@ -791,6 +803,18 @@ mod tests {
         );
         assert_eq!(WebSearchProviderKind::Sofya.default_max_concurrent_queries(), None);
         assert!(!WebSearchProviderKind::Sofya.is_you());
+
+        assert_eq!(WebSearchProviderKind::Specstream.to_string(), "SpecStream");
+        assert_eq!(
+            WebSearchProviderKind::Specstream.default_api_key_env(),
+            "SPECSTREAM_API_KEY"
+        );
+        assert_eq!(
+            WebSearchProviderKind::Specstream.default_base_url(),
+            Some("https://api.specstream.ai")
+        );
+        assert_eq!(WebSearchProviderKind::Specstream.default_max_concurrent_queries(), None);
+        assert!(!WebSearchProviderKind::Specstream.is_you());
     }
 
     #[test]
@@ -816,7 +840,7 @@ mod tests {
         let error = "bing".parse::<WebSearchProviderKind>().unwrap_err();
         assert_eq!(
             error.to_string(),
-            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable, sofya"
+            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable, sofya, specstream"
         );
 
         assert_eq!(
