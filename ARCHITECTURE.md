@@ -999,6 +999,11 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   `TranslationContext`, passes the shared retained-data budget into ingestion, and
   chooses HTTP or the injected direct backend, passing JSON, SSE, or normalized
   events to `AgentPipeline`. Request preparation remains shared in `prepare.rs`.
+  Each encoded Responses HTTP inference request gets a fresh `InferenceOperationId`,
+  including each tool follow-up and compaction summary. A dispatch pairs that ID
+  with a fresh `InferenceAttemptId`. Streaming dispatch stays lazy so an unpolled
+  body creates no attempt. These executor identities remain outside the wire
+  types, stored history, and exported telemetry.
 - **`inference/http/`** — HTTP request encoding, transport, and SSE framing. `send_request`,
   `fetch_response_json`, and `response_lines` remain available to shared orchestration.
   Transport splits `data: ...` lines and stops at `[DONE]`; events own semantic parsing.

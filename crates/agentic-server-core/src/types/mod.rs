@@ -5,6 +5,7 @@ pub mod conversations;
 pub mod error_envelope;
 pub mod event;
 pub mod file_search;
+pub(crate) mod inference;
 pub mod io;
 pub mod messages;
 pub mod model_capabilities;

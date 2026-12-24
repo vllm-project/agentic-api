@@ -61,12 +61,12 @@ async fn compaction_traces_distinguish_triggers_and_state_sources_without_conten
                 .unwrap();
             labels
         };
-        let names = if trigger == "explicit" {
-            vec!["agentic.compaction", "agentic.persist"]
-        } else {
-            vec!["agentic.compaction", "agentic.persist", "agentic.execute"]
-        };
+        let mut names = vec!["agentic.compaction", "agentic.persist"];
+        if trigger != "explicit" {
+            names.push("agentic.execute");
+        }
         let spans = traces.finished_by_name(&names).await;
+        attempts::assert_dispatches(&spans, if trigger == "context_management" { 3 } else { 1 });
         let compactions: Vec<_> = spans.iter().filter(|span| span.name == "agentic.compaction").collect();
         let expected = if trigger == "context_management" { 2 } else { 1 };
         assert_eq!(compactions.len(), expected, "{trigger}");

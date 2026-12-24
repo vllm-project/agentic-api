@@ -5,6 +5,7 @@ use tracing::{Span, field, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use crate::tool::ToolType;
+use crate::types::inference::InferenceAttempt;
 use crate::types::request_response::RequestPayload;
 
 #[derive(Clone, Copy)]
@@ -74,6 +75,17 @@ pub(crate) fn inference_round(round: usize) -> Span {
         "agentic.inference_round",
         agentic.inference.round = i64::try_from(round).unwrap_or(i64::MAX)
     )
+}
+
+/// Local event under the calling round or compaction. Keep unique IDs out of
+/// OpenTelemetry attributes and metric dimensions.
+pub(crate) fn inference_dispatch(attempt: InferenceAttempt) {
+    tracing::debug!(
+        name: "agentic.inference.dispatch",
+        operation_id = %attempt.operation_id,
+        attempt_id = %attempt.attempt_id,
+        "Dispatching Responses inference"
+    );
 }
 
 pub(crate) fn http_client(url: &str) -> Span {

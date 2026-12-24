@@ -32,6 +32,8 @@ use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt as _;
 
+#[path = "execution_trace/attempts.rs"]
+mod attempts;
 #[path = "execution_trace/compaction.rs"]
 mod compaction;
 #[path = "support/messages_gateway_tools.rs"]
@@ -90,7 +92,7 @@ fn exporter() -> &'static InMemorySpanExporter {
                             "test.root" | "unrelated.consumer" | "http.server.request"
                         ))
             }));
-        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer))
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer).with(attempts::Capture))
             .expect("installed once per binary");
         // The provider lives for the process; simple export is synchronous.
         std::mem::forget(provider);
@@ -287,6 +289,7 @@ async fn blocking_request_records_completed_and_delivered() {
     assert_eq!(payload.status, "completed");
 
     let span = traces.execute_span().await;
+    attempts::assert_dispatches(&traces.finished(), 1);
     assert_execute_attributes(&span, false, "completed", "delivered");
     assert_eq!(attribute(&span, "error.type"), None);
     assert_eq!(span.status, Status::Unset);
@@ -410,6 +413,7 @@ async fn upstream_failure_in_a_stream_is_a_delivered_failure() {
     assert_eq!(frames.last().map(String::as_str), Some("data: [DONE]\n\n"));
 
     let span = traces.execute_span().await;
+    attempts::assert_dispatches(&traces.finished(), 1);
     assert_execute_attributes(&span, true, "failed", "delivered");
     assert_eq!(attribute(&span, "error.type"), Some(&Value::from("upstream_status")));
     assert!(matches!(span.status, Status::Error { .. }));

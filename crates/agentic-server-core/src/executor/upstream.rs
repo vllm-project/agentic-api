@@ -10,8 +10,10 @@ use crate::executor::pipeline::AgentPipeline;
 use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
+use crate::executor::telemetry::stages;
 use crate::executor::translate::TranslationContext;
 use crate::tool::{McpDiscoveryState, ToolRegistry, ToolSearchState};
+use crate::types::inference::InferenceOperationId;
 use crate::types::io::{AllowedTool, InputItem, InputMessage, MultiAgentAction, ToolChoice};
 use crate::types::request_response::{ResponsePayload, UpstreamRequest, UpstreamTool};
 use crate::utils::common::serialized_size_up_to;
@@ -184,7 +186,9 @@ pub(super) async fn fetch_blocking_payload(
         return fetch_direct_payload(agent, exec_ctx, backend, registry, 0, response_budget).await;
     }
     let upstream_json = encode_request(&round_model_request(agent, exec_ctx, registry, false)?.await?)?;
+    let operation = InferenceOperationId::new();
     let auth = agent.upstream_headers().map(Arc::as_ref);
+    stages::inference_dispatch(operation.new_attempt());
     let (body, _) = fetch_response_json(
         upstream_json,
         &exec_ctx.responses_url(),
@@ -251,9 +255,11 @@ pub(super) async fn fetch_stream_payload(
         return fetch_direct_payload(agent, exec_ctx, backend, registry, output_offset, Some(response_budget)).await;
     }
     let upstream_json = encode_request(&round_model_request(agent, exec_ctx, registry, true)?.await?)?;
+    let operation = InferenceOperationId::new();
     let auth = agent.upstream_headers().cloned();
     // Keep sending lazy so the pipeline can cancel header waits at a steering boundary.
     let lines = async_stream::try_stream! {
+        stages::inference_dispatch(operation.new_attempt());
         let resp = send_request(
             &exec_ctx.client,
             &exec_ctx.responses_url(),

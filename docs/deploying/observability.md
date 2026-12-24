@@ -389,7 +389,7 @@ unaffected.
 
 ## Local logs and correlation
 
-Local log output is unchanged and still filtered by `RUST_LOG`. When traces
+Local log output is filtered by `RUST_LOG`. When traces
 are exported, every log line emitted inside an exported span ends with
 `trace_id=<32 hex> span_id=<16 hex>`, so a line can be matched to the trace in
 your backend:
@@ -397,6 +397,14 @@ your backend:
 ```text
 2026-09-18T10:12:41.301Z  INFO http.server.request{...}: agentic_server::handler: routing HTTP responses request route=executor trace_id=4bf92f3577b34da6a3ce929d0e0e4736 span_id=00f067aa0ba902b7
 ```
+
+For Responses using the HTTP inference backend, add
+`agentic_core::executor::telemetry::stages=debug` to the local filter to see
+`operation_id` and `attempt_id` on the dispatch event in each inference round
+or compaction span. A tool follow-up or compaction starts a new operation.
+Each executor dispatch gets a distinct attempt ID, shared by all frames of
+that call. These IDs appear only in local logs. They do not identify a
+client retry of a Responses request or survive a restart.
 
 Two independent filters are in play:
 
