@@ -20,8 +20,6 @@ pub const BACKGROUND_PARAM: &str = "background";
 pub const BACKGROUND_OPTIONS_PARAM: &str = "background_options";
 /// Request parameter name for a reusable prompt reference.
 pub const PROMPT_PARAM: &str = "prompt";
-/// Request parameter name for the tool selector.
-pub const TOOL_CHOICE_PARAM: &str = "tool_choice";
 /// vLLM extension that renders a client-supplied item history before `input`.
 const PREVIOUS_INPUT_MESSAGES_PARAM: &str = "previous_input_messages";
 /// vLLM extension that returns the rendered upstream messages in the response.
@@ -66,6 +64,8 @@ impl<'de> Deserialize<'de> for Background {
 /// that is not a boolean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UnsupportedParameterError {
+    #[error("Unknown parameter: '{0}'.")]
+    UnknownParameter(&'static str),
     #[error("background mode is only supported by HTTP POST /v1/responses; omit `background` or set it to false")]
     BackgroundMode,
     #[error("Invalid type for 'background': expected a boolean, but got {0} instead.")]
@@ -76,8 +76,6 @@ pub enum UnsupportedParameterError {
     BackgroundOptions,
     #[error("reusable prompt templates are not supported; send `instructions` and `input` instead of `prompt`")]
     PromptTemplate,
-    #[error("MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead")]
-    McpToolChoice,
     #[error("image input is not supported by the configured model policy")]
     ImageInput,
     #[error("temperature is not supported by the configured model policy")]
@@ -117,10 +115,10 @@ impl UnsupportedParameterError {
     #[must_use]
     pub const fn param(self) -> &'static str {
         match self {
+            Self::UnknownParameter(param) => param,
             Self::BackgroundMode | Self::BackgroundType(_) => BACKGROUND_PARAM,
             Self::BackgroundOptions => BACKGROUND_OPTIONS_PARAM,
             Self::PromptTemplate => PROMPT_PARAM,
-            Self::McpToolChoice => TOOL_CHOICE_PARAM,
             Self::ImageInput => "input",
             Self::Temperature => "temperature",
             Self::TopP => "top_p",
@@ -140,8 +138,8 @@ impl UnsupportedParameterError {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
+            Self::UnknownParameter(_) => "unknown_parameter",
             Self::BackgroundMode
-            | Self::McpToolChoice
             | Self::ImageInput
             | Self::Temperature
             | Self::TopP
@@ -164,6 +162,9 @@ impl UnsupportedParameterError {
 
 impl RequestPayload {
     pub(crate) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
+        if self.extra.contains_key("session_id") {
+            return Err(UnsupportedParameterError::UnknownParameter("session_id"));
+        }
         if self.extra.contains_key("top_logprobs") {
             return Err(UnsupportedParameterError::TopLogprobsExtension);
         }
@@ -284,10 +285,7 @@ impl RequestPayload {
         if self.prompt.is_some() {
             return Err(UnsupportedParameterError::PromptTemplate);
         }
-        match &self.tool_choice {
-            Some(choice) if !choice.is_supported() => Err(UnsupportedParameterError::McpToolChoice),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 }
 

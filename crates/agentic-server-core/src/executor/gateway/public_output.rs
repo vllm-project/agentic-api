@@ -3,7 +3,7 @@
 use super::{GatewayCallResult, GatewayEventPlan};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::tool::mcp::handler::started_list_tools_output_item;
-use crate::tool::{CustomHandler, ShellHandler, ToolRegistry};
+use crate::tool::{ComputerHandler, CustomHandler, ShellHandler, ToolRegistry};
 use crate::types::io::OutputItem;
 
 /// Supplies the public output that completes a gateway event plan.
@@ -23,8 +23,10 @@ impl GatewayPublicOutputSource for OutputItem {
     }
 }
 
+/// The public form of a round's output items. `cut_off` is whether the last one may be unfinished.
 pub(in crate::executor) fn public_output_items(
     output_items: &[OutputItem],
+    cut_off: bool,
     registry: &ToolRegistry,
     gateway_results: &[GatewayCallResult],
 ) -> ExecutorResult<Vec<OutputItem>> {
@@ -38,6 +40,8 @@ pub(in crate::executor) fn public_output_items(
         })
         .map(|(item_index, item)| {
             Ok(match item {
+                // A namespaced call is the client's own function, even when a built-in tool shares its bare name.
+                OutputItem::FunctionCall(call) if call.namespace.is_some() => item.clone(),
                 OutputItem::FunctionCall(call) if registry.is_client_custom_name(&call.name) => {
                     CustomHandler::output_item(call)
                 }
@@ -45,6 +49,19 @@ pub(in crate::executor) fn public_output_items(
                     ShellHandler::output_item(call).ok_or_else(|| {
                         ExecutorError::ParseError("shell function call contains invalid action arguments".to_owned())
                     })?
+                }
+                OutputItem::FunctionCall(call) if registry.is_client_computer_name(&call.name) => {
+                    ComputerHandler::output_item(call)
+                        .or_else(|| {
+                            (cut_off && item_index + 1 == output_items.len())
+                                .then(|| ComputerHandler::cut_off_item(call))
+                                .flatten()
+                        })
+                        .ok_or_else(|| {
+                            ExecutorError::ParseError(
+                                "computer function call contains invalid action arguments".to_owned(),
+                            )
+                        })?
                 }
                 OutputItem::FunctionCall(call) if registry.is_gateway_owned_name(&call.name) => {
                     let result = gateway_results.iter().find(|result| result.item_index == item_index);
@@ -77,7 +94,6 @@ pub(in crate::executor) fn mcp_list_tools_event_plans(
                 started_output: Some(started_list_tools_output_item(list_tools)),
                 completed_output: Some(item.clone()),
                 follow_up_output: None,
-                arguments: None,
             })
         })
         .collect()
@@ -96,7 +112,6 @@ pub(in crate::executor) fn compaction_event_plans(
             started_output: Some(item.clone()),
             completed_output: Some(item.clone()),
             follow_up_output: None,
-            arguments: None,
         })
         .collect()
 }

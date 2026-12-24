@@ -45,7 +45,14 @@ pub(crate) fn normalize_sse_data_checked(data: &SseLine) -> Result<Option<EventF
 
 /// Normalizes an already parsed SSE payload.
 fn normalize_sse_value(mut json: Value) -> Result<Option<EventFrame>, InvalidOutputIndex> {
-    if let Some(index) = json.get("output_index") {
+    let session_event = json
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|name| name.starts_with("agent.session."));
+    if let Some(index) = json
+        .get("output_index")
+        .filter(|index| !(session_event && index.is_null()))
+    {
         index
             .as_u64()
             .and_then(|index| u32::try_from(index).ok())
@@ -78,6 +85,22 @@ fn normalize_sse_value(mut json: Value) -> Result<Option<EventFrame>, InvalidOut
 /// Extract a typed payload from the JSON body based on the classified event type.
 fn extract_payload(event_type: SSEEventType, json: &Value) -> EventPayload {
     match event_type {
+        SSEEventType::Error
+        | SSEEventType::SessionCreated
+        | SSEEventType::SessionInProgress
+        | SSEEventType::SessionIdle
+        | SSEEventType::SessionRequiresAction
+        | SSEEventType::SessionTurnCreated
+        | SSEEventType::SessionTurnInProgress
+        | SSEEventType::SessionTurnCompleted
+        | SSEEventType::SessionTurnFailed
+        | SSEEventType::SessionTurnCancelled
+        | SSEEventType::SessionItemAdded
+        | SSEEventType::SessionItemDone => deserialize_from_value_opt(json.clone()).map_or_else(
+            || EventPayload::Raw(json.clone()),
+            |event| EventPayload::Session(Box::new(event)),
+        ),
+
         SSEEventType::ResponseCreated
         | SSEEventType::ResponseInProgress
         | SSEEventType::ResponseCompleted
@@ -111,6 +134,8 @@ fn extract_payload(event_type: SSEEventType, json: &Value) -> EventPayload {
         SSEEventType::ContentPartDone => extract_content_part_done(json),
 
         SSEEventType::ContentPartAdded
+        | SSEEventType::ReasoningSummaryPartAdded
+        | SSEEventType::ReasoningSummaryPartDone
         | SSEEventType::ReasoningPartAdded
         | SSEEventType::ReasoningPartDone
         | SSEEventType::FileSearchCallInProgress
@@ -192,6 +217,7 @@ fn extract_output_item_added(json: &Value) -> EventPayload {
                 "message"
                     | "function_call"
                     | "shell_call"
+                    | "computer_call"
                     | "multi_agent_call"
                     | "multi_agent_call_output"
                     | "agent_message"

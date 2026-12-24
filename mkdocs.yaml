@@ -113,6 +113,7 @@ nav:
     - Web Search Providers: guides/web-search.md
     - Messages Server Tools: guides/messages-server-tools.md
     - Claude Code with self-hosted models: guides/harness-cli-testing.md
+    - Agents Sessions: api/agent-sessions.md
     - Responses Compaction: guides/responses-compaction.md
     - Codex Desktop: guides/codex-desktop.md
     - NVIDIA Dynamo Upstream: guides/dynamo-upstream.md
@@ -134,6 +135,7 @@ nav:
     - Messages Gateway Tool Classification: design/messages-gateway-tool-classification.md
     - OIDC Bearer Authentication: design/oidc-bearer-authentication.md
     - Shell Tool: design/shell-tool.md
+    - Computer Use: design/computer-use.md
     - Tool Framework: design/tool-framework.md
   - Deploying:
     - Container: deploying/container.md

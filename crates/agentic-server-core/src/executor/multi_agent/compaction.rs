@@ -16,6 +16,7 @@ pub struct CompactionPlan {
     generation: u64,
     prefix: Vec<InputItem>,
     request: RequestPayload,
+    trigger: CompactionTrigger,
 }
 
 pub struct CompactionResult {
@@ -45,15 +46,22 @@ impl CompactionPlan {
         if estimate_history_tokens(history) <= threshold {
             return Ok(None);
         }
-        Self::prepare_explicit(agent, generation, history, request)
+        Self::resolved_prefix(
+            agent,
+            generation,
+            history,
+            request,
+            CompactionTrigger::ContextManagement,
+        )
     }
 
     /// Capture only the resolved prefix; pending calls remain outside the snapshot.
-    pub(in crate::executor) fn prepare_explicit(
+    pub(in crate::executor) fn resolved_prefix(
         agent: &AgentIdentity,
         generation: u64,
         history: &[InputItem],
         request: &RequestPayload,
+        trigger: CompactionTrigger,
     ) -> ExecutorResult<Option<Self>> {
         let prefix = &history[..CallLedger::scan(history)?.resolved_prefix_len()];
         Ok((!prefix.is_empty()).then(|| Self {
@@ -64,6 +72,7 @@ impl CompactionPlan {
                 tools: request.tools.clone(),
                 ..request.summary_settings()
             },
+            trigger,
         }))
     }
 
@@ -85,7 +94,7 @@ impl CompactionPlan {
             ResponsesInput::from(self.prefix),
             exec,
             auth,
-            CompactionTrigger::InputItem,
+            self.trigger,
         )
         .await?;
         Ok(CompactionResult {

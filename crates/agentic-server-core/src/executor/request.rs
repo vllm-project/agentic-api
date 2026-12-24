@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::messages_threads::MessagesThreadStore;
+use super::modes::agent_sessions::AgentSessionHandler;
 use crate::config::{Config, ResponsesConfig, SqliteConfig, default_database_url};
 use crate::error::Error;
 use crate::executor::background::BackgroundJobs;
@@ -20,13 +21,14 @@ use crate::executor::telemetry::ExecutorMetrics;
 use crate::storage::backend::redact_database_urls;
 use crate::storage::schema::verify_persistence_ready;
 use crate::storage::{
-    ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore, create_pool_with_schema_and_configs,
+    AgentStore, ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore,
+    create_pool_with_schema_and_configs,
 };
 use crate::tool::{
     GatewayExecutorRegistration, GatewayExecutors, McpDiscoveryState, SelectedNames, ToolError,
     file_search::FileSearchService,
 };
-use crate::types::io::{InOutItem, ToolChoice};
+use crate::types::io::{AllowedToolsMode, InOutItem, ToolChoice};
 use crate::types::model_capabilities::ModelCapabilities;
 use crate::types::request_response::RequestPayload;
 use crate::upstream_breaker::UpstreamBreaker;
@@ -112,20 +114,30 @@ impl RequestContext {
     }
 
     /// Checks the function selectors in `tool_choice` against the functions the model is offered once MCP discovery is
-    /// in `discovery`, covering the names [`Self::checked_tool_choice_names`] gives.
+    /// in `discovery`, covering the names [`Self::checked_tool_choice_names`] gives, and its `mcp` selectors in full.
     ///
     /// # Errors
     ///
-    /// The selector's [`ToolError`] when it names a function the model is not offered.
+    /// The selector's [`ToolError`] when it names a function, MCP server or MCP tool the model is not offered.
     pub(crate) fn validate_function_tool_choice(&self, discovery: McpDiscoveryState) -> Result<(), ToolError> {
         self.enriched_request
             .validate_function_tool_choice(discovery, self.checked_tool_choice_names())
     }
 
     /// Allow a follow-up inference to finish after tool execution, retaining the
-    /// submitted or inherited selector on the public request.
+    /// submitted or inherited selector on the public request. A forced selector becomes `auto`; an `allowed_tools`
+    /// selector keeps its tools in `auto` mode, since the Responses API limits every round of the response to them.
     pub(super) fn relax_tool_choice(&mut self) {
-        let tool_choice = self.enriched_request.tool_choice.replace(ToolChoice::Auto);
+        let tool_choice = self.enriched_request.tool_choice.take();
+        let relaxed = if let Some(ToolChoice::AllowedTools { tools, .. }) = &tool_choice {
+            ToolChoice::AllowedTools {
+                mode: AllowedToolsMode::Auto,
+                tools: tools.clone(),
+            }
+        } else {
+            ToolChoice::Auto
+        };
+        self.enriched_request.tool_choice = Some(relaxed);
         if self.original_request.tool_choice.is_none() {
             self.original_request.tool_choice = tool_choice;
         }
@@ -157,6 +169,7 @@ pub struct ExecutionContext {
     pub gateway_executors: GatewayExecutors,
     /// Messages-specific runtime services and tool policy.
     pub messages: MessagesState,
+    pub agent_sessions: AgentSessionHandler,
     /// Base URL for the LLM backend, e.g. `"http://localhost:8000"`.
     pub llm_base_url: String,
     /// Maximum wait for the next body chunk in a streaming request, including HTTP error bodies.
@@ -313,6 +326,12 @@ impl ExecutionContext {
             .map_err(|error| database_open_error(database_backend, &error))?;
 
         let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
+        let agent_sessions = AgentSessionHandler::new(AgentStore::new(Arc::clone(&pool)));
+        match agent_sessions.recover().await {
+            Ok(0) => {}
+            Ok(failed) => tracing::info!(failed, "failed interrupted agent session turns"),
+            Err(error) => tracing::warn!(%error, "cannot recover agent session turns at startup"),
+        }
         let resp_handler = ResponseHandler::new(ResponseStore::new(pool.clone()));
         let background = BackgroundJobs::new(resp_handler.clone(), cfg.responses.background);
         // Rows whose owner stopped renewing are failed now; live instances keep theirs.
@@ -358,6 +377,7 @@ impl ExecutionContext {
                 ..settings.messages
             },
             llm_base_url: cfg.llm_api_base.clone(),
+            agent_sessions,
             streaming_timeout: settings.streaming_timeout,
             gateway_scheduler_policy: GatewaySchedulerPolicy::new(cfg.tools.max_concurrent_gateway_calls),
             responses_config: cfg.responses,

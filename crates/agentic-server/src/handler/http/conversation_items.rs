@@ -81,7 +81,9 @@ pub async fn list_items(
     if query.include.is_some_and(|include| {
         !matches!(
             include,
-            ItemInclude::MessageOutputTextLogprobs | ItemInclude::FileSearchCallResults
+            ItemInclude::MessageOutputTextLogprobs
+                | ItemInclude::FileSearchCallResults
+                | ItemInclude::ComputerCallOutputImageUrl
         )
     }) {
         return error_response(StatusCode::BAD_REQUEST, "invalid_request", "unsupported include value");

@@ -22,6 +22,8 @@ pub enum BuiltInTool {
     Shell,
     /// The gateway-executed code interpreter.
     CodeInterpreter,
+    /// The client-executed computer tool.
+    Computer,
 }
 
 impl BuiltInTool {
@@ -35,6 +37,7 @@ impl BuiltInTool {
             Self::ToolSearch => "tool_search",
             Self::Shell => "shell",
             Self::CodeInterpreter => "code_interpreter",
+            Self::Computer => "computer",
         }
     }
 
@@ -48,6 +51,7 @@ impl BuiltInTool {
             Self::ToolSearch => "tool_search",
             Self::Shell => "shell",
             Self::CodeInterpreter => "code_interpreter",
+            Self::Computer => "computer",
         }
     }
 }
@@ -66,6 +70,9 @@ pub(crate) const TOOL_SEARCH_NAME: &str = BuiltInTool::ToolSearch.model_visible_
 
 /// The client-executed local shell tool.
 pub(crate) const SHELL_FUNCTION_NAME: &str = BuiltInTool::Shell.model_visible_name();
+
+/// The client-executed computer tool.
+pub(crate) const COMPUTER_FUNCTION_NAME: &str = BuiltInTool::Computer.model_visible_name();
 
 /// The gateway-executed code interpreter.
 pub(crate) const CODE_INTERPRETER_FUNCTION_NAME: &str = BuiltInTool::CodeInterpreter.model_visible_name();

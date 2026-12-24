@@ -5,9 +5,9 @@ mod file_search;
 mod openapi;
 pub use file_search::FileSearchToolParam;
 
-use super::domain::DomainFilters;
 use super::mcp_approval::McpApprovalPolicy;
 pub use super::tool_search::{ToolSearchExecution, ToolSearchStatus, ToolSearchToolParam};
+use super::{McpResultFormat, domain::DomainFilters};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -105,6 +105,9 @@ pub enum ResponsesTool {
     CodeInterpreter(CodeInterpreterToolParam),
     #[serde(rename = "shell")]
     Shell(ShellToolParam),
+    /// The client-executed computer tool: the model returns `computer_call` actions the client runs.
+    #[serde(rename = "computer")]
+    Computer(ComputerToolParam),
     #[serde(rename = "namespace")]
     Namespace(CodexNamespaceToolParam),
     /// A freeform tool declaration. Unlike a function tool, calls carry raw
@@ -184,9 +187,13 @@ impl CustomToolParam {
 }
 
 /// Parameters for a gateway MCP built-in tool declaration.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct McpToolParam {
+    /// Internal presentation selected by an API adapter; clients cannot set it on Responses.
+    #[serde(skip)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub result_format: McpResultFormat,
     /// Request-scoped tool selection, applied before registration.
     #[serde(skip)]
     #[cfg_attr(feature = "openapi", schema(ignore))]
@@ -367,6 +374,18 @@ pub struct ShellToolParam {
     pub extra: HashMap<String, Value>,
 }
 
+/// Parameters for the client-executed computer built-in tool. `OpenAI` defines no fields; any sent are kept as sent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ComputerToolParam {
+    /// `async` applies only to function and custom tools; captured so declaration validation can reject it.
+    #[serde(default, rename = "async", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub unsupported_async: Option<bool>,
+    #[serde(default, flatten)]
+    pub extra: HashMap<String, Value>,
+}
+
 /// Environment in which shell calls are executed.
 #[non_exhaustive]
 #[derive(Debug, Clone)]
@@ -463,6 +482,7 @@ impl ResponsesTool {
             | Self::FileSearch(_)
             | Self::CodeInterpreter(_)
             | Self::Shell(_)
+            | Self::Computer(_)
             | Self::Unknown => false,
         }
     }

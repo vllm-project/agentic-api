@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod agent_sessions;
 pub mod client_calls;
 pub mod conversations;
 pub mod error_envelope;

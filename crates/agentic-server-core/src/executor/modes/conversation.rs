@@ -5,7 +5,7 @@ use crate::storage::{
     StorageError,
 };
 use crate::types::conversations::{ConversationMetadata, ConversationResponse};
-use crate::types::io::InOutItem;
+use crate::types::io::{InOutItem, InputItem};
 use crate::types::io::{ItemPage, ListItemsResponse};
 use crate::types::request_response::ResponsePayload;
 
@@ -40,6 +40,7 @@ impl ConversationHandler {
             ));
         }
         InOutItem::admit_all(items, "items")?;
+        InOutItem::validate_computer_items(items, "items")?;
         let mut items = items.to_vec();
         self.mint_unknown_ids(tenant_id, &mut items).await?;
         self.store
@@ -56,12 +57,15 @@ impl ConversationHandler {
         if supplied.is_empty() {
             return Ok(());
         }
-        let stored = self.store.stored_item_ids(tenant_id, &supplied).await?;
-        for item in items
-            .iter_mut()
-            .filter(|item| item.id().is_some_and(|id| !stored.contains(id)))
-        {
-            item.set_id(item.minted_id());
+        let stored = self.store.get_input_items_by_id(tenant_id, &supplied).await?;
+        for item in items {
+            if let Some(existing) = item.id().and_then(|id| stored.get(id)) {
+                *item = existing.clone();
+            } else if let InOutItem::Input(InputItem::ItemReference { id }) = item {
+                return Err(StorageError::ItemReferenceNotFound { id: id.clone() }.into());
+            } else if item.id().is_some() {
+                item.set_id(item.minted_id());
+            }
         }
         Ok(())
     }
@@ -136,6 +140,7 @@ impl ConversationHandler {
             ));
         }
         InOutItem::admit_all(&items, "items")?;
+        InOutItem::validate_computer_items(&items, "items")?;
         self.mint_unknown_ids(tenant_id, &mut items).await?;
         let created = self
             .store

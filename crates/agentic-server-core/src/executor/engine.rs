@@ -45,6 +45,7 @@ use crate::executor::telemetry::Api;
 use crate::executor::telemetry::metrics::RoundCounter;
 use crate::executor::telemetry::stages::CompactionTrigger;
 use crate::tool::{McpDiscoveryState, ToolSearchMetadata, ToolSearchState};
+use crate::types::agent_sessions::SessionTurnIdentity;
 #[cfg(test)]
 use crate::types::io::ResponsesInput;
 use crate::types::io::{OutputItem, ResponseUsage};
@@ -234,25 +235,47 @@ fn finalize_loop(
     ctx.inject_ids(payload);
 }
 
-/// Run a turn to its terminal payload and persist it. A background turn keeps
-/// its admission identity and completes the row its job owns instead of inserting one.
+/// Shared inference, ingestion, and tool loop. The API mode owns persistence of the returned turn.
+pub(super) async fn execute_prepared(
+    ctx: RequestContext,
+    tool_search_state: Option<ToolSearchState>,
+    exec_ctx: &ExecutionContext,
+    auth: Option<Arc<UpstreamHeaders>>,
+    relay: StreamRelay,
+) -> ExecutorResult<(RequestContext, ResponsePayload, Option<ToolSearchMetadata>)> {
+    let mut agent = AgentPipeline::new(ctx, tool_search_state, relay, auth);
+    let (payload, metadata) = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx)).await?;
+    let (ctx, _) = agent.into_parts();
+    Ok((ctx, payload, metadata))
+}
+
+/// What a turn run to its terminal payload is stored as.
+pub(super) enum TurnTarget<'a> {
+    Response,
+    /// A background turn keeps its admission identity and completes the row its job owns instead of inserting one.
+    Background(&'a BackgroundRun),
+    AgentSession(&'a SessionTurnIdentity),
+}
+
+/// Run a turn to its terminal payload, delivering its events to `relay`, and persist it as `target`.
 async fn run_blocking(
     ctx: RequestContext,
     tool_search_state: Option<ToolSearchState>,
     exec_ctx: &ExecutionContext,
     auth: Option<Arc<UpstreamHeaders>>,
-    background: Option<&BackgroundRun>,
+    relay: StreamRelay,
+    target: TurnTarget<'_>,
 ) -> ExecutorResult<ResponsePayload> {
-    let mut agent = AgentPipeline::new(ctx, tool_search_state, StreamRelay::detached(), auth);
-    let (mut payload, tool_search_metadata) = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx)).await?;
-    let (ctx, _) = agent.into_parts();
+    let (ctx, mut payload, tool_search_metadata) =
+        execute_prepared(ctx, tool_search_state, exec_ctx, auth, relay).await?;
 
-    let output = match background {
-        Some(run) => {
+    let output = match target {
+        TurnTarget::Background(run) => {
             run.apply(&mut payload);
             TurnOutput::Background(&payload, run)
         }
-        None => TurnOutput::Response(&payload),
+        TurnTarget::Response => TurnOutput::Response(&payload),
+        TurnTarget::AgentSession(identity) => TurnOutput::AgentSession(&payload, identity),
     };
     Box::pin(persist(ctx, output, tool_search_metadata, exec_ctx)).await?;
 

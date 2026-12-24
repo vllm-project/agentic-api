@@ -66,6 +66,8 @@ from httpx import AsyncClient
 from yaml import dump as yaml_dump
 from yaml import safe_load as yaml_load
 
+from computer.scenarios import COMPUTER_SCENARIOS, INPUTS as COMPUTER_INPUTS, Session as ComputerSession
+from computer.scenarios import call_output as computer_call_output
 from multi_turn_steering.fixtures import steering_settings_profile
 from replay_old_cassettes import run_multi_agent_store_false, run_tool_items
 
@@ -95,6 +97,7 @@ RECORDED_HEADERS = {
     "accept",
     "x-run-id",
     "openai-beta",
+    "idempotency-key",
 }
 
 
@@ -170,7 +173,15 @@ def _turn_number(output_file: Path) -> int:
     return len(data["turns"]) + 1
 
 
-def _append_turn(output_file: Path, turn: dict[str, Any], *, ordered: bool = False) -> None:
+def _append_turn(
+    output_file: Path, turn: dict[str, Any], *, ordered: bool = False, capture: dict[str, Any] | None = None
+) -> None:
+    if capture is not None:
+        turns = capture.setdefault("turns", [])
+        turns.append(turn)
+        if ordered:
+            turns.sort(key=lambda recorded: int(recorded["filename"][1:]))
+        return
     output_file.parent.mkdir(parents=True, exist_ok=True)
     if output_file.exists() and output_file.stat().st_size > 0:
         data = yaml_load(output_file.read_text(encoding="utf-8")) or {}
@@ -204,12 +215,12 @@ def _http_timeout(*, proxy_client: bool = False) -> httpx.Timeout:
 
 
 def _record_transport_error(
-    output_file: Path, turn: dict[str, Any], error: httpx.RequestError
+    output_file: Path, turn: dict[str, Any], error: httpx.RequestError, capture: dict[str, Any] | None = None
 ) -> Response:
     """Capture a failed upstream exchange without inventing an upstream response."""
     detail = {"type": type(error).__name__, "message": str(error)}
     turn["response"]["transport_error"] = detail
-    _append_turn(output_file, turn)
+    _append_turn(output_file, turn, capture=capture)
     message = (
         f"Recorder proxy could not obtain a complete upstream response: {type(error).__name__}. "
         f"Transport failure recorded in {output_file}; no upstream HTTP status or body was captured."
@@ -232,11 +243,12 @@ async def proxy_request(request: Request, path: str) -> Response:
     http_client: AsyncClient = request.app.state.http_client
     target_host: str = request.app.state.target_host
     output_file: Path = request.app.state.output_file
+    capture = getattr(request.app.state, "capture", None)
 
     sent_turn = request.headers.get(RECORDING_TURN_HEADER)
     turn_num = getattr(request.state, "recording_turn", None) or (int(sent_turn) if sent_turn else None)
     if turn_num is None:
-        turn_num = _turn_number(output_file)
+        turn_num = len(capture.get("turns", [])) + 1 if capture is not None else _turn_number(output_file)
     filename = f"t{turn_num}"
 
     target_url = f"{target_host}/{path}"
@@ -267,7 +279,10 @@ async def proxy_request(request: Request, path: str) -> Response:
         k: v for k, v in request.headers.items() if k.lower() not in {"host", RECORDING_TURN_HEADER}
     }
 
-    streamed_retrieval = request.method == "GET" and request.query_params.get("stream") == "true"
+    streamed_retrieval = request.method == "GET" and (
+        request.query_params.get("stream") == "true"
+        or "text/event-stream" in request.headers.get("accept", "")
+    )
     if streamed_retrieval or (isinstance(parsed_body, dict) and parsed_body.get("stream", False)):
 
         async def _stream() -> AsyncGenerator[str, None]:
@@ -284,10 +299,10 @@ async def proxy_request(request: Request, path: str) -> Response:
                 turn["response"]["headers"] = {"content-type": content_type}
 
                 def record() -> None:
-                    _append_turn(output_file, turn, ordered=sent_turn is not None)
+                    _append_turn(output_file, turn, ordered=sent_turn is not None, capture=capture)
                     print(f"  [recorded turn {turn_num} -> {output_file.name}]")
 
-                if response.status_code != 200 or not content_type.startswith("text/event-stream"):
+                if not response.is_success or _media_type(content_type) != "text/event-stream":
                     chunk_str = (await response.aread()).decode()
                     try:
                         turn["response"]["body"] = json.loads(chunk_str)
@@ -325,7 +340,7 @@ async def proxy_request(request: Request, path: str) -> Response:
         try:
             upstream = await anext(agen)
         except httpx.RequestError as error:
-            return _record_transport_error(output_file, turn, error)
+            return _record_transport_error(output_file, turn, error, capture)
         return StreamingResponse(
             agen,
             status_code=upstream.status_code,
@@ -343,7 +358,7 @@ async def proxy_request(request: Request, path: str) -> Response:
                 timeout=_http_timeout(),
             )
         except httpx.RequestError as error:
-            return _record_transport_error(output_file, turn, error)
+            return _record_transport_error(output_file, turn, error, capture)
         content_type = response.headers.get("content-type", "application/json")
         media_type = _media_type(content_type)
         turn["response"]["status_code"] = response.status_code
@@ -358,7 +373,7 @@ async def proxy_request(request: Request, path: str) -> Response:
         else:
             turn["response"]["body_base64"] = base64.b64encode(response.content).decode("ascii")
             turn["response"]["body_encoding"] = "base64"
-        _append_turn(output_file, turn, ordered=sent_turn is not None)
+        _append_turn(output_file, turn, ordered=sent_turn is not None, capture=capture)
         print(f"  [recorded turn {turn_num} -> {output_file.name}]")
         return Response(
             content=response.content,
@@ -371,11 +386,15 @@ async def proxy_request(request: Request, path: str) -> Response:
 # ── proxy lifecycle ───────────────────────────────────────────────────────────
 
 
-def _start_proxy(output_file: Path, target_host: str, port: int, append: bool = False) -> uvicorn.Server:
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    if not append or not output_file.exists():
-        output_file.write_text("", encoding="utf-8")
+def _start_proxy(
+    output_file: Path, target_host: str, port: int, append: bool = False, *, capture: dict[str, Any] | None = None
+) -> uvicorn.Server:
+    if capture is None:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        if not append or not output_file.exists():
+            output_file.write_text("", encoding="utf-8")
     proxy_app.state.output_file = output_file
+    proxy_app.state.capture = capture
     proxy_app.state.target_host = target_host
 
     config = uvicorn.Config(proxy_app, host=PROXY_HOST, port=port, log_level="warning")
@@ -1127,9 +1146,91 @@ def _record_function_selectors(client: httpx.Client, proxy_url: str, model: str,
         _observed_turn(client, proxy_url, body)
 
 
+MCP_TOOL_CHOICE_MCP = {**MCP_APPROVAL_SERVER, "require_approval": "never"}
+MCP_TOOL_CHOICE_FILTERED_MCP = {**MCP_TOOL_CHOICE_MCP, "allowed_tools": ["microsoft_docs_fetch"]}
+MCP_TOOL_CHOICE_WEATHER = ALLOWED_TOOLS_DECLARATIONS[0]
+
+# One unstored turn per MCP `tool_choice` and `allowed_tools` MCP case: forced named call,
+# forced server-only call, undeclared server, unknown tool name, filtered-out tool name,
+# `allowed_tools` required named call, `allowed_tools` auto unknown tool name, and
+# `allowed_tools` undeclared server.
+MCP_TOOL_CHOICE_CASES: list[tuple[str, list[dict[str, Any]], dict[str, Any], int]] = [
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+        1024,
+    ),
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {"type": "mcp", "server_label": "microsoft_learn"},
+        1024,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {"type": "mcp", "server_label": "no_such_server"},
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "no_such_tool"},
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_FILTERED_MCP],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+        64,
+    ),
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {
+            "type": "allowed_tools",
+            "mode": "required",
+            "tools": [{"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"}],
+        },
+        1024,
+    ),
+    (
+        "Reply with only OK. Do not call any tool.",
+        [MCP_TOOL_CHOICE_MCP],
+        {
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": [{"type": "mcp", "server_label": "microsoft_learn", "name": "no_such_tool"}],
+        },
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": [{"type": "mcp", "server_label": "no_such_server"}],
+        },
+        64,
+    ),
+]
+
+
+def _record_mcp_tool_choice(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record single MCP `tool_choice` and `allowed_tools` MCP cases (accepted calls and 400 errors)."""
+    for prompt, tools, tool_choice, max_output_tokens in MCP_TOOL_CHOICE_CASES:
+        _observed_turn(client, proxy_url, {
+            "model": model, "store": False, "stream": stream, "input": prompt,
+            "tools": tools, "max_output_tokens": max_output_tokens, "tool_choice": tool_choice,
+        })
+
+
 TOOL_CHOICE_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
     "allowed-tools-selectors": (_record_allowed_tools_selectors, len(ALLOWED_TOOLS_ENTRIES)),
     "function-selectors": (_record_function_selectors, len(FUNCTION_SELECTOR_TURNS)),
+    "mcp-tool-choice": (_record_mcp_tool_choice, len(MCP_TOOL_CHOICE_CASES)),
 }
 
 
@@ -1606,6 +1707,23 @@ def run_items(
         return
     if scenario in TOOL_CHOICE_SCENARIOS:
         TOOL_CHOICE_SCENARIOS[scenario][0](client, proxy_url, model, stream)
+        return
+    if scenario in COMPUTER_SCENARIOS:
+        limits = {} if max_output_tokens is None else {"max_output_tokens": max_output_tokens}
+
+        def upload(name: str) -> str:
+            path = COMPUTER_INPUTS / name
+            uploaded = _files_upload(client, proxy_url, name, path.read_bytes(), "image/png", "vision")
+            if not isinstance(uploaded.get("id"), str):
+                raise RuntimeError(f"screenshot upload returned no file id: {uploaded}")
+            return uploaded["id"]
+
+        COMPUTER_SCENARIOS[scenario](ComputerSession(
+            turn=lambda body: _observed_turn(client, proxy_url, {**body, **limits}),
+            request=lambda method, path, **kw: _item_request(client, proxy_url, method, path, expected_status=None,
+                                                             **kw),
+            upload=upload, model=model, stream=stream,
+        ))
         return
     if scenario in ("stale-compaction", "competing-tool-outputs", "overlapping-multi-agent"):
         if not stream:
@@ -3228,7 +3346,7 @@ def _extract_tool_calls(response_data: dict | None) -> list[dict]:
     return [
         item
         for item in output
-        if item.get("type") in {"function_call", "custom_tool_call", "shell_call"}
+        if item.get("type") in {"function_call", "custom_tool_call", "shell_call", "computer_call"}
         or (item.get("type") == "tool_search_call" and item.get("execution") != "server")
     ]
 
@@ -3283,6 +3401,9 @@ def _build_tool_output_input(
             Shell calls use the key/function `shell`. Its value (or return value
             from `shell(action=...)`) is an object containing the structured
             `output` array and optional `max_output_length`, not a JSON string.
+            Computer calls use the function `computer(actions=...)`, which
+            returns the `computer_screenshot` output object; any reported
+            `pending_safety_checks` are acknowledged.
         user_prompt: the next user message (None for tool-output-only turns).
         tool_search_tools: tools returned for public or synthetic tool search.
 
@@ -3298,6 +3419,12 @@ def _build_tool_output_input(
             )
 
         call_type = call.get("type")
+        if call_type == "computer_call":
+            fn = getattr(tool_outputs, "computer", None) if isinstance(tool_outputs, types.ModuleType) else None
+            if fn is None:
+                raise click.UsageError("computer calls need a --tool-outputs Python module defining computer(actions=...)")
+            input_items.append(computer_call_output(call, fn(actions=call.get("actions", []))))
+            continue
         if call_type == "shell_call":
             if isinstance(tool_outputs, types.ModuleType):
                 fn = getattr(tool_outputs, "shell", None)
@@ -3904,7 +4031,7 @@ def run_responses(
 )
 @click.option(
     "--items-scenario",
-    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
+    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, *COMPUTER_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
     default="continuation",
     help="Fixed Conversation Items or Responses API scenario (for --mode items).",
 )
@@ -4203,6 +4330,8 @@ def main(
                           COMPACTION_SCENARIOS[items_scenario][1] if items_scenario in COMPACTION_SCENARIOS else
                           MCP_SCENARIOS[items_scenario][1] if items_scenario in MCP_SCENARIOS else
                           TOOL_CHOICE_SCENARIOS[items_scenario][1] if items_scenario in TOOL_CHOICE_SCENARIOS else
+                          # The computer loop's length depends on the model: no fixed step count.
+                          turns if items_scenario in COMPUTER_SCENARIOS else
                           9 if items_scenario == "competing-tool-outputs" else
                           7 if items_scenario == "overlapping-multi-agent" else 5)
         if turns != expected_turns:

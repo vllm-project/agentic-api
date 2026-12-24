@@ -136,6 +136,18 @@ impl utoipa::PartialSchema for InputItem {
         OneOfBuilder::new()
             .discriminator(Some(utoipa::openapi::schema::Discriminator::new("type")))
             .item(message_branch)
+            .item(
+                ObjectBuilder::new()
+                    .property(
+                        "type",
+                        ObjectBuilder::new()
+                            .schema_type(SchemaType::new(Type::String))
+                            .enum_values(Some(["item_reference"])),
+                    )
+                    .property("id", string_schema())
+                    .required("type")
+                    .required("id"),
+            )
             .item(tagged_ref("function_call", "InputFunctionToolCall"))
             .item(tagged_ref("code_interpreter_call", "CodeInterpreterCall"))
             .item(tagged_ref("function_call_output", "FunctionToolResultMessage"))
@@ -145,6 +157,8 @@ impl utoipa::PartialSchema for InputItem {
             .item(tagged_ref("custom_tool_call_output", "CustomToolCallOutputMessage"))
             .item(tagged_ref("shell_call", "ShellCall"))
             .item(tagged_ref("shell_call_output", "ShellCallOutputMessage"))
+            .item(tagged_ref("computer_call", "ComputerCall"))
+            .item(tagged_ref("computer_call_output", "ComputerCallOutputMessage"))
             .item(tagged_ref("reasoning", "ReasoningOutput"))
             .item(tagged_ref("mcp_list_tools", "McpListTools"))
             .item(tagged_ref("compaction", "CompactionItem"))

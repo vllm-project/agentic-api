@@ -16,14 +16,15 @@ use tokio::time::{Instant, Interval, MissedTickBehavior};
 use tracing::{Instrument as _, warn};
 
 use super::execute::prepare;
-use super::run_blocking;
 use super::streaming::ResponseShell;
+use super::{TurnTarget, run_blocking};
 use crate::executor::background::{
     Admission, BackgroundError, BackgroundJob, BackgroundRun, validate_request, with_status,
 };
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::inference::UpstreamHeaders;
 use crate::executor::persist::enqueue_background;
+use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::telemetry::ExecutionSpan;
 use crate::storage::models::background::{Claim, Writer};
@@ -192,7 +193,8 @@ impl Supervisor {
                     tools,
                     &exec_ctx,
                     client_auth.map(Arc::new),
-                    Some(&run),
+                    StreamRelay::detached(),
+                    TurnTarget::Background(&run),
                 ))
                 .await
             }

@@ -167,8 +167,10 @@ impl InputTokenEstimate {
                 self.add_optional_text(output.name.as_deref());
                 self.add_tool_call_output(&output.output);
             }
-            InputItem::ShellCall(_) | InputItem::ShellCallOutput(_) => {
-                // Shell items carry textual commands and outputs, without image payloads.
+            // A screenshot is estimated like any image input, not by its data URL length.
+            InputItem::ComputerCallOutput(_) => self.add_tokens(ESTIMATED_IMAGE_TOKENS),
+            InputItem::ComputerCall(_) | InputItem::ShellCall(_) | InputItem::ShellCallOutput(_) => {
+                // Shell and computer call items carry textual commands or actions, without image payloads.
                 match serialize_to_value(item) {
                     Ok(value) => self.add_json_value(&value),
                     Err(_) => self.add_tokens(u64::MAX),
@@ -212,6 +214,7 @@ impl InputTokenEstimate {
             | InputItem::MultiAgentCallOutput(_)
             | InputItem::AgentMessage(_)
             | InputItem::McpListTools(_)
+            | InputItem::ItemReference { .. }
             | InputItem::CompactionTrigger => {}
         }
     }

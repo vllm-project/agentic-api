@@ -57,13 +57,15 @@ impl Borrow<str> for ClientCallId {
     }
 }
 
-/// Kinds qualified by the multi-agent HTTP reference recordings.
+/// Client-executed call kinds the call ledger tracks. All but `Computer` are qualified by the multi-agent HTTP
+/// reference recordings; multi-agent requests reject the computer tool and its items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientCallKind {
     Function,
     Shell,
     Custom,
     ToolSearch,
+    Computer,
 }
 
 impl ClientCallKind {
@@ -75,6 +77,7 @@ impl ClientCallKind {
             Self::Custom => "custom_tool_call",
             Self::Shell => "shell_call",
             Self::ToolSearch => "tool_search_call",
+            Self::Computer => "computer_call",
         }
     }
 
@@ -86,6 +89,7 @@ impl ClientCallKind {
             Self::Custom => "custom_tool_call_output",
             Self::Shell => "shell_call_output",
             Self::ToolSearch => "tool_search_output",
+            Self::Computer => "computer_call_output",
         }
     }
 }

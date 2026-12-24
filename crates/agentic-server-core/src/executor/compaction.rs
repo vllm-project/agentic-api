@@ -344,7 +344,7 @@ mod tests {
     use crate::types::request_response::{CompactRequest, ContextManagement, RequestPayload};
 
     use super::{
-        build_compacted_window, compact_response, completed_summary_text, estimate_history_tokens,
+        CompactionTrigger, build_compacted_window, compact_response, completed_summary_text, estimate_history_tokens,
         estimate_input_tokens, maybe_compact_context,
     };
 
@@ -1015,10 +1015,15 @@ mod tests {
             ..RequestPayload::default()
         };
         request.prompt_cache_retention = Some(PromptCacheRetention::TwentyFourHours);
-        let plan =
-            CompactionPlan::prepare_explicit(&AgentIdentity::root(), 0, &[user_message("remember context")], &request)
-                .unwrap()
-                .unwrap();
+        let plan = CompactionPlan::resolved_prefix(
+            &AgentIdentity::root(),
+            0,
+            &[user_message("remember context")],
+            &request,
+            CompactionTrigger::InputItem,
+        )
+        .unwrap()
+        .unwrap();
         request.prompt_cache_retention = Some(PromptCacheRetention::InMemory);
         plan.execute(&exec, None).await.unwrap();
         let requests = requests.lock().unwrap();
@@ -1042,11 +1047,12 @@ mod tests {
         let mut ctx = agent.request;
         assert_eq!(ctx.enriched_request.prompt_cache_options, Some(options));
         assert_eq!(ctx.enriched_request.cache_salt.as_deref(), Some("tenant-a"));
-        let plan = CompactionPlan::prepare_explicit(
+        let plan = CompactionPlan::resolved_prefix(
             &AgentIdentity::root(),
             0,
             &[user_message("remember context")],
             &ctx.enriched_request,
+            CompactionTrigger::InputItem,
         )
         .unwrap()
         .unwrap();

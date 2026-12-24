@@ -43,6 +43,15 @@ pub(super) fn item_has_meaningful_context(item: &InputItem) -> bool {
         InputItem::CustomToolCallOutput(output) => output.output.has_content(),
         InputItem::ShellCall(call) => !call.action.commands.is_empty(),
         InputItem::ShellCallOutput(output) => !output.output.is_empty(),
+        // A call is context even with an empty batch: the model asked to see the screen.
+        InputItem::ComputerCall(_) => true,
+        InputItem::ComputerCallOutput(output) => {
+            let image = output.output.image();
+            [image.image_url.as_deref(), image.file_id.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|reference| !reference.trim().is_empty())
+        }
         InputItem::Reasoning(reasoning) => {
             reasoning.content.iter().any(|content| !content.text.trim().is_empty())
                 // Preserve the previous JSON policy: even an empty summary part
@@ -58,6 +67,7 @@ pub(super) fn item_has_meaningful_context(item: &InputItem) -> bool {
         | InputItem::MultiAgentCallOutput(_)
         | InputItem::AgentMessage(_)
         | InputItem::McpListTools(_)
+        | InputItem::ItemReference { .. }
         | InputItem::CompactionTrigger
         | InputItem::FileSearchCall(_)
         | InputItem::WebSearchCall(_)

@@ -11,6 +11,7 @@ pub(super) fn output_item_call_id(item: &OutputItem) -> Option<&str> {
         OutputItem::ToolSearchCall(call) => call.call_id.as_deref(),
         OutputItem::CustomToolCall(call) => Some(&call.call_id),
         OutputItem::ShellCall(call) => Some(&call.call_id),
+        OutputItem::ComputerCall(call) => Some(&call.call_id),
         OutputItem::MultiAgentCall(call) => Some(&call.call_id),
         OutputItem::MultiAgentCallOutput(output) => Some(&output.call_id),
         _ => None,

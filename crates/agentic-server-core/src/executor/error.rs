@@ -3,7 +3,7 @@ use thiserror::Error;
 
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
-use crate::tool::{ToolChoiceSelector, ToolError, UpstreamRequestError};
+use crate::tool::{ToolError, UpstreamRequestError};
 use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
 use crate::types::io::ClientItemError;
@@ -44,10 +44,7 @@ pub enum ExecutorError {
     #[error("storage error: {0}")]
     Storage(#[from] StorageError),
 
-    /// Persistence failed after inference completed.
-    ///
-    /// The source is retained for internal diagnostics while the display
-    /// message remains safe to send to API clients.
+    /// Persistence failed after inference; retain the source without exposing its details to clients.
     #[error("failed to persist response")]
     Persistence(#[source] Box<ExecutorError>),
 
@@ -320,6 +317,7 @@ impl ExecutorError {
             | Self::PayloadTooLarge(_)
             | Self::Storage(
                 StorageError::ItemConflict
+                | StorageError::ItemReferenceNotFound { .. }
                 | StorageError::ItemCursorNotFound { .. }
                 | StorageError::ResponseNotFound { .. }
                 | StorageError::PreviousResponseNotFound { .. }
@@ -393,7 +391,8 @@ impl ExecutorError {
             Self::Storage(StorageError::ItemCursorNotFound { .. }) => Some("after"),
             Self::ConversationLocked { .. } => Some("conversation"),
             Self::Storage(StorageError::PreviousResponseNotFound { .. }) => Some("previous_response_id"),
-            Self::Tool(ToolError::MissingOutput { .. } | ToolError::UnknownCallOutput { .. }) => Some("input"),
+            Self::Storage(StorageError::ItemReferenceNotFound { .. })
+            | Self::Tool(ToolError::MissingOutput { .. } | ToolError::UnknownCallOutput { .. }) => Some("input"),
             Self::InvalidMaxToolCalls(_) => Some(MAX_TOOL_CALLS_PARAM),
             Self::InvalidInput(error) => error.error_param(),
             Self::UnsupportedParameter(error) => Some(error.param()),
@@ -411,14 +410,15 @@ impl ExecutorError {
             Self::Storage(
                 error @ (StorageError::ItemAlreadyInConversation
                 | StorageError::ItemConflict
+                | StorageError::ItemReferenceNotFound { .. }
                 | StorageError::ItemCursorNotFound { .. }
                 | StorageError::ResponseNotFound { .. }
                 | StorageError::PreviousResponseNotFound { .. }
                 | StorageError::ConversationNotFound { .. }),
             ) => error.to_string(),
             Self::Storage(StorageError::Database(_)) => "Internal server error".to_owned(),
-            // The recorded mutually exclusive envelope carries no gateway prefix.
-            Self::InvalidInput(error) if error.is_mutually_exclusive() => error.to_string(),
+            // Recorded input rejections carry no gateway prefix.
+            Self::InvalidInput(error) if error.has_recorded_message() => error.to_string(),
             Self::Tool(
                 error @ (ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
@@ -436,16 +436,12 @@ impl ExecutorError {
             Self::Tool(
                 ToolError::MissingOutput { .. }
                     | ToolError::UnknownCallOutput { .. }
-                    // The Responses API gives only a function selector a code.
-                    | ToolError::ToolChoiceNotFound {
-                        selector: ToolChoiceSelector::HostedTool | ToolChoiceSelector::AllowedToolsEntry,
-                        ..
-                    }
                     | ToolError::FileSearch(
                         FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. }
                     )
             ) | Self::Storage(
-                StorageError::ItemCursorNotFound { .. }
+                StorageError::ItemReferenceNotFound { .. }
+                    | StorageError::ItemCursorNotFound { .. }
                     | StorageError::ResponseNotFound { .. }
                     | StorageError::ConversationNotFound { .. }
             ) | Self::UnsupportedValue { code: None, .. }
@@ -453,6 +449,12 @@ impl ExecutorError {
                 | Self::FileSearch(FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. })
                 | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
         );
+        let null_code = null_code
+            || matches!(visible, Self::InvalidInput(error) if error.has_null_code())
+            || matches!(
+                visible,
+                Self::Tool(ToolError::ToolChoiceNotFound { selector, .. }) if !selector.has_error_code()
+            );
         let null_param = matches!(
             visible,
             Self::Storage(StorageError::ResponseNotFound { .. } | StorageError::ConversationNotFound { .. })

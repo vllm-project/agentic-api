@@ -8,6 +8,7 @@
 //! completion, so a new variable-sized field is added in exactly one place.
 mod annotation;
 mod client_outputs;
+mod computer;
 mod file_search;
 mod input;
 mod reasoning;
@@ -287,6 +288,7 @@ impl RetainedSize for WebSearchAction {
                     + search
                         .queries
                         .iter()
+                        .flatten()
                         .map(|query| RETAINED_CONTAINER_OVERHEAD_BYTES + query.len())
                         .sum::<usize>()
                     + search
@@ -470,6 +472,7 @@ impl RetainedSize for OutputItem {
             Self::CodeInterpreterCall(item) => item.retained_bytes(),
             Self::CustomToolCall(item) => item.retained_bytes(),
             Self::ShellCall(item) => item.retained_bytes(),
+            Self::ComputerCall(item) => item.retained_bytes(),
             Self::Reasoning(item) => item.retained_bytes(),
             Self::ToolSearchCall(item) => item.retained_bytes(),
             Self::FileSearchCall(item) => item.retained_bytes(),

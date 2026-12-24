@@ -14,6 +14,7 @@ use utoipa::OpenApi;
     ),
     components(schemas(
         FileUploadRequest,
+        agentic_core::types::agent_sessions::SessionEvent,
         agentic_core::types::io::FileSearchCall,
         agentic_core::types::io::FileSearchCallResult,
         agentic_core::types::io::FileSearchCallStatus,
@@ -76,6 +77,14 @@ use utoipa::OpenApi;
         agentic_core::types::io::ShellCallOutputMessage,
         agentic_core::types::io::ShellCallOutputContent,
         agentic_core::types::io::ShellCallOutcome,
+        agentic_core::types::io::ComputerCall,
+        agentic_core::types::io::ComputerCallOutputMessage,
+        agentic_core::types::io::ComputerCallStatus,
+        agentic_core::types::io::ComputerAction,
+        agentic_core::types::io::ComputerMouseButton,
+        agentic_core::types::io::ComputerPoint,
+        agentic_core::types::io::ComputerSafetyCheck,
+        agentic_core::types::io::ComputerScreenshot,
         agentic_core::types::io::WebSearchCall,
         agentic_core::types::io::WebSearchAction,
         agentic_core::types::io::WebSearchActionSearch,
@@ -126,6 +135,7 @@ use utoipa::OpenApi;
         agentic_core::types::tools::params::CodeInterpreterAutoContainer,
         agentic_core::types::tools::params::CodeInterpreterAutoContainerType,
         agentic_core::types::tools::ShellToolParam,
+        agentic_core::types::tools::ComputerToolParam,
         agentic_core::types::tools::ShellEnvironment,
         agentic_core::types::tools::LocalShellEnvironment,
         agentic_core::types::tools::CodexNamespaceToolParam,
@@ -890,7 +900,12 @@ mod tests {
             serde_json::json!({"type": "function", "name": "get_weather"}),
             serde_json::json!({"type": "function", "name": "f", "namespace": "ns"}),
             serde_json::json!({"type": "custom", "name": "apply_patch"}),
+            serde_json::json!({"type": "mcp", "server_label": "docs"}),
+            serde_json::json!({"type": "mcp", "server_label": "docs", "name": "search"}),
             serde_json::json!({"type": "allowed_tools", "mode": "required", "tools": [{"type": "function", "name": "f"}]}),
+            serde_json::json!({
+                "type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "docs"}]
+            }),
             serde_json::json!({"function": {"name": "legacy_fn"}}),
         ];
         for fixture in &tool_choices {

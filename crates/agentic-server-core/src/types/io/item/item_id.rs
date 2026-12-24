@@ -4,6 +4,7 @@ use thiserror::Error;
 
 use crate::types::client_calls::ClientCallId;
 use crate::types::event::MessageStatus;
+use crate::types::io::ComputerCallStatus;
 use crate::types::io::{
     FunctionToolCall, InOutItem, InputItem, OutputItem, OutputMessage, ReasoningOutput, ShellCallStatus,
 };
@@ -93,6 +94,8 @@ impl InputItem {
             Self::CustomToolCall(item) => Some(item.id.as_str()).filter(|id| !id.is_empty()),
             Self::ShellCall(item) => item.id.as_deref(),
             Self::ShellCallOutput(item) => item.id.as_deref(),
+            Self::ComputerCall(item) => item.id.as_deref(),
+            Self::ComputerCallOutput(item) => item.id.as_deref(),
             Self::Reasoning(item) => Some(&item.id),
             Self::McpListTools(item) => Some(&item.id),
             Self::Compaction(item) => item.id.as_deref(),
@@ -101,6 +104,7 @@ impl InputItem {
             Self::McpCall(item) => Some(&item.id),
             Self::CustomToolCallOutput(item) => item.id.as_deref(),
             Self::FunctionCallOutput(item) => item.id.as_deref(),
+            Self::ItemReference { id } => Some(id),
             Self::CompactionTrigger => None,
         }
     }
@@ -122,6 +126,7 @@ impl OutputItem {
             // An unset ID decodes as empty: the item has none.
             Self::CustomToolCall(item) => Some(item.id.as_str()).filter(|id| !id.is_empty()),
             Self::ShellCall(item) => item.id.as_deref(),
+            Self::ComputerCall(item) => item.id.as_deref(),
             Self::FileSearchCall(item) => Some(&item.id),
             Self::WebSearchCall(item) => Some(&item.id),
             Self::McpCall(item) => Some(&item.id),
@@ -160,6 +165,8 @@ impl InOutItem {
                 InputItem::ToolSearchOutput(_) => Some(&["tso_"]),
                 InputItem::CustomToolCall(_) => Some(&["ctc_", "ctco_"]),
                 InputItem::ShellCall(_) => Some(&["sh_", "sho_"]),
+                InputItem::ComputerCall(_) => Some(&["cu_"]),
+                InputItem::ComputerCallOutput(_) => Some(&["cuo_"]),
                 InputItem::Reasoning(_) => Some(&["rs_"]),
                 InputItem::McpListTools(_) => Some(&["mcpl_"]),
                 InputItem::Compaction(_) => Some(&["cmp_"]),
@@ -168,7 +175,7 @@ impl InOutItem {
                 InputItem::McpCall(_) => Some(&["mcp_"]),
                 InputItem::ShellCallOutput(_) => Some(&["sho_"]),
                 InputItem::CustomToolCallOutput(_) => Some(&["ctco_"]),
-                InputItem::CompactionTrigger => None,
+                InputItem::CompactionTrigger | InputItem::ItemReference { .. } => None,
             },
             Self::Output(output) => match output {
                 OutputItem::MultiAgentCall(_) => Some(&["mac_"]),
@@ -181,6 +188,7 @@ impl InOutItem {
                 OutputItem::ToolSearchOutput(_) => Some(&["tso_"]),
                 OutputItem::CustomToolCall(_) => Some(&["ctc_", "ctco_"]),
                 OutputItem::ShellCall(_) => Some(&["sh_", "sho_"]),
+                OutputItem::ComputerCall(_) => Some(&["cu_"]),
                 OutputItem::FileSearchCall(_) => Some(&["fs_"]),
                 OutputItem::WebSearchCall(_) => Some(&["ws_"]),
                 OutputItem::McpCall(_) => Some(&["mcp_"]),
@@ -245,6 +253,9 @@ impl InOutItem {
             Self::Input(InputItem::ShellCallOutput(output)) => {
                 output.status.get_or_insert(ShellCallStatus::Completed);
             }
+            Self::Input(InputItem::ComputerCallOutput(output)) => {
+                output.status.get_or_insert(ComputerCallStatus::Completed);
+            }
             _ => {}
         }
     }
@@ -269,6 +280,8 @@ impl InOutItem {
                 InputItem::FunctionCall(item) => item.id = Some(id),
                 InputItem::ShellCall(item) => item.id = Some(id),
                 InputItem::ShellCallOutput(item) => item.id = Some(id),
+                InputItem::ComputerCall(item) => item.id = Some(id),
+                InputItem::ComputerCallOutput(item) => item.id = Some(id),
                 InputItem::Compaction(item) => item.id = Some(id),
                 InputItem::ToolSearchOutput(item) => item.id = Some(id),
                 InputItem::CustomToolCallOutput(item) => item.id = Some(id),
@@ -281,6 +294,7 @@ impl InOutItem {
                 InputItem::WebSearchCall(item) => item.id = id,
                 InputItem::McpCall(item) => item.id = id,
                 InputItem::FunctionCallOutput(item) => item.id = Some(id),
+                InputItem::ItemReference { id: reference } => *reference = id,
                 InputItem::CompactionTrigger => {}
             },
             Self::Output(item) => match item {
@@ -299,6 +313,7 @@ impl InOutItem {
                 OutputItem::McpListTools(item) => item.id = id,
                 OutputItem::Reasoning(item) => item.id = id,
                 OutputItem::ShellCall(item) => item.id = Some(id),
+                OutputItem::ComputerCall(item) => item.id = Some(id),
                 OutputItem::Compaction(item) => item.id = Some(id),
                 OutputItem::Unknown => {}
             },

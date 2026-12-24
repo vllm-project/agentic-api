@@ -1,4 +1,5 @@
-//! Recorded Responses API `allowed_tools` entry shapes that the gateway's `tool_choice` parser mirrors.
+//! Recorded Responses API `allowed_tools` entry shapes that the gateway's `tool_choice` parser mirrors, and the
+//! recorded `function` and `mcp` selectors the gateway resolves against the declared tools.
 //!
 //! The turns are documented in `record_allowed_tools_cassettes.sh`: one entry shape per turn, every other request
 //! field the same. The reference accepts a shape (200), rejects it while reading the entry (an error whose `param` is
@@ -45,6 +46,16 @@ const FUNCTION_SELECTORS_OPENAI: &str = concat!(
 const FUNCTION_SELECTORS_GATEWAY: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/cassettes/tool_choice/function-selectors-gateway-Qwen-Qwen3.6-35B-A3B-FP8-nonstreaming.yaml"
+);
+
+const MCP_SELECTORS_OPENAI: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/cassettes/tool_choice/mcp-tool-choice-openai-reference-gpt-5.6-nonstreaming.yaml"
+);
+
+const MCP_SELECTORS_GATEWAY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/cassettes/tool_choice/mcp-tool-choice-gateway-Qwen-Qwen3.6-35B-A3B-FP8-nonstreaming.yaml"
 );
 
 /// The entry types the gateway forwards as unknown, where the reference rejects them.
@@ -219,6 +230,115 @@ fn gateway_function_selector_recording_matches_the_reference() {
         assert_eq!(
             &gateway.response.body.as_ref().expect("recorded error body")["error"],
             expected,
+            "{choice}: the reference's error object"
+        );
+    }
+}
+
+/// The selector a response echoes, without the `null` members the reference writes for omitted fields.
+fn echoed_selector(body: &Value) -> Value {
+    let mut choice = body["tool_choice"].clone();
+    let strip = |selector: &mut Value| {
+        if let Some(selector) = selector.as_object_mut() {
+            selector.retain(|_, value| !value.is_null());
+        }
+    };
+    strip(&mut choice);
+    for entry in choice
+        .get_mut("tools")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        strip(entry);
+    }
+    choice
+}
+
+/// The recorded `mcp` selectors (`record_allowed_tools_cassettes.sh`, `mcp-tool-choice`): the gateway recording has
+/// the reference's status on every turn, its error object on every rejected one, and echoes the selector it was sent.
+/// A named single selector runs the forced MCP call on both. vLLM does not force a call for an `allowed_tools`
+/// selector in `required` mode, so the turns that lower to one (`t2`, `t6`) may complete without one upstream.
+#[test]
+fn gateway_mcp_selector_recording_matches_the_reference() {
+    let reference = support::load_cassette(MCP_SELECTORS_OPENAI);
+    let gateway = support::load_cassette(MCP_SELECTORS_GATEWAY);
+    assert_eq!(reference.turns.len(), 8, "one turn per recorded selector");
+    assert_eq!(gateway.turns.len(), reference.turns.len());
+    for (index, (gateway, reference)) in gateway.turns.iter().zip(&reference.turns).enumerate() {
+        let choice = gateway
+            .request
+            .body
+            .tool_choice
+            .clone()
+            .expect("every turn sends a selector");
+        assert_eq!(
+            Some(&choice),
+            reference.request.body.tool_choice.as_ref(),
+            "the same turns"
+        );
+        assert_eq!(gateway.response.status_code, reference.response.status_code, "{choice}");
+        let expected = reference.response.body.as_ref().expect("recorded body");
+        let recorded = gateway.response.body.as_ref().expect("recorded body");
+        if reference.response.status_code == Some(200) {
+            assert_eq!(
+                echoed_selector(recorded),
+                echoed_selector(expected),
+                "{choice}: the echoed selector"
+            );
+            assert_eq!(echoed_selector(recorded), choice, "{choice}: echoed as sent");
+        } else {
+            assert_eq!(
+                recorded["error"], expected["error"],
+                "{choice}: the reference's error object"
+            );
+        }
+        if index == 0 {
+            let calls = |body: &Value| -> Vec<Value> {
+                body["output"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| item["type"] == "mcp_call")
+                    .map(|item| item["name"].clone())
+                    .collect()
+            };
+            assert_eq!(calls(recorded), calls(expected), "{choice}: the forced MCP call");
+        }
+    }
+}
+
+/// The recorded selectors naming a server the request does not declare: the gateway rejects them before MCP discovery
+/// with the reference's status and error object.
+#[tokio::test]
+async fn mcp_selectors_naming_an_undeclared_server_are_rejected_with_the_reference_error() {
+    let cassette = support::load_cassette(MCP_SELECTORS_OPENAI);
+    let undeclared: Vec<_> = cassette
+        .turns
+        .iter()
+        .filter(|turn| {
+            turn.request
+                .body
+                .tool_choice
+                .as_ref()
+                .is_some_and(|choice| choice.to_string().contains("no_such_server"))
+        })
+        .collect();
+    assert_eq!(undeclared.len(), 2, "a single selector and an allowed_tools entry");
+    for turn in undeclared {
+        let choice = turn.request.body.tool_choice.as_ref().expect("recorded selector");
+        let (status, error) = gateway_error(serde_json::json!({
+            "model": turn.request.body.model,
+            "store": false,
+            "input": turn.request.body.input,
+            "tools": turn.request.body.tools,
+            "tool_choice": choice,
+        }))
+        .await;
+        assert_eq!(Some(status), turn.response.status_code, "{choice}");
+        assert_eq!(
+            &error,
+            &turn.response.body.as_ref().expect("recorded error body")["error"],
             "{choice}: the reference's error object"
         );
     }
