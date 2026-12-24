@@ -2,10 +2,11 @@
 
 mod support;
 
+use agentic_core::test_support::TestContext;
 use agentic_core::types::conversations::ConversationMetadata;
 use std::sync::Arc;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler, execute};
+use agentic_core::executor::{ConversationHandler, ExecuteRequest, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseMetadata, ResponseStore, StorageError};
 use support::persist_turn;
 use support::{MockResponse, MockServer, load_cassette, make_request, setup_pool, unwrap_blocking};
@@ -173,17 +174,21 @@ async fn corrupt_continuation_fails_before_inference_in_json_and_sse() -> Result
     let turn = &cassette.turns[0];
     let server = MockServer::start_deque(vec![MockResponse::from_turn(turn)]).await;
     let pool = setup_pool().await;
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
-        Arc::new(reqwest::Client::new()),
-        server.url().to_owned(),
-    ));
+    let context = Arc::new(
+        TestContext::new(server.url().to_owned())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
+            )
+            .build()
+            .await,
+    );
     let first = unwrap_blocking(
-        execute(
+        ExecuteRequest::new(
             make_request(&turn.request.body.input, true, false, None, None),
             Arc::clone(&context),
         )
+        .run()
         .await?,
     );
     sqlx::query("UPDATE responses SET metadata = $1 WHERE id = $2")
@@ -192,10 +197,11 @@ async fn corrupt_continuation_fails_before_inference_in_json_and_sse() -> Result
         .execute(pool.as_ref())
         .await?;
     for stream in [false, true] {
-        let result = execute(
+        let result = ExecuteRequest::new(
             make_request("continue", true, stream, Some(first.id.clone()), None),
             Arc::clone(&context),
         )
+        .run()
         .await;
         let Err(agentic_core::executor::ExecutorError::Storage(error)) = result else {
             panic!("corrupt continuation must fail before returning a payload or stream");

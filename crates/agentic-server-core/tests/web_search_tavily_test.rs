@@ -483,7 +483,7 @@ async fn tavily_handler_reports_other_upstream_failures_with_status() {
 
     assert_eq!(
         message,
-        r#"execution failed: Tavily search returned 500 Internal Server Error: {"detail":{"error":"upstream exploded"}}"#
+        r#"execution failed: Tavily returned 500 Internal Server Error: {"detail":{"error":"upstream exploded"}}"#
     );
 }
 

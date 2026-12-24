@@ -1,7 +1,16 @@
 # API Reference
 
+See [Agents sessions](agent-sessions.md) for managed conversation sessions, live events,
+client-tool continuation, and saved turn history.
+
 See [Files, vector stores, and file search](file-search.md) for document ingestion,
 retrieval, and the Responses `file_search` built-in tool.
+
+Inference can use an HTTP upstream or the source-built
+[direct vLLM backend](../guides/configuration.md#direct-inference-in-source-builds).
+Direct mode keeps the same Responses API and local state/tool services. HTTP
+pass-through inference routes (Chat Completions, completions, embeddings, audio,
+and Messages) return `501 unsupported_endpoint` in direct mode.
 
 ## Authentication
 
@@ -62,8 +71,9 @@ Each request is charged to a caller the gateway can verify:
 2. otherwise the connection's peer address. An IPv6 address counts as its /64 network, since one host commonly holds a
    whole /64.
 
-A bearer token or `x-api-key` never chooses the bucket. Without OIDC the gateway does not verify them, and on executor
-routes it may call the upstream with its own key, so a client could send a fresh made-up credential with every request.
+A bearer token or `x-api-key` never chooses the bucket. A shared API key does not identify individual callers,
+and HTTP executor routes may call the upstream with the gateway's own key. Rate limiting therefore uses the
+verified connection identity when OIDC is disabled, regardless of the supplied credential.
 Forwarded-for headers are not trusted either, since any client can set them. Behind a proxy or ingress, every request
 arrives from the proxy's address, so all callers share one bucket. Enable OIDC to enforce per-caller limits against
 untrusted clients. A WebSocket's `response.create` messages are charged to the caller of its upgrade request.
@@ -119,7 +129,7 @@ to every other `/v1/*` route; the configured upstream credential is injected onl
 
 ### `GET /v1/models` · `GET /v1/models/{model}`
 
-`GET /v1/models` returns the upstream model list unchanged. Codex clients, which send `client_version`, receive
+With HTTP inference, `GET /v1/models` returns the upstream model list unchanged. Codex clients, which send `client_version`, receive
 it in the Codex catalog shape instead.
 
 `GET /v1/models/{model}` returns one entry of that list exactly as the upstream wrote it. vLLM serves no
@@ -127,6 +137,10 @@ per-model route, so the gateway answers from `/v1/models` instead of forwarding 
 contain `/`, such as `meta-llama/Llama-3.1-8B-Instruct`, work with the slash encoded or not. A model the upstream
 does not list returns 404 with the error code `model_not_found`, and an upstream error is returned unchanged.
 Both routes are stateless and use the same authentication as every other `/v1/*` route.
+
+In direct mode, the model list and individual entry come from the configured native
+runtime instead of an upstream HTTP request. The Codex catalog applies the native
+adapter's capability profile, including text-only input and no reasoning summaries.
 
 ## Audio
 
@@ -151,13 +165,33 @@ item history; the gateway neither rehydrates nor persists the turn. A stored
 but `store:false` does not store the response or append conversation items. An
 unstored response ID cannot be retrieved or used for HTTP continuation.
 
-Unmodeled top-level provider parameters, such as `chat_template_kwargs` and `top_k`,
+Create a conversation with `POST /v1/conversations` before using its ID. An unknown
+`conversation` returns `404` for both stored and unstored turns; it is not created
+implicitly. When continuing with `conversation` or `previous_response_id`, send
+only the new input and required client tool outputs. With `store: true`, resending
+an item whose ID is already in that history returns `400 invalid_request_error`
+with `param: "input"` before inference. This duplicate-history check does not
+apply to `store: false` turns.
+
+With the HTTP inference backend, unmodeled top-level provider parameters, such as `chat_template_kwargs` and `top_k`,
 are forwarded unchanged on each inference round. Their interpretation belongs to
 the upstream provider. Known request fields still use the gateway's validation and
 normalization rules. `store:false` is also forwarded to the upstream on every
 inference round. Caller authentication and end-to-end routing headers are preserved;
 hop-by-hop headers are filtered. An upstream HTTP error before the first streaming
 event retains its status, body, and headers, including `Retry-After`.
+
+Direct inference instead validates against its
+[supported native profile](../guides/configuration.md#direct-inference-in-source-builds);
+unrecognized upstream extension fields are rejected before engine submission.
+
+Both vLLM backends accept `stop`, `stop_token_ids`, and `include_stop_str_in_output`. For example,
+with `"stop": ["END"]`, the assistant's streamed and stored text ends before the first `END`.
+With the OpenAI Python SDK, pass these vLLM fields in `extra_body`, such as `extra_body={"stop": ["END"]}`.
+When a stop fires before the first output item, the gateway returns one completed assistant message with
+`content: []`. A stream adds and finishes that message without emitting text deltas. A stored continuation
+retains the same message ID and empty content in its input items. With `store: false`, append the
+returned message unchanged to the next request's `input`, followed by the next user message.
 
 Full upstream body compatibility remains a separate capability: typed execution
 rejects unsupported file/audio input and text formats, prepares plaintext reasoning
@@ -191,6 +225,16 @@ and output it saw live. Replayed `mcp_call`, `web_search_call`, and `code_interp
 `id`, are lowered from the public item into the function call and output the model sees on a `previous_response_id`
 continuation.
 
+#### Selecting web search
+
+Declare `{"type": "web_search"}` in `tools` and set
+`tool_choice: {"type": "web_search"}` to force the gateway-executed search tool.
+The gateway translates that selector to the model-facing `web_search` function
+and returns public `web_search_call` items. The selector accepts only `type`;
+extra fields are rejected. The configured search provider must be available, and
+the upstream model must support function tool selection. See
+[Web search providers](../guides/web-search.md) for provider configuration.
+
 #### Hosted tool search
 
 `{"type": "tool_search"}` without `execution`, or with `execution: "server"`, makes the gateway run tool search
@@ -207,7 +251,21 @@ request fails: HTTP 424 with `type: "external_connector_error"`, `code: "http_er
 for a stream, the failed `mcp_list_tools` lifecycle, an `error` event, and `response.failed`. A continuation whose
 history already holds a successful listing for that server keeps going, since the Responses API does not list it
 again. An `allowed_tools` filter that matches none of the server's tools is not a failure: the listing is empty.
-A `tool_choice` of type `mcp` is not supported (see [Unsupported request parameters](#unsupported-request-parameters)).
+A `tool_choice` of type `mcp` forces a tool from a declared server: `{"type": "mcp", "server_label": "docs", "name":
+"search"}` forces that tool, and without `name` the model must call one of the server's tools. An `allowed_tools` entry
+of type `mcp` allows the server's tools, or only the named one. The upstream receives the functions the server's tools
+are offered as; the response echoes the selector as sent. After a tool runs, later rounds of the response use `auto` for
+a single selector, while an `allowed_tools` selector keeps limiting the model to its tools in `auto` mode, as the
+Responses API does for every `allowed_tools` selector. As in the Responses API, a server not declared in `tools` returns
+`400` with `MCP server '<label>' not found in 'tools' parameter.` before any MCP listing, and a single selector naming a
+tool the server does not offer (unknown, or removed by the server's `allowed_tools`) returns `Tool choice '<name>' MCP
+tool not found for MCP server '<label>'`; both carry `param: "tool_choice"` and no code. An `allowed_tools` entry naming
+no offered tool allows nothing; when no entry allows anything, `mode: "auto"` runs as `tool_choice: "none"` and `mode:
+"required"` returns `400`. On a deferred server, only the tools a search has loaded are offered: a single selector that
+would pick an unloaded tool returns `400` (`tool_choice targets a function before its definition is loaded`), where the
+Responses API returns `500`. vLLM accepts an `allowed_tools` selector in `required` mode without forcing a call, so a
+selector without `name` on a server with several tools, or an `allowed_tools` entry in `required` mode, may complete
+without one.
 `execution: "client"` keeps client-executed search unchanged. Operator-configured `[mcp_servers]` entries may set
 `defer_loading` and `description` as defaults; with `defer_loading = true`, a request that uses the server must declare
 hosted tool search or set `defer_loading: false`, and the defaults appear in the response's `tools` echo.
@@ -300,6 +358,10 @@ a `compaction_trigger` input item.
 - An absent or `null` key is omitted upstream.
 - The same request-scoped behavior applies when `/v1/responses/compact` loads
   history through `previous_response_id`. The key is not echoed in responses.
+
+Compaction summary requests (automatic, `compaction_trigger`, multi-agent, and
+`/v1/responses/compact`) carry the current request's `cache_salt` the same way:
+it is not taken from a `previous_response_id`.
 
 The configured upstream decides whether a request receives a cache hit.
 
@@ -419,8 +481,7 @@ The code is `unsupported_value`, except disabled cache options use
 standalone compaction uses the model and fields in its own request.
 
 WebSocket typed admission rejections preserve the transient parent for retry, including
-model-policy limits and unsupported gateway parameters (`background`, `prompt`, or
-MCP `tool_choice`). Decode
+model-policy limits and unsupported gateway parameters (`background` or `prompt`). Decode
 errors follow the existing checkpoint cleanup rules instead: an unknown effort or
 tier, or a malformed `top_logprobs`, can evict the matching parent. Correcting such
 a request may therefore require resending history. An upstream rejection after
@@ -471,25 +532,30 @@ and [#330](https://github.com/vllm-project/agentic-api/issues/330).
 | Control | Forwarding and history | Local rejection / evidence |
 | --- | --- | --- |
 | `prompt_cache_key` | Current request only, including tool and summary calls; absent/null omitted. | Invalid non-string values; [#412](https://github.com/vllm-project/agentic-api/pull/412). |
+| vLLM `cache_salt` | Compaction summaries use the current request's salt. Omitted or null values stay omitted, including when loading history through `previous_response_id`. | A non-string salt on `/v1/responses/compact` returns HTTP 400. [#543](https://github.com/vllm-project/agentic-api/pull/543) |
 | `safety_identifier` | Current request only, including tool and summary calls; forwarded unchanged and echoed on the Responses object; absent/null omitted. | Invalid non-string values. |
 | `prompt_cache_options` | Qualified mode/TTL forwarded; Responses objects echo current options. Continuations do not inherit them. | Disabled forwarding, invalid shapes/values, unknown members; [#436](https://github.com/vllm-project/agentic-api/pull/436) and capability tests. |
 | `prompt_cache_retention` | Allowed legacy values forwarded independently of options and salt; no continuation inheritance. | Invalid values or explicit model restriction; [#413](https://github.com/vllm-project/agentic-api/pull/413) and capability tests. |
 | Content breakpoints | Supported parts retain boundaries through history and normalization, including inline text files; explicit mode stays explicit. | Unsupported message files/content; [#467](https://github.com/vllm-project/agentic-api/pull/467). |
 | `service_tier` | Allowed current request tier forwarded; actual final answer/root tier retained in response and storage. | Unknown values or configured exclusion; upstream account/region errors preserved; [#389](https://github.com/vllm-project/agentic-api/pull/389) and capability tests. |
+| `metadata` | Forwarded unchanged on the current request and retained in the response snapshot. | Non-string members. |
+| `truncation` | Forwarded unchanged; an omitted value is reported as `disabled` in the response. | Non-string values. |
+| `parallel_tool_calls` | Forwarded; an omitted value is sent as `false`, matching the gateway default. | Non-boolean values. |
+| `include` | Forwarded unchanged; `file_search_call.results` also decides whether retained passages are returned. | Non-string entries. |
+| `tool_choice` | String variants and object selectors are normalized and forwarded; an MCP selector is forwarded as the server's discovered functions. | Unknown variants, undeclared tool names and MCP servers; capability and WebSocket tests. |
+| Unmodeled provider extensions | `top_k`, `min_p`, `seed`, `stop`, `user`, `stream_options`, and other unknown members travel through `extra` and are forwarded unchanged. | The upstream decides whether to honor them; effective-parameter reporting is [#434](https://github.com/vllm-project/agentic-api/issues/434). |
 | Sampling, logprobs, reasoning effort | Known typed values forwarded subject to explicit model limits; top-logprobs omission/null preserved. | Type/enum errors and configured limits; capability and WebSocket retry tests. |
 | Cache-read/write usage | Upstream-reported reads and writes accumulate across inference rounds; missing writes remain omitted, explicit zero retained. | No inferred writes or billing; [#421](https://github.com/vllm-project/agentic-api/pull/421). |
 
-Deterministic tests verify gateway admission, forwarding, and error propagation;
-they do not measure cache hits or qualify a live model's capabilities. `cache_salt`
-propagation through compaction remains a separate fix tracked by #330; this
-capability work alone does not close that issue.
+Deterministic tests verify gateway admission, forwarding, and error propagation.
+Qualify cache behavior and supported parameters against the deployed model.
 
 #### `max_tool_calls`
 
 `max_tool_calls` limits the built-in tool calls one response may dispatch: web
 search, MCP calls, and code interpreter share one limit across every inference
-round. Listing MCP tools and client-executed function, custom, and shell calls do
-not count. A dispatched call counts even when it fails. The behavior matches the
+round. Listing MCP tools and client-executed function, custom, shell, and
+computer calls do not count. A dispatched call counts even when it fails. The behavior matches the
 OpenAI reference recordings under `crates/agentic-server-core/tests/cassettes/max_tool_calls`.
 
 - The value must be an integer from 1 to 9223372036854775807. Other values return
@@ -498,26 +564,124 @@ OpenAI reference recordings under `crates/agentic-server-core/tests/cassettes/ma
   requests and on WebSocket requests.
 - A call over the limit is not executed. The model receives
   `{"error":"UserError: Reached tool call limit of N"}` as its tool call output, and later
-  rounds of the response no longer offer gateway-executed built-in tools. One
-  refused call stays in the output: the first refused `web_search_call` ends at
-  `searching` or `code_interpreter_call` at `interpreting`, without a completed
-  event. Refused MCP calls and every other refused call are omitted. The response
-  still completes normally.
+  rounds of the response no longer offer gateway-executed built-in tools. An `allowed_tools`
+  `tool_choice` then names only the tools still offered, and runs as `none` when it allowed
+  only gateway-executed built-in tools. One refused call stays in the output: the first refused
+  `web_search_call` ends at `searching` or `code_interpreter_call` at `interpreting`,
+  without a completed event. Refused MCP calls and every other refused call are
+  omitted. The response still completes normally.
 - Every response echoes `max_tool_calls` (`null` when unset). The value applies
   to one response and is not inherited through `previous_response_id`.
 - The gateway enforces the limit and does not forward it upstream. Multi-agent
   requests reject it.
 
+#### Background mode
+
+`background: true` on `POST /v1/responses` runs the response after the request
+returns. The gateway validates and prepares the request exactly as a foreground
+request, so request errors still return `400` at once. It then stores the
+response and returns it with `status: "queued"`, `background: true`, and empty
+`output`. Poll [`GET /v1/responses/{response_id}`](#get-v1responsesresponse_id)
+until the status is terminal, or stop it with
+[`POST /v1/responses/{response_id}/cancel`](#post-v1responsesresponse_idcancel).
+
+```text
+queued ──► in_progress ──► completed | incomplete | failed
+   │             │
+   └─────────────┴──► cancelled
+```
+
+The request's input items are stored when the response is queued, as a finished
+turn stores them. `input_items` lists them, and `previous_response_id` continues
+from them, while the job runs and after the response is cancelled or fails; such a
+continuation sees the input and no output. The job runs the same engine path as a
+foreground request, including gateway-executed tools, and appends the turn's output
+when it finishes, so a completed or incomplete background response is an ordinary
+stored response. In a `conversation`, the input and output join the conversation
+together when the response completes or is incomplete, after any turn that
+finished first; a cancelled or failed response leaves the conversation unchanged.
+`input_items` lists the input meanwhile, under the IDs the conversation later
+holds. `created_at` keeps the admission time.
+
+The `background-edges` recordings show the same on OpenAI and the gateway when
+other requests meet a background response:
+
+- Deleting it, queued or running, returns `200` and stops it; retrieval,
+  `input_items`, and cancel then return `404`.
+- A foreground turn in the same conversation completes at once. The background
+  turn's items follow it when the background turn finishes, and each turn's
+  `input_items` lists the history it started from.
+- When a background turn and a foreground turn answer the same pending call and
+  the foreground turn finishes first, the conversation keeps both answers, the
+  background turn's last.
+
+One ordering differs. When the background turn finishes first while the
+foreground turn still runs, OpenAI leaves the background turn's items out of the
+conversation and keeps the foreground turn's answer. The gateway adds the
+background turn's items when it finishes and refuses the foreground turn with
+`400`, `code: "conversation_locked"`, as it refuses the later of two foreground
+turns that answer one call. This is tracked in
+[the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608).
+
+| Request | Result |
+| --- | --- |
+| `store: false` | `400`, `code: "unsupported_value"`, `param: "store"` |
+| `stream: true` | `400`, `code: "unsupported_value"`, `param: "stream"` |
+| `multi_agent.enabled: true`, also when inherited from `previous_response_id` | `400`, `code: "unsupported_value"`, `param: "multi_agent"` |
+| Running and queued jobs already at the limits below | `503`, `type: "server_error"`, `code: "background_capacity_exceeded"` |
+| The gateway is shutting down | `503`, `type: "server_error"`, `code: "server_shutting_down"` |
+
+OpenAI also runs `store: false` background responses: the `background` recording
+shows `200` with `status: "queued"`, and OpenAI's background guide says it stores
+such a response temporarily, without saying for how long. It also streams a
+background response created with `stream: true`, and replays or resumes that
+stream from `starting_after` while the response runs (the `background-stream`
+recording). The gateway does not do either yet; both are tracked in
+[the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608),
+which the `store` and `stream` errors above link.
+
+`background_options` (`completion_window`, `continuation_id`) is not supported:
+any value other than `null` returns `400` with `code: "unsupported_parameter"` and
+`param: "background_options"`, and the member is never forwarded upstream. A
+background response runs at once, as with OpenAI's default `soonest` window.
+
+Limits apply per gateway instance and are set in the `[responses]` table or the
+environment (the environment wins):
+
+| Setting | Environment | Default | Meaning |
+| --- | --- | --- | --- |
+| `background_max_concurrent` | `AGENTIC_BACKGROUND_MAX_CONCURRENT` | `16` | Jobs that run at once; at least `1` |
+| `background_max_queued` | `AGENTIC_BACKGROUND_MAX_QUEUED` | `64` | Admitted jobs that wait as `queued`; `0` admits only running jobs |
+| `background_timeout_seconds` | `AGENTIC_BACKGROUND_TIMEOUT_SECONDS` | `1800` | Run time per job from `in_progress`; at least `1`. A job past it is `failed` |
+
+The instance that admitted a job owns its row and renews a 30-second lease on it
+every 10 seconds. Cancellation and deletion work from any instance that shares the
+database: the owner stops a cancelled or deleted job at once when the request
+reaches it, or at its next renewal otherwise. A row whose lease expired belongs to
+an instance that stopped; it becomes `failed` with `code: "server_error"` when the
+gateway starts or when the response is retrieved or cancelled. Instances that share
+a database need clocks within a few seconds of each other. A graceful shutdown stops
+admission and records every running and queued job `failed` within the shutdown
+drain. Jobs are not resumed after a restart.
+
 #### Unsupported request parameters
 
-Typed execution cannot honour `background: true` or a reusable `prompt`
-reference, so it rejects them with `400` and `type: "invalid_request_error"`
-instead of silently dropping them. The check runs before history lookup, tool
-discovery, storage, or inference.
+Typed execution cannot honour a reusable `prompt` reference, `background_options`,
+or `background: true` outside HTTP `POST /v1/responses`, so it rejects them with
+`400` and `type: "invalid_request_error"` instead of silently dropping them. The
+check runs before history lookup, tool discovery, storage, or inference. None of
+these members is forwarded to the upstream. `background_options` is rejected on
+every path when it is not `null`, with `code: "unsupported_parameter"`.
 
-| Path | `background` | `prompt` | `tool_choice` of type `mcp` |
-| --- | --- | --- | --- |
-| HTTP JSON/SSE, WebSocket, and split-execution hydration | Absent, `null`, or `false` accepted and not forwarded; `true` returns `code: "unsupported_value"`, and any other value returns `code: "invalid_type"`, both with `param: "background"` | Absent or `null` accepted; any other value returns `code: "unsupported_parameter"`, `param: "prompt"` | `code: "unsupported_value"`, `param: "tool_choice"` |
+`programmatic_tool_calling` is also unsupported. Any non-null value returns
+`400`, `code: "unsupported_parameter"`, and `param: "programmatic_tool_calling"`
+before history lookup or inference. It is not forwarded to the upstream;
+omission and `null` are accepted.
+
+| Path | `background` | `prompt` |
+| --- | --- | --- |
+| HTTP `POST /v1/responses` | `true` runs in [background mode](#background-mode); absent, `null`, or `false` runs in the foreground; any other value returns `code: "invalid_type"`, `param: "background"` | Absent or `null` accepted; any other value returns `code: "unsupported_parameter"`, `param: "prompt"` |
+| WebSocket and split-execution hydration | Absent, `null`, or `false` accepted; `true` returns `code: "unsupported_value"`, and any other value returns `code: "invalid_type"`, both with `param: "background"` | Same as HTTP |
 
 vLLM Agentic API also rejects the vLLM extensions `previous_input_messages`
 and `enable_response_messages` on these paths. It builds the item history from
@@ -528,12 +692,11 @@ or `false` (`enable_response_messages`) are accepted; any other value returns
 `code: "unsupported_parameter"` with the member as `param`. Send earlier turns
 as `input` items, or continue with `previous_response_id` or `conversation`.
 
-Background mode is tracked in
-[#357](https://github.com/vllm-project/agentic-api/issues/357). This matrix
-contributes to [#314](https://github.com/vllm-project/agentic-api/issues/314).
+OpenAI's WebSocket mode ignores `background`; the gateway rejects `true` on that
+transport instead. This matrix contributes to
+[#314](https://github.com/vllm-project/agentic-api/issues/314).
 
-Members the gateway does not model, including `top_logprobs`, `user`,
-`safety_identifier`, `stream_options`, and vLLM sampling extensions such as
+With the HTTP inference backend, members the gateway does not model, including `user`, `stream_options`, and vLLM sampling extensions such as
 `top_k`, `min_p`, `seed`, and `stop`, are forwarded upstream unchanged. The
 upstream decides whether it honors them; reporting the effective parameters is
 tracked in [#434](https://github.com/vllm-project/agentic-api/issues/434).
@@ -570,24 +733,58 @@ This matrix covers usage preservation under
 [#330](https://github.com/vllm-project/agentic-api/issues/330) and
 [#314](https://github.com/vllm-project/agentic-api/issues/314).
 The mode/TTL forwarding matrix above covers request preservation with an operator
-capability assertion. The breakpoint matrix above covers content preservation and compaction behavior;
-model-specific backend capability enforcement remains a separate acceptance item.
+capability assertion. The breakpoint matrix above covers content preservation and compaction.
+See [Model capability policies](#model-capability-policies) for the limits the gateway enforces for each configured model.
 
 ### `GET /v1/responses/{response_id}`
 
-Returns the terminal snapshot of a response created with `store: true`, including
-status, usage, and that turn's output, without calling the upstream model.
+Returns the stored snapshot of a response created with `store: true`, including
+status, usage, and that turn's output, without calling the upstream model. A
+[background response](#background-mode) reports its current status, including
+`queued` and `in_progress`.
 Unknown IDs return `404`. Records created before snapshot storage, or through
 history-only APIs, return `409`. Request-scoped MCP credentials are stripped
 before storage. When OIDC is disabled and `OPENAI_API_KEY` is nonempty, callers
 must send that key as a bearer token.
+
+Retrieval selects its own optional file-search results. Add
+`?include=file_search_call.results` (or `include[]`) to return the retained
+passages; otherwise each `file_search_call.results` is `null`, regardless of the
+creation request's `include`. The passages remain stored for continuation.
+
+`stream=true` returns `400` with `param: "stream"` instead of a JSON body the
+client did not ask for. For a response created without `background: true`, the
+error is OpenAI's from the `background-stream` recording: `code:
+"invalid_request_error"`, message `This response cannot be streamed because it was
+not created with background=true.` For a background response, it is `code:
+"unsupported_value"`: streaming one is tracked in
+[the background follow-up issue](https://github.com/vllm-project/agentic-api/issues/608).
+`starting_after` without `stream=true` is ignored, as OpenAI ignores it, and
+`stream=false` is accepted.
+
+### `POST /v1/responses/{response_id}/cancel`
+
+Cancels a [background response](#background-mode) and returns it with
+`status: "cancelled"`. A queued response never reaches the model; a running one
+stops its in-flight model request and gateway tool calls, and its partial output
+is discarded. Cancelling a cancelled response returns the same response again.
+Authentication matches response retrieval.
+
+| Response | Result |
+| --- | --- |
+| Unknown ID | `404`, as on retrieval |
+| Created without `background: true` | `400`, `type: "invalid_request_error"`, `code: null`, `param: null`, message `Cannot cancel a synchronous response.` |
+| `completed`, `incomplete`, or `failed` | `400`, `type: "invalid_request_error"`, `code: null`, `param: null`, message `Cannot cancel a <status> response.` |
+
+These match OpenAI's responses in the `background` recording.
 
 ### `DELETE /v1/responses/{response_id}`
 
 Deletes a stored response and returns
 `{"id": "<response_id>", "object": "response.deleted", "deleted": true}`.
 Unknown or already deleted IDs return `404`. The deleted response can no
-longer be retrieved or used as a durable `previous_response_id`.
+longer be retrieved or used as a durable `previous_response_id`. Deleting a
+running background response also stops its job, which stores nothing afterwards.
 
 History item rows are retained: descendant responses and conversations may
 still reference them. Descendants remain retrievable and continuable, but
@@ -613,13 +810,16 @@ response snapshot; it does not add metadata or change persistence.
 Pagination uses the Conversation API query parameters: `limit` (1–100,
 default 20), `order` (`asc` or `desc`, default `desc`), and `after` (a public
 item ID; unknown cursors return `404`). A repeated public ID resumes after
-its last occurrence in the requested order. `include` or `include[]` accepts
-`message.output_text.logprobs`, which stored items already contain; other
-expansions return `400`, as on conversation item listing. Malformed or repeated
-scalar query parameters return `400`.
+its last occurrence in the requested order. Use `include=file_search_call.results`
+or `include[]=file_search_call.results` to return retained passages on historical
+file-search items; without it their `results` is `null`. `message.output_text.logprobs`
+is also accepted and is already present in stored message items. Unknown include
+values and `reasoning.encrypted_content` return `400`. Malformed or repeated
+query parameters, including repeated `include` values, return `400`.
 
 Unknown or unstored responses return `404`. Legacy responses without a saved
-payload return `409`, as on response retrieval. Authentication matches retrieval.
+payload return `409`, as on response retrieval. A background response lists its
+input from the moment it is queued. Authentication matches retrieval.
 
 ### `POST /v1/responses/compact`
 
@@ -778,12 +978,20 @@ Invalid requests are returned as JSON WebSocket error events:
 | `/v1/conversations/{conversation_id}/items` | `POST` add items, `GET` list items with cursor pagination and `order` |
 | `/v1/conversations/{conversation_id}/items/{item_id}` | `GET` retrieve, `DELETE` delete |
 
-Pass `conversation` to `POST /v1/responses` to continue a conversation; Responses
-persistence appends each turn's items. Deleting an item detaches it from the
+Create the conversation first, then pass its ID as `conversation` to
+`POST /v1/responses`; an unknown ID returns `404`. Responses persistence appends
+each stored turn's items. Deleting an item detaches it from the
 conversation without removing stored response history. Conversation creation and
-its initial items commit atomically. These routes currently use the default
+its initial items commit atomically. Like response retrieval and file routes,
+these local-storage routes require the configured `OPENAI_API_KEY` as a bearer
+token when OIDC is disabled and a key is set. They currently use the default
 tenant rather than deriving ownership from the authenticated principal
 ([#107](https://github.com/vllm-project/agentic-api/issues/107)).
+
+Item listing and individual item retrieval accept `include=file_search_call.results`
+or `include[]=file_search_call.results` to return retained file-search passages;
+otherwise `results` is `null`. Conversation item listing also accepts
+`message.output_text.logprobs`; other expansions return `400` on that listing route.
 
 ## Messages
 
@@ -798,8 +1006,32 @@ the tool loop itself: it executes each gateway call, appends the result, and
 returns the content of every round. Every upstream round must be a
 complete, well-formed Messages stream; a truncated or malformed round ends the
 response with an Anthropic `api_error` event before any gateway tool runs.
-Messages requests are not persisted. See
+One turn may retain at most 32 MiB of upstream SSE bytes across all of its
+rounds, and one round may contain at most 128 `tool_use` blocks; a larger turn
+or round also ends with an `api_error` event instead of growing memory or
+pending work without bound. These limits apply to stateless requests and to
+thread turns.
+Messages requests are stateless unless [message threads](#message-threads) are
+explicitly enabled. See
 [Claude Code integration](../design/claude-code-integration.md).
+
+For an upstream that executes native web search or web fetch itself, configure
+`MESSAGES_UPSTREAM_SERVER_TOOLS` with the exact tool versions to pass through.
+Those declarations, calls, and result blocks remain upstream-hosted; other
+supported native versions still run on the gateway. See
+[upstream-hosted server tools](../guides/messages-server-tools.md#upstream-hosted-server-tools).
+
+The `mcp-client-2025-11-20` connector is supported through explicit `mcp_toolset`
+declarations on both Messages routes. The gateway discovers and executes enabled
+remote tools and returns `mcp_tool_use` / `mcp_tool_result` blocks over JSON and SSE.
+See the [MCP connector example](../guides/messages-server-tools.md#mcp-connectors)
+for transport, credentials, and continuation requirements.
+
+If a JSON gateway tool loop ends with an upstream error or exhausts its round
+budget, the error body's `usage` contains the token counters observed so far,
+including available usage from the failing round. Treat them as partial totals;
+counters absent from every round remain absent. A streamed round ending without
+`message_stop` returns an error and is recorded as failed in execution telemetry.
 
 `x-claude-code-session-id` and the provider-neutral `X-Session-ID` name the
 same session. One non-empty value, or equal values, give one session id.

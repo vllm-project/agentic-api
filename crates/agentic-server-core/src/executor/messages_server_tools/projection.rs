@@ -14,7 +14,7 @@ use super::sealing::{MESSAGES_RESULT_KEY_ENV, MessagesResultKey, OpenError};
 use super::{NativeOutcome, NativeTool, ProjectedResult, Refusal, ReplayFailure, client_tool_use_id};
 use crate::executor::messages_usage::ServerToolUses;
 use crate::tool::web_fetch::{FailureOutput, WebFetchToolOutput};
-use crate::tool::web_search::output::WebSearchToolOutput;
+use crate::types::io::web_search::WebSearchToolOutput;
 use crate::types::messages::{
     GatewayToolResult, ServerToolResultBlock, WebFetchDocument, WebFetchErrorCode, WebFetchResult,
     WebFetchToolResultContent, WebSearchErrorCode, WebSearchResultBlock, WebSearchToolResultContent,

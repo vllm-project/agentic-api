@@ -1,0 +1,1465 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS1mYzVmMDE2Y2M3NzFlNDlkNTUxMDQ4NmZmNjZiOWE5Zg0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLWZjNWYwMTZjYzc3MWU0OWQ1NTEwNDg2ZmY2NmI5YTlmDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0ibm90ZXMudHh0Ig0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluDQoNCkRlcGxveW1lbnQgY2hlY2tsaXN0Ci0gUmVnaW9uOiBldS13ZXN0Ci0gUmVsZWFzZSBjb2Rld29yZDogUEFQQVlBLTcKLSBPd25lcjogcGxhdGZvcm0gdGVhbQoNCi0tZmM1ZjAxNmNjNzcxZTQ5ZDU1MTA0ODZmZjY2YjlhOWYtLQ0K
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: multipart/form-data; boundary=fc5f016cc771e49d5510486ff66b9a9f
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: file
+      id: file-LFa4YuwiV151xa61r4gzuG
+      purpose: assistants
+      filename: notes.txt
+      bytes: 91
+      created_at: 1796285197
+      expires_at: null
+      status: processed
+      status_details: null
+- filename: t2
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      name: agentic-file-search-history-probe
+      file_ids:
+      - file-LFa4YuwiV151xa61r4gzuG
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_6b11230f18c4819195cd9c80165615fe
+      object: vector_store
+      created_at: 1796285199
+      name: agentic-file-search-history-probe
+      description: null
+      usage_bytes: 0
+      file_counts:
+        in_progress: 1
+        completed: 0
+        failed: 0
+        cancelled: 0
+        total: 1
+      status: in_progress
+      expires_after: null
+      expires_at: null
+      last_active_at: 1796285199
+      metadata: {}
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4o
+      store: true
+      stream: false
+      input: Search the deployment notes and read the full checklist. Reply only READY,
+        without quoting any facts from the notes.
+      max_output_tokens: 128
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_6b11230f18c4819195cd9c80165615fe
+      tool_choice:
+        type: file_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0727c508d40fde71006b11231bde9887d0b49e40592c1e5314
+      object: response
+      created_at: 1796285212
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796285214
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 128
+      max_tool_calls: null
+      model: gpt-4o-2024-08-06
+      moderation: null
+      output:
+      - id: fs_0727c508d40fde71006b11231cfb9887d0b03bd632306a9977
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results: null
+      - id: msg_0727c508d40fde71006b11231e891c87d0995f39343d2721db
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: file_search
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: file_search
+        filters: null
+        max_num_results: 20
+        ranking_options:
+          ranker: auto
+          score_threshold: 0.0
+        vector_store_ids:
+        - vs_6b11230f18c4819195cd9c80165615fe
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 1343
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 19
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 1362
+      user: null
+      metadata: {}
+- filename: t4
+  request:
+    method: GET
+    path: /v1/responses/resp_0727c508d40fde71006b11231bde9887d0b49e40592c1e5314
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0727c508d40fde71006b11231bde9887d0b49e40592c1e5314
+      object: response
+      created_at: 1796285212
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796285214
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 128
+      max_tool_calls: null
+      model: gpt-4o-2024-08-06
+      moderation: null
+      output:
+      - id: fs_0727c508d40fde71006b11231cfb9887d0b03bd632306a9977
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results: null
+      - id: msg_0727c508d40fde71006b11231e891c87d0995f39343d2721db
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: file_search
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: file_search
+        filters: null
+        max_num_results: 20
+        ranking_options:
+          ranker: auto
+          score_threshold: 0.0
+        vector_store_ids:
+        - vs_6b11230f18c4819195cd9c80165615fe
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 1343
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 19
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 1362
+      user: null
+      metadata: {}
+- filename: t5
+  request:
+    method: GET
+    path: /v1/responses/resp_0727c508d40fde71006b11231bde9887d0b49e40592c1e5314
+    query_params:
+      include[]: file_search_call.results
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0727c508d40fde71006b11231bde9887d0b49e40592c1e5314
+      object: response
+      created_at: 1796285212
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796285214
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 128
+      max_tool_calls: null
+      model: gpt-4o-2024-08-06
+      moderation: null
+      output:
+      - id: fs_0727c508d40fde71006b11231cfb9887d0b03bd632306a9977
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results:
+        - attributes: {}
+          file_id: file-LFa4YuwiV151xa61r4gzuG
+          filename: notes.txt
+          score: 0.3185
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team'
+          vector_store_id: ''
+      - id: msg_0727c508d40fde71006b11231e891c87d0995f39343d2721db
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: file_search
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: file_search
+        filters: null
+        max_num_results: 20
+        ranking_options:
+          ranker: auto
+          score_threshold: 0.0
+        vector_store_ids:
+        - vs_6b11230f18c4819195cd9c80165615fe
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 1343
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 19
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 1362
+      user: null
+      metadata: {}
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4o
+      store: true
+      stream: false
+      input: Using only the notes you already retrieved, what is the release codeword
+        and who owns the deployment? Reply only with those two values. If you cannot
+        see the notes, reply UNKNOWN.
+      previous_response_id: resp_0727c508d40fde71006b11231bde9887d0b49e40592c1e5314
+      max_output_tokens: 128
+      tools: []
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0727c508d40fde71006b112320c31c87d094aec142a3e4d355
+      object: response
+      created_at: 1796285217
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796285217
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 128
+      max_tool_calls: null
+      model: gpt-4o-2024-08-06
+      moderation: null
+      output:
+      - id: msg_0727c508d40fde71006b11232176ac87d0a044d91e04a18b6b
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: PAPAYA-7, platform team
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: resp_0727c508d40fde71006b11231bde9887d0b49e40592c1e5314
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 179
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 9
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 188
+      user: null
+      metadata: {}
+- filename: t7
+  request:
+    method: GET
+    path: /v1/responses/resp_0727c508d40fde71006b112320c31c87d094aec142a3e4d355/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_0727c508d40fde71006b112320ca9087d096527c6640046ff9
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Using only the notes you already retrieved, what is the release codeword
+            and who owns the deployment? Reply only with those two values. If you
+            cannot see the notes, reply UNKNOWN.
+        role: user
+      - id: msg_0727c508d40fde71006b11231e891c87d0995f39343d2721db
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      - id: fs_0727c508d40fde71006b11231cfb9887d0b03bd632306a9977
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results: null
+      - id: msg_0727c508d40fde71006b11231c1e9087d0853d434f8b6f02a2
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Search the deployment notes and read the full checklist. Reply only
+            READY, without quoting any facts from the notes.
+        role: user
+      first_id: msg_0727c508d40fde71006b112320ca9087d096527c6640046ff9
+      has_more: false
+      last_id: msg_0727c508d40fde71006b11231c1e9087d0853d434f8b6f02a2
+- filename: t8
+  request:
+    method: GET
+    path: /v1/responses/resp_0727c508d40fde71006b112320c31c87d094aec142a3e4d355/input_items
+    query_params:
+      include[]: file_search_call.results
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_0727c508d40fde71006b112320ca9087d096527c6640046ff9
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Using only the notes you already retrieved, what is the release codeword
+            and who owns the deployment? Reply only with those two values. If you
+            cannot see the notes, reply UNKNOWN.
+        role: user
+      - id: msg_0727c508d40fde71006b11231e891c87d0995f39343d2721db
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      - id: fs_0727c508d40fde71006b11231cfb9887d0b03bd632306a9977
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results:
+        - attributes: {}
+          file_id: file-LFa4YuwiV151xa61r4gzuG
+          filename: notes.txt
+          score: 0.3185
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team'
+          vector_store_id: ''
+      - id: msg_0727c508d40fde71006b11231c1e9087d0853d434f8b6f02a2
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Search the deployment notes and read the full checklist. Reply only
+            READY, without quoting any facts from the notes.
+        role: user
+      first_id: msg_0727c508d40fde71006b112320ca9087d096527c6640046ff9
+      has_more: false
+      last_id: msg_0727c508d40fde71006b11231c1e9087d0853d434f8b6f02a2
+- filename: t9
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152
+      object: conversation
+      created_at: 1796285220
+      metadata: {}
+- filename: t10
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4o
+      store: true
+      stream: false
+      input: Search the deployment notes and read the full checklist. Reply only READY,
+        without quoting any facts from the notes.
+      max_output_tokens: 128
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_6b11230f18c4819195cd9c80165615fe
+      tool_choice:
+        type: file_search
+      conversation: conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0b93e24b374f5152006b1123247ad48195ad2865a74c328259
+      object: response
+      created_at: 1796285221
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796285223
+      conversation:
+        id: conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 128
+      max_tool_calls: null
+      model: gpt-4o-2024-08-06
+      moderation: null
+      output:
+      - id: fs_0b93e24b374f5152006b112325e9c08195823b955301a045e4
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results: null
+      - id: msg_0b93e24b374f5152006b112327b42881959c8c78a6d2aa194f
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: file_search
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: file_search
+        filters: null
+        max_num_results: 20
+        ranking_options:
+          ranker: auto
+          score_threshold: 0.0
+        vector_store_ids:
+        - vs_6b11230f18c4819195cd9c80165615fe
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 1343
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 19
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 1362
+      user: null
+      metadata: {}
+- filename: t11
+  request:
+    method: GET
+    path: /v1/responses/resp_0b93e24b374f5152006b1123247ad48195ad2865a74c328259
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0b93e24b374f5152006b1123247ad48195ad2865a74c328259
+      object: response
+      created_at: 1796285221
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796285223
+      conversation:
+        id: conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 128
+      max_tool_calls: null
+      model: gpt-4o-2024-08-06
+      moderation: null
+      output:
+      - id: fs_0b93e24b374f5152006b112325e9c08195823b955301a045e4
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results: null
+      - id: msg_0b93e24b374f5152006b112327b42881959c8c78a6d2aa194f
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: file_search
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: file_search
+        filters: null
+        max_num_results: 20
+        ranking_options:
+          ranker: auto
+          score_threshold: 0.0
+        vector_store_ids:
+        - vs_6b11230f18c4819195cd9c80165615fe
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 1343
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 19
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 1362
+      user: null
+      metadata: {}
+- filename: t12
+  request:
+    method: GET
+    path: /v1/responses/resp_0b93e24b374f5152006b1123247ad48195ad2865a74c328259
+    query_params:
+      include[]: file_search_call.results
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0b93e24b374f5152006b1123247ad48195ad2865a74c328259
+      object: response
+      created_at: 1796285221
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796285223
+      conversation:
+        id: conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 128
+      max_tool_calls: null
+      model: gpt-4o-2024-08-06
+      moderation: null
+      output:
+      - id: fs_0b93e24b374f5152006b112325e9c08195823b955301a045e4
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results:
+        - attributes: {}
+          file_id: file-LFa4YuwiV151xa61r4gzuG
+          filename: notes.txt
+          score: 0.3185
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team'
+          vector_store_id: ''
+      - id: msg_0b93e24b374f5152006b112327b42881959c8c78a6d2aa194f
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice:
+        type: file_search
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: file_search
+        filters: null
+        max_num_results: 20
+        ranking_options:
+          ranker: auto
+          score_threshold: 0.0
+        vector_store_ids:
+        - vs_6b11230f18c4819195cd9c80165615fe
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 1343
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 19
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 1362
+      user: null
+      metadata: {}
+- filename: t13
+  request:
+    method: GET
+    path: /v1/conversations/conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_0b93e24b374f5152006b112327b42881959c8c78a6d2aa194f
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      - id: fs_0b93e24b374f5152006b112325e9c08195823b955301a045e4
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results: null
+      - id: msg_0b93e24b374f5152006b1123252ad08195a31f9b76db455bbd
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Search the deployment notes and read the full checklist. Reply only
+            READY, without quoting any facts from the notes.
+        role: user
+      first_id: msg_0b93e24b374f5152006b112327b42881959c8c78a6d2aa194f
+      has_more: false
+      last_id: msg_0b93e24b374f5152006b1123252ad08195a31f9b76db455bbd
+- filename: t14
+  request:
+    method: GET
+    path: /v1/conversations/conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152/items
+    query_params:
+      include[]: file_search_call.results
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_0b93e24b374f5152006b112327b42881959c8c78a6d2aa194f
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      - id: fs_0b93e24b374f5152006b112325e9c08195823b955301a045e4
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results:
+        - attributes: {}
+          file_id: file-LFa4YuwiV151xa61r4gzuG
+          filename: notes.txt
+          score: 0.3185
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team'
+          vector_store_id: ''
+      - id: msg_0b93e24b374f5152006b1123252ad08195a31f9b76db455bbd
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Search the deployment notes and read the full checklist. Reply only
+            READY, without quoting any facts from the notes.
+        role: user
+      first_id: msg_0b93e24b374f5152006b112327b42881959c8c78a6d2aa194f
+      has_more: false
+      last_id: msg_0b93e24b374f5152006b1123252ad08195a31f9b76db455bbd
+- filename: t15
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-4o
+      store: true
+      stream: false
+      input: Using only the notes you already retrieved, what is the release codeword
+        and who owns the deployment? Reply only with those two values. If you cannot
+        see the notes, reply UNKNOWN.
+      max_output_tokens: 128
+      tools: []
+      conversation: conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0b93e24b374f5152006b11232c84508195ae9de0c307bf0331
+      object: response
+      created_at: 1796285229
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1796285229
+      conversation:
+        id: conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 128
+      max_tool_calls: null
+      model: gpt-4o-2024-08-06
+      moderation: null
+      output:
+      - id: msg_0b93e24b374f5152006b11232d83c0819590ac66440610a650
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: "Release codeword: PAPAYA-7  \nOwner: platform team"
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: in_memory
+      reasoning:
+        context: null
+        effort: null
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 179
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 14
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 193
+      user: null
+      metadata: {}
+- filename: t16
+  request:
+    method: GET
+    path: /v1/responses/resp_0b93e24b374f5152006b11232c84508195ae9de0c307bf0331/input_items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_0b93e24b374f5152006b11232d3620819586f61415802b5a9b
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Using only the notes you already retrieved, what is the release codeword
+            and who owns the deployment? Reply only with those two values. If you
+            cannot see the notes, reply UNKNOWN.
+        role: user
+      - id: msg_0b93e24b374f5152006b112327b42881959c8c78a6d2aa194f
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      - id: fs_0b93e24b374f5152006b112325e9c08195823b955301a045e4
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results: null
+      - id: msg_0b93e24b374f5152006b1123252ad08195a31f9b76db455bbd
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Search the deployment notes and read the full checklist. Reply only
+            READY, without quoting any facts from the notes.
+        role: user
+      first_id: msg_0b93e24b374f5152006b11232d3620819586f61415802b5a9b
+      has_more: false
+      last_id: msg_0b93e24b374f5152006b1123252ad08195a31f9b76db455bbd
+- filename: t17
+  request:
+    method: GET
+    path: /v1/responses/resp_0b93e24b374f5152006b11232c84508195ae9de0c307bf0331/input_items
+    query_params:
+      include[]: file_search_call.results
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_0b93e24b374f5152006b11232d3620819586f61415802b5a9b
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Using only the notes you already retrieved, what is the release codeword
+            and who owns the deployment? Reply only with those two values. If you
+            cannot see the notes, reply UNKNOWN.
+        role: user
+      - id: msg_0b93e24b374f5152006b112327b42881959c8c78a6d2aa194f
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: READY
+        role: assistant
+      - id: fs_0b93e24b374f5152006b112325e9c08195823b955301a045e4
+        type: file_search_call
+        status: completed
+        queries:
+        - deployment checklist
+        results:
+        - attributes: {}
+          file_id: file-LFa4YuwiV151xa61r4gzuG
+          filename: notes.txt
+          score: 0.3185
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team'
+          vector_store_id: ''
+      - id: msg_0b93e24b374f5152006b1123252ad08195a31f9b76db455bbd
+        type: message
+        status: completed
+        content:
+        - type: input_text
+          text: Search the deployment notes and read the full checklist. Reply only
+            READY, without quoting any facts from the notes.
+        role: user
+      first_id: msg_0b93e24b374f5152006b11232d3620819586f61415802b5a9b
+      has_more: false
+      last_id: msg_0b93e24b374f5152006b1123252ad08195a31f9b76db455bbd
+- filename: t18
+  request:
+    method: DELETE
+    path: /v1/responses/resp_0727c508d40fde71006b11231bde9887d0b49e40592c1e5314
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0727c508d40fde71006b11231bde9887d0b49e40592c1e5314
+      object: response.deleted
+      deleted: true
+- filename: t19
+  request:
+    method: DELETE
+    path: /v1/responses/resp_0727c508d40fde71006b112320c31c87d094aec142a3e4d355
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0727c508d40fde71006b112320c31c87d094aec142a3e4d355
+      object: response.deleted
+      deleted: true
+- filename: t20
+  request:
+    method: DELETE
+    path: /v1/responses/resp_0b93e24b374f5152006b1123247ad48195ad2865a74c328259
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0b93e24b374f5152006b1123247ad48195ad2865a74c328259
+      object: response.deleted
+      deleted: true
+- filename: t21
+  request:
+    method: DELETE
+    path: /v1/responses/resp_0b93e24b374f5152006b11232c84508195ae9de0c307bf0331
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0b93e24b374f5152006b11232c84508195ae9de0c307bf0331
+      object: response.deleted
+      deleted: true
+- filename: t22
+  request:
+    method: DELETE
+    path: /v1/conversations/conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: conv_6b112324240081959075f65f86e6bcad0b93e24b374f5152
+      object: conversation.deleted
+      deleted: true
+- filename: t23
+  request:
+    method: DELETE
+    path: /v1/vector_stores/vs_6b11230f18c4819195cd9c80165615fe
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_6b11230f18c4819195cd9c80165615fe
+      object: vector_store.deleted
+      deleted: true
+- filename: t24
+  request:
+    method: DELETE
+    path: /v1/files/file-LFa4YuwiV151xa61r4gzuG
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: file
+      deleted: true
+      id: file-LFa4YuwiV151xa61r4gzuG

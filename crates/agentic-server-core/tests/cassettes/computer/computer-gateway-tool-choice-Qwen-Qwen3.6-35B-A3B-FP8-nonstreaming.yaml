@@ -1,0 +1,96 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      stream: false
+      tools:
+      - type: computer
+      store: true
+      input: Check whether the Filters panel is open. If it is not open, click Show
+        filters. Then type penguin in the search box. Use the computer tool for UI
+        interaction. When the search box shows penguin, stop and reply with the result
+        count shown on the page.
+      tool_choice:
+        type: computer
+      max_output_tokens: 16384
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26579-5f3a-7183-a25f-1c97303abc32
+      object: response
+      created_at: 1796998783
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_9731e00cf03c6fd0
+        content:
+        - type: reasoning_text
+          text: 'The user wants me to:
+
+            1. Check if the Filters panel is open.
+
+            2. If not, click "Show filters".
+
+            3. Type "penguin" in the search box.
+
+            4. Stop when "penguin" is in the search box and report the result count.
+
+
+            First, I need to take a screenshot to see the current state of the application.
+
+            '
+        summary: []
+      - type: computer_call
+        id: cu_846dd748300763f1
+        call_id: chatcmpl-tool-ad358993520ce1d5
+        actions:
+        - type: screenshot
+        status: completed
+      usage:
+        input_tokens: 1379
+        output_tokens: 116
+        total_tokens: 1495
+        input_tokens_details:
+          cached_tokens: 1072
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: computer
+      tool_choice:
+        type: computer
+      completed_at: 1796998783
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 16384
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null

@@ -3,12 +3,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::messages_threads::MessagesThreadStore;
+use super::modes::agent_sessions::AgentSessionHandler;
 use crate::config::{Config, ResponsesConfig, SqliteConfig, default_database_url};
 use crate::error::Error;
-use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::executor::background::BackgroundJobs;
+#[cfg(test)]
+use crate::executor::background::LeaseTiming;
+use crate::executor::error::ExecutorResult;
 use crate::executor::gateway::GatewaySchedulerPolicy;
 use crate::executor::inference::direct::DirectInferenceBackend;
-use crate::executor::messages_server_tools::sealing::{MessagesResultKey, process_result_key};
+use crate::executor::messages_context::MessagesState;
+use crate::executor::messages_server_tools::sealing::MessagesResultKey;
 use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
 use crate::executor::multi_agent::ValidatedTreeCheckpoint;
 use crate::executor::session::ResponseContinuation;
@@ -16,22 +21,18 @@ use crate::executor::telemetry::ExecutorMetrics;
 use crate::storage::backend::redact_database_urls;
 use crate::storage::schema::verify_persistence_ready;
 use crate::storage::{
-    ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore, create_pool_with_schema_and_configs,
+    AgentStore, ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore,
+    create_pool_with_schema_and_configs,
 };
-use crate::tool::{GatewayExecutorRegistration, GatewayExecutors, file_search::FileSearchService};
-use crate::types::io::{InOutItem, ToolChoice};
-use crate::types::messages::{GatewayToolMap, UpstreamServerTools};
+use crate::tool::{
+    GatewayExecutorRegistration, GatewayExecutors, McpDiscoveryState, SelectedNames, ToolError,
+    file_search::FileSearchService,
+};
+use crate::types::io::{AllowedToolsMode, InOutItem, ToolChoice};
 use crate::types::model_capabilities::ModelCapabilities;
-use crate::types::request_response::{RequestPayload, ResponsePayload, StandardResponseFields};
-use crate::utils::common::utcnow_str;
+use crate::types::request_response::RequestPayload;
 
-/// Env var configuring client-tool → gateway-executor aliases for `/v1/messages`
-/// (e.g. `WebSearch=web_search`). Empty/unset means no aliases — client
-/// functions stay client-owned (the ownership doctrine's default).
-const GATEWAY_TOOL_ALIASES_ENV: &str = "MESSAGES_GATEWAY_TOOL_ALIASES";
-/// Env var naming native server tools the upstream runs itself; the constant
-/// is the typed policy's own so docs and parsing share one spelling.
-const UPSTREAM_SERVER_TOOLS_ENV: &str = crate::types::messages::UPSTREAM_SERVER_TOOLS_ENV;
+mod identity;
 
 /// Context built by `rehydrate`, threaded through the execute pipeline.
 #[derive(Debug)]
@@ -44,7 +45,7 @@ pub struct RequestContext {
     /// Enriched request with rehydrated conversation history injected into `.input`.
     /// This is the request forwarded to the LLM.
     pub enriched_request: RequestPayload,
-    /// This turn's input items and model-facing file-search context for persistence. An in-turn compaction can replace
+    /// This turn's client-facing input items for persistence. An in-turn compaction can replace
     /// them with its window; persistence then appends the turn's public output.
     pub new_input_items: Vec<InOutItem>,
     /// Our generated response ID (uuid7 with "resp_" prefix).
@@ -95,10 +96,47 @@ impl RequestContext {
             .or_else(|| self.enriched_request.tool_choice.take())
     }
 
+    /// Which of the selector's function names this request checks: all of them for a selector it sent, and only the
+    /// discovered MCP tool names for one it inherited. A request that continues a turn and sends neither `tools` nor
+    /// `tool_choice` keeps the stored selector; the version that stored it accepted its other names, but only this
+    /// request's discovery says which MCP tools a server offers now. Read before [`Self::relax_tool_choice`] fills in
+    /// the original selector.
+    pub(super) fn checked_tool_choice_names(&self) -> SelectedNames {
+        if self.checkpoint.is_some()
+            && self.original_request.tools.is_none()
+            && self.original_request.tool_choice.is_none()
+        {
+            SelectedNames::Mcp
+        } else {
+            SelectedNames::All
+        }
+    }
+
+    /// Checks the function selectors in `tool_choice` against the functions the model is offered once MCP discovery is
+    /// in `discovery`, covering the names [`Self::checked_tool_choice_names`] gives, and its `mcp` selectors in full.
+    ///
+    /// # Errors
+    ///
+    /// The selector's [`ToolError`] when it names a function, MCP server or MCP tool the model is not offered.
+    pub(crate) fn validate_function_tool_choice(&self, discovery: McpDiscoveryState) -> Result<(), ToolError> {
+        self.enriched_request
+            .validate_function_tool_choice(discovery, self.checked_tool_choice_names())
+    }
+
     /// Allow a follow-up inference to finish after tool execution, retaining the
-    /// submitted or inherited selector on the public request.
+    /// submitted or inherited selector on the public request. A forced selector becomes `auto`; an `allowed_tools`
+    /// selector keeps its tools in `auto` mode, since the Responses API limits every round of the response to them.
     pub(super) fn relax_tool_choice(&mut self) {
-        let tool_choice = self.enriched_request.tool_choice.replace(ToolChoice::Auto);
+        let tool_choice = self.enriched_request.tool_choice.take();
+        let relaxed = if let Some(ToolChoice::AllowedTools { tools, .. }) = &tool_choice {
+            ToolChoice::AllowedTools {
+                mode: AllowedToolsMode::Auto,
+                tools: tools.clone(),
+            }
+        } else {
+            ToolChoice::Auto
+        };
+        self.enriched_request.tool_choice = Some(relaxed);
         if self.original_request.tool_choice.is_none() {
             self.original_request.tool_choice = tool_choice;
         }
@@ -110,52 +148,9 @@ impl RequestContext {
     pub fn max_tool_calls(&self) -> Option<NonZeroU64> {
         self.original_request.max_tool_calls_limit().ok().flatten()
     }
-
-    /// A gateway-built response with this request's identity and echoed settings and no output yet. It stamps no
-    /// `completed_at`, unlike [`Self::inject_ids`], since a shell can be presented before the response completes.
-    pub(super) fn response_shell(&self, model: String, status: &str) -> ResponsePayload {
-        let mut payload = ResponsePayload {
-            id: String::new(),
-            object: "response".to_owned(),
-            created_at: utcnow_str(),
-            model,
-            status: status.to_owned(),
-            output: Vec::new(),
-            usage: None,
-            incomplete_details: None,
-            error: None,
-            previous_response_id: None,
-            conversation: None,
-            instructions: None,
-            max_tool_calls: None,
-            service_tier: None,
-            tools: None,
-            tool_choice: None,
-            standard_fields: StandardResponseFields::default(),
-        };
-        self.inject_identity(&mut payload);
-        payload
-    }
-
-    /// Inject our `response_id` and `conversation` into a `ResponsePayload`
-    /// received from the LLM (which carries the upstream's own IDs).
-    pub(crate) fn inject_ids(&self, payload: &mut ResponsePayload) {
-        self.inject_identity(payload);
-        payload.standard_fields.completed_at = (payload.status == "completed").then(utcnow_str);
-    }
-
-    fn inject_identity(&self, payload: &mut ResponsePayload) {
-        payload.id.clone_from(&self.response_id);
-        payload.conversation.clone_from(&self.conversation_id);
-        payload
-            .previous_response_id
-            .clone_from(&self.original_request.previous_response_id);
-        payload.max_tool_calls = self.max_tool_calls().map(NonZeroU64::get);
-        payload.standard_fields.apply_request(&self.original_request);
-    }
 }
 
-/// Runtime dependencies passed into `execute()`.
+/// Runtime dependencies passed into [`ExecuteRequest`](crate::executor::ExecuteRequest).
 ///
 /// Owns the storage handlers, HTTP client, and LLM endpoint configuration.
 /// Per-request auth is supplied via [`crate::executor::engine::ExecuteRequest::with_auth`]
@@ -171,17 +166,9 @@ pub struct ExecutionContext {
     pub resp_handler: ResponseHandler,
     pub client: Arc<reqwest::Client>,
     pub gateway_executors: GatewayExecutors,
-    /// Client-tool → gateway-executor aliases for the `/v1/messages` loop
-    /// (e.g. Claude Code's `WebSearch` → `web_search`). Empty unless configured.
-    pub messages_gateway_tools: GatewayToolMap,
-    /// Native server-tool versions the upstream runs itself; their
-    /// declarations and blocks pass through unchanged. Empty by default.
-    pub messages_upstream_server_tools: UpstreamServerTools,
-    /// The operator's key for search results returned to Messages clients;
-    /// without one, a key generated once per process is used.
-    messages_result_key: Option<Arc<MessagesResultKey>>,
-    /// Durable Anthropic message threads, independent of Responses objects.
-    pub messages_threads: MessagesThreadStore,
+    /// Messages-specific runtime services and tool policy.
+    pub messages: MessagesState,
+    pub agent_sessions: AgentSessionHandler,
     /// Base URL for the LLM backend, e.g. `"http://localhost:8000"`.
     pub llm_base_url: String,
     /// Maximum wait for the next body chunk in a streaming request, including HTTP error bodies.
@@ -198,6 +185,7 @@ pub struct ExecutionContext {
     /// globally registered meter provider at construction time.
     pub metrics: ExecutorMetrics,
     storage_pool: Option<Arc<crate::storage::DbPool>>,
+    background: BackgroundJobs,
 }
 
 impl ExecutionContext {
@@ -205,51 +193,6 @@ impl ExecutionContext {
     #[must_use]
     pub fn responses_url(&self) -> String {
         format!("{}/v1/responses", self.llm_base_url)
-    }
-
-    /// Uses the supplied client unchanged; embedders must configure its connect timeout.
-    #[must_use]
-    pub fn new(
-        conv_handler: ConversationHandler,
-        resp_handler: ResponseHandler,
-        client: Arc<reqwest::Client>,
-        llm_base_url: String,
-    ) -> Self {
-        let gateway_executors = GatewayExecutors::from_env(Arc::clone(&client));
-        Self {
-            file_handler: FileHandler::default(),
-            max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE_BYTES,
-            conv_handler,
-            resp_handler,
-            client,
-            gateway_executors,
-            messages_gateway_tools: messages_gateway_tools_from_env(),
-            messages_upstream_server_tools: messages_upstream_server_tools_from_env(),
-            messages_result_key: None,
-            messages_threads: MessagesThreadStore::default(),
-            llm_base_url,
-            streaming_timeout: streaming_timeout_from_env(),
-            gateway_scheduler_policy: GatewaySchedulerPolicy::default(),
-            responses_config: ResponsesConfig::default(),
-            direct_inference: None,
-            model_capabilities: ModelCapabilities::default(),
-            metrics: ExecutorMetrics::from_global(),
-            storage_pool: None,
-        }
-    }
-
-    /// Record executor metrics with instruments from the embedding
-    /// application's meter instead of the global provider.
-    #[must_use]
-    pub fn with_metrics(mut self, metrics: ExecutorMetrics) -> Self {
-        self.metrics = metrics;
-        self
-    }
-
-    #[must_use]
-    pub fn with_responses_config(mut self, responses_config: ResponsesConfig) -> Self {
-        self.responses_config = responses_config;
-        self
     }
 
     /// Use an injected native runtime for Responses inference, including compaction.
@@ -260,46 +203,36 @@ impl ExecutionContext {
         self
     }
 
-    /// Use the same configured capabilities for request admission and catalog projection.
-    #[must_use]
-    pub fn with_model_capabilities(mut self, model_capabilities: ModelCapabilities) -> Self {
-        self.model_capabilities = model_capabilities;
+    /// Rebuild the background jobs with a lease short enough for tests to observe renewals.
+    #[cfg(test)]
+    pub(crate) fn with_background_timing(mut self, timing: LeaseTiming) -> Self {
+        self.background =
+            BackgroundJobs::with_timing(self.resp_handler.clone(), self.responses_config.background, timing);
         self
     }
 
+    /// The background jobs this context admits, cancels, and shuts down.
     #[must_use]
-    pub fn with_gateway_executor(mut self, executor: impl Into<GatewayExecutorRegistration>) -> Self {
-        self.gateway_executors.insert(executor);
-        self
+    pub fn background_jobs(&self) -> &BackgroundJobs {
+        &self.background
     }
 
-    /// Seal the search results returned to Messages clients with `key`, so they
-    /// stay readable across restarts and by every replica holding the same key.
-    #[must_use]
-    pub fn with_messages_result_key(mut self, key: MessagesResultKey) -> Self {
-        self.messages_result_key = Some(Arc::new(key));
-        self
-    }
-
-    /// List the native server-tool versions this context's upstream runs
-    /// itself, instead of the gateway. Used by tests and embedders; the server
-    /// loads the value from configuration in [`ExecutionContext::from_config`].
-    #[must_use]
-    pub fn with_messages_upstream_server_tools(mut self, upstream: UpstreamServerTools) -> Self {
-        self.messages_upstream_server_tools = upstream;
-        self
-    }
-
-    /// The key that seals and opens search results returned to Messages clients.
+    /// Validates that `request` only uses parameters supported by the configured
+    /// model capabilities and deployment settings.
+    ///
+    /// Rehydration and compaction call this automatically; handlers that need to
+    /// reject unsupported requests before acquiring session or checkpoint state
+    /// can call it up front.
     ///
     /// # Errors
-    /// Returns an error when no key is configured and the system random number
-    /// generator cannot provide one.
-    pub fn messages_result_key(&self) -> ExecutorResult<&MessagesResultKey> {
-        match &self.messages_result_key {
-            Some(key) => Ok(key),
-            None => process_result_key().map_err(|error| ExecutorError::StreamError(error.to_string())),
-        }
+    /// Returns [`crate::executor::ExecutorError::UnsupportedParameter`] when `request` uses a
+    /// parameter unsupported for its model or deployment configuration.
+    pub fn validate_supported_parameters(&self, request: &RequestPayload) -> ExecutorResult<()> {
+        request.ensure_supported_parameters(
+            self.model_capabilities.for_model(&request.model),
+            self.responses_config.prompt_cache_options_supported,
+        )?;
+        Ok(())
     }
 
     /// Checks whether configured persistence can execute a bounded query.
@@ -319,16 +252,47 @@ impl ExecutionContext {
         self.storage_pool.as_deref()
     }
 
+    /// Drops the persistence pool, so readiness no longer probes it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn detach_storage_pool(&mut self) {
+        self.storage_pool = None;
+    }
+
+    /// Uses these handlers, and runs background responses on the new response handler's store.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn replace_handlers(&mut self, conv_handler: ConversationHandler, resp_handler: ResponseHandler) {
+        self.conv_handler = conv_handler;
+        self.resp_handler = resp_handler;
+        self.background = BackgroundJobs::new(self.resp_handler.clone(), self.responses_config.background);
+    }
+
+    /// Seal the search results returned to Messages clients with `key`, so they
+    /// stay readable across restarts and by every replica holding the same key.
+    #[must_use]
+    pub fn with_messages_result_key(mut self, key: MessagesResultKey) -> Self {
+        self.messages.result_key = Some(Arc::new(key));
+        self
+    }
+
     /// Build an `ExecutionContext` directly from [`Config`](crate::config::Config).
     ///
     /// Creates the database pool, both storage handlers, and an HTTP client
     /// internally so callers don't need to depend on the storage layer.
     ///
+    /// First reads `MESSAGES_GATEWAY_TOOL_ALIASES` and `MESSAGES_UPSTREAM_SERVER_TOOLS` (each before its value in
+    /// `cfg`), `AGENTIC_MESSAGES_RESULT_KEY` and `STREAMING_CHUNK_TIMEOUT_S`.
+    ///
     /// # Errors
     ///
-    /// Returns an error if the database pool cannot be opened or the schema
-    /// migration fails.
+    /// Returns an error if an environment setting is malformed, the database pool
+    /// cannot be opened, or the schema migration fails.
     pub async fn from_config(cfg: &Config) -> Result<Self, Error> {
+        Self::from_config_and_settings(cfg, EnvironmentSettings::from_env(cfg)?).await
+    }
+
+    /// Builds the context from `cfg` and `settings` already resolved, reading none of those settings from the
+    /// environment.
+    pub(crate) async fn from_config_and_settings(cfg: &Config, settings: EnvironmentSettings) -> Result<Self, Error> {
         let default_db_url = cfg.db_url.is_none().then(default_database_url).transpose()?;
         let db_url = cfg
             .db_url
@@ -349,10 +313,22 @@ impl ExecutionContext {
         crate::storage::schema::verify_persistence_writable(pool.as_ref())
             .await
             .map_err(|error| database_open_error(database_backend, &error))?;
-        let messages_threads = MessagesThreadStore::new(Arc::clone(&pool));
 
         let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
+        let agent_sessions = AgentSessionHandler::new(AgentStore::new(Arc::clone(&pool)));
+        match agent_sessions.recover().await {
+            Ok(0) => {}
+            Ok(failed) => tracing::info!(failed, "failed interrupted agent session turns"),
+            Err(error) => tracing::warn!(%error, "cannot recover agent session turns at startup"),
+        }
         let resp_handler = ResponseHandler::new(ResponseStore::new(pool.clone()));
+        let background = BackgroundJobs::new(resp_handler.clone(), cfg.responses.background);
+        // Rows whose owner stopped renewing are failed now; live instances keep theirs.
+        match background.recover().await {
+            Ok(0) => {}
+            Ok(failed) => tracing::info!(failed, "failed background responses left by a stopped gateway instance"),
+            Err(error) => tracing::warn!(error = %error, "cannot recover background responses at startup"),
+        }
         let client = Arc::new(
             reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
@@ -385,34 +361,38 @@ impl ExecutionContext {
             resp_handler,
             client,
             gateway_executors,
-            messages_gateway_tools: std::env::var(GATEWAY_TOOL_ALIASES_ENV)
-                .ok()
-                .as_deref()
-                .or(cfg.tools.messages_gateway_tool_aliases.as_deref())
-                .map(GatewayToolMap::from_env_str)
-                .unwrap_or_default(),
-            messages_upstream_server_tools: {
-                let env_value = std::env::var(UPSTREAM_SERVER_TOOLS_ENV).ok();
-                let raw = env_value
-                    .as_deref()
-                    .or(cfg.tools.messages_upstream_server_tools.as_deref());
-                match raw {
-                    Some(raw) => UpstreamServerTools::parse(raw).map_err(Error::Config)?,
-                    None => UpstreamServerTools::default(),
-                }
+            messages: MessagesState {
+                threads: MessagesThreadStore::new(Arc::clone(&pool)),
+                ..settings.messages
             },
-            messages_result_key: MessagesResultKey::from_env()
-                .map_err(|error| Error::Config(error.to_string()))?
-                .map(Arc::new),
             llm_base_url: cfg.llm_api_base.clone(),
-            messages_threads,
-            streaming_timeout: streaming_timeout_from_env(),
+            agent_sessions,
+            streaming_timeout: settings.streaming_timeout,
             gateway_scheduler_policy: GatewaySchedulerPolicy::new(cfg.tools.max_concurrent_gateway_calls),
             responses_config: cfg.responses,
             direct_inference: None,
             model_capabilities: cfg.model_capabilities.clone(),
             metrics: ExecutorMetrics::from_global(),
             storage_pool: Some(pool),
+            background,
+        })
+    }
+}
+
+/// The execution settings a deployment's environment can set, resolved before [`ExecutionContext`] is built.
+#[derive(Debug)]
+pub(crate) struct EnvironmentSettings {
+    pub(crate) messages: MessagesState,
+    pub(crate) streaming_timeout: Duration,
+}
+
+impl EnvironmentSettings {
+    /// Reads `MESSAGES_GATEWAY_TOOL_ALIASES` and `MESSAGES_UPSTREAM_SERVER_TOOLS`, each before its value in `cfg`,
+    /// then `AGENTIC_MESSAGES_RESULT_KEY` and `STREAMING_CHUNK_TIMEOUT_S`.
+    fn from_env(cfg: &Config) -> Result<Self, Error> {
+        Ok(Self {
+            messages: MessagesState::from_env(cfg)?,
+            streaming_timeout: streaming_timeout_from_env(),
         })
     }
 }
@@ -466,37 +446,15 @@ fn database_open_error(database_backend: DatabaseBackend, error: &sqlx::Error) -
     ))
 }
 
-/// Load the `/v1/messages` gateway-tool alias map from the environment.
-fn messages_gateway_tools_from_env() -> GatewayToolMap {
-    std::env::var(GATEWAY_TOOL_ALIASES_ENV)
-        .ok()
-        .map(|raw| GatewayToolMap::from_env_str(&raw))
-        .unwrap_or_default()
-}
-
-/// Load the native server tools the upstream runs itself from the
-/// environment. A malformed value cannot keep an infallible context from
-/// constructing (tests, embedders); it is logged and ignored. The server's
-/// configuration-validating constructor parses the same value as an error.
-fn messages_upstream_server_tools_from_env() -> UpstreamServerTools {
-    match std::env::var(UPSTREAM_SERVER_TOOLS_ENV) {
-        Ok(raw) => UpstreamServerTools::parse(&raw).unwrap_or_else(|error| {
-            tracing::error!("{error}; running every native server tool in the gateway");
-            UpstreamServerTools::default()
-        }),
-        Err(_) => UpstreamServerTools::default(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::{DEFAULT_STREAMING_TIMEOUT, ExecutionContext, database_open_error, parse_streaming_timeout};
+    use super::{DEFAULT_STREAMING_TIMEOUT, database_open_error, parse_streaming_timeout};
     use crate::executor::messages_threads::MessagesThreadStore;
-    use crate::executor::{ConversationHandler, ResponseHandler};
-    use crate::storage::{ConversationStore, DatabaseBackend, ResponseStore, create_pool_with_schema};
+    use crate::storage::{DatabaseBackend, create_pool_with_schema};
+    use crate::test_support::TestContext;
 
     #[test]
     fn streaming_timeout_parsing_covers_unset_invalid_zero_and_valid() {
@@ -570,13 +528,8 @@ mod tests {
             .await
             .expect("create single-connection pool");
         let held_connection = pool.acquire().await.expect("hold the only connection");
-        let mut context = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        );
-        context.messages_threads = MessagesThreadStore::new(Arc::clone(&pool));
+        let mut context = TestContext::new("http://localhost:8000").build().await;
+        context.messages.threads = MessagesThreadStore::new(Arc::clone(&pool));
         context.storage_pool = Some(pool.clone());
 
         assert!(!context.storage_ready(Duration::from_millis(10)).await);
@@ -589,13 +542,8 @@ mod tests {
         let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
             .await
             .expect("create persistence pool");
-        let mut context = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        );
-        context.messages_threads = MessagesThreadStore::new(Arc::clone(&pool));
+        let mut context = TestContext::new("http://localhost:8000").build().await;
+        context.messages.threads = MessagesThreadStore::new(Arc::clone(&pool));
         context.storage_pool = Some(pool.clone());
         assert!(context.storage_ready(Duration::from_secs(1)).await);
 
@@ -612,13 +560,8 @@ mod tests {
         let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
             .await
             .expect("create persistence pool");
-        let mut context = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        );
-        context.messages_threads = MessagesThreadStore::new(Arc::clone(&pool));
+        let mut context = TestContext::new("http://localhost:8000").build().await;
+        context.messages.threads = MessagesThreadStore::new(Arc::clone(&pool));
         context.storage_pool = Some(pool.clone());
         assert!(context.storage_ready(Duration::from_secs(1)).await);
 

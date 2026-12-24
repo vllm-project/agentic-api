@@ -61,7 +61,9 @@ async fn multi_agent_execution_records_rounds_and_first_data_once() {
         .build();
     let (exec, server) = setup().await;
     let metrics = crate::executor::telemetry::ExecutorMetrics::new(&provider.meter("agentic_core"));
-    let exec = Arc::new(ExecutionContext::clone(&exec).with_metrics(metrics));
+    let mut exec = ExecutionContext::clone(&exec);
+    exec.metrics = metrics;
+    let exec = Arc::new(exec);
     let request = RequestPayload {
         model: "test".into(),
         store: true,

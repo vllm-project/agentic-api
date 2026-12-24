@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::multi_agent::AgentAttribution;
+use crate::types::event::MessageStatus;
 
 /// Lifecycle status for a shell call or shell call output item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,11 +16,11 @@ pub enum ShellCallStatus {
     Incomplete,
 }
 
-impl From<crate::types::event::MessageStatus> for ShellCallStatus {
-    fn from(status: crate::types::event::MessageStatus) -> Self {
+impl From<MessageStatus> for ShellCallStatus {
+    fn from(status: MessageStatus) -> Self {
         match status {
-            crate::types::event::MessageStatus::InProgress => Self::InProgress,
-            crate::types::event::MessageStatus::Completed => Self::Completed,
+            MessageStatus::InProgress => Self::InProgress,
+            MessageStatus::Completed => Self::Completed,
         }
     }
 }

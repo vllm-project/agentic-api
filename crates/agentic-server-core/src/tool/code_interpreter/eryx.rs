@@ -11,9 +11,10 @@ use eryx::{CancellationToken, Error as EryxError, OutputHandler, ResourceLimits,
 
 use crate::config::{CodeInterpreterRuntimeConfig, agentic_api_home};
 use crate::tool::ToolError;
+use crate::types::io::code_interpreter::{ExecutionOutput, ExecutionStatus};
 
 use super::isolation::{self, WorkerRequest, WorkerResponse};
-use super::provider::{CodeInterpreterProvider, ExecutionCancellation, ExecutionOutput, ExecutionStatus};
+use super::provider::{CodeInterpreterProvider, ExecutionCancellation};
 
 const TRUNCATION_MARKER: &str = "\n[output truncated]";
 

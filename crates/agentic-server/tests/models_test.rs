@@ -41,7 +41,7 @@ impl DirectInferenceBackend for NativeAdmission {
 #[tokio::test]
 async fn direct_gateway_uses_native_catalog_readiness_authentication_and_admission() {
     // An invalid URL makes any accidental HTTP upstream access fail.
-    let mut state = test_state(&test_config("invalid-http-url"));
+    let mut state = test_state(&test_config("invalid-http-url")).await;
     let native = Arc::new(NativeAdmission::default());
     let executor = Arc::try_unwrap(state.exec_ctx).expect("unique fixture context");
     state.exec_ctx = Arc::new(executor.with_direct_inference(native.clone()));
@@ -182,13 +182,13 @@ fn with_levels(levels: &[ReasoningEffortLevel]) -> ModelOverride {
     }
 }
 
-fn state_with_overrides(llm_url: &str, overrides: &[(&str, ModelOverride)]) -> AppState {
+async fn state_with_overrides(llm_url: &str, overrides: &[(&str, ModelOverride)]) -> AppState {
     let config = test_config(llm_url);
     let overrides = overrides
         .iter()
         .map(|(model_id, overrides)| ((*model_id).to_owned(), overrides.clone()))
         .collect::<BTreeMap<_, _>>();
-    let mut state = test_state(&config);
+    let mut state = test_state(&config).await;
     Arc::get_mut(&mut state.exec_ctx).unwrap().model_capabilities = ModelCapabilities::new(overrides);
     state
 }
@@ -199,7 +199,7 @@ async fn spawn_configured_gateway(
     overrides: &[(&str, ModelOverride)],
 ) -> (String, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>) {
     let (upstream_url, upstream) = spawn_upstream_models(body, status).await;
-    let (gateway_url, gateway) = spawn_gateway(state_with_overrides(&upstream_url, overrides)).await;
+    let (gateway_url, gateway) = spawn_gateway(state_with_overrides(&upstream_url, overrides).await).await;
     (gateway_url, upstream, gateway)
 }
 

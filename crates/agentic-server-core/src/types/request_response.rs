@@ -6,13 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::conversations::ConversationMetadata;
-use super::io::input::{HistoryNaming, InputValidationError, ResolvedFiles, file_references};
+use super::io::input::file_references;
 use super::io::{FunctionTool, MultiAgentConfig, OutputItem, ResponseUsage, ResponsesInput, ToolChoice};
 use super::tools::ResponsesTool;
 use super::{ReasoningEffortLevel, RequestField, ServiceTier};
-use crate::tool::{
-    CodexNamespaceHandler, CustomHandler, ToolDeclaration, ToolError, declares_async, responses_declarations,
-};
 
 mod compaction;
 pub use compaction::{CompactRequest, CompactedResponse, ContextManagement};
@@ -26,17 +23,13 @@ mod serde_helpers;
 mod standard_response;
 mod text_config;
 mod unsupported;
-mod upstream_input;
 pub use max_tool_calls::{JsonKind, MAX_TOOL_CALLS_PARAM, MaxToolCalls, MaxToolCallsError, OutOfRangeInteger};
 use serde_helpers::{
     default_true, deserialize_conversation, is_absent_or_default_tool_choice, serialize_conversation_object,
-    serialize_upstream_tool_choice,
 };
 pub use standard_response::{ResponseReasoning, StandardResponseFields};
 pub use text_config::{ResponseTextConfig, ResponseTextFormat};
-pub use unsupported::{
-    BACKGROUND_PARAM, Background, PROMPT_PARAM, RejectedValue, TOOL_CHOICE_PARAM, UnsupportedParameterError,
-};
+pub use unsupported::{BACKGROUND_PARAM, Background, PROMPT_PARAM, RejectedValue, UnsupportedParameterError};
 #[cfg(feature = "openapi")]
 mod schema;
 
@@ -69,6 +62,9 @@ pub enum PromptCacheRetention {
 /// A Responses request. Rust's derived default uses `store: false`; JSON deserialization
 /// uses `store: true` when storage is not specified. Set `store` explicitly when constructing
 /// a stored request with struct update syntax.
+///
+/// Its upstream lowering (`to_upstream_request`, `tool_declarations`) is implemented in the tool
+/// layer, `tool::upstream`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(bound(
     serialize = "Box<T>: Serialize, C: Serialize",
@@ -81,6 +77,9 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     pub previous_response_id: Option<String>,
     #[serde(default, alias = "conversation_id", deserialize_with = "deserialize_conversation")]
     pub conversation: Option<String>,
+    /// Internal Agents history address, set after session authorization. Not a Responses API parameter.
+    #[serde(skip)]
+    pub session_id: Option<String>,
     pub tools: Option<Vec<ResponsesTool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
@@ -127,10 +126,14 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     pub cache_salt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_management: Option<Vec<ContextManagement>>,
-    /// Detection only, never serialized: typed execution rejects `true` (background mode is #357)
-    /// and a non-boolean value.
+    /// Detection only, never serialized: the HTTP background driver takes `true`
+    /// ([`Self::take_background`]); every other entry point rejects it, and a non-boolean value.
     #[serde(default, skip_serializing)]
     pub background: Option<Background>,
+    /// Detection only, never serialized: typed execution rejects any non-null value until the
+    /// gateway honours a completion window, so the options never reach the upstream.
+    #[serde(default, skip_serializing)]
+    pub background_options: Option<RejectedValue>,
     /// Detection only, never serialized: typed execution rejects any non-null value.
     #[serde(default, skip_serializing)]
     pub prompt: Option<RejectedValue>,
@@ -138,17 +141,6 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     /// Modeled request fields retain their typed validation and upstream conversion.
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
-}
-
-/// Validation failures while constructing a typed upstream request.
-#[derive(Debug, thiserror::Error)]
-pub enum UpstreamRequestError {
-    #[error(transparent)]
-    Parameter(#[from] UnsupportedParameterError),
-    #[error(transparent)]
-    Input(#[from] InputValidationError),
-    #[error(transparent)]
-    Tool(#[from] ToolError),
 }
 
 #[derive(Debug, Serialize)]
@@ -166,10 +158,9 @@ pub struct UpstreamRequest<'a> {
     /// Skipped when empty so vLLM does not receive an empty array.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<UpstreamTool>>,
-    #[serde(
-        skip_serializing_if = "is_absent_or_default_tool_choice",
-        serialize_with = "serialize_upstream_tool_choice"
-    )]
+    /// Already lowered by `RequestPayload::to_upstream_request`: shell, computer, file search, web search, custom
+    /// and MCP selectors, and the custom, built-in and MCP entries of `allowed_tools`, arrive as function selectors.
+    #[serde(skip_serializing_if = "is_absent_or_default_tool_choice")]
     pub tool_choice: Option<ToolChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include: Option<&'a Vec<String>>,
@@ -220,6 +211,17 @@ pub enum UpstreamTool {
 }
 
 impl<T: ?Sized, C> RequestPayload<T, C> {
+    /// Whether generation has an explicit stop string or token ID.
+    pub(crate) fn has_stop_conditions(&self) -> bool {
+        matches!(self.extra.get("stop"), Some(Value::String(stop)) if !stop.is_empty())
+            || ["stop", "stop_token_ids"].iter().any(|key| {
+                self.extra
+                    .get(*key)
+                    .and_then(Value::as_array)
+                    .is_some_and(|stops| !stops.is_empty())
+            })
+    }
+
     /// The validated `max_tool_calls` limit; `None` means no limit.
     ///
     /// # Errors
@@ -234,7 +236,7 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
     pub fn declares_async_tools(&self) -> bool {
         self.tools
             .as_deref()
-            .is_some_and(|tools| tools.iter().any(declares_async))
+            .is_some_and(|tools| tools.iter().any(ResponsesTool::declares_async))
     }
 
     /// Whether the request turns on multi-agent collaboration.
@@ -264,6 +266,10 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
         // The gateway emulates async tools: the model server neither marks nor continues them.
         if self.declares_async_tools() || self.input.has_async_call() {
             return Some("async tools");
+        }
+        // Computer items reach the model only through the gateway's lowering to function calls.
+        if self.input.has_computer_items() {
+            return Some("computer items");
         }
         // Resolved file content comes from the gateway's file store before inference.
         if !file_references(&self.input).is_empty() {
@@ -312,6 +318,7 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             instructions: self.instructions,
             previous_response_id: self.previous_response_id,
             conversation: self.conversation,
+            session_id: self.session_id,
             tools: self.tools,
             tool_choice: self.tool_choice,
             stream: self.stream,
@@ -337,6 +344,7 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             cache_salt: self.cache_salt,
             context_management: self.context_management,
             background: self.background,
+            background_options: self.background_options,
             prompt: self.prompt,
             extra: self.extra,
         })
@@ -354,85 +362,6 @@ impl RequestPayload {
         settings.previous_response_id = None;
         settings.conversation = None;
         settings
-    }
-
-    /// The Responses adapter boundary: this request's declared tools as the
-    /// tool layer's declarations, with the wire tools left in place.
-    #[must_use]
-    pub fn tool_declarations(&self) -> Option<Vec<ToolDeclaration>> {
-        self.tools.as_deref().map(responses_declarations)
-    }
-
-    /// Construct an `UpstreamRequest` suitable for forwarding to vLLM.
-    ///
-    /// Codex `namespace` tools' members are first renamed to their flat,
-    /// model-visible names via [`CodexNamespaceHandler::resolve_namespace_members`].
-    /// Namespace, gateway, and custom tools are then normalized to function
-    /// declarations. `tool_choice` is resolved the same way via
-    /// [`CodexNamespaceHandler::resolve_tool_choice`].
-    ///
-    /// `files` is the per-request lookup the file handler resolved from the final
-    /// input; it is used only for this model-facing projection and is never stored.
-    ///
-    /// # Errors
-    ///
-    /// Rejects unsupported message content before normalization. Returns a tool
-    /// validation error when a Codex namespace member's generated
-    /// flat name collides with a top-level function tool or another namespace
-    /// member, or when a custom tool declares a format whose constrained
-    /// decoding cannot be preserved upstream.
-    pub fn to_upstream_request(
-        &self,
-        stream: bool,
-        files: &ResolvedFiles,
-    ) -> Result<UpstreamRequest<'_>, UpstreamRequestError> {
-        self.validate_modeled_extensions()?;
-        self.input.validate()?;
-        // This is only the upstream model-generation preference: it controls
-        // whether the model may emit parallel calls, not how the gateway
-        // schedules calls after inference. Forward an explicit client value;
-        // preserve this gateway's existing default of `false` when omitted.
-        // `GatewayScheduler` independently applies its bounded fan-out and each
-        // handler's same-tool parallel-safety policy to whatever calls appear.
-        let parallel_tool_calls = Some(self.parallel_tool_calls.unwrap_or(false));
-
-        let declarations = self.tool_declarations();
-        let tools = Self::upstream_tools(declarations.as_deref())?;
-        let namespace_map = CodexNamespaceHandler.build_namespace_map(declarations.as_deref())?;
-        let history = HistoryNaming {
-            functions: self.top_level_function_names(),
-        };
-        let input = self.upstream_input(namespace_map.as_ref(), &history, files)?;
-        let tool_choice = CodexNamespaceHandler.resolve_tool_choice(namespace_map.as_ref(), self.tool_choice.as_ref());
-        CustomHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
-        crate::tool::file_search::FileSearchHandler::validate_tool_choice(declarations.as_deref(), &tool_choice)?;
-        Ok(UpstreamRequest {
-            store: (!self.store).then_some(false),
-            model: &self.model,
-            input,
-            stream,
-            instructions: self.instructions.as_deref(),
-            tools,
-            tool_choice: Some(tool_choice),
-            include: self.include.as_ref(),
-            reasoning: self.reasoning.as_deref(),
-            text: self.text.as_deref(),
-            temperature: self.temperature,
-            top_p: self.top_p,
-            top_logprobs: &self.top_logprobs,
-            max_output_tokens: self.max_output_tokens,
-            ignore_eos: self.ignore_eos,
-            truncation: self.truncation.as_deref(),
-            metadata: self.metadata.as_ref(),
-            parallel_tool_calls,
-            safety_identifier: self.safety_identifier.as_deref(),
-            prompt_cache_key: self.prompt_cache_key.as_deref(),
-            prompt_cache_retention: self.prompt_cache_retention,
-            prompt_cache_options: self.prompt_cache_options.as_ref(),
-            service_tier: self.service_tier,
-            cache_salt: self.cache_salt.as_deref(),
-            extra: &self.extra,
-        })
     }
 }
 
@@ -1685,6 +1614,102 @@ mod tests {
             .to_upstream_request(false, &HashMap::default())
             .expect_err("a custom selector must match a custom declaration");
         assert!(error.to_string().contains("no matching custom tool is declared"));
+    }
+
+    #[test]
+    fn to_upstream_request_lowers_built_in_allowed_tool_entries_to_their_functions() {
+        let payload: RequestPayload = serde_json::from_value(serde_json::json!({
+            "model": "test",
+            "input": "hi",
+            "tool_choice": {
+                "type": "allowed_tools",
+                "mode": "auto",
+                "tools": [
+                    {"type": "shell"},
+                    {"type": "web_search_preview"},
+                    {"type": "file_search"},
+                    {"type": "function", "name": "read_file"}
+                ]
+            },
+            "tools": [
+                {"type": "shell", "environment": {"type": "local"}},
+                {"type": "web_search"},
+                {"type": "file_search", "vector_store_ids": ["vs_1"]},
+                {"type": "function", "name": "read_file"}
+            ]
+        }))
+        .unwrap();
+        // The client's spelling stays in the request; only the upstream view is lowered.
+        assert_eq!(
+            serde_json::to_value(payload.tool_choice.as_ref().unwrap()).unwrap()["tools"][1],
+            serde_json::json!({"type": "web_search_preview"})
+        );
+        let upstream = serde_json::to_value(payload.to_upstream_request(false, &HashMap::default()).unwrap()).unwrap();
+        assert_eq!(
+            upstream["tool_choice"]["tools"],
+            serde_json::json!([
+                {"type": "function", "name": "shell"},
+                {"type": "function", "name": "web_search"},
+                {"type": "function", "name": "file_search"},
+                {"type": "function", "name": "read_file"}
+            ])
+        );
+    }
+
+    #[test]
+    fn to_upstream_request_requires_a_declared_tool_for_each_built_in_allowed_tool_entry() {
+        let request = |entry: &str| -> RequestPayload {
+            serde_json::from_value(serde_json::json!({
+                "model": "test",
+                "input": "hi",
+                "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": entry}]},
+                "tools": [{"type": "function", "name": "read_file"}]
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            request("image_generation")
+                .to_upstream_request(false, &HashMap::default())
+                .unwrap_err()
+                .to_string(),
+            "invalid tool config: Tool choice 'image_generation' is not supported: the gateway provides no image \
+             generation tool."
+        );
+        for entry in ["shell", "code_interpreter"] {
+            // The API's wording and error object, which gives an `allowed_tools` entry no code.
+            let error = request(entry)
+                .to_upstream_request(false, &HashMap::default())
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("Tool choice '{entry}' not found in 'tools' parameter."),
+                "{entry}"
+            );
+            assert!(
+                matches!(
+                    error,
+                    crate::tool::UpstreamRequestError::Tool(crate::tool::ToolError::ToolChoiceNotFound {
+                        selector: crate::tool::ToolChoiceSelector::AllowedToolsEntry,
+                        ..
+                    })
+                ),
+                "{entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_allowed_tool_entry_needs_a_declared_server() {
+        let payload: RequestPayload = serde_json::from_value(serde_json::json!({
+            "model": "test",
+            "input": "hi",
+            "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "docs"}]}
+        }))
+        .unwrap();
+        let error = payload
+            .to_upstream_request(false, &HashMap::default())
+            .expect_err("an undeclared MCP server is rejected");
+        assert_eq!(error.to_string(), "MCP server 'docs' not found in 'tools' parameter.");
     }
 
     #[test]

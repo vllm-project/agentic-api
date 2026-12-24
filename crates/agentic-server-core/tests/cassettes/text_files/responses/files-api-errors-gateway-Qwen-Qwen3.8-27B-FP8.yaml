@@ -1,0 +1,122 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS1iM2E1OTRhMzBiZGUxMWM3NDU2NDc1ZWVjYWM4OWM5NA0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQpib2d1cw0KLS1iM2E1OTRhMzBiZGUxMWM3NDU2NDc1ZWVjYWM4OWM5NA0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJmaWxlIjsgZmlsZW5hbWU9Im5vdGVzLnR4dCINCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbg0KDQpEZXBsb3ltZW50IGNoZWNrbGlzdAotIFJlZ2lvbjogZXUtd2VzdAotIFJlbGVhc2UgY29kZXdvcmQ6IFBBUEFZQS03Ci0gT3duZXI6IHBsYXRmb3JtIHRlYW0KDQotLWIzYTU5NGEzMGJkZTExYzc0NTY0NzVlZWNhYzg5Yzk0LS0NCg==
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: multipart/form-data; boundary=b3a594a30bde11c7456475eecac89c94
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: '''bogus'' is not one of [''fine-tune'', ''assistants'', ''batch'',
+          ''user_data'', ''vision'', ''evals''] - ''purpose'''
+        type: invalid_request_error
+        code: null
+        param: purpose
+- filename: t2
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS0wNzk0M2RkMWFhMGNmYzc2M2VkOTRmMDRmMzM2OTM4NA0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJmaWxlIjsgZmlsZW5hbWU9Im5vdGVzLnR4dCINCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbg0KDQpEZXBsb3ltZW50IGNoZWNrbGlzdAotIFJlZ2lvbjogZXUtd2VzdAotIFJlbGVhc2UgY29kZXdvcmQ6IFBBUEFZQS03Ci0gT3duZXI6IHBsYXRmb3JtIHRlYW0KDQotLTA3OTQzZGQxYWEwY2ZjNzYzZWQ5NGYwNGYzMzY5Mzg0LS0NCg==
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: multipart/form-data; boundary=07943dd1aa0cfc763ed94f04f3369384
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: '''purpose'' is a required property'
+        type: invalid_request_error
+        code: null
+        param: null
+- filename: t3
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: cHVycG9zZT11c2VyX2RhdGE=
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/x-www-form-urlencoded
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: '''file'' is a required property'
+        type: invalid_request_error
+        code: null
+        param: null
+- filename: t4
+  request:
+    method: GET
+    path: /v1/files/file-00000000-0000-7000-8000-000000000000
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'No such File object: file-00000000-0000-7000-8000-000000000000'
+        type: invalid_request_error
+        code: null
+        param: id
+- filename: t5
+  request:
+    method: GET
+    path: /v1/files/file-00000000-0000-7000-8000-000000000000/content
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'No such File object: file-00000000-0000-7000-8000-000000000000'
+        type: invalid_request_error
+        code: null
+        param: id
+- filename: t6
+  request:
+    method: DELETE
+    path: /v1/files/file-00000000-0000-7000-8000-000000000000
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'No such File object: file-00000000-0000-7000-8000-000000000000'
+        type: invalid_request_error
+        code: null
+        param: id

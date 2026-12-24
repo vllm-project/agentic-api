@@ -17,6 +17,7 @@ use agentic_core::executor::{
     ExecuteRequest, ExecutionContext, MessagesRequestContext, MessagesUpstream, run_messages_loop, run_messages_stream,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::tool::ToolRegistry;
 use agentic_core::types::io::ResponsesInput;
 use agentic_core::types::request_response::RequestPayload;
@@ -37,6 +38,8 @@ mod compaction;
 mod messages_gateway_tools;
 #[path = "execution_trace/messages_tools.rs"]
 mod messages_tools;
+#[path = "execution_trace/multi_agent.rs"]
+mod multi_agent;
 #[path = "execution_trace/stages.rs"]
 mod stages;
 mod support;
@@ -464,12 +467,15 @@ impl MessagesFixture {
 async fn messages_fixture(responses: Vec<MockResponse>) -> MessagesFixture {
     let server = MockServer::start_deque_on("/v1/messages", responses).await;
     let pool = support::setup_pool().await;
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        agentic_core::executor::ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        agentic_core::executor::ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        server.url().to_owned(),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(server.url().to_owned())
+            .handlers(
+                agentic_core::executor::ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                agentic_core::executor::ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .build()
+            .await,
+    );
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert("authorization", "Bearer private-auth".parse().unwrap());
     headers.insert("x-api-key", "private-api-key".parse().unwrap());
@@ -490,7 +496,7 @@ async fn messages_fixture(responses: Vec<MockResponse>) -> MessagesFixture {
 }
 
 fn messages_request(stream: bool) -> MessagesRequestContext {
-    MessagesRequestContext::from_value(json!({
+    agentic_core::test_support::messages_context(json!({
         "model": "test-model",
         "max_tokens": 64,
         "stream": stream,

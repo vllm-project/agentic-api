@@ -5,14 +5,48 @@ use std::collections::HashSet;
 use super::identity::{invalid_stream, output_item_call_id};
 use super::slot::OutputIndex;
 use super::{ResponseAccumulator, StreamLifecycle, Validation};
-use crate::events::{EventFrame, SSEEventType, SSEItemType, output_item_identity};
+use crate::events::{EventFrame, EventPayload, SSEEventType, SSEItemType, output_item_identity};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_budget::{RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedSize};
-use crate::types::event::ResponseStatus;
-use crate::types::io::ResponseUsage;
+use crate::types::event::{MessageStatus, ResponseStatus};
+use crate::types::io::{OutputItem, OutputMessage, ResponseUsage};
 use crate::types::request_response::{IncompleteDetails, ResponsePayload};
+use crate::utils::common::serialize_to_value;
+use crate::utils::uuid7_str;
 
 impl ResponseAccumulator {
+    /// Supply the terminal snapshot for a sampled stop that opened no item. Ingestion feeds the
+    /// corresponding item events through the slots before validating this snapshot.
+    pub(in crate::executor) fn normalize_empty_stop(
+        &self,
+        terminal: &mut EventFrame,
+    ) -> ExecutorResult<Option<OutputItem>> {
+        if terminal.event_type != SSEEventType::ResponseCompleted
+            || self.stream_lifecycle == StreamLifecycle::Terminal
+            || self.slots.len() != 0
+            || !matches!(&terminal.payload, EventPayload::Response { usage: Some(usage), .. } if usage.output_tokens > 0)
+        {
+            return Ok(None);
+        }
+        let Some(response) = terminal
+            .wire
+            .rest
+            .get_mut("response")
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            return Ok(None);
+        };
+        if response
+            .get("output")
+            .is_some_and(|output| output.as_array().is_none_or(|items| !items.is_empty()))
+        {
+            return Ok(None);
+        }
+        let item = OutputItem::Message(OutputMessage::new(uuid7_str("msg_"), MessageStatus::Completed));
+        response.insert("output".to_owned(), serialize_to_value(&[&item])?);
+        Ok(Some(item))
+    }
+
     /// Finalizes all streaming items in upstream `output_index` order.
     pub(crate) fn finalize_all(&mut self) -> ExecutorResult<()> {
         self.output
@@ -202,27 +236,22 @@ impl ResponseAccumulator {
     pub(in crate::executor) fn finish(
         mut self,
         model: &str,
-        previous_response_id: Option<&str>,
         instructions: Option<&str>,
     ) -> ExecutorResult<ResponsePayload> {
         match self.validation {
             Validation::Strict => self.finish_strict_stream()?,
             Validation::Lenient => self.finish_stream()?,
         }
-        Ok(self.finalize(model, previous_response_id, instructions))
+        Ok(self.finalize(model, instructions))
     }
 
     /// Finalizes the accumulator into a `ResponsePayload`.
     ///
     /// The caller supplies fields that come from the original request, not from
-    /// the LLM response stream.
+    /// the LLM response stream; the request context stamps the response's public
+    /// identity afterwards.
     #[must_use]
-    pub fn finalize(
-        self,
-        model: &str,
-        previous_response_id: Option<&str>,
-        instructions: Option<&str>,
-    ) -> ResponsePayload {
+    pub fn finalize(self, model: &str, instructions: Option<&str>) -> ResponsePayload {
         ResponsePayload {
             id: self.response_id,
             object: "response".to_string(),
@@ -233,8 +262,8 @@ impl ResponseAccumulator {
             usage: self.usage,
             incomplete_details: self.incomplete_details,
             error: self.error,
-            previous_response_id: previous_response_id.map(str::to_string),
-            conversation: self.conversation_id,
+            previous_response_id: None,
+            conversation: None,
             instructions: instructions.map(str::to_string),
             max_tool_calls: None,
             service_tier: self.service_tier,

@@ -1,5 +1,7 @@
 //! Response storage handler — owns all response store operations.
 
+mod background;
+
 use std::collections::HashSet;
 
 use crate::storage::{
@@ -10,6 +12,7 @@ use crate::types::io::{InOutItem, InputItem};
 use crate::types::io::{ItemOrder, ItemPage, ListItemsResponse};
 use crate::types::request_response::ResponsePayload;
 
+use crate::executor::background::{expire_if_stale, now_millis};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::request::RequestContext;
 
@@ -28,16 +31,22 @@ impl ResponseHandler {
         Self { store }
     }
 
-    /// Retrieves the terminal payload of a response created with `store=true`.
+    /// Retrieves the stored payload of a response created with `store=true`: the terminal response, or a background
+    /// response's current status.
     ///
     /// # Errors
     /// Returns `ResponseNotFound` for missing IDs, a storage error for unavailable storage, and a conflict
     /// for records stored without a snapshot, such as `store: false` session checkpoints.
     pub async fn get_snapshot(&self, response_id: &str) -> ExecutorResult<ResponsePayload> {
-        self.store
+        let snapshot = self
+            .store
             .get_snapshot(response_id)
             .await?
-            .ok_or_else(|| ExecutorError::Conflict(NOT_RETRIEVABLE.into()))
+            .ok_or_else(|| ExecutorError::Conflict(NOT_RETRIEVABLE.into()))?;
+        // A background response whose owner stopped renewing its lease is failed when it is read.
+        Ok(expire_if_stale(self, response_id, &snapshot, now_millis())
+            .await?
+            .unwrap_or(snapshot))
     }
 
     /// Deletes a stored response.
@@ -78,6 +87,8 @@ impl ResponseHandler {
         for item in items {
             if let Some(stored) = item.id().and_then(|id| stored.remove(id)) {
                 *item = stored.into_replayed_input();
+            } else if let InOutItem::Input(InputItem::ItemReference { id }) = item {
+                return Err(StorageError::ItemReferenceNotFound { id: id.clone() }.into());
             }
         }
         Ok(())
@@ -239,6 +250,7 @@ impl ResponseHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestContext;
     use crate::types::io::ResponsesInput;
     use crate::types::request_response::RequestPayload;
 
@@ -354,8 +366,10 @@ mod tests {
         assert_eq!(ctx.enriched_request.tool_choice, Some(ToolChoice::Auto));
 
         let conversations = crate::executor::ConversationHandler::new(crate::storage::ConversationStore::disabled());
-        let exec =
-            crate::executor::ExecutionContext::new(conversations, handler, std::sync::Arc::default(), String::new());
+        let exec = TestContext::new(String::new())
+            .handlers(conversations, handler)
+            .build()
+            .await;
         let input_only = crate::executor::persist::TurnOutput::Empty;
         crate::executor::persist::persist(ctx, input_only, None, &exec)
             .await

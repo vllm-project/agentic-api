@@ -92,7 +92,7 @@ pub(super) struct WsMultiplexer {
     pub(super) controls: Controls,
     pub(super) disposal: CancellationToken,
     pub(super) state: Arc<AppState>,
-    auth: Option<String>,
+    upstream_headers: http::HeaderMap,
     pub(super) principal: Option<Arc<AuthenticatedPrincipal>>,
     /// The caller's bucket, charged for each client `response.create`.
     pub(super) rate_limit: Option<RateLimitCharge>,
@@ -110,7 +110,7 @@ pub(super) struct WsMultiplexer {
 impl WsMultiplexer {
     pub(super) fn new(
         state: Arc<AppState>,
-        auth: Option<String>,
+        upstream_headers: http::HeaderMap,
         principal: Option<AuthenticatedPrincipal>,
         rate_limit: Option<RateLimitCharge>,
         outbound_tx: mpsc::Sender<WsOutboundEvent>,
@@ -120,7 +120,7 @@ impl WsMultiplexer {
             disposal: CancellationToken::new(),
             controls: Controls::new(outbound_tx.clone(), WsEventLimit::from_state(&state)),
             state,
-            auth,
+            upstream_headers,
             principal: principal.map(Arc::new),
             rate_limit,
             outbound_tx,
@@ -307,7 +307,7 @@ impl WsMultiplexer {
         let register = self.controls.register.clone();
         let disposal = self.disposal.clone();
         let state = Arc::clone(&self.state);
-        let auth = self.auth.clone();
+        let upstream_headers = self.upstream_headers.clone();
         let principal = self.principal.clone();
         let outbound_tx = self.outbound_tx.clone();
         let stream_id = work.stream_id().cloned();
@@ -332,7 +332,7 @@ impl WsMultiplexer {
                         *request,
                         RequestExecution {
                             state: &state,
-                            auth,
+                            upstream_headers,
                             outbound_tx: &outbound_tx,
                             disposal: &disposal,
                             session: &session,

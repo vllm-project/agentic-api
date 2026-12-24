@@ -1,3 +1,4 @@
+pub mod agent_sessions;
 pub mod conversation;
 pub mod files;
 pub mod messages_threads;

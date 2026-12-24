@@ -7,15 +7,15 @@ use super::code_interpreter::CodeInterpreterHandler;
 use super::declaration::ToolDeclaration;
 use super::file_search::handler::{FileSearchExecutor, FileSearchHandler};
 use super::mcp::handler::McpServerToolSet;
-use super::mcp::pool::server_entry_from_param;
-use super::mcp::{McpClientPool, McpDiscoveredHandler, McpHandler};
+use super::mcp::pool::{allowed_hosts_from_env, server_entry_from_param};
+use super::mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpHandler, McpServerEntry};
 use super::normalize::code_interpreter_unavailable_error;
 use super::web_fetch::{WebFetchExecutor, WebFetchHandler};
 use super::web_search::{WebSearchExecutor, WebSearchHandler};
 use super::{GatewayExecutor, ToolError, ToolHandler};
-use crate::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, ToolRuntimeConfig, WebFetchConfig};
+use crate::config::ToolRuntimeConfig;
 use crate::types::io::output::McpListTools;
-use crate::types::tools::{McpToolParam, ResponsesTool};
+use crate::types::tools::{McpToolParam, ResponsesTool, WebSearchToolParam};
 
 use super::code_interpreter::CodeInterpreterExecutor;
 
@@ -35,10 +35,7 @@ pub enum GatewayExecutorRegistration {
 
 impl<T> From<Arc<T>> for GatewayExecutorRegistration
 where
-    T: GatewayExecutor<
-            ToolParams = crate::types::tools::WebSearchToolParam,
-            ExecutionParams = crate::types::tools::WebSearchToolParam,
-        >,
+    T: GatewayExecutor<ToolParams = WebSearchToolParam, ExecutionParams = WebSearchToolParam>,
 {
     fn from(executor: Arc<T>) -> Self {
         Self::WebSearch(executor)
@@ -53,14 +50,14 @@ impl From<Arc<WebSearchExecutor>> for GatewayExecutorRegistration {
 
 /// Shared, per-server registry of gateway-owned tool executors.
 ///
-/// Built once at startup ([`GatewayExecutors::from_env`]) and reused across
+/// Built once at startup ([`GatewayExecutors::from_config`]) and reused across
 /// every request. Configured and request-declared MCP servers are discovered
 /// lazily unless handlers were registered with [`Self::insert`].
 #[derive(Clone, Default)]
 pub struct GatewayExecutors {
     mcp: HashMap<String, Vec<McpDiscoveredHandler>>,
-    mcp_configs: HashMap<String, super::mcp::McpServerEntry>,
-    mcp_clients: Arc<RwLock<HashMap<String, Arc<super::mcp::McpClient>>>>,
+    mcp_configs: HashMap<String, McpServerEntry>,
+    mcp_clients: Arc<RwLock<HashMap<String, Arc<McpClient>>>>,
     mcp_discovered: Arc<RwLock<HashMap<String, Vec<McpDiscoveredHandler>>>>,
     mcp_allowed_hosts: Vec<String>,
     web_search: Option<Arc<WebSearchExecutor>>,
@@ -73,25 +70,6 @@ pub struct GatewayExecutors {
 }
 
 impl GatewayExecutors {
-    #[must_use]
-    pub fn from_env(client: Arc<reqwest::Client>) -> Self {
-        Self {
-            file_search: None,
-            include_file_search_results: false,
-            mcp: HashMap::new(),
-            mcp_configs: HashMap::new(),
-            mcp_clients: Arc::new(RwLock::new(HashMap::new())),
-            mcp_discovered: Arc::new(RwLock::new(HashMap::new())),
-            mcp_allowed_hosts: super::mcp::pool::allowed_hosts_from_env(),
-            web_search: Some(Arc::new(WebSearchHandler::from_env(client))),
-            web_fetch: Some(Arc::new(WebFetchHandler::from_config(
-                &WebFetchConfig::default(),
-                DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
-            ))),
-            code_interpreter: None,
-        }
-    }
-
     /// Builds the shared executors without contacting configured MCP servers.
     ///
     /// Configured `allowed_tools` are applied during discovery, so the stored
@@ -124,7 +102,7 @@ impl GatewayExecutors {
             mcp_clients: Arc::new(RwLock::new(HashMap::new())),
             mcp_discovered: Arc::new(RwLock::new(HashMap::new())),
             mcp_allowed_hosts: if config.mcp_allowed_hosts.is_empty() {
-                super::mcp::pool::allowed_hosts_from_env()
+                allowed_hosts_from_env()
             } else {
                 config.mcp_allowed_hosts.clone()
             },
@@ -362,7 +340,7 @@ impl GatewayExecutors {
                 "MCP server '{server_label}' has no valid request-declared configuration"
             )));
         };
-        let handler = Arc::new(McpHandler::deferred(entry, false));
+        let handler = Arc::new(McpHandler::deferred(entry, false).with_result_format(param.result_format));
         let tool_set = McpHandler::discover_tools(param, &handler, param.allowed_tools.as_deref(), listing).await?;
         let discovered_handlers = tool_set.discovered_handlers;
         self.mcp.insert(server_label.to_owned(), discovered_handlers.clone());
@@ -395,7 +373,7 @@ impl GatewayExecutors {
             .cloned()
             .ok_or_else(|| ToolError::Config(format!("configured MCP server '{label}' is missing")))?;
         if listing.is_some() || !param.discovered_tools.is_empty() {
-            let handler = Arc::new(McpHandler::deferred(entry.clone(), true));
+            let handler = Arc::new(McpHandler::deferred(entry.clone(), true).with_result_format(param.result_format));
             return McpHandler::discover_tools(param, &handler, entry.allowed_tools(), listing).await;
         }
         let cached_client = self.mcp_clients.read().await.get(label).cloned();
@@ -415,7 +393,7 @@ impl GatewayExecutors {
                 .insert(label.to_owned(), Arc::clone(&client));
             client
         };
-        let handler = Arc::new(McpHandler::tool_call(client));
+        let handler = Arc::new(McpHandler::tool_call(client).with_result_format(param.result_format));
         let tool_set = McpHandler::discover_tools(param, &handler, entry.allowed_tools(), None).await?;
         let handlers = tool_set.discovered_handlers;
         // An empty listing may be a server still starting up; rediscover it next time.

@@ -20,20 +20,33 @@ cargo build
 cargo test
 ```
 
+Tests build an `ExecutionContext` with `agentic_core::test_support::TestContext`, which goes through the constructor
+`ExecutionContext::from_config` uses. By default the context has disabled storage, no file store, and default Messages
+settings and streaming timeout; the builder passes those settings itself, so it never reads the Messages or streaming
+timeout environment variables (the MCP allowed hosts still come from `AGENTIC_MCP_ALLOWED_HOSTS`). Its methods supply
+the conversation and response handlers, an HTTP client, gateway executors, metrics, and the Messages result key a test
+needs. The module is compiled for the core crate's unit tests and behind the off-by-default `test-support` feature,
+which the workspace's integration tests and benches enable as a dev-dependency feature.
+
 ## Running a harness session
 
 Build both binaries, then let the CLI start Agentic API and configure the harness in an isolated temporary home:
 
 ```console
 cargo build -p agentic-server --bins
-./target/debug/agentic run codex --model Qwen/your-model
-./target/debug/agentic run claude --model Qwen/your-model
+./target/debug/agentic run codex --upstream http://127.0.0.1:8000 --model MODEL_ID
+./target/debug/agentic run claude --upstream http://127.0.0.1:8000 --model SERVED_MODEL_ALIAS
 ```
 
 For an existing OpenAI-compatible upstream, pass its `http://` or `https://` base URL with `--upstream`. The harness
 model defaults to the first entry from the upstream's `/v1/models`; add `--model` to choose another. SQLite is the
 default; pass `--database-url postgresql://...` for a shared PostgreSQL deployment. Use `agentic validate` to check
 prerequisites without launching a session.
+
+Without `--upstream`, the current Rust launcher selects direct vLLM inference and requires the unpublished
+`agentic-server-native` binary plus `model.config`. Build that binary alongside `agentic-server` and follow
+[direct inference setup](../guides/configuration.md#direct-inference-in-source-builds). Direct mode serves Responses;
+Claude Code requires the HTTP upstream mode shown above.
 
 For a deliberately unattended session in an externally isolated environment, add `--yolo`. This skips Claude Code
 permission checks and disables Codex approvals and sandboxing.

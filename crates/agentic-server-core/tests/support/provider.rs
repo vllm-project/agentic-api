@@ -3,7 +3,7 @@ use crate::support::{
     unwrap_blocking,
 };
 use agentic_core::events::normalize_sse_line;
-use agentic_core::executor::execute;
+use agentic_core::executor::ExecuteRequest;
 use agentic_core::types::io::OutputItem;
 use agentic_core::types::request_response::ResponsePayload;
 use agentic_core::types::tools::ResponsesTool;
@@ -208,10 +208,11 @@ pub async fn run_stateful_two_turn(provider: &Provider, streaming: bool) {
     assert_eq!(turn2_prompt_from(t2), TURN2_PROMPT);
     let fixture = TestFixture::new(&[t1, t2]).await;
 
-    let first = execute(
+    let first = ExecuteRequest::new(
         make_request(TURN1_PROMPT, true, streaming, None, None),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await
     .expect("t1");
     let p1 = if streaming {
@@ -219,10 +220,11 @@ pub async fn run_stateful_two_turn(provider: &Provider, streaming: bool) {
     } else {
         unwrap_blocking(first)
     };
-    let second = execute(
+    let second = ExecuteRequest::new(
         make_request(TURN2_PROMPT, true, streaming, Some(p1.id.clone()), None),
         Arc::clone(&fixture.exec_ctx),
     )
+    .run()
     .await
     .expect("t2");
     let p2 = if streaming {
@@ -255,7 +257,10 @@ pub async fn run_function_tool_call(provider: &Provider, streaming: bool) {
 
     let mut request = make_request(TOOL_PROMPT, true, streaming, None, None);
     request.tools = Some(tools);
-    let result = execute(request, Arc::clone(&fixture.exec_ctx)).await.expect("t1");
+    let result = ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx))
+        .run()
+        .await
+        .expect("t1");
     let payload = if streaming {
         collect_stream(result).await
     } else {

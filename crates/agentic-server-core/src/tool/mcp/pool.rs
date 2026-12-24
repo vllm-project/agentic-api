@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::client::McpClient;
 use crate::types::tools::McpToolParam;
+use crate::utils::{parse_comma_list, trim_non_empty};
 
 // Hostnames configured here are a trust boundary. The HTTP client resolves a
 // configured name once per connection and pins all returned addresses for that
@@ -86,10 +87,6 @@ pub struct McpClientPool {
 }
 
 impl McpClientPool {
-    pub async fn from_params(params: &[McpToolParam]) -> Self {
-        Self::from_params_with_allowed_hosts(params, &allowed_hosts_from_env()).await
-    }
-
     pub async fn from_params_with_allowed_hosts(params: &[McpToolParam], allowed_hosts: &[String]) -> Self {
         let servers: HashMap<String, McpServerEntry> = params
             .iter()
@@ -169,12 +166,12 @@ pub(crate) fn server_entry_from_param(
     param: &McpToolParam,
     allowed_hosts: &[String],
 ) -> Option<(String, McpServerEntry)> {
-    let Some(server_label) = clean_string(Some(&param.server_label)) else {
+    let Some(server_label) = trim_non_empty(Some(&param.server_label)) else {
         tracing::debug!("MCP tool param has no server_label");
         return None;
     };
 
-    if let Some(url) = clean_string(param.server_url.as_deref()) {
+    if let Some(url) = trim_non_empty(param.server_url.as_deref()) {
         let url = match validate_request_server_url_with_allowed_hosts(&url, allowed_hosts) {
             Ok(url) => url,
             Err(reason) => {
@@ -202,7 +199,7 @@ pub(crate) fn server_entry_from_param(
 
 fn request_headers(param: &McpToolParam) -> Option<HashMap<String, String>> {
     let mut headers = param.headers.clone().unwrap_or_default();
-    if let Some(authorization) = clean_string(param.authorization.as_deref()) {
+    if let Some(authorization) = trim_non_empty(param.authorization.as_deref()) {
         headers.insert("Authorization".to_owned(), format!("Bearer {authorization}"));
     }
     (!headers.is_empty()).then_some(headers)
@@ -244,29 +241,13 @@ fn host_allowed(host: &str, allowed_hosts: &[String]) -> bool {
 }
 
 pub(crate) fn allowed_hosts_from_env() -> Vec<String> {
-    parse_allowed_hosts(&std::env::var(MCP_ALLOWED_HOSTS_ENV).unwrap_or_default())
-}
-
-fn parse_allowed_hosts(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|host| !host.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn clean_string(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+    parse_comma_list(&std::env::var(MCP_ALLOWED_HOSTS_ENV).unwrap_or_default())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        McpServerEntry, parse_allowed_hosts, server_entry_from_param, validate_request_server_url_with_allowed_hosts,
+        McpServerEntry, parse_comma_list, server_entry_from_param, validate_request_server_url_with_allowed_hosts,
     };
     use crate::types::tools::McpToolParam;
 
@@ -373,7 +354,7 @@ mod tests {
     #[test]
     fn allowed_host_parser_trims_and_discards_empty_entries() {
         assert_eq!(
-            parse_allowed_hosts(" Example.COM, ,api.test "),
+            parse_comma_list(" Example.COM, ,api.test "),
             vec!["Example.COM", "api.test"]
         );
     }

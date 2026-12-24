@@ -56,7 +56,10 @@ class AllowListTest(unittest.TestCase):
         instruments, values = otel_fixtures.load_allow_list()
         self.assertIn("agentic.execution.count", instruments)
         self.assertEqual(instruments["agentic.websocket.connections.active"], [])
-        self.assertEqual(values["agentic.api"], ["responses", "messages"])
+        self.assertEqual(
+            values["agentic.api"],
+            ["responses", "messages", "chat_completions", "completions", "embeddings"],
+        )
         self.assertIn("cancelled", values["error.type"])
 
 

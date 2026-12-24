@@ -1,9 +1,9 @@
 mod support;
 
-use agentic_core::config::SqliteConfig;
+use agentic_core::config::{PostgresConfig, SqliteConfig};
 use agentic_core::storage::{
     ConversationData, ConversationStore, ResponseStore, StoreResult, create_pool_with_schema,
-    create_pool_with_schema_and_sqlite_config,
+    create_pool_with_schema_and_configs,
 };
 use agentic_core::storage::{ResponseCheckpoint, ResponseMetadata, StorageError};
 use agentic_core::types::conversations::ConversationMetadata;
@@ -720,7 +720,7 @@ async fn test_sqlite_same_pool_mixed_read_write_concurrency() {
         max_connections: 4,
         ..SqliteConfig::default()
     };
-    let pool = create_pool_with_schema_and_sqlite_config(Some(&db_url), sqlite_config)
+    let pool = create_pool_with_schema_and_configs(Some(&db_url), sqlite_config, PostgresConfig::default())
         .await
         .expect("failed to create pool");
     assert_eq!(pool.options().get_max_connections(), 4);
@@ -841,7 +841,7 @@ async fn test_conversation_store_disabled() {
     assert!(result.is_err(), "expected error from disabled store");
 
     let err = result.unwrap_err();
-    assert!(err.is_not_configured());
+    assert!(matches!(err, StorageError::NotConfigured));
 }
 
 #[tokio::test]
@@ -856,7 +856,7 @@ async fn test_response_store_disabled() {
     assert!(result.is_err(), "expected error from disabled store");
 
     let err = result.unwrap_err();
-    assert!(err.is_not_configured());
+    assert!(matches!(err, StorageError::NotConfigured));
 }
 
 #[tokio::test]

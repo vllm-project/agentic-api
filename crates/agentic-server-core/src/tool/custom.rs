@@ -2,8 +2,11 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use super::async_execution::async_description;
 use super::declaration::ToolDeclaration;
-use crate::types::io::{CustomToolCall, FunctionTool, FunctionToolCall, OutputItem, ToolChoice};
+use crate::types::io::{
+    AllowedTool, CustomToolCall, FunctionTool, FunctionToolCall, FunctionToolType, OutputItem, ToolChoice,
+};
 use crate::types::tools::CustomToolParam;
 
 use super::{ToolEntry, ToolError, ToolHandler, ToolType};
@@ -55,8 +58,8 @@ impl CustomHandler {
             ToolChoice::Custom { name } => validate_custom_selector(map.as_ref(), name.as_str()),
             ToolChoice::AllowedTools { tools, .. } => {
                 for tool in tools {
-                    if tool.type_.as_str() == "custom" {
-                        validate_custom_selector(map.as_ref(), tool.name.as_str())?;
+                    if let AllowedTool::Custom { name } = tool {
+                        validate_custom_selector(map.as_ref(), name.as_str())?;
                     }
                 }
                 Ok(())
@@ -68,7 +71,7 @@ impl CustomHandler {
     #[must_use]
     pub fn to_function_call(param: &CustomToolParam) -> FunctionTool {
         FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: param.name.as_str().to_owned(),
             description: Some(model_visible_description(param)),
             parameters: Some(serde_json::json!({
@@ -132,7 +135,7 @@ fn model_visible_description(param: &CustomToolParam) -> String {
 
     let description = fragments.join("\n\n");
     if param.is_async() {
-        super::async_execution::async_description(Some(&description))
+        async_description(Some(&description))
     } else {
         description
     }
@@ -259,7 +262,7 @@ mod tests {
         let mut tools = CustomHandler.normalize(&param);
         let tool = tools.pop().expect("normalized custom tool");
 
-        assert_eq!(tool.type_, "function");
+        assert_eq!(serde_json::to_value(&tool).unwrap()["type"], "function");
         assert_eq!(tool.name, "raw_echo");
         assert_eq!(
             tool.parameters.as_ref().unwrap()["properties"]["input"]["type"],

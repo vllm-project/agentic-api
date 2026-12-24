@@ -151,7 +151,7 @@ async fn spawn(web_fetch: WebFetchConfig) -> Gateway {
     config.db_url = Some(format!("sqlite://{}", directory.path().join("state.db").display()));
     config.tools.web_fetch = web_fetch;
     let context = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&context);
     let (url, _gateway) = common::spawn_gateway(state).await;
     Gateway {

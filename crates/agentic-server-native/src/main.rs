@@ -25,7 +25,7 @@ fn main() -> Result<(), ServerError> {
 }
 
 fn launch(
-    config: Config,
+    mut config: Config,
     gateway: GatewayOptions<'_>,
     home: PathBuf,
     model: Option<String>,
@@ -52,6 +52,7 @@ fn launch(
                         .map_err(|error| ServerError::Native(error))?
                 }
             };
+            config.model_capabilities = backend.model_capabilities(&config.model_capabilities);
             let model = ServedModel::new(backend.model_name().to_owned(), backend.max_model_len());
             let backend = Arc::new(backend);
             let shutdown = CancellationToken::new();

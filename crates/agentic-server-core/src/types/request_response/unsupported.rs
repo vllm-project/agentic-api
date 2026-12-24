@@ -3,23 +3,23 @@
 //! Wire decoding validates field shapes. Admission rejects unsupported gateway features and
 //! explicitly configured model restrictions before history lookup or inference. Unconfigured
 //! model capabilities remain upstream-owned, independently of catalog display defaults.
+//! The HTTP background driver takes `background: true` before admission; every other entry
+//! point still rejects it.
 
-use std::fmt;
-
-use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use super::max_tool_calls::WireJson;
 use super::{JsonKind, RequestPayload};
 use crate::types::io::ItemInclude;
 use crate::types::model_capabilities::ModelOverride;
 
 /// Request parameter name for background execution.
 pub const BACKGROUND_PARAM: &str = "background";
+/// Request parameter name for background execution options, such as the completion window.
+pub const BACKGROUND_OPTIONS_PARAM: &str = "background_options";
 /// Request parameter name for a reusable prompt reference.
 pub const PROMPT_PARAM: &str = "prompt";
-/// Request parameter name for the tool selector.
-pub const TOOL_CHOICE_PARAM: &str = "tool_choice";
 /// vLLM extension that renders a client-supplied item history before `input`.
 const PREVIOUS_INPUT_MESSAGES_PARAM: &str = "previous_input_messages";
 /// vLLM extension that returns the rendered upstream messages in the response.
@@ -51,47 +51,12 @@ enum WireBackground {
 
 impl<'de> Deserialize<'de> for Background {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(BackgroundVisitor).map(Self)
-    }
-}
-
-struct BackgroundVisitor;
-
-impl<'de> Visitor<'de> for BackgroundVisitor {
-    type Value = WireBackground;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a JSON value")
-    }
-
-    fn visit_bool<E: de::Error>(self, value: bool) -> Result<WireBackground, E> {
-        Ok(WireBackground::Boolean(value))
-    }
-
-    fn visit_i64<E: de::Error>(self, _: i64) -> Result<WireBackground, E> {
-        Ok(WireBackground::Other(JsonKind::Integer))
-    }
-
-    fn visit_u64<E: de::Error>(self, _: u64) -> Result<WireBackground, E> {
-        Ok(WireBackground::Other(JsonKind::Integer))
-    }
-
-    fn visit_f64<E: de::Error>(self, _: f64) -> Result<WireBackground, E> {
-        Ok(WireBackground::Other(JsonKind::Decimal))
-    }
-
-    fn visit_str<E: de::Error>(self, _: &str) -> Result<WireBackground, E> {
-        Ok(WireBackground::Other(JsonKind::String))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireBackground, A::Error> {
-        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Ok(WireBackground::Other(JsonKind::Object))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<WireBackground, A::Error> {
-        while seq.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(WireBackground::Other(JsonKind::Array))
+        WireJson::deserialize(deserializer).map(|json| {
+            Self(match json {
+                WireJson::Boolean(value) => WireBackground::Boolean(value),
+                other => WireBackground::Other(other.kind()),
+            })
+        })
     }
 }
 
@@ -99,14 +64,20 @@ impl<'de> Visitor<'de> for BackgroundVisitor {
 /// that is not a boolean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UnsupportedParameterError {
-    #[error("background mode is not supported; omit `background` or set it to false")]
+    #[error("Unknown parameter: '{0}'.")]
+    UnknownParameter(&'static str),
+    #[error("background mode is only supported by HTTP POST /v1/responses; omit `background` or set it to false")]
     BackgroundMode,
     #[error("Invalid type for 'background': expected a boolean, but got {0} instead.")]
     BackgroundType(JsonKind),
+    #[error(
+        "background_options is not supported; omit it, and a background response runs at once, as with the default `soonest` completion window"
+    )]
+    BackgroundOptions,
     #[error("reusable prompt templates are not supported; send `instructions` and `input` instead of `prompt`")]
     PromptTemplate,
-    #[error("MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead")]
-    McpToolChoice,
+    #[error("image input is not supported by the configured model policy")]
+    ImageInput,
     #[error("temperature is not supported by the configured model policy")]
     Temperature,
     #[error("top_p is not supported by the configured model policy")]
@@ -144,9 +115,11 @@ impl UnsupportedParameterError {
     #[must_use]
     pub const fn param(self) -> &'static str {
         match self {
+            Self::UnknownParameter(param) => param,
             Self::BackgroundMode | Self::BackgroundType(_) => BACKGROUND_PARAM,
+            Self::BackgroundOptions => BACKGROUND_OPTIONS_PARAM,
             Self::PromptTemplate => PROMPT_PARAM,
-            Self::McpToolChoice => TOOL_CHOICE_PARAM,
+            Self::ImageInput => "input",
             Self::Temperature => "temperature",
             Self::TopP => "top_p",
             Self::TopLogprobs | Self::TopLogprobsExtension => "top_logprobs",
@@ -165,8 +138,9 @@ impl UnsupportedParameterError {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
+            Self::UnknownParameter(_) => "unknown_parameter",
             Self::BackgroundMode
-            | Self::McpToolChoice
+            | Self::ImageInput
             | Self::Temperature
             | Self::TopP
             | Self::TopLogprobs
@@ -176,7 +150,8 @@ impl UnsupportedParameterError {
             | Self::PromptCacheRetention
             | Self::TopLogprobsExtension => "unsupported_value",
             Self::BackgroundType(_) => "invalid_type",
-            Self::PromptTemplate
+            Self::BackgroundOptions
+            | Self::PromptTemplate
             | Self::PromptCacheOptions
             | Self::PreviousInputMessages
             | Self::EnableResponseMessages
@@ -186,7 +161,10 @@ impl UnsupportedParameterError {
 }
 
 impl RequestPayload {
-    pub(super) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
+    pub(crate) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
+        if self.extra.contains_key("session_id") {
+            return Err(UnsupportedParameterError::UnknownParameter("session_id"));
+        }
         if self.extra.contains_key("top_logprobs") {
             return Err(UnsupportedParameterError::TopLogprobsExtension);
         }
@@ -216,6 +194,16 @@ impl RequestPayload {
         Ok(())
     }
 
+    /// Takes `background: true` for the driver that runs it. Any other value
+    /// stays for [`Self::ensure_supported_parameters`] to judge.
+    pub fn take_background(&mut self) -> bool {
+        let requested = matches!(self.background, Some(Background(WireBackground::Boolean(true))));
+        if requested {
+            self.background = None;
+        }
+        requested
+    }
+
     /// Rejects request members typed execution recognizes but cannot honour.
     ///
     /// # Errors
@@ -236,6 +224,13 @@ impl RequestPayload {
             return Err(UnsupportedParameterError::PromptCacheOptions);
         }
         if let Some(model) = model {
+            if model
+                .input_modalities
+                .is_some_and(|modalities| !modalities.supports_image())
+                && self.input.has_image_input()
+            {
+                return Err(UnsupportedParameterError::ImageInput);
+            }
             if model.sampling_supported == Some(false) {
                 if self.temperature.is_some() {
                     return Err(UnsupportedParameterError::Temperature);
@@ -284,13 +279,13 @@ impl RequestPayload {
             }
             Some(Background(WireBackground::Boolean(false))) | None => {}
         }
+        if self.background_options.is_some() {
+            return Err(UnsupportedParameterError::BackgroundOptions);
+        }
         if self.prompt.is_some() {
             return Err(UnsupportedParameterError::PromptTemplate);
         }
-        match &self.tool_choice {
-            Some(choice) if !choice.is_supported() => Err(UnsupportedParameterError::McpToolChoice),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -313,6 +308,7 @@ mod tests {
             json!({}),
             json!({"background": null}),
             json!({"background": false}),
+            json!({"background_options": null}),
             json!({"prompt": null}),
             json!({"previous_input_messages": null}),
             json!({"previous_input_messages": []}),
@@ -323,6 +319,37 @@ mod tests {
                 parse(&extra).ensure_supported_parameters(None, false),
                 Ok(()),
                 "{extra}"
+            );
+        }
+    }
+
+    #[test]
+    fn background_options_are_an_unsupported_parameter_and_never_forwarded() {
+        for options in [
+            json!({"completion_window": "soonest"}),
+            json!({"completion_window": "2h", "continuation_id": "batch-1"}),
+            json!({}),
+            json!("8h"),
+        ] {
+            for background in [json!(true), json!(false)] {
+                let mut payload = parse(&json!({"background": background, "background_options": options}));
+                payload.take_background();
+                let error = payload.ensure_supported_parameters(None, false).unwrap_err();
+                assert_eq!(error, UnsupportedParameterError::BackgroundOptions, "{options}");
+                assert_eq!(
+                    (error.param(), error.code()),
+                    ("background_options", "unsupported_parameter"),
+                    "{options}"
+                );
+            }
+        }
+        for options in [json!(null), json!({"completion_window": "2h"})] {
+            let payload = parse(&json!({"background_options": options}));
+            assert!(!payload.extra.contains_key("background_options"), "{options}");
+            let serialized = serde_json::to_value(&payload).unwrap();
+            assert!(
+                serialized.get("background_options").is_none(),
+                "{options}: {serialized}"
             );
         }
     }

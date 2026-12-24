@@ -1,5 +1,5 @@
 {
-  "checkedAt": "2026-11-09",
+  "checkedAt": "2026-12-04",
   "defaultVersion": "latest",
   "versions": [
     {
@@ -23,6 +23,29 @@
         "file-search",
         "codex-desktop",
         "community",
+        "llmd",
+        "kubernetes",
+        "kind",
+        "github-oidc",
+        "releases"
+      ]
+    },
+    {
+      "id": "v0.11.0",
+      "label": "v0.11.0",
+      "channel": "release",
+      "ref": "v0.11.0",
+      "sourceRef": "92126fee57a69410bba4da718167d174bf64d75c",
+      "hostedBaseUrl": null,
+      "sections": [
+        "overview",
+        "api",
+        "file-search",
+        "codex-desktop",
+        "developing",
+        "community",
+        "sglang",
+        "dynamo",
         "llmd",
         "kubernetes",
         "kind",

@@ -1,5 +1,5 @@
 use serde::de::Error as _;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::types::{EventFrame, EventPayload, SSEEventType, SSEItemType, ShellCommandUpdate, WireEvent};
 use super::{ClassifiedSseLine, SseLine};
@@ -45,7 +45,14 @@ pub(crate) fn normalize_sse_data_checked(data: &SseLine) -> Result<Option<EventF
 
 /// Normalizes an already parsed SSE payload.
 fn normalize_sse_value(mut json: Value) -> Result<Option<EventFrame>, InvalidOutputIndex> {
-    if let Some(index) = json.get("output_index") {
+    let session_event = json
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|name| name.starts_with("agent.session."));
+    if let Some(index) = json
+        .get("output_index")
+        .filter(|index| !(session_event && index.is_null()))
+    {
         index
             .as_u64()
             .and_then(|index| u32::try_from(index).ok())
@@ -78,6 +85,22 @@ fn normalize_sse_value(mut json: Value) -> Result<Option<EventFrame>, InvalidOut
 /// Extract a typed payload from the JSON body based on the classified event type.
 fn extract_payload(event_type: SSEEventType, json: &Value) -> EventPayload {
     match event_type {
+        SSEEventType::Error
+        | SSEEventType::SessionCreated
+        | SSEEventType::SessionInProgress
+        | SSEEventType::SessionIdle
+        | SSEEventType::SessionRequiresAction
+        | SSEEventType::SessionTurnCreated
+        | SSEEventType::SessionTurnInProgress
+        | SSEEventType::SessionTurnCompleted
+        | SSEEventType::SessionTurnFailed
+        | SSEEventType::SessionTurnCancelled
+        | SSEEventType::SessionItemAdded
+        | SSEEventType::SessionItemDone => deserialize_from_value_opt(json.clone()).map_or_else(
+            || EventPayload::Raw(json.clone()),
+            |event| EventPayload::Session(Box::new(event)),
+        ),
+
         SSEEventType::ResponseCreated
         | SSEEventType::ResponseInProgress
         | SSEEventType::ResponseCompleted
@@ -111,6 +134,8 @@ fn extract_payload(event_type: SSEEventType, json: &Value) -> EventPayload {
         SSEEventType::ContentPartDone => extract_content_part_done(json),
 
         SSEEventType::ContentPartAdded
+        | SSEEventType::ReasoningSummaryPartAdded
+        | SSEEventType::ReasoningSummaryPartDone
         | SSEEventType::ReasoningPartAdded
         | SSEEventType::ReasoningPartDone
         | SSEEventType::FileSearchCallInProgress
@@ -144,13 +169,14 @@ fn json_str_opt(json: &Value, key: &str) -> Option<String> {
     json[key].as_str().map(ToString::to_string)
 }
 
-fn output_item_id(item: &Value) -> String {
-    item["id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .or_else(|| item["item_id"].as_str().filter(|id| !id.is_empty()))
-        .unwrap_or_default()
-        .to_owned()
+/// An upstream output item's identifier: its non-empty `id`, else its non-empty `item_id`.
+pub(crate) fn output_item_id(item: &Map<String, Value>) -> Option<&str> {
+    let non_empty = |field| item.get(field).and_then(Value::as_str).filter(|id| !id.is_empty());
+    non_empty("id").or_else(|| non_empty("item_id"))
+}
+
+fn item_id_or_empty(item: &Value) -> String {
+    item.as_object().and_then(output_item_id).unwrap_or_default().to_owned()
 }
 
 fn json_output_index(json: &Value) -> Option<u32> {
@@ -179,7 +205,7 @@ fn extract_response_payload(json: &Value) -> EventPayload {
 fn extract_output_item_added(json: &Value) -> EventPayload {
     let item = &json["item"];
     EventPayload::OutputItemAdded {
-        item_id: output_item_id(item),
+        item_id: item_id_or_empty(item),
         item_type: SSEItemType::from(json_str(item, "type")),
         output_index: json_output_index(json),
         name: json_str_opt(item, "name"),
@@ -191,6 +217,7 @@ fn extract_output_item_added(json: &Value) -> EventPayload {
                 "message"
                     | "function_call"
                     | "shell_call"
+                    | "computer_call"
                     | "multi_agent_call"
                     | "multi_agent_call_output"
                     | "agent_message"
@@ -205,7 +232,7 @@ fn extract_output_item_added(json: &Value) -> EventPayload {
 
 fn extract_output_item_done(json: &Value) -> EventPayload {
     let mut item = json["item"].clone();
-    let item_id = output_item_id(&item);
+    let item_id = item_id_or_empty(&item);
     if !item_id.is_empty()
         && item["id"].as_str().is_none_or(str::is_empty)
         && let Some(item) = item.as_object_mut()
@@ -273,7 +300,7 @@ fn extract_shell_call_command_done(json: &Value) -> EventPayload {
 fn extract_shell_command(json: &Value, update: ShellCommandUpdate) -> EventPayload {
     EventPayload::ShellCallCommand {
         item_id: json_str(json, "item_id"),
-        output_index: json_u32(json, "output_index"),
+        output_index: json_output_index(json).unwrap_or_default(),
         command_index: json_u32(json, "command_index"),
         update,
     }

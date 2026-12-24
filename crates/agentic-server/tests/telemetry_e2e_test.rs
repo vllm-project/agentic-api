@@ -31,7 +31,7 @@ async fn gateway_requests_reach_the_collector_with_service_identity() {
 
     // Providers are registered before the router exists, as in `main`.
     let (llm_url, _llm) = common::spawn_mock_llm().await;
-    let (gateway, _gateway) = common::spawn_gateway(common::test_state(&common::test_config(&llm_url))).await;
+    let (gateway, _gateway) = common::spawn_gateway(common::test_state(&common::test_config(&llm_url)).await).await;
     let client = reqwest::Client::new();
 
     let health = client.get(format!("{gateway}/health")).send().await.unwrap();

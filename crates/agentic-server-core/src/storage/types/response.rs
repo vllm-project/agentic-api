@@ -9,7 +9,8 @@ use super::super::models::Response as StorageDbResponse;
 use super::super::models::conversation::LatestTurn;
 use super::errors::StorageError;
 use crate::types::agent_tree::StoredTreeSnapshot;
-use crate::types::io::{InputItem, ToolChoice};
+use crate::types::io::tools::deserialize_stored_tool_choice;
+use crate::types::io::{ApplyInclude, InputItem, ItemInclude, ToolChoice};
 use crate::types::request_response::ResponsePayload;
 use crate::types::tools::ResponsesTool;
 use crate::utils::common::serialize_to_string;
@@ -27,6 +28,8 @@ pub struct ResponseMetadata {
     /// This is separate from `effective_tools` so public `defer_loading` stays
     /// unchanged while compaction may remove the call/output pair that loaded it.
     pub tool_search_loaded_tools: Option<Vec<ResponsesTool>>,
+    /// Read leniently: a selector an earlier version stored still continues.
+    #[serde(deserialize_with = "deserialize_stored_tool_choice")]
     pub effective_tool_choice: ToolChoice,
     pub effective_instructions: Option<String>,
 }
@@ -141,6 +144,25 @@ pub(in crate::storage) fn decode_turn_metadata(
         .map_err(|_| invalid_metadata())
 }
 
+/// Encode the ordered row IDs in `responses.history_item_ids`.
+pub(in crate::storage) fn encode_history(ids: &[String]) -> Result<String, serde_json::Error> {
+    serde_json::to_string(ids)
+}
+
+impl StorageDbResponse {
+    /// Deserialize history references, treating only SQL NULL as legacy empty history.
+    ///
+    /// # Errors
+    /// Returns an error for malformed JSON or a value other than an array of strings.
+    pub fn history_item_ids_vec(&self) -> Result<Vec<String>, serde_json::Error> {
+        self.history_item_ids
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+}
+
 /// Decode the `responses.metadata` column.
 impl TryFrom<&str> for ResponseMetadata {
     type Error = StorageError;
@@ -169,12 +191,13 @@ impl TryFrom<&ResponseMetadata> for String {
     }
 }
 
-/// Encode the `responses.snapshot` column: the response exactly as returned, without request-scoped MCP secrets.
+/// Encode `responses.snapshot` with optional result expansions, without request-scoped MCP secrets.
 impl TryFrom<&ResponsePayload> for String {
     type Error = StorageError;
 
     fn try_from(snapshot: &ResponsePayload) -> Result<Self, Self::Error> {
         let mut persisted = snapshot.clone();
+        persisted.apply_include(&[ItemInclude::FileSearchCallResults]);
         if let Some(tools) = persisted.tools.as_mut() {
             for tool in tools {
                 tool.sanitize_for_persistence();
@@ -247,6 +270,24 @@ mod tests {
         assert!(response.conversation_id.is_none());
         assert!(response.history_item_ids.is_empty());
         assert_eq!(response.metadata.model, "");
+    }
+
+    /// An earlier version stored built-in `allowed_tools` entries with a `name` and kept `mcp` and `namespace` entries
+    /// as unknown types; such a row still continues.
+    #[test]
+    fn response_metadata_reads_allowed_tools_entries_an_earlier_version_stored() {
+        let metadata: ResponseMetadata = serde_json::from_str(
+            r#"{"model":"m","previous_response_id":null,"effective_tools":null,"effective_instructions":null,
+                "effective_tool_choice":{"type":"allowed_tools","mode":"auto","tools":[
+                    {"type":"shell","name":"shell"},{"type":"web_search","name":"web_search"},
+                    {"type":"mcp","name":"docs"},{"type":"function","name":"read_file"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&metadata.effective_tool_choice).unwrap(),
+            serde_json::json!({"type":"allowed_tools","mode":"auto","tools":[
+                {"type":"shell"},{"type":"web_search"},{"type":"mcp","name":"docs"},{"type":"function","name":"read_file"}]})
+        );
     }
 
     #[test]

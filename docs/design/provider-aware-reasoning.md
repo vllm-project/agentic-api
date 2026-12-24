@@ -31,17 +31,14 @@ and opaque bytes are charged through `RetainedSize`. No new queue, task, parser,
 delivery path, or inference policy is introduced. The 16 MiB per-value ceiling is not
 a claim about aggregate process memory; the usual retained-response budget is smaller.
 
-Reasoning rows written by earlier releases stay readable. When a stored reasoning
-row fails typed decoding, a bounded compatibility projection (at most 16 MiB of JSON
-and 4096 content parts) keeps its plaintext in order as `reasoning_text` and keeps
-every summary part, string opaque state, and status value that still decodes. It
-drops only untyped values, so such history remains continuable on the vLLM path.
+Current storage decodes canonical public items directly through `storage/types/item.rs`; it no longer uses the
+legacy reasoning projection from the initial foundation work. Incompatible pre-migration-9 history is subject to
+the [storage upgrade policy](../deploying/container.md#postgresql-production-settings).
 
-Rows that cannot be read even this way now fail closed: both stores return
+Malformed rows fail closed: both stores return
 `StorageError::InvalidHistoryItem` instead of skipping them, and response history
 also rejects a missing referenced row. Reasoning therefore never silently disappears
-from a continuation. Database rows are neither rewritten nor deleted, and no SQL
-migration is required for this slice. Valid existing records keep their wire representation.
+from a continuation. Valid canonical records keep their wire representation.
 Response history references and effective metadata now also decode fallibly. Malformed
 JSON, wrong field types, and explicit JSON `null` fail closed instead of becoming empty
 history or default settings. SQL NULL retains its existing legacy behavior; it does not
@@ -86,15 +83,14 @@ stateful and session tests retain the existing vLLM continuation behavior.
 references, legacy SQL NULL handling, missing/foreign captured turns, error redaction,
 and refusal to persist a child of an invalid parent. A recorded initial exchange checks
 that malformed continuation metadata fails before either JSON or SSE inference starts.
-`legacy_reasoning_rows_test.rs` rewrites stored rows to shapes earlier releases accepted
-and checks that each decodes with its valid fields kept, and that a `previous_response_id`
-continuation replays its plaintext to vLLM as `reasoning_text`.
+Storage item tests now verify typed reasoning round trips and rejection of invalid canonical rows. The removed
+`legacy_reasoning_rows_test.rs` belonged to the earlier compatibility projection.
 
 No captured YAML was hand-authored or modified for this slice. Future provider replay
 scenarios must use the cassette README's recorder workflow and staged validation.
 
-The workspace suite (including OpenAPI and cassette tests), Clippy with warnings
-denied, and formatting checks passed with Rust 1.98. Opt-in ignored tests were not run:
+The initial foundation was validated with the workspace suite (including OpenAPI and cassette tests), Clippy,
+and formatting on Rust 1.98; opt-in ignored tests were not run. Current changes must rerun the relevant checks:
 
 ```bash
 cargo test --workspace --offline

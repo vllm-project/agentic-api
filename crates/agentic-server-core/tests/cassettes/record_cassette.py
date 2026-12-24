@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any, AsyncGenerator, Callable
 from urllib.parse import urlparse
 
+import anyio
 import click
 import httpx
 import uvicorn
@@ -65,6 +66,9 @@ from httpx import AsyncClient
 from yaml import dump as yaml_dump
 from yaml import safe_load as yaml_load
 
+from computer.scenarios import COMPUTER_SCENARIOS, INPUTS as COMPUTER_INPUTS, Session as ComputerSession
+from computer.scenarios import call_output as computer_call_output
+from multi_turn_steering.fixtures import steering_settings_profile
 from replay_old_cassettes import run_multi_agent_store_false, run_tool_items
 
 logging.basicConfig(level=logging.WARNING)
@@ -93,6 +97,7 @@ RECORDED_HEADERS = {
     "accept",
     "x-run-id",
     "openai-beta",
+    "idempotency-key",
 }
 
 
@@ -168,7 +173,15 @@ def _turn_number(output_file: Path) -> int:
     return len(data["turns"]) + 1
 
 
-def _append_turn(output_file: Path, turn: dict[str, Any], *, ordered: bool = False) -> None:
+def _append_turn(
+    output_file: Path, turn: dict[str, Any], *, ordered: bool = False, capture: dict[str, Any] | None = None
+) -> None:
+    if capture is not None:
+        turns = capture.setdefault("turns", [])
+        turns.append(turn)
+        if ordered:
+            turns.sort(key=lambda recorded: int(recorded["filename"][1:]))
+        return
     output_file.parent.mkdir(parents=True, exist_ok=True)
     if output_file.exists() and output_file.stat().st_size > 0:
         data = yaml_load(output_file.read_text(encoding="utf-8")) or {}
@@ -181,7 +194,8 @@ def _append_turn(output_file: Path, turn: dict[str, Any], *, ordered: bool = Fal
         turns.sort(key=lambda recorded: int(recorded["filename"][1:]))
     data["turns"] = turns
     with open(output_file, "w", encoding="utf-8") as f:
-        yaml_dump(data, f, allow_unicode=True, default_flow_style=False)
+        # A JSON Schema's property order is observable in the generated answer.
+        yaml_dump(data, f, allow_unicode=True, default_flow_style=False, sort_keys=False)
 
 
 @asynccontextmanager
@@ -201,12 +215,12 @@ def _http_timeout(*, proxy_client: bool = False) -> httpx.Timeout:
 
 
 def _record_transport_error(
-    output_file: Path, turn: dict[str, Any], error: httpx.RequestError
+    output_file: Path, turn: dict[str, Any], error: httpx.RequestError, capture: dict[str, Any] | None = None
 ) -> Response:
     """Capture a failed upstream exchange without inventing an upstream response."""
     detail = {"type": type(error).__name__, "message": str(error)}
     turn["response"]["transport_error"] = detail
-    _append_turn(output_file, turn)
+    _append_turn(output_file, turn, capture=capture)
     message = (
         f"Recorder proxy could not obtain a complete upstream response: {type(error).__name__}. "
         f"Transport failure recorded in {output_file}; no upstream HTTP status or body was captured."
@@ -229,11 +243,12 @@ async def proxy_request(request: Request, path: str) -> Response:
     http_client: AsyncClient = request.app.state.http_client
     target_host: str = request.app.state.target_host
     output_file: Path = request.app.state.output_file
+    capture = getattr(request.app.state, "capture", None)
 
     sent_turn = request.headers.get(RECORDING_TURN_HEADER)
     turn_num = getattr(request.state, "recording_turn", None) or (int(sent_turn) if sent_turn else None)
     if turn_num is None:
-        turn_num = _turn_number(output_file)
+        turn_num = len(capture.get("turns", [])) + 1 if capture is not None else _turn_number(output_file)
     filename = f"t{turn_num}"
 
     target_url = f"{target_host}/{path}"
@@ -264,7 +279,11 @@ async def proxy_request(request: Request, path: str) -> Response:
         k: v for k, v in request.headers.items() if k.lower() not in {"host", RECORDING_TURN_HEADER}
     }
 
-    if isinstance(parsed_body, dict) and parsed_body.get("stream", False):
+    streamed_retrieval = request.method == "GET" and (
+        request.query_params.get("stream") == "true"
+        or "text/event-stream" in request.headers.get("accept", "")
+    )
+    if streamed_retrieval or (isinstance(parsed_body, dict) and parsed_body.get("stream", False)):
 
         async def _stream() -> AsyncGenerator[str, None]:
             async with http_client.stream(
@@ -275,40 +294,53 @@ async def proxy_request(request: Request, path: str) -> Response:
                 timeout=_http_timeout(),
             ) as response:
                 yield response  # type: ignore[misc]
-                if response.status_code != 200:
+                content_type = response.headers.get("content-type", "text/event-stream")
+                turn["response"]["status_code"] = response.status_code
+                turn["response"]["headers"] = {"content-type": content_type}
+
+                def record() -> None:
+                    _append_turn(output_file, turn, ordered=sent_turn is not None, capture=capture)
+                    print(f"  [recorded turn {turn_num} -> {output_file.name}]")
+
+                if not response.is_success or _media_type(content_type) != "text/event-stream":
                     chunk_str = (await response.aread()).decode()
                     try:
                         turn["response"]["body"] = json.loads(chunk_str)
                     except Exception:
                         turn["response"]["body"] = chunk_str
                     yield chunk_str
+                    record()
                 else:
                     sse_events: list[str] = []
+                    finished = False
                     try:
                         async for line in response.aiter_lines():
                             chunk = f"{line}\n"
                             yield chunk
                             sse_events.append(chunk)
+                        finished = True
                     except Exception as e:
                         turn["response"]["stream_error"] = (
                             f"{e.__class__.__name__}: {e}"
                         )
+                        finished = True
                     finally:
+                        # A client that drops the connection, as one resuming the stream later does, cancels this
+                        # generator: the events it received are still recorded, and the upstream stream is closed
+                        # despite the cancellation, as the client's own would be, before any resume is sent.
                         turn["response"]["sse"] = sse_events
-                turn["response"]["status_code"] = response.status_code
-                turn["response"]["headers"] = {
-                    "content-type": response.headers.get(
-                        "content-type", "text/event-stream"
-                    )
-                }
-                _append_turn(output_file, turn, ordered=sent_turn is not None)
-                print(f"  [recorded turn {turn_num} -> {output_file.name}]")
+                        if not finished:
+                            turn["response"]["client_closed"] = True
+                        record()
+                        if not finished:
+                            with anyio.CancelScope(shield=True):
+                                await response.aclose()
 
         agen = _stream()
         try:
             upstream = await anext(agen)
         except httpx.RequestError as error:
-            return _record_transport_error(output_file, turn, error)
+            return _record_transport_error(output_file, turn, error, capture)
         return StreamingResponse(
             agen,
             status_code=upstream.status_code,
@@ -326,7 +358,7 @@ async def proxy_request(request: Request, path: str) -> Response:
                 timeout=_http_timeout(),
             )
         except httpx.RequestError as error:
-            return _record_transport_error(output_file, turn, error)
+            return _record_transport_error(output_file, turn, error, capture)
         content_type = response.headers.get("content-type", "application/json")
         media_type = _media_type(content_type)
         turn["response"]["status_code"] = response.status_code
@@ -341,7 +373,7 @@ async def proxy_request(request: Request, path: str) -> Response:
         else:
             turn["response"]["body_base64"] = base64.b64encode(response.content).decode("ascii")
             turn["response"]["body_encoding"] = "base64"
-        _append_turn(output_file, turn, ordered=sent_turn is not None)
+        _append_turn(output_file, turn, ordered=sent_turn is not None, capture=capture)
         print(f"  [recorded turn {turn_num} -> {output_file.name}]")
         return Response(
             content=response.content,
@@ -354,11 +386,15 @@ async def proxy_request(request: Request, path: str) -> Response:
 # ── proxy lifecycle ───────────────────────────────────────────────────────────
 
 
-def _start_proxy(output_file: Path, target_host: str, port: int, append: bool = False) -> uvicorn.Server:
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    if not append or not output_file.exists():
-        output_file.write_text("", encoding="utf-8")
+def _start_proxy(
+    output_file: Path, target_host: str, port: int, append: bool = False, *, capture: dict[str, Any] | None = None
+) -> uvicorn.Server:
+    if capture is None:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        if not append or not output_file.exists():
+            output_file.write_text("", encoding="utf-8")
     proxy_app.state.output_file = output_file
+    proxy_app.state.capture = capture
     proxy_app.state.target_host = target_host
 
     config = uvicorn.Config(proxy_app, host=PROXY_HOST, port=port, log_level="warning")
@@ -566,6 +602,17 @@ def _record_concurrent_writes(client: httpx.Client, proxy_url: str, model: str) 
             request("GET", f"/v1/responses/{first['id']}", expected_status=None)
 
 
+def _number_proxy_requests_in_send_order(client: httpx.Client, proxy_url: str) -> None:
+    """Number the requests sent through the proxy in send order, leaving the direct status polls unnumbered."""
+    sequence = itertools.count(1)
+
+    def number(sent: httpx.Request) -> None:
+        if str(sent.url).startswith(proxy_url):
+            sent.headers[RECORDING_TURN_HEADER] = str(next(sequence))
+
+    client.event_hooks["request"].append(number)
+
+
 def _number_requests_in_send_order(client: httpx.Client) -> None:
     """Number turns in send order, so a streamed turn precedes the side request sent while it streams."""
     sequence = itertools.count(1)
@@ -612,6 +659,54 @@ def _observed_turn(
     if created_id:
         result.setdefault("id", created_id)
     return result
+
+
+def _record_structured_output(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Replay the steering reference's answer format and status tool over the Responses HTTP API."""
+    profile = steering_settings_profile("parent", max_output_tokens=128)
+    answer_format = profile["text"]
+    changed_format = {"format": {
+        "type": "json_schema", "name": "phase", "strict": True,
+        "schema": {
+            "type": "object", "properties": {"phase": {"type": "string", "enum": ["DESIGN_COMPLETE"]}},
+            "required": ["phase"], "additionalProperties": False,
+        },
+    }}
+
+    def create(input_data: str | list[dict], **settings: Any) -> dict:
+        result = _observed_turn(client, proxy_url, {
+            "model": model, "input": input_data, "store": True, "stream": stream,
+            "temperature": 0, "max_output_tokens": 128, **settings,
+        })
+        if result.get("status") != "completed":
+            raise RuntimeError(f"structured output turn did not complete: {result}")
+        return result
+
+    parent = create(
+        "Use PARENT_SETTINGS_ORCHID and SETTINGS_STEER_SAPPHIRE as the two markers in that order. "
+        "Set the answer to Ready.", text=answer_format,
+    )
+    _item_request(client, proxy_url, "GET", f"/v1/responses/{parent['id']}")
+    changed = create("Return the current phase in the new JSON format.",
+                     previous_response_id=parent["id"], text=changed_format)
+    create("Reply with only the value of phase from your last answer, in plain text.",
+           previous_response_id=changed["id"])
+
+    called = create("Call get_project_status exactly once for task-tracker.", text=answer_format,
+                    tools=profile["tools"], tool_choice=profile["tool_choice"])
+    call, = (item for item in called["output"] if item["type"] == "function_call")
+    tool_output = [{"type": "function_call_output", "call_id": call["call_id"],
+                    "output": "Design is complete. Development has not started."}]
+    # Branch from the same stored call. One child supplies none of its parent's settings.
+    follow_up = {"previous_response_id": called["id"], "tools": [], "tool_choice": "auto"}
+    create(tool_output, instructions="Quote the tool result inside double quotation marks. Do not paraphrase.",
+           text={"format": {"type": "text"}}, **follow_up)
+    create(tool_output, previous_response_id=called["id"])
+    answered = create(tool_output, text=answer_format, **follow_up,
+                      instructions="Put the two sentences returned by the tool in markers, "
+                                   "and the complete tool result in answer.")
+    _item_request(client, proxy_url, "GET", f"/v1/responses/{answered['id']}/input_items",
+                  params={"order": "asc"})
 
 
 def _input_items_or_conversation(request: Callable[..., dict], response: dict, items_path: str) -> dict:
@@ -958,6 +1053,187 @@ MCP_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
 }
 
 
+# The tools every `allowed_tools` turn declares; the MCP server is the public Microsoft Learn one. A shell with a local
+# environment and code interpreter cannot be declared together, so each turn adds the one its entry names, if any.
+ALLOWED_TOOLS_DECLARATIONS = [
+    {"type": "function", "name": "get_weather", "description": "Get the weather for a city.",
+     "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}},
+    {"type": "custom", "name": "raw_patch", "description": "Apply a raw patch."},
+    {"type": "namespace", "name": "crm", "description": "Customer records.", "tools": [
+        {"type": "function", "name": "lookup_customer", "description": "Look up a customer by id.",
+         "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}]},
+    {"type": "tool_search"},
+    {"type": "function", "name": "get_stock_price", "description": "Get a stock price.", "defer_loading": True,
+     "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}}, "required": ["symbol"]}},
+    {"type": "web_search"},
+    {"type": "image_generation"},
+    {**MCP_APPROVAL_SERVER, "require_approval": "never"},
+]
+ALLOWED_TOOLS_EXCLUSIVE = {
+    "shell": {"type": "shell", "environment": {"type": "local"}},
+    "code_interpreter": {"type": "code_interpreter", "container": {"type": "auto"}},
+}
+# Each `allowed_tools` entry shape asked about: every kind with and without `name`, a declared kind under another
+# spelling, a kind that is not declared, and an unknown type.
+ALLOWED_TOOLS_ENTRIES = [
+    {"type": "function", "name": "get_weather"},
+    {"type": "function"},
+    {"type": "function", "name": "not_declared"},
+    {"type": "custom", "name": "raw_patch"},
+    {"type": "namespace", "name": "crm"},
+    {"type": "tool_search"},
+    {"type": "shell"},
+    {"type": "shell", "name": "shell"},
+    {"type": "code_interpreter"},
+    {"type": "code_interpreter", "name": "code_interpreter"},
+    {"type": "web_search"},
+    {"type": "web_search", "name": "web_search"},
+    {"type": "web_search_preview"},
+    {"type": "image_generation"},
+    {"type": "mcp", "server_label": "microsoft_learn"},
+    {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+    {"type": "file_search"},
+    {"type": "made_up_tool"},
+]
+
+
+def _record_allowed_tools_selectors(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record one turn per `allowed_tools` entry shape, so the cassette shows which shapes the provider accepts.
+
+    Every turn declares the same tools (plus a local shell or code interpreter when its entry names one) and selects
+    one entry with `mode: auto`; the prompt asks for no tool call, so an accepted shape completes with a short message
+    and a rejected one keeps the provider's error.
+    """
+    for entry in ALLOWED_TOOLS_ENTRIES:
+        exclusive = ALLOWED_TOOLS_EXCLUSIVE.get(entry["type"])
+        tools = [*ALLOWED_TOOLS_DECLARATIONS, *([exclusive] if exclusive else [])]
+        _observed_turn(client, proxy_url, {
+            "model": model, "store": False, "stream": stream, "input": "Reply with only OK. Do not call any tool.",
+            "tools": tools, "max_output_tokens": 64,
+            "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [entry]},
+        })
+
+
+# The function and namespace every declared `function-selectors` turn offers: a function and a one-member namespace.
+FUNCTION_SELECTOR_DECLARATIONS = [ALLOWED_TOOLS_DECLARATIONS[0], ALLOWED_TOOLS_DECLARATIONS[2]]
+# (declared tools or None for no `tools`, the `tool_choice` sent), one turn each.
+FUNCTION_SELECTOR_TURNS: list[tuple[list[dict] | None, dict]] = [
+    (None, {"type": "function", "name": "not_declared"}),
+    (None, {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "namespace": "other", "name": "lookup_customer"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "namespace": "crm", "name": "not_declared"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "namespace": "crm", "name": "lookup_customer"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "name": "lookup_customer"}),
+    (FUNCTION_SELECTOR_DECLARATIONS, {"type": "function", "name": "not_declared"}),
+]
+
+
+def _record_function_selectors(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record one turn per `function` selector the provider must resolve against the declared tools.
+
+    t1 a single selector and t2 an `allowed_tools` entry with no `tools`; with a function and a `crm` namespace
+    declared, t3 a namespace member under another namespace, t4 an undeclared member of `crm`, t5 a declared member of
+    `crm`, t6 a member named without its namespace, and t7 an undeclared function. A rejected turn keeps the provider's
+    error; an accepted one may call the forced tool.
+    """
+    for tools, choice in FUNCTION_SELECTOR_TURNS:
+        body = {
+            "model": model, "store": False, "stream": stream, "input": "Reply with only OK.",
+            "max_output_tokens": 256, "tool_choice": choice,
+        }
+        if tools is not None:
+            body["tools"] = tools
+        _observed_turn(client, proxy_url, body)
+
+
+MCP_TOOL_CHOICE_MCP = {**MCP_APPROVAL_SERVER, "require_approval": "never"}
+MCP_TOOL_CHOICE_FILTERED_MCP = {**MCP_TOOL_CHOICE_MCP, "allowed_tools": ["microsoft_docs_fetch"]}
+MCP_TOOL_CHOICE_WEATHER = ALLOWED_TOOLS_DECLARATIONS[0]
+
+# One unstored turn per MCP `tool_choice` and `allowed_tools` MCP case: forced named call,
+# forced server-only call, undeclared server, unknown tool name, filtered-out tool name,
+# `allowed_tools` required named call, `allowed_tools` auto unknown tool name, and
+# `allowed_tools` undeclared server.
+MCP_TOOL_CHOICE_CASES: list[tuple[str, list[dict[str, Any]], dict[str, Any], int]] = [
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+        1024,
+    ),
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {"type": "mcp", "server_label": "microsoft_learn"},
+        1024,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {"type": "mcp", "server_label": "no_such_server"},
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "no_such_tool"},
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_FILTERED_MCP],
+        {"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"},
+        64,
+    ),
+    (
+        "Search Microsoft docs for Azure Functions Python v2 briefly, then reply with one short sentence.",
+        [MCP_TOOL_CHOICE_MCP, MCP_TOOL_CHOICE_WEATHER],
+        {
+            "type": "allowed_tools",
+            "mode": "required",
+            "tools": [{"type": "mcp", "server_label": "microsoft_learn", "name": "microsoft_docs_search"}],
+        },
+        1024,
+    ),
+    (
+        "Reply with only OK. Do not call any tool.",
+        [MCP_TOOL_CHOICE_MCP],
+        {
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": [{"type": "mcp", "server_label": "microsoft_learn", "name": "no_such_tool"}],
+        },
+        64,
+    ),
+    (
+        "Reply with only OK.",
+        [MCP_TOOL_CHOICE_MCP],
+        {
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": [{"type": "mcp", "server_label": "no_such_server"}],
+        },
+        64,
+    ),
+]
+
+
+def _record_mcp_tool_choice(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record single MCP `tool_choice` and `allowed_tools` MCP cases (accepted calls and 400 errors)."""
+    for prompt, tools, tool_choice, max_output_tokens in MCP_TOOL_CHOICE_CASES:
+        _observed_turn(client, proxy_url, {
+            "model": model, "store": False, "stream": stream, "input": prompt,
+            "tools": tools, "max_output_tokens": max_output_tokens, "tool_choice": tool_choice,
+        })
+
+
+TOOL_CHOICE_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
+    "allowed-tools-selectors": (_record_allowed_tools_selectors, len(ALLOWED_TOOLS_ENTRIES)),
+    "function-selectors": (_record_function_selectors, len(FUNCTION_SELECTOR_TURNS)),
+    "mcp-tool-choice": (_record_mcp_tool_choice, len(MCP_TOOL_CHOICE_CASES)),
+}
+
+
 def _record_competing_tool_outputs(client: httpx.Client, proxy_url: str, model: str) -> None:
     """Resolve one pending function call twice: streamed turn B (21) and, while B streams, turn C (5).
 
@@ -1103,11 +1379,314 @@ def _record_overlapping_multi_agent(client: httpx.Client, proxy_url: str, model:
     request("GET", items_path, params=ascending)
 
 
+BACKGROUND_ACTIVE = ("queued", "in_progress")
+# Long enough that a background response is still running when the scenario cancels it.
+BACKGROUND_LONG_PROMPT = "Write a story of at least 2000 words about a lighthouse keeper. Do not stop early."
+
+
+def _background_create(
+    client: httpx.Client, proxy_url: str, model: str, prompt: str, *,
+    conversation: str | None = None, store: bool = True, max_output_tokens: int | None = None,
+    expected_status: int | None = 200,
+) -> dict:
+    body: dict[str, Any] = {
+        "model": model, "input": [{"role": "user", "content": prompt}], "store": store, "background": True,
+    }
+    if conversation:
+        body["conversation"] = conversation
+    if max_output_tokens:
+        body["max_output_tokens"] = max_output_tokens
+    return _item_request(client, proxy_url, "POST", "/v1/responses", body=body, expected_status=expected_status)
+
+
+def _background_wait(client: httpx.Client, upstream_url: str, response_id: str, timeout: float = 600) -> str:
+    """Poll the provider directly, outside the cassette, until a background response leaves queued/in_progress."""
+    deadline = time.monotonic() + timeout
+    while True:
+        response = client.get(f"{upstream_url}/v1/responses/{response_id}", timeout=_http_timeout())
+        _raise_recording_http_error(response)
+        status = response.json().get("status")
+        if status not in BACKGROUND_ACTIVE:
+            print(f"[{response_id} finished: {status}]")
+            return status
+        if time.monotonic() > deadline:
+            raise click.ClickException(f"{response_id} is still {status} after {timeout:.0f}s")
+        time.sleep(1)
+
+
+def _background_cancel_running(
+    client: httpx.Client, proxy_url: str, response_id: str, headers: dict[str, str] | None = None
+) -> None:
+    cancelled = _item_request(client, proxy_url, "POST", f"/v1/responses/{response_id}/cancel", headers=headers)
+    if cancelled.get("status") != "cancelled":
+        raise click.ClickException(
+            f"{response_id} was {cancelled.get('status')} when cancelled, not running; rerun the scenario."
+        )
+
+
+def _record_background(client: httpx.Client, proxy_url: str, upstream_url: str, model: str) -> None:
+    """Background mode: a completed response, a response cancelled while it runs, the same in a conversation,
+    and `store: false`. Status polls go straight to the provider, so the recorded turns are fixed: 25, or 24 when
+    continuing a cancelled response is refused.
+    """
+    # A completed background response: retrieval, input items, cancelling it, continuing it.
+    done = _background_create(client, proxy_url, model, "Reply with only SAPPHIRE.")
+    _background_wait(client, upstream_url, done["id"])
+    done_path = f"/v1/responses/{done['id']}"
+    _item_request(client, proxy_url, "GET", done_path)
+    _item_request(client, proxy_url, "GET", f"{done_path}/input_items")
+    _item_request(client, proxy_url, "POST", f"{done_path}/cancel", expected_status=None)
+    child = _item_response(client, proxy_url, model, "Reply with only ORCHID.", previous_response_id=done["id"])
+    _item_request(client, proxy_url, "POST", f"/v1/responses/{child['id']}/cancel", expected_status=None)
+
+    # A response cancelled while it runs: its input items and continuations, before and after the cancel.
+    running = _background_create(client, proxy_url, model, BACKGROUND_LONG_PROMPT, max_output_tokens=4000)
+    running_path = f"/v1/responses/{running['id']}"
+    _item_request(client, proxy_url, "GET", f"{running_path}/input_items", expected_status=None)
+    _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=None, body={
+        "model": model, "previous_response_id": running["id"], "store": True,
+        "input": [{"role": "user", "content": "Reply with only TOPAZ."}],
+    })
+    _background_cancel_running(client, proxy_url, running["id"])
+    _item_request(client, proxy_url, "POST", f"{running_path}/cancel", expected_status=None)
+    _item_request(client, proxy_url, "GET", running_path)
+    _item_request(client, proxy_url, "GET", f"{running_path}/input_items", expected_status=None)
+    continued = _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=None, body={
+        "model": model, "previous_response_id": running["id"], "store": True,
+        "input": [{"role": "user", "content": "What did I ask you to write? Reply in five words."}],
+    })
+    if continued.get("id"):
+        _item_request(client, proxy_url, "GET", f"/v1/responses/{continued['id']}/input_items")
+    _item_request(client, proxy_url, "POST", "/v1/responses/resp_missing/cancel", expected_status=None)
+
+    # In a conversation: its items while a turn runs, after it is cancelled, and after one completes.
+    conversation = _create_conversation(client, proxy_url)
+    items_path = f"/v1/conversations/{conversation}/items"
+    ascending = {"order": "asc"}
+    running = _background_create(
+        client, proxy_url, model, BACKGROUND_LONG_PROMPT, conversation=conversation, max_output_tokens=4000,
+    )
+    _item_request(client, proxy_url, "GET", items_path, params=ascending)
+    _background_cancel_running(client, proxy_url, running["id"])
+    _item_request(client, proxy_url, "GET", items_path, params=ascending)
+    done = _background_create(client, proxy_url, model, "Reply with only TOPAZ.", conversation=conversation)
+    _background_wait(client, upstream_url, done["id"])
+    _item_request(client, proxy_url, "GET", items_path, params=ascending)
+    _item_request(client, proxy_url, "GET", f"/v1/responses/{done['id']}/input_items")
+
+    _background_create(client, proxy_url, model, "Reply with only OK.", store=False, expected_status=None)
+
+
+def _background_wait_running(client: httpx.Client, upstream_url: str, response_id: str, timeout: float = 120) -> None:
+    """Poll the provider directly until a background response is `in_progress`, so the next request meets it running."""
+    deadline = time.monotonic() + timeout
+    while True:
+        response = client.get(f"{upstream_url}/v1/responses/{response_id}", timeout=_http_timeout())
+        _raise_recording_http_error(response)
+        status = response.json().get("status")
+        if status == "in_progress":
+            return
+        if status != "queued":
+            raise click.ClickException(f"{response_id} finished ({status}) before it was seen running; rerun.")
+        if time.monotonic() > deadline:
+            raise click.ClickException(f"{response_id} is still queued after {timeout:.0f}s")
+        time.sleep(0.5)
+
+
+def _background_still_running(client: httpx.Client, upstream_url: str, response_id: str) -> None:
+    """Fail the recording when a response the scenario expects to be running has already finished."""
+    response = client.get(f"{upstream_url}/v1/responses/{response_id}", timeout=_http_timeout())
+    _raise_recording_http_error(response)
+    status = response.json().get("status")
+    if status not in BACKGROUND_ACTIVE:
+        raise click.ClickException(f"{response_id} finished ({status}) before the side request; rerun.")
+
+
+def _record_background_edges(client: httpx.Client, proxy_url: str, upstream_url: str, model: str) -> None:
+    """Background mode against other writers: deleting a response that has not finished, a foreground turn in a
+    conversation while a background turn runs, and two turns answering one pending call, once with each finishing
+    first. Every request is labelled in `x-run-id`; its status is recorded, not asserted. Status polls go straight to
+    the provider. 33 turns, or 32 when the foreground turn sent during a background one is refused without a response
+    ID. Requests are numbered in send order, so a side request sent while a turn runs follows it.
+    """
+    _number_proxy_requests_in_send_order(client, proxy_url)
+    def request(case: str, method: str, path: str, **kwargs: Any) -> dict:
+        return _item_request(client, proxy_url, method, path, headers={"x-run-id": case},
+                             expected_status=None, **kwargs)
+
+    def create(case: str, **body: Any) -> dict:
+        return request(case, "POST", "/v1/responses", body={"model": model, "store": True, **body})
+
+    def user(text: str) -> list[dict]:
+        return [{"role": "user", "content": text}]
+
+    ascending = {"order": "asc"}
+
+    # Deleting a background response at once after creating it, and once it is running.
+    for case, wait in (("delete-new", False), ("delete-running", True)):
+        created = create(f"{case}/create", background=True, input=user(BACKGROUND_LONG_PROMPT),
+                         max_output_tokens=4000)
+        path = f"/v1/responses/{created['id']}"
+        if wait:
+            _background_wait_running(client, upstream_url, created["id"])
+        request(f"{case}/delete", "DELETE", path)
+        request(f"{case}/get", "GET", path)
+        request(f"{case}/input-items", "GET", f"{path}/input_items")
+        request(f"{case}/cancel", "POST", f"{path}/cancel")
+
+    # A foreground turn in a conversation while a background turn on it runs: the item order and each turn's input.
+    conversation = request("interleave/conversation", "POST", "/v1/conversations", body={})["id"]
+    items_path = f"/v1/conversations/{conversation}/items"
+    background = create("interleave/background", background=True, conversation=conversation,
+                        input=user("Write an 800-word story about a lighthouse keeper."))
+    _background_wait_running(client, upstream_url, background["id"])
+    foreground = create("interleave/foreground", conversation=conversation, input=user("Reply with only OPAL."))
+    _background_still_running(client, upstream_url, background["id"])
+    request("interleave/items-running", "GET", items_path, params=ascending)
+    _background_wait(client, upstream_url, background["id"])
+    request("interleave/background-get", "GET", f"/v1/responses/{background['id']}")
+    request("interleave/items-finished", "GET", items_path, params=ascending)
+    request("interleave/background-input", "GET", f"/v1/responses/{background['id']}/input_items", params=ascending)
+    if foreground.get("id"):
+        request("interleave/foreground-input", "GET", f"/v1/responses/{foreground['id']}/input_items",
+                params=ascending)
+
+    # Two turns answer one pending call: a background turn, and a foreground turn sent while it runs. The long turn
+    # also writes a story, so which one finishes first is fixed: the foreground turn in the first case, the background
+    # turn in the second.
+    story = user("Then write a 2000-word story about Paris. Do not stop early.")
+    for case, background_first in (("outputs-foreground-first", False), ("outputs-background-first", True)):
+        conversation = request(f"{case}/conversation", "POST", "/v1/conversations", body={})["id"]
+        items_path = f"/v1/conversations/{conversation}/items"
+
+        def turn(name: str, input_items: list[dict], tool_choice: str = "none", **extra: Any) -> dict:
+            return create(f"{case}/{name}", conversation=conversation, input=input_items, tools=[WEATHER_TOOL],
+                          tool_choice=tool_choice, parallel_tool_calls=False, **extra)
+
+        calling = turn("call", user("Call get_weather for Paris, then report the temperature."), tool_choice="required")
+        calls = [item for item in calling.get("output", []) if item.get("type") == "function_call"]
+        if len(calls) != 1:
+            raise RuntimeError(f"expected one get_weather call, got {calling.get('output')}")
+
+        def output(temperature: int) -> list[dict]:
+            return [{"type": "function_call_output", "call_id": calls[0]["call_id"],
+                     "output": json.dumps({"temperature_c": temperature})}]
+
+        if background_first:
+            background = turn("background", output(21) + user("Then write one sentence about Paris."), background=True)
+            _background_wait_running(client, upstream_url, background["id"])
+            foreground = threading.Thread(
+                target=turn, args=("foreground", output(5) + story), kwargs={"max_output_tokens": 4000})
+            foreground.start()
+            _background_wait(client, upstream_url, background["id"])
+            if not foreground.is_alive():
+                raise click.ClickException(f"{case}: the foreground turn finished first; rerun.")
+            # The conversation once the background turn has finished, before the foreground turn commits.
+            request(f"{case}/items-background-done", "GET", items_path, params=ascending)
+            if not foreground.is_alive():
+                raise click.ClickException(f"{case}: the foreground turn finished before the listing; rerun.")
+            foreground.join()
+        else:
+            background = turn("background", output(21) + story, background=True, max_output_tokens=4000)
+            _background_wait_running(client, upstream_url, background["id"])
+            turn("foreground", output(5))
+            _background_still_running(client, upstream_url, background["id"])
+            _background_wait(client, upstream_url, background["id"])
+        request(f"{case}/background-get", "GET", f"/v1/responses/{background['id']}")
+        request(f"{case}/items", "GET", items_path, params=ascending)
+        turn("follow-up", user("What temperature did get_weather report? Reply with only the number."))
+
+
+def _stream_events(
+    client: httpx.Client, proxy_url: str, case: str, method: str, path: str, *,
+    body: dict | None = None, params: dict | None = None, stop_after: int | None = None,
+) -> tuple[int, list[dict]]:
+    """Send a request through the proxy and read its event stream; a JSON answer returns no events. With
+    `stop_after`, the connection is dropped once that sequence number arrives, as a client whose connection fails.
+    """
+    events: list[dict] = []
+    # A dropped stream is read while its response runs, so a stall means the run is no longer the one described.
+    timeout = _http_timeout(proxy_client=True) if stop_after is None else httpx.Timeout(TIMEOUT, read=60)
+    try:
+        with client.stream(method, f"{proxy_url}{path}", json=body, params=params, headers={"x-run-id": case},
+                           timeout=timeout) as response:
+            if not response.headers.get("content-type", "").startswith("text/event-stream"):
+                response.read()
+                return response.status_code, []
+            for line in response.iter_lines():
+                if not line.startswith("data:") or line == "data: [DONE]":
+                    continue
+                events.append(json.loads(line[5:].strip()))
+                if stop_after is not None and events[-1].get("sequence_number", -1) >= stop_after:
+                    break
+    except httpx.ReadTimeout as error:
+        raise click.ClickException(f"{case}: no event within {timeout.read:.0f}s; rerun the scenario.") from error
+    if stop_after is not None:
+        time.sleep(1)  # Let the proxy record the dropped stream before the next request.
+    return response.status_code, events
+
+
+def _record_background_stream(client: httpx.Client, proxy_url: str, upstream_url: str, model: str) -> None:
+    """Streaming and background mode: retrieving a foreground response with `stream=true` or `starting_after`, then
+    a streamed background response whose connection drops, read again from the start and resumed from
+    `starting_after` while it runs, then cancelled. Each stream is dropped after a few events, so the recording stays
+    small. Every request is labelled in `x-run-id`. The streamed turns come last: 11 turns, or 6 when the streamed
+    create is refused and there is nothing to resume.
+
+    Nothing retrieves a finished background response with `stream=true`: the provider sent no response to that
+    request, for a response created with or without streaming, so there is nothing to record.
+    """
+    def request(case: str, method: str, path: str, **kwargs: Any) -> dict:
+        return _item_request(client, proxy_url, method, path, headers={"x-run-id": case},
+                             expected_status=None, **kwargs)
+
+    def user(text: str) -> list[dict]:
+        return [{"role": "user", "content": text}]
+
+    foreground = request("foreground/create", "POST", "/v1/responses",
+                         body={"model": model, "store": True, "input": user("Reply with only OPAL.")})
+    path = f"/v1/responses/{foreground['id']}"
+    _stream_events(client, proxy_url, "foreground/get-stream", "GET", path, params={"stream": "true"})
+    _stream_events(client, proxy_url, "foreground/get-resume", "GET", path,
+                   params={"stream": "true", "starting_after": "0"})
+    request("foreground/get-starting-after", "GET", path, params={"starting_after": "0"})
+    request("foreground/get-stream-false", "GET", path, params={"stream": "false"})
+
+    status, events = _stream_events(client, proxy_url, "streamed/create", "POST", "/v1/responses", stop_after=5,
+                                    body={"model": model, "store": True, "background": True, "stream": True,
+                                          "input": user(BACKGROUND_LONG_PROMPT), "max_output_tokens": 4000})
+    created = next((event["response"]["id"] for event in events if event.get("type") == "response.created"), None)
+    if status != 200 or created is None:
+        print(f"[streamed background create refused ({status}); the turns that resume it are not recorded]")
+        return
+    path = f"/v1/responses/{created}"
+    _background_still_running(client, upstream_url, created)
+    _stream_events(client, proxy_url, "streamed/get-stream", "GET", path, params={"stream": "true"}, stop_after=10)
+    _background_still_running(client, upstream_url, created)
+    _stream_events(client, proxy_url, "streamed/get-resume", "GET", path,
+                   params={"stream": "true", "starting_after": "10"}, stop_after=15)
+    _background_cancel_running(client, proxy_url, created, headers={"x-run-id": "streamed/cancel"})
+    request("streamed/get", "GET", path)
+    request("streamed/get-starting-after", "GET", path, params={"starting_after": "10"})
+
+
 def run_items(
     client: httpx.Client, proxy_url: str, model: str, scenario: str, stream: bool,
-    *, max_output_tokens: int | None = None,
+    *, max_output_tokens: int | None = None, upstream_url: str | None = None,
 ) -> None:
     """Record each fixed Conversation Items or Responses API request as a numbered step."""
+    background = {
+        "response-background": _record_background,
+        "response-background-edges": _record_background_edges,
+        "response-background-stream": _record_background_stream,
+    }
+    if scenario in background:
+        if stream or upstream_url is None:
+            raise click.UsageError(
+                f"--items-scenario {scenario} sets each request's transport itself; use --no-stream."
+            )
+        background[scenario](client, proxy_url, upstream_url, model)
+        return
     if scenario == "multi-agent-store-false":
         run_multi_agent_store_false(
             client, proxy_url, model, stream,
@@ -1125,6 +1704,26 @@ def run_items(
         return
     if scenario in MCP_SCENARIOS:
         MCP_SCENARIOS[scenario][0](client, proxy_url, model, stream)
+        return
+    if scenario in TOOL_CHOICE_SCENARIOS:
+        TOOL_CHOICE_SCENARIOS[scenario][0](client, proxy_url, model, stream)
+        return
+    if scenario in COMPUTER_SCENARIOS:
+        limits = {} if max_output_tokens is None else {"max_output_tokens": max_output_tokens}
+
+        def upload(name: str) -> str:
+            path = COMPUTER_INPUTS / name
+            uploaded = _files_upload(client, proxy_url, name, path.read_bytes(), "image/png", "vision")
+            if not isinstance(uploaded.get("id"), str):
+                raise RuntimeError(f"screenshot upload returned no file id: {uploaded}")
+            return uploaded["id"]
+
+        COMPUTER_SCENARIOS[scenario](ComputerSession(
+            turn=lambda body: _observed_turn(client, proxy_url, {**body, **limits}),
+            request=lambda method, path, **kw: _item_request(client, proxy_url, method, path, expected_status=None,
+                                                             **kw),
+            upload=upload, model=model, stream=stream,
+        ))
         return
     if scenario in ("stale-compaction", "competing-tool-outputs", "overlapping-multi-agent"):
         if not stream:
@@ -1165,6 +1764,9 @@ def run_items(
             conversation=conv_id, stream=stream,
         )
         _item_request(client, proxy_url, "GET", items_path, params={"order": "asc"})
+        return
+    if scenario == "response-structured-output":
+        _record_structured_output(client, proxy_url, model, stream)
         return
     if scenario == "response-call-ids":
         _record_call_ids(client, proxy_url, model)
@@ -2485,6 +3087,117 @@ def _record_files_search(
     _files_request(client, proxy_url, "DELETE", f"/v1/files/{tagged_id}")
 
 
+def _record_files_search_history(
+    client: httpx.Client,
+    proxy_url: str,
+    target: str,
+    model: str,
+    max_output_tokens: int | None,
+) -> None:
+    """Omitted search results: retrieval with include, stored history, and recall of unquoted facts."""
+    file_id = None
+    store_id = None
+    conversations = []
+    responses = []
+    include = {"include[]": "file_search_call.results"}
+    request = _files_request
+
+    def get(path: str, **kwargs: Any) -> Any:
+        return request(client, proxy_url, "GET", path, **kwargs).json()
+
+    def post(path: str, body: dict[str, Any]) -> Any:
+        return request(client, proxy_url, "POST", path, json=body).json()
+
+    def ask(prompt: str, **fields: Any) -> Any:
+        _, response = _files_response(
+            client, proxy_url, _files_response_body(model, prompt, max_output_tokens, **fields)
+        )
+        if isinstance(response, dict) and response.get("id"):
+            responses.append(response["id"])
+        return response
+
+    try:
+        uploaded = _files_upload(
+            client, proxy_url, "notes.txt", FILES_TEXT_FIXTURE.read_bytes(), "text/plain", "assistants"
+        )
+        file_id = uploaded["id"]
+        store_id = post(
+            "/v1/vector_stores", {"name": "agentic-file-search-history-probe", "file_ids": [file_id]}
+        )["id"]
+        _wait_for_store_file(client, target, store_id, file_id)
+        for conversation in [False, True]:
+            fields = {}
+            if conversation:
+                cid = post("/v1/conversations", {})["id"]
+                conversations.append(cid)
+                fields["conversation"] = cid
+            first = ask(
+                "Search the deployment notes and read the full checklist. "
+                "Reply only READY, without quoting any facts from the notes.",
+                tools=[{"type": "file_search", "vector_store_ids": [store_id]}],
+                tool_choice={"type": "file_search"},
+                **fields,
+            )
+            rid = first["id"]
+            get(f"/v1/responses/{rid}")
+            get(f"/v1/responses/{rid}", params=include)
+            if conversation:
+                get(f"/v1/conversations/{cid}/items")
+                get(f"/v1/conversations/{cid}/items", params=include)
+            else:
+                fields["previous_response_id"] = rid
+            second = ask(
+                "Using only the notes you already retrieved, what is the release codeword and who owns the deployment? "
+                "Reply only with those two values. If you cannot see the notes, reply UNKNOWN.",
+                tools=[],
+                **fields,
+            )
+            get(f"/v1/responses/{second['id']}/input_items")
+            get(f"/v1/responses/{second['id']}/input_items", params=include)
+    finally:
+        for response in responses:
+            request(client, proxy_url, "DELETE", f"/v1/responses/{response}")
+        for conversation in conversations:
+            request(client, proxy_url, "DELETE", f"/v1/conversations/{conversation}")
+        if store_id:
+            request(client, proxy_url, "DELETE", f"/v1/vector_stores/{store_id}")
+        if file_id:
+            request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
+
+
+def _record_files_search_deletion(client: httpx.Client, proxy_url: str, target: str) -> None:
+    """Observe vector-store membership after deleting its underlying upload."""
+    file_id = _payload_id(_files_upload(
+        client, proxy_url, "notes.txt", FILES_TEXT_FIXTURE.read_bytes(), "text/plain", "assistants"
+    ))
+    if not file_id:
+        raise click.ClickException("deletion probe upload failed")
+    store_id = None
+    try:
+        store_id = _payload_id(_files_json(
+            client, proxy_url, "POST", "/v1/vector_stores", json={"file_ids": [file_id]}
+        ))
+        if not store_id:
+            raise click.ClickException("deletion probe vector store creation failed")
+        _wait_for_store_file(client, target, store_id, file_id)
+        store = f"/v1/vector_stores/{store_id}"
+        _files_request(client, proxy_url, "GET", f"{store}/files/{file_id}")
+        _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}").raise_for_status()
+        for delay in (0, 1, 2, 4, 8, 15, 30):
+            if delay:
+                time.sleep(delay)
+            response = _files_request(client, proxy_url, "GET", f"{store}/files/{file_id}")
+            if response.status_code == 404:
+                break
+            response.raise_for_status()
+        _files_request(client, proxy_url, "GET", f"{store}/files")
+        _files_request(client, proxy_url, "POST", f"{store}/search", json={"query": "release codeword"})
+    finally:
+        if store_id:
+            _files_request(client, proxy_url, "DELETE", f"/v1/vector_stores/{store_id}")
+        _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
+
+
 def run_files(
     client: httpx.Client,
     proxy_url: str,
@@ -2505,6 +3218,10 @@ def run_files(
         _record_files_input(client, proxy_url, model, max_output_tokens)
     if scenario in {"search", "all"}:
         _record_files_search(client, proxy_url, target, model, max_output_tokens)
+    if scenario in {"search-history", "all"}:
+        _record_files_search_history(client, proxy_url, target, model, max_output_tokens)
+    if scenario in {"search-deletion", "all"}:
+        _record_files_search_deletion(client, proxy_url, target)
     if scenario in {"compact", "all"}:
         _record_files_compact(client, proxy_url, model, max_output_tokens)
 
@@ -2629,7 +3346,7 @@ def _extract_tool_calls(response_data: dict | None) -> list[dict]:
     return [
         item
         for item in output
-        if item.get("type") in {"function_call", "custom_tool_call", "shell_call"}
+        if item.get("type") in {"function_call", "custom_tool_call", "shell_call", "computer_call"}
         or (item.get("type") == "tool_search_call" and item.get("execution") != "server")
     ]
 
@@ -2684,6 +3401,9 @@ def _build_tool_output_input(
             Shell calls use the key/function `shell`. Its value (or return value
             from `shell(action=...)`) is an object containing the structured
             `output` array and optional `max_output_length`, not a JSON string.
+            Computer calls use the function `computer(actions=...)`, which
+            returns the `computer_screenshot` output object; any reported
+            `pending_safety_checks` are acknowledged.
         user_prompt: the next user message (None for tool-output-only turns).
         tool_search_tools: tools returned for public or synthetic tool search.
 
@@ -2699,6 +3419,12 @@ def _build_tool_output_input(
             )
 
         call_type = call.get("type")
+        if call_type == "computer_call":
+            fn = getattr(tool_outputs, "computer", None) if isinstance(tool_outputs, types.ModuleType) else None
+            if fn is None:
+                raise click.UsageError("computer calls need a --tool-outputs Python module defining computer(actions=...)")
+            input_items.append(computer_call_output(call, fn(actions=call.get("actions", []))))
+            continue
         if call_type == "shell_call":
             if isinstance(tool_outputs, types.ModuleType):
                 fn = getattr(tool_outputs, "shell", None)
@@ -3305,13 +4031,13 @@ def run_responses(
 )
 @click.option(
     "--items-scenario",
-    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes"]),
+    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, *COMPUTER_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
     default="continuation",
     help="Fixed Conversation Items or Responses API scenario (for --mode items).",
 )
 @click.option(
     "--files-scenario",
-    type=click.Choice(["text", "image", "errors", "api", "input", "search", "compact", "all"]),
+    type=click.Choice(["text", "image", "errors", "api", "input", "search", "search-history", "search-deletion", "compact", "all"]),
     default="all",
     show_default=True,
     help="Fixed Files API scenario (for --mode files).",
@@ -3590,6 +4316,10 @@ def main(
                           26 if items_scenario == "response-replayed-items" else
                           48 if items_scenario == "response-tool-items" else
                           17 if items_scenario == "response-call-ids" else
+                          9 if items_scenario == "response-structured-output" else
+                          25 if items_scenario == "response-background" else
+                          33 if items_scenario == "response-background-edges" else
+                          11 if items_scenario == "response-background-stream" else
                           10 if items_scenario == "pagination" else
                           6 if items_scenario == "branch" else
                           24 if items_scenario == "edge-cases" else
@@ -3599,6 +4329,9 @@ def main(
                           10 if items_scenario == "stale-compaction" else
                           COMPACTION_SCENARIOS[items_scenario][1] if items_scenario in COMPACTION_SCENARIOS else
                           MCP_SCENARIOS[items_scenario][1] if items_scenario in MCP_SCENARIOS else
+                          TOOL_CHOICE_SCENARIOS[items_scenario][1] if items_scenario in TOOL_CHOICE_SCENARIOS else
+                          # The computer loop's length depends on the model: no fixed step count.
+                          turns if items_scenario in COMPUTER_SCENARIOS else
                           9 if items_scenario == "competing-tool-outputs" else
                           7 if items_scenario == "overlapping-multi-agent" else 5)
         if turns != expected_turns:
@@ -3850,7 +4583,7 @@ def main(
             with httpx.Client(headers=headers) as client:
                 if mode == "items":
                     run_items(client, proxy_url, model, items_scenario, stream,
-                              max_output_tokens=response_max_output_tokens)
+                              max_output_tokens=response_max_output_tokens, upstream_url=target)
                 elif mode == "conv":
                     run_conv(client, turns, model, stream, store, branches, proxy_url)
                 elif mode == "isolation":

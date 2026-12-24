@@ -2,6 +2,7 @@
 #[path = "multi_agent_dependencies.rs"]
 mod dependencies;
 
+use agentic_core::test_support::TestContext;
 use agentic_core::utils::common::deserialize_from_value;
 use std::collections::HashMap;
 use std::fs::read_to_string;
@@ -14,7 +15,7 @@ use crate::multi_agent_contract::{ComparisonPolicy, RecordedSession, assert_mult
 use crate::support;
 use agentic_core::events::normalize_sse_line;
 use agentic_core::executor::request::RequestContext;
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler, UpstreamBody, decode_upstream};
+use agentic_core::executor::{ConversationHandler, ResponseHandler, UpstreamBody, decode_upstream};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
 use agentic_core::tool::WebSearchHandler;
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
@@ -91,19 +92,21 @@ async fn replay_mode(mode: &str) {
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
     let client = Arc::new(Client::new());
     let config = test_config(&model.url);
-    let mut state = test_state(&config);
+    let mut state = test_state(&config).await;
     state.exec_ctx = Arc::new(
-        ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(pool.clone())),
-            ResponseHandler::new(ResponseStore::new(pool.clone())),
-            client.clone(),
-            model.url.clone(),
-        )
-        .with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
-            client.clone(),
-            "recorded-search-key".into(),
-            &search.url,
-        ))),
+        TestContext::new(model.url.clone())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(pool.clone())),
+                ResponseHandler::new(ResponseStore::new(pool.clone())),
+            )
+            .client(client.clone())
+            .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+                client.clone(),
+                "recorded-search-key".into(),
+                &search.url,
+            )))
+            .build()
+            .await,
     );
     let (url, gateway) = spawn_gateway(state).await;
     let path = format!("{DIR}/multi-agent-store-false-gateway-mixed-tools-Qwen-Qwen3.8-27B-FP8-{mode}.yaml");
@@ -228,14 +231,14 @@ async fn assert_reference_contract(mode: &str, actual_turns: &[Value]) {
 
 #[tokio::test]
 async fn mixed_tools_store_false_json_runs_through_gateway() {
-    timeout(Duration::from_secs(60), replay_mode("nonstreaming"))
+    Box::pin(timeout(Duration::from_secs(60), replay_mode("nonstreaming")))
         .await
         .expect("gateway replay timed out");
 }
 
 #[tokio::test]
 async fn mixed_tools_store_false_sse_runs_through_gateway() {
-    timeout(Duration::from_secs(60), replay_mode("streaming"))
+    Box::pin(timeout(Duration::from_secs(60), replay_mode("streaming")))
         .await
         .expect("gateway replay timed out");
 }

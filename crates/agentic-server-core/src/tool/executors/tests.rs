@@ -1,4 +1,4 @@
-use crate::tool::{ToolDeclaration, declares_async, responses_declarations};
+use crate::tool::{ToolDeclaration, responses_declarations};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -255,7 +255,7 @@ fn async_is_accepted_on_function_custom_and_namespace_member_tools() {
     GatewayExecutors::default()
         .validate_declarations(Some(&tools))
         .expect("async is accepted on client function, custom, and namespace member tools");
-    assert!(raw.iter().all(declares_async));
+    assert!(raw.iter().all(ResponsesTool::declares_async));
 }
 
 /// Matches the recorded `OpenAI` behavior: `async` anywhere else is an unknown parameter at its
@@ -291,8 +291,9 @@ fn async_on_other_tool_types_is_an_unknown_parameter_at_its_declared_index() {
 }
 
 #[test]
-fn from_env_never_registers_the_operator_gated_code_interpreter() {
-    let executors = GatewayExecutors::from_env(Arc::new(reqwest::Client::new()));
+fn default_config_never_registers_the_operator_gated_code_interpreter() {
+    let executors = GatewayExecutors::from_config(Arc::new(reqwest::Client::new()), &ToolRuntimeConfig::default())
+        .expect("default tool configuration");
     assert!(executors.code_interpreter_executor().is_none());
 }
 
@@ -300,7 +301,8 @@ fn from_env_never_registers_the_operator_gated_code_interpreter() {
 fn web_fetch_executor_follows_the_operator_switch() {
     let client = Arc::new(reqwest::Client::new());
     assert!(
-        GatewayExecutors::from_env(Arc::clone(&client))
+        GatewayExecutors::from_config(Arc::clone(&client), &ToolRuntimeConfig::default())
+            .unwrap()
             .require_web_fetch()
             .is_ok()
     );

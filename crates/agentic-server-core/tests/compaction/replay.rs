@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use agentic_core::executor::error::ExecutorError;
 use agentic_core::executor::{BoxStream, ExecuteRequest, compact_response};
-use agentic_core::types::conversations::{ConversationResponse, CreateConversationRequest};
+use agentic_core::types::conversations::CreateConversationRequest;
 use agentic_core::types::io::{ItemLimit, ItemOrder, ItemPage, OutputItem};
 use agentic_core::types::request_response::ResponsePayload;
 use either::Either;
@@ -221,7 +221,7 @@ async fn execute(
         .unwrap(),
         ("POST", ["v1", "conversations"]) => {
             let request: CreateConversationRequest = serde_json::from_value(body).unwrap();
-            let data = fixture
+            let conversation = fixture
                 .exec_ctx
                 .conv_handler
                 .create(
@@ -230,12 +230,7 @@ async fn execute(
                     &request.items.unwrap_or_default(),
                 )
                 .await?;
-            serde_json::to_value(ConversationResponse::new(
-                data.conversation_id,
-                data.created_at,
-                data.metadata,
-            ))
-            .unwrap()
+            serde_json::to_value(conversation).unwrap()
         }
         ("GET", ["v1", "responses", id]) => {
             serde_json::to_value(fixture.exec_ctx.resp_handler.get_snapshot(&ids.forward[*id]).await?).unwrap()

@@ -240,10 +240,11 @@ pub async fn health() -> impl IntoResponse {
 }
 
 async fn upstream_is_ready(state: &AppState) -> bool {
+    let config = &state.proxy_state.config;
     match probe_llm_readiness(
         &state.llm_readiness_client,
-        &state.llm_api_base,
-        state.openai_api_key.as_deref(),
+        &config.llm_api_base,
+        config.openai_api_key.as_deref(),
         LLM_READINESS_PROBE_TIMEOUT,
     )
     .await
@@ -276,7 +277,7 @@ async fn configured_upstream_is_ready(state: &AppState) -> bool {
     if let Some(status) = &state.direct_status {
         status.is_ready()
     } else {
-        state.skip_llm_ready_check || upstream_is_ready(state).await
+        state.proxy_state.config.skip_llm_ready_check || upstream_is_ready(state).await
     }
 }
 

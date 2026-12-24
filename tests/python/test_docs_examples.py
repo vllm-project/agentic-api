@@ -49,8 +49,8 @@ def test_python_install_guide_covers_workflows_and_backend_language() -> None:
     assert "agentic-api serve --vllm-base-url http://existing-vllm:8000" in guide
     assert "agentic-api serve --model Qwen/Qwen3-30B-A3B-FP8" in guide
     assert "agentic-api doctor --mode remote" in guide
-    assert "agentic run codex --model MODEL_ID" in guide
-    assert "agentic run claude --model SERVED_MODEL_ALIAS" in guide
+    assert "agentic run codex --upstream http://127.0.0.1:8000 --model MODEL_ID" in guide
+    assert "agentic run claude --upstream http://127.0.0.1:8000 --model SERVED_MODEL_ALIAS" in guide
     assert "vLLM is one supported backend, not part of the Agentic API product name" in readme
     assert "The Rust-native `agentic` CLI remains supported" in guide
 

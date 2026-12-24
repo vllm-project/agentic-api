@@ -3,17 +3,22 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use agentic_core::types::RequestPayload;
-use agentic_server::app::{AppState, ServerConfig, build_router};
+use agentic_server::app::{AppState, ServerConfig, build_router_with_auth};
+use axum::body::Body;
 use common::{spawn_mock_llm, test_config, test_state};
+use http::{Request, StatusCode};
 use tokio::net::TcpListener;
+use tower::ServiceExt;
 
 async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinHandle<()>) {
     let config = ServerConfig {
         enable_openapi_docs: true,
         ..ServerConfig::from_env()
     };
-    let router = build_router(state, &config);
+    let router = build_router_with_auth(state, &config, None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -22,11 +27,45 @@ async fn spawn_gateway_with_docs(state: AppState) -> (String, tokio::task::JoinH
 
 async fn fetch_spec() -> serde_json::Value {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/openapi.json")).await.unwrap();
     assert_eq!(resp.status(), 200);
     resp.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn openapi_docs_are_not_served_by_default() {
+    let config = ServerConfig {
+        enable_openapi_docs: false,
+        ..ServerConfig::from_env()
+    };
+    let router = build_router_with_auth(test_state(&test_config("http://127.0.0.1:1")).await, &config, None);
+
+    for path in ["/openapi.json", "/swagger-ui/"] {
+        let response = router
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path} must be opt-in");
+    }
+}
+
+#[tokio::test]
+async fn function_tool_type_is_the_function_tag() {
+    let spec = fetch_spec().await;
+    let schemas = &spec["components"]["schemas"];
+    assert_eq!(
+        schemas["FunctionTool"]["properties"]["type"]["$ref"],
+        "#/components/schemas/FunctionToolType"
+    );
+    assert_eq!(schemas["FunctionToolType"]["enum"], serde_json::json!(["function"]));
+    assert!(
+        schemas["FunctionTool"]["required"]
+            .as_array()
+            .is_some_and(|required| required.iter().any(|field| field == "type"))
+    );
 }
 
 #[tokio::test]
@@ -113,6 +152,7 @@ async fn openapi_json_returns_valid_spec() {
         "/v1/responses",
         "/v1/responses/compact",
         "/v1/responses/{response_id}",
+        "/v1/responses/{response_id}/cancel",
         "/v1/conversations",
         "/v1/messages",
         "/v1/messages/count_tokens",
@@ -135,6 +175,126 @@ async fn openapi_json_returns_valid_spec() {
         security_schemes.contains_key("bearer_auth"),
         "bearer_auth scheme missing"
     );
+}
+
+const PUBLIC_API_OPERATIONS: &[(&str, &str)] = &[
+    ("get", "/v1/agents/sessions"),
+    ("post", "/v1/agents/sessions"),
+    ("get", "/v1/agents/sessions/{id}"),
+    ("post", "/v1/agents/sessions/{id}"),
+    ("delete", "/v1/agents/sessions/{id}"),
+    ("get", "/v1/agents/sessions/{id}/events"),
+    ("post", "/v1/agents/sessions/{id}/events"),
+    ("get", "/v1/agents/sessions/{id}/turns"),
+    ("get", "/v1/agents/sessions/{id}/turns/{turn_id}"),
+    ("get", "/v1/agents/sessions/{id}/items"),
+    ("get", "/v1/agents/sessions/{id}/turns/{turn_id}/items"),
+    ("get", "/v1/files"),
+    ("post", "/v1/files"),
+    ("get", "/v1/files/{file_id}"),
+    ("delete", "/v1/files/{file_id}"),
+    ("get", "/v1/files/{file_id}/content"),
+    ("get", "/v1/vector_stores"),
+    ("post", "/v1/vector_stores"),
+    ("get", "/v1/vector_stores/{store_id}"),
+    ("delete", "/v1/vector_stores/{store_id}"),
+    ("get", "/v1/vector_stores/{store_id}/files"),
+    ("post", "/v1/vector_stores/{store_id}/files"),
+    ("get", "/v1/vector_stores/{store_id}/files/{file_id}"),
+    ("delete", "/v1/vector_stores/{store_id}/files/{file_id}"),
+    ("post", "/v1/vector_stores/{store_id}/search"),
+    ("get", "/health"),
+    ("get", "/ready"),
+    ("post", "/v1/audio/transcriptions"),
+    ("post", "/v1/audio/translations"),
+    ("post", "/v1/chat/completions"),
+    ("post", "/v1/completions"),
+    ("post", "/v1/conversations"),
+    ("get", "/v1/conversations/{conversation_id}"),
+    ("post", "/v1/conversations/{conversation_id}"),
+    ("delete", "/v1/conversations/{conversation_id}"),
+    ("get", "/v1/conversations/{conversation_id}/items"),
+    ("post", "/v1/conversations/{conversation_id}/items"),
+    ("get", "/v1/conversations/{conversation_id}/items/{item_id}"),
+    ("delete", "/v1/conversations/{conversation_id}/items/{item_id}"),
+    ("post", "/v1/embeddings"),
+    ("post", "/v1/messages"),
+    ("post", "/v1/messages/count_tokens"),
+    ("get", "/v1/models"),
+    ("get", "/v1/models/{model}"),
+    ("get", "/v1/responses"),
+    ("post", "/v1/responses"),
+    ("post", "/v1/responses/compact"),
+    ("get", "/v1/responses/{response_id}"),
+    ("delete", "/v1/responses/{response_id}"),
+    ("get", "/v1/responses/{response_id}/input_items"),
+    ("post", "/v1/responses/{response_id}/cancel"),
+];
+
+#[tokio::test]
+async fn documented_operations_match_the_public_api_and_are_routable() {
+    let (llm_url, _llm) = spawn_mock_llm().await;
+    let (gateway_url, _gateway) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
+    let spec = reqwest::get(format!("{gateway_url}/openapi.json"))
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    let paths = spec["paths"].as_object().expect("paths must be an object");
+    let actual = paths
+        .iter()
+        .flat_map(|(path, item)| {
+            item.as_object().into_iter().flat_map(move |operations| {
+                operations
+                    .keys()
+                    .filter(|method| matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete"))
+                    .map(move |method| (method.clone(), path.clone()))
+            })
+        })
+        .collect::<BTreeSet<_>>();
+    let expected = PUBLIC_API_OPERATIONS
+        .iter()
+        .map(|&(method, path)| (method.to_owned(), path.to_owned()))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(actual, expected, "update the public API inventory when routes change");
+
+    let client = reqwest::Client::new();
+    for path in paths.keys() {
+        let request_path = path
+            .replace("{id}", "sess_example")
+            .replace("{turn_id}", "turn_example")
+            .replace("{conversation_id}", "example-conversation")
+            .replace("{item_id}", "example-item")
+            .replace("{response_id}", "example-response")
+            .replace("{model}", "org/example-model")
+            .replace("{file_id}", "file_example")
+            .replace("{store_id}", "vs_example");
+        let response = client
+            .request(reqwest::Method::TRACE, format!("{gateway_url}{request_path}"))
+            .bearer_auth("test-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 405, "{path} is documented but not routed");
+        let allowed = response
+            .headers()
+            .get("allow")
+            .expect("routed path must report allowed methods")
+            .to_str()
+            .unwrap()
+            .split(',')
+            .map(str::trim)
+            .collect::<BTreeSet<_>>();
+        for (method, operation_path) in &actual {
+            if operation_path == path {
+                assert!(
+                    allowed.contains(method.to_ascii_uppercase().as_str()),
+                    "{method} {path} is not routed"
+                );
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -308,7 +468,7 @@ async fn tagged_enum_discriminators_present() {
 #[tokio::test]
 async fn swagger_ui_returns_html() {
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway_with_docs(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::get(format!("{gw_url}/swagger-ui/")).await.unwrap();
     assert_eq!(resp.status(), 200);

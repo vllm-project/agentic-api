@@ -10,6 +10,7 @@ use agentic_core::executor::{
     decode_upstream, rehydrate, upstream_request,
 };
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::model_capabilities::{ModelCapabilities, ModelOverride, SupportedReasoningLevels};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use agentic_core::types::{ReasoningEffortLevel, ServiceTier};
@@ -22,12 +23,13 @@ async fn exec_ctx() -> ExecutionContext {
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory"))
         .await
         .expect("pool");
-    ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        "http://localhost:8000".to_owned(),
-    )
+    TestContext::new("http://localhost:8000")
+        .handlers(
+            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+            ResponseHandler::new(ResponseStore::new(pool)),
+        )
+        .build()
+        .await
 }
 
 /// Built the way a request actually arrives — through deserialization.
@@ -627,6 +629,85 @@ async fn an_inherited_gateway_tool_is_refused() {
     assert!(error.to_string().contains("tools"), "got: {error}");
 }
 
+/// The split path lowers without the executor's preparation, so hydration checks the function selector a request
+/// sends; one a continuation inherits from a stored turn is forwarded as the version that stored it accepted it.
+#[tokio::test]
+async fn hydration_checks_a_sent_function_selector_and_forwards_an_inherited_one() {
+    let ctx = exec_ctx().await;
+    let tools = json!([{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}]);
+    let undeclared =
+        json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]});
+    let with_selector = |tools: Option<&Value>, choice: &Value, previous: Option<&str>| {
+        let mut request = request("hi", previous);
+        request.tools = tools.map(|tools| serde_json::from_value(tools.clone()).expect("tools"));
+        request.tool_choice = Some(serde_json::from_value(choice.clone()).expect("selector"));
+        request
+    };
+
+    // The Responses API's error object: a single selector carries `validation_error`, an `allowed_tools` entry no code.
+    let selector_error = |name: &str, code: Value| {
+        json!({"error": {
+            "message": format!("Tool choice '{name}' not found in 'tools' parameter."),
+            "type": "invalid_request_error",
+            "param": "tool_choice",
+            "code": code
+        }})
+    };
+    let envelope = |error: ExecutorError| {
+        serde_json::from_slice::<Value>(&error.into_response_body()).expect("JSON error envelope")
+    };
+    for (tools, choice, expected) in [
+        (
+            Some(&tools),
+            json!({"type": "function", "name": "not_declared"}),
+            selector_error("not_declared", json!("validation_error")),
+        ),
+        (
+            Some(&tools),
+            undeclared.clone(),
+            selector_error("not_declared", Value::Null),
+        ),
+        (
+            None,
+            json!({"type": "function", "name": "not_declared"}),
+            selector_error("function", json!("validation_error")),
+        ),
+    ] {
+        let error = hydrate(with_selector(tools, &choice, None), &ctx)
+            .await
+            .expect_err("an undeclared selector is refused");
+        assert_eq!(status_of(&error), 400, "{choice}");
+        assert_eq!(envelope(error), expected, "{choice}");
+    }
+
+    // A turn stored before the check, holding a selector that names no declared function.
+    let declared =
+        json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "get_weather"}]});
+    let first = hydrate(with_selector(Some(&tools), &declared, None), &ctx)
+        .await
+        .expect("a declared selector is accepted");
+    let mut stored = RequestContext::from(unseal(&first.context, &signing_key()).expect("unseal"));
+    stored.enriched_request.tool_choice = Some(serde_json::from_value(undeclared.clone()).expect("selector"));
+    stored.original_request.tool_choice = None;
+    let (payload, stored) = decode_upstream(stored, UpstreamBody::Json(&upstream_json("sure")))
+        .await
+        .expect("completed payload");
+    let id = payload.id.clone();
+    commit(stored, payload, &ctx).await.expect("stored");
+
+    let inherited = hydrate(request("and then?", Some(&id)), &ctx)
+        .await
+        .expect("an inherited selector continues");
+    let sent: Value = serde_json::from_str(inherited.request.get()).expect("valid request");
+    assert_eq!(sent["tool_choice"], undeclared, "forwarded as stored");
+
+    let error = hydrate(with_selector(None, &undeclared, Some(&id)), &ctx)
+        .await
+        .expect_err("a selector the continuation sends is checked against the inherited tools");
+    assert_eq!(status_of(&error), 400);
+    assert_eq!(envelope(error), selector_error("not_declared", Value::Null));
+}
+
 #[test]
 fn the_boundary_check_names_what_cannot_be_split() {
     let gateway_tool: RequestPayload = serde_json::from_value(json!({
@@ -740,6 +821,65 @@ async fn capability_parameters_survive_hydrate_seal_rebuild_and_persist() {
                     "{field} was inherited: {next_request}"
                 );
             }
+        }
+    }
+}
+
+/// Fields the gateway forwards unchanged must survive hydration, sealing, the
+/// wire rebuild, and upstream lowering. This is the regression guard for the
+/// `preserve`-class bugs where a stage silently dropped a request field.
+#[tokio::test]
+async fn forwarded_capability_fields_survive_hydrate_seal_rebuild() {
+    let ctx = exec_ctx().await;
+    let forwarded = [
+        "safety_identifier",
+        "prompt_cache_key",
+        "cache_salt",
+        "temperature",
+        "top_p",
+        "max_output_tokens",
+        "ignore_eos",
+        "parallel_tool_calls",
+        "truncation",
+        "metadata",
+    ];
+    for stream in [false, true] {
+        let wire = json!({
+            "model": "test-model",
+            "input": "remember this",
+            "store": true,
+            "stream": stream,
+            "safety_identifier": "end-user-1234",
+            "prompt_cache_key": "cache-key",
+            "cache_salt": "tenant-a",
+            "temperature": 0.5,
+            "top_p": 0.9,
+            "max_output_tokens": 128,
+            "ignore_eos": true,
+            "parallel_tool_calls": false,
+            "truncation": "auto",
+            "metadata": {"trace_id": "abc"},
+            // Unmodeled provider extensions travel through `extra`.
+            "top_k": 20
+        });
+        let hydrated = hydrate(serde_json::from_value(wire.clone()).unwrap(), &ctx)
+            .await
+            .unwrap();
+        let sent: Value = serde_json::from_str(hydrated.request.get()).unwrap();
+        let split = unseal(&hydrated.context, &signing_key()).unwrap();
+        let original = serde_json::to_value(&split.original_request).unwrap();
+        let rebuilt = RequestContext::from(split);
+        let rebuilt_body = upstream_request(&ctx, &rebuilt, stream, None, None).await.unwrap();
+        let rebuilt_request: Value = serde_json::from_str(&rebuilt_body).unwrap();
+        for request in [&sent, &original, &rebuilt_request] {
+            for field in forwarded {
+                assert_eq!(request.get(field), wire.get(field), "{field} was dropped: {request}");
+            }
+            assert_eq!(
+                request.get("top_k"),
+                wire.get("top_k"),
+                "unmodeled extra was dropped: {request}"
+            );
         }
     }
 }

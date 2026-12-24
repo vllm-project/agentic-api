@@ -8,6 +8,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
+
 /// A `server_tool_use` block: a tool call the server ran for the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ServerToolUseBlock {
@@ -64,8 +66,8 @@ impl ServerToolResultBlock {
     #[must_use]
     pub fn tool_name(&self) -> &'static str {
         match self {
-            Self::WebSearchToolResult { .. } => "web_search",
-            Self::WebFetchToolResult { .. } => "web_fetch",
+            Self::WebSearchToolResult { .. } => WEB_SEARCH_TOOL_NAME,
+            Self::WebFetchToolResult { .. } => WEB_FETCH_TOOL_NAME,
         }
     }
 
@@ -239,20 +241,7 @@ enum PlainTextMediaType {
     TextPlain,
 }
 
-/// The documented `web_fetch_tool_result_error` codes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WebFetchErrorCode {
-    InvalidToolInput,
-    UrlTooLong,
-    UrlNotAllowed,
-    UrlNotInPriorContext,
-    UrlNotAccessible,
-    TooManyRequests,
-    UnsupportedContentType,
-    MaxUsesExceeded,
-    Unavailable,
-}
+pub use crate::types::tools::web_fetch::WebFetchErrorCode;
 
 #[cfg(test)]
 mod tests {

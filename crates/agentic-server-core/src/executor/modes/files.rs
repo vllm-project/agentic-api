@@ -1,4 +1,4 @@
-//! Resolve `file_id` references from the Files API for one request.
+//! Files API operations and resolution of `file_id` references for request execution.
 //!
 //! This is the access seam between request execution and the gateway file store, next to
 //! [`ConversationHandler`](super::ConversationHandler) and [`ResponseHandler`](super::ResponseHandler).
@@ -10,11 +10,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::tool::file_search::FileSearchService;
-use crate::types::file_search::{FileObject, FileSearchError};
+use crate::types::file_search::{DeleteObject, FileObject, FileSearchError, ListParams, ListResponse};
 use crate::types::io::ResponsesInput;
 use crate::types::io::input::{FileReference, ResolvedFiles, file_references};
 
-/// Reads the Files API content behind `file_id` references.
+/// Owns Files API operations and reads content behind `file_id` references.
 #[derive(Debug, Clone, Default)]
 pub struct FileHandler {
     service: Option<FileSearchService>,
@@ -26,10 +26,72 @@ impl FileHandler {
         Self { service: Some(service) }
     }
 
-    /// The executor's one file service, when file storage is configured.
-    #[must_use]
-    pub fn service(&self) -> Option<&FileSearchService> {
-        self.service.as_ref()
+    /// The executor's one file service.
+    ///
+    /// # Errors
+    /// Returns unavailable when file storage is not configured.
+    pub fn service(&self) -> ExecutorResult<&FileSearchService> {
+        self.service
+            .as_ref()
+            .ok_or_else(|| FileSearchError::Unavailable("File search requires configured persistence".into()).into())
+    }
+
+    /// Uploads a file through the configured file service.
+    ///
+    /// # Errors
+    /// Returns the service's upload validation, resource-limit, or storage error.
+    pub async fn upload(
+        &self,
+        filename: &str,
+        content_type: &str,
+        purpose: &str,
+        bytes: Vec<u8>,
+    ) -> ExecutorResult<FileObject> {
+        Ok(self
+            .service()?
+            .upload_file(filename, content_type, purpose, bytes)
+            .await?)
+    }
+
+    /// Lists files using the Files API pagination rules.
+    ///
+    /// # Errors
+    /// Returns pagination, cursor, or storage errors.
+    pub async fn list(&self, params: &ListParams) -> ExecutorResult<ListResponse<FileObject>> {
+        Ok(self.service()?.list_files(params).await?)
+    }
+
+    /// Retrieves a file's public metadata.
+    ///
+    /// # Errors
+    /// Returns not-found or storage errors.
+    pub async fn retrieve(&self, id: &str) -> ExecutorResult<FileObject> {
+        Ok(self.service()?.get_file(id).await?)
+    }
+
+    /// Downloads a file whose purpose allows Files API content retrieval.
+    ///
+    /// # Errors
+    /// Returns not-found, disallowed-purpose, resource-limit, or storage errors.
+    pub async fn content(&self, id: &str) -> ExecutorResult<Vec<u8>> {
+        let service = self.service()?;
+        let file = service.get_file(id).await?;
+        if file.purpose != "vision" {
+            return Err(FileSearchError::FileRejected {
+                message: format!("Not allowed to download files of purpose: {}", file.purpose),
+                param: None,
+            }
+            .into());
+        }
+        Ok(service.file_content(id).await?)
+    }
+
+    /// Deletes a file and its indexed attachments.
+    ///
+    /// # Errors
+    /// Returns not-found or storage errors.
+    pub async fn delete(&self, id: &str) -> ExecutorResult<DeleteObject> {
+        Ok(self.service()?.delete_file(id).await?)
     }
 
     /// Read every referenced file once and return the content keyed by `file_id`.

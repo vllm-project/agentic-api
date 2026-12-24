@@ -4,12 +4,14 @@
 //! `items.metadata` holds its [`ItemMetadata`].
 
 use std::convert::TryFrom;
+use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 
 use crate::storage::models::Item as StorageDbItem;
 use crate::storage::{StorageError, StoreResult};
-use crate::types::io::InOutItem;
+use crate::types::agent_sessions::SessionItem;
+use crate::types::io::{ApplyInclude, InOutItem, InputItem, ItemInclude, OutputItem};
 use crate::utils::common::{utcnow_str, uuid7_str};
 
 /// Item kind (input vs output). Both shapes share item types, so the kind is recorded beside the item.
@@ -24,6 +26,38 @@ pub enum ItemKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemMetadata {
     pub kind: ItemKind,
+}
+
+impl TryFrom<&str> for ItemMetadata {
+    type Error = StorageError;
+    fn try_from(value: &str) -> StoreResult<Self> {
+        serde_json::from_str(value).map_err(|_| StorageError::Validation("invalid item metadata".into()))
+    }
+}
+
+/// `items.metadata` of an Agents session row. A function call or result that failed also records the failure and
+/// its error, if any; every other row stores only its kind, as the shared codec does.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionItemMetadata {
+    pub kind: ItemKind,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_error: Option<String>,
+}
+
+impl TryFrom<&str> for SessionItemMetadata {
+    type Error = StorageError;
+    fn try_from(value: &str) -> StoreResult<Self> {
+        serde_json::from_str(value).map_err(|_| StorageError::Validation("invalid session item metadata".into()))
+    }
+}
+
+impl TryFrom<&SessionItemMetadata> for String {
+    type Error = StorageError;
+    fn try_from(metadata: &SessionItemMetadata) -> StoreResult<Self> {
+        Ok(serde_json::to_string(metadata)?)
+    }
 }
 
 /// Decode a stored row. A row whose metadata or data does not decode is invalid history; errors never include
@@ -58,6 +92,22 @@ pub(in crate::storage) fn decode_public(row: &StorageDbItem) -> StoreResult<InOu
 /// # Errors
 /// Returns [`StorageError::Validation`] for an empty ID, or a serialization error.
 pub(in crate::storage) fn encode(item: &InOutItem) -> StoreResult<StorageDbItem> {
+    // Persist the complete public item, independently of the request's presentation selection.
+    let mut expanded;
+    let item = if matches!(
+        item,
+        InOutItem::Input(InputItem::FileSearchCall(_)) | InOutItem::Output(OutputItem::FileSearchCall(_))
+    ) || matches!(item, InOutItem::Input(InputItem::ComputerCallOutput(output)) if output.omit_image_url)
+    {
+        expanded = item.clone();
+        expanded.apply_include(&[
+            ItemInclude::FileSearchCallResults,
+            ItemInclude::ComputerCallOutputImageUrl,
+        ]);
+        &expanded
+    } else {
+        item
+    };
     let public_id = match item.id() {
         Some("") => return Err(StorageError::Validation("item id cannot be an empty string".to_owned())),
         Some(id) => id.to_owned(),
@@ -75,8 +125,42 @@ pub(in crate::storage) fn encode(item: &InOutItem) -> StoreResult<StorageDbItem>
         created_at: utcnow_str(),
         conversation_id: None,
         seq: None,
+        session_id: None,
+        turn_id: None,
+        agent_id: None,
+        session_visibility: None,
         tenant_id: None,
     })
+}
+
+/// A session row stores its item like any other row, with [`SessionItemMetadata`] as its metadata.
+pub(in crate::storage) fn encode_session(item: &SessionItem) -> StoreResult<StorageDbItem> {
+    let mut row = encode(&item.data)?;
+    row.public_id.clone_from(&item.id);
+    let output = matches!(item.data, InOutItem::Output(_));
+    row.metadata = String::try_from(&SessionItemMetadata {
+        kind: if output { ItemKind::Output } else { ItemKind::Input },
+        failed: item.failed,
+        tool_error: item.tool_error.clone(),
+    })?;
+    row.session_visibility = Some(if output { "pending" } else { "published" }.into());
+    Ok(row)
+}
+
+impl TryFrom<&StorageDbItem> for SessionItem {
+    type Error = StorageError;
+    fn try_from(row: &StorageDbItem) -> StoreResult<Self> {
+        let metadata = SessionItemMetadata::try_from(row.metadata.as_str())?;
+        Ok(Self {
+            id: row.public_id.clone(),
+            turn_id: row.turn_id.clone().ok_or_else(|| StorageError::InvalidHistoryItem {
+                item_id: row.id.clone(),
+            })?,
+            data: decode_public(row)?,
+            failed: metadata.failed,
+            tool_error: metadata.tool_error,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +220,26 @@ mod tests {
         ))
         .unwrap_err();
         assert!(error.is_validation());
+    }
+
+    #[test]
+    fn computer_screenshot_is_stored_whole_and_listed_by_include() {
+        let screenshot =
+            json!({"type": "computer_screenshot", "image_url": "data:image/png;base64,AA==", "detail": "original"});
+        let mut item =
+            stored(json!({"type": "computer_call_output", "id": "cuo_1", "call_id": "call_1", "output": screenshot}));
+        // A listing without the include omits the image, as the provider lists it.
+        item.apply_include(&[]);
+        let listed = serde_json::to_value(&item).unwrap();
+        assert_eq!(
+            listed["output"],
+            json!({"type": "computer_screenshot", "file_id": null, "image_url": null, "detail": "original"})
+        );
+        // Presentation never reaches storage: the stored row keeps the screenshot.
+        let row: Value = serde_json::from_str(&stored_row(&item).data).unwrap();
+        assert_eq!(row["output"], screenshot);
+        item.apply_include(&[ItemInclude::ComputerCallOutputImageUrl]);
+        assert_eq!(serde_json::to_value(&item).unwrap()["output"], screenshot);
     }
 
     #[test]

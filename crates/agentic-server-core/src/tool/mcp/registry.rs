@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use crate::tool::{GatewayBinding, ToolEntry, ToolType};
 
 use super::McpDiscoveredHandler;
+use super::handler::McpServerToolSet;
+use crate::types::tools::McpToolParam;
 
 /// Registers one tool returned by MCP `tools/list`, keyed by its internal
 /// model-visible name while binding its typed discovered-tool parameters to
@@ -19,4 +21,13 @@ pub(crate) fn insert_discovered_mcp_entry(entries: &mut HashMap<String, ToolEntr
             Some(GatewayBinding::new(handler, param)),
         ),
     );
+}
+
+/// Apply tool selection before registering executable names or retaining discovery metadata.
+pub(crate) fn apply_tool_filter(set: &mut McpServerToolSet, param: &McpToolParam) {
+    if let Some(filter) = &param.tool_filter {
+        set.discovered_handlers
+            .retain(|handler| filter.allows(&handler.param.tool_name));
+        set.list_tools_item.tools.retain(|tool| filter.allows(&tool.name));
+    }
 }

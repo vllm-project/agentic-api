@@ -2,10 +2,12 @@
 //! Orchestration supplies owned classification facts; translators own only stream state.
 
 mod client;
+mod computer;
 mod context;
 mod custom;
 mod dispatcher;
 mod function;
+mod json_string;
 mod namespace;
 mod shell;
 mod tool_search;

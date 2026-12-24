@@ -1,0 +1,12 @@
+{
+  "disconnect": "resp_01a230e9-9833-79d1-b1a7-5580c43a4777",
+  "abort_dispatch_observed": true,
+  "no_late_engine_output_since_abort_dispatch": true,
+  "engine_attempt": "infer_01a230e9-9834-7310-974f-95b33f349831-8b26f807",
+  "observation_window": "abort_dispatch_through_recovery_and_1s_grace",
+  "slow_consumer_peer_completed": true,
+  "recovery_completed": true,
+  "failed_response": "resp_01a230e9-b26b-7eb1-9b3a-a1e829f9dbf9",
+  "gateway_exit": 1,
+  "engine_group_stopped": true
+}

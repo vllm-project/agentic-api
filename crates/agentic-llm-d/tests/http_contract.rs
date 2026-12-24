@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_llm_d::{BackendSecrets, BackendState, build_router};
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -17,12 +18,15 @@ async fn state() -> BackendState {
         .await
         .expect("pool");
     BackendState {
-        exec_ctx: Arc::new(ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(pool)),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        )),
+        exec_ctx: Arc::new(
+            TestContext::new("http://localhost:8000")
+                .handlers(
+                    ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                    ResponseHandler::new(ResponseStore::new(pool)),
+                )
+                .build()
+                .await,
+        ),
         secrets: BackendSecrets::new(SIGNING_KEY.to_vec(), API_TOKEN.to_owned()).expect("valid secrets"),
     }
 }

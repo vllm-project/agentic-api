@@ -1,7 +1,7 @@
 //! Synthetic OGX-guided cases exercised through real retrieval and execution.
 
 use super::*;
-use agentic_core::types::io::OutputAnnotation;
+use agentic_core::types::io::{ApplyInclude, ItemInclude, OutputAnnotation};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -130,7 +130,7 @@ async fn citation_fixtures_survive_json_sse_storage_and_continuation() {
                     "{} stream={streaming} include={include_results}",
                     case.name
                 );
-                assert_eq!(output[0].get("results").is_some(), include_results);
+                assert_eq!(!output[0]["results"].is_null(), include_results);
                 if streaming {
                     assert_file_search_stream(&events, &output);
                     let deltas: String = events
@@ -140,7 +140,13 @@ async fn citation_fixtures_survive_json_sse_storage_and_continuation() {
                         .collect();
                     assert_eq!(deltas, case.deltas.concat(), "{} delta reconstruction", case.name);
                 }
-                let stored = ctx.resp_handler.get_snapshot(&response.id).await.unwrap();
+                let mut stored = ctx.resp_handler.get_snapshot(&response.id).await.unwrap();
+                assert!(!serde_json::to_value(&stored.output).unwrap()[0]["results"].is_null());
+                stored.apply_include(if include_results {
+                    &[ItemInclude::FileSearchCallResults]
+                } else {
+                    &[]
+                });
                 assert_eq!(
                     serde_json::to_value(stored.output).unwrap(),
                     output,

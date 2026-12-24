@@ -17,7 +17,7 @@ impl ClientCalls {
     pub(super) fn of(output_items: &[OutputItem], registry: &ToolRegistry) -> Self {
         output_items
             .iter()
-            .filter(|item| item.requires_client_action(registry))
+            .filter(|item| registry.requires_client_action(item))
             .fold(Self::default(), |calls, item| {
                 if item.is_async_call() {
                     Self {

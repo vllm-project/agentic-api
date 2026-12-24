@@ -3,11 +3,24 @@ use serde_json::Value;
 
 use crate::types::tools::{NonEmptyToolName, ResponsesTool};
 
+mod allowed;
+
+pub use allowed::{AllowedTool, BuiltInSelector, UnknownAllowedTool};
+
+/// The `type` tag of a [`FunctionTool`]: always `"function"`, the only tool type
+/// the gateway sends upstream (`UpstreamTool::Function`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum FunctionToolType {
+    #[serde(rename = "function")]
+    Function,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct FunctionTool {
     #[serde(rename = "type")]
-    pub type_: String,
+    pub type_: FunctionToolType,
     pub name: String,
     pub description: Option<String>,
     pub parameters: Option<Value>,
@@ -21,7 +34,9 @@ pub enum ToolChoice {
     None,
     Required,
     Shell,
+    Computer,
     FileSearch,
+    WebSearch,
     Function {
         namespace: Option<String>,
         name: NonEmptyToolName,
@@ -33,101 +48,12 @@ pub enum ToolChoice {
         mode: AllowedToolsMode,
         tools: Vec<AllowedTool>,
     },
-    /// Forces a tool from one MCP server. Parsed so admission can reject it
-    /// with a typed `tool_choice` error; the gateway does not execute it.
+    /// Forces a tool from one declared MCP server: the named tool, or any tool the server offers when `name` is
+    /// omitted. The upstream receives the function(s) the server's discovered tools are offered as.
     Mcp {
         server_label: String,
         name: Option<NonEmptyToolName>,
     },
-}
-
-/// A named tool selector, or the built-in file-search selector with its canonical internal name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AllowedTool {
-    pub type_: NonEmptyToolName,
-    pub name: NonEmptyToolName,
-}
-
-impl Serialize for AllowedTool {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        let built_in = self.type_.as_str() == "file_search";
-        if built_in && self.name.as_str() != "file_search" {
-            return Err(serde::ser::Error::custom(
-                "file_search selector has a noncanonical name",
-            ));
-        }
-        let mut map = serializer.serialize_map(Some(if built_in { 1 } else { 2 }))?;
-        map.serialize_entry("type", &self.type_)?;
-        if !built_in {
-            map.serialize_entry("name", &self.name)?;
-        }
-        map.end()
-    }
-}
-
-impl<'de> Deserialize<'de> for AllowedTool {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Fields {
-            #[serde(rename = "type")]
-            type_: NonEmptyToolName,
-            name: Option<NonEmptyToolName>,
-        }
-        let fields = Fields::deserialize(deserializer)?;
-        let name = if fields.type_.as_str() == "file_search" {
-            if fields.name.is_some() {
-                return Err(de::Error::custom("file_search selector does not accept a name"));
-            }
-            file_search_name()
-        } else {
-            fields.name.ok_or_else(|| de::Error::missing_field("name"))?
-        };
-        Ok(Self {
-            type_: fields.type_,
-            name,
-        })
-    }
-}
-
-#[cfg(feature = "openapi")]
-impl utoipa::PartialSchema for AllowedTool {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        use utoipa::openapi::{
-            ObjectBuilder, Ref,
-            schema::{OneOfBuilder, SchemaType, Type},
-        };
-        OneOfBuilder::new()
-            .item(
-                ObjectBuilder::new()
-                    .property(
-                        "type",
-                        ObjectBuilder::new()
-                            .schema_type(SchemaType::new(Type::String))
-                            .enum_values(Some(["file_search"])),
-                    )
-                    .required("type"),
-            )
-            .item(
-                ObjectBuilder::new()
-                    .property("type", Ref::from_schema_name("NonEmptyToolName"))
-                    .required("type")
-                    .property("name", Ref::from_schema_name("NonEmptyToolName"))
-                    .required("name"),
-            )
-            .into()
-    }
-}
-#[cfg(feature = "openapi")]
-impl utoipa::ToSchema for AllowedTool {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("AllowedTool")
-    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -154,7 +80,10 @@ impl utoipa::PartialSchema for ToolChoice {
             .item(str_type().enum_values(Some(["auto", "none", "required"])))
             .item(
                 ObjectBuilder::new()
-                    .property("type", str_type().enum_values(Some(["file_search", "shell"])))
+                    .property(
+                        "type",
+                        str_type().enum_values(Some(["computer", "file_search", "shell", "web_search"])),
+                    )
                     .required("type"),
             )
             .item(
@@ -184,7 +113,7 @@ impl utoipa::PartialSchema for ToolChoice {
             .item(
                 ObjectBuilder::new()
                     .description(Some(
-                        "Accepted for parsing but not supported: rejected with 400 unsupported_value.",
+                        "Forces a tool from a declared MCP server: the named tool, or any of its tools without `name`.",
                     ))
                     .property("type", str_type().enum_values(Some(["mcp"])))
                     .required("type")
@@ -227,9 +156,19 @@ impl Serialize for ToolChoice {
                 map.serialize_entry("type", "shell")?;
                 map.end()
             }
+            Self::Computer => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("type", "computer")?;
+                map.end()
+            }
             Self::FileSearch => {
                 let mut map = serializer.serialize_map(Some(1))?;
                 map.serialize_entry("type", "file_search")?;
+                map.end()
+            }
+            Self::WebSearch => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("type", "web_search")?;
                 map.end()
             }
             Self::Function { namespace, name } => {
@@ -272,7 +211,34 @@ impl<'de> Deserialize<'de> for ToolChoice {
     where
         D: Deserializer<'de>,
     {
-        let value = Value::deserialize(deserializer)?;
+        Self::from_json(Value::deserialize(deserializer)?, AllowedTool::from_value)
+    }
+}
+
+/// Reads a `tool_choice` this gateway stored, which may predate the current `allowed_tools` entry rules: an entry an
+/// earlier version accepted is read the way it was then (see [`AllowedTool::from_stored_value`]).
+pub(crate) fn deserialize_stored_tool_choice<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ToolChoice, D::Error> {
+    ToolChoice::from_json(Value::deserialize(deserializer)?, AllowedTool::from_stored_value)
+}
+
+/// [`deserialize_stored_tool_choice`] for an optional stored `tool_choice`.
+///
+/// # Errors
+///
+/// Returns the deserializer's error when the value is not a `tool_choice` any gateway version stored.
+pub fn deserialize_stored_tool_choice_opt<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ToolChoice>, D::Error> {
+    Option::<Value>::deserialize(deserializer)?
+        .map(|value| ToolChoice::from_json(value, AllowedTool::from_stored_value))
+        .transpose()
+}
+
+impl ToolChoice {
+    /// Reads a `tool_choice` value, reading each `allowed_tools` entry with `entry`.
+    fn from_json<E: de::Error>(value: Value, entry: fn(Value, &str) -> Result<AllowedTool, String>) -> Result<Self, E> {
         match value {
             Value::String(choice) => match choice.as_str() {
                 "auto" => Ok(Self::Auto),
@@ -286,11 +252,23 @@ impl<'de> Deserialize<'de> for ToolChoice {
                 if object.get("type").and_then(Value::as_str) == Some("shell") {
                     return Ok(Self::Shell);
                 }
+                if object.get("type").and_then(Value::as_str) == Some("computer") {
+                    if object.len() != 1 {
+                        return Err(de::Error::custom("computer selector accepts only type"));
+                    }
+                    return Ok(Self::Computer);
+                }
                 if object.get("type").and_then(Value::as_str) == Some("file_search") {
                     if object.len() != 1 {
                         return Err(de::Error::custom("file_search selector accepts only type"));
                     }
                     return Ok(Self::FileSearch);
+                }
+                if object.get("type").and_then(Value::as_str) == Some("web_search") {
+                    if object.len() != 1 {
+                        return Err(de::Error::custom("web_search selector accepts only type"));
+                    }
+                    return Ok(Self::WebSearch);
                 }
                 if object.get("type").and_then(Value::as_str) == Some("function") {
                     let namespace = object.get("namespace").and_then(Value::as_str).map(str::to_string);
@@ -321,7 +299,13 @@ impl<'de> Deserialize<'de> for ToolChoice {
                         .get("tools")
                         .cloned()
                         .ok_or_else(|| de::Error::missing_field("tools"))?;
-                    let tools = serde_json::from_value(tools).map_err(de::Error::custom)?;
+                    let tools = serde_json::from_value::<Vec<Value>>(tools)
+                        .map_err(de::Error::custom)?
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, value)| entry(value, &format!("tool_choice.tools[{index}]")))
+                        .collect::<Result<_, _>>()
+                        .map_err(de::Error::custom)?;
                     return Ok(Self::AllowedTools { mode, tools });
                 }
 
@@ -362,70 +346,6 @@ impl<'de> Deserialize<'de> for ToolChoice {
     }
 }
 
-impl ToolChoice {
-    /// Whether the gateway can honor this selector; an MCP selector is parsed only to be rejected.
-    #[must_use]
-    pub const fn is_supported(&self) -> bool {
-        match self {
-            Self::Mcp { .. } => false,
-            Self::Auto
-            | Self::None
-            | Self::Required
-            | Self::Shell
-            | Self::FileSearch
-            | Self::Function { .. }
-            | Self::Custom { .. }
-            | Self::AllowedTools { .. } => true,
-        }
-    }
-
-    /// Converts client-facing custom, shell, and file-search selectors to the function-tool shape
-    /// used by the normalized upstream tool declarations.
-    ///
-    /// # Panics
-    /// Panics only if the built-in shell function name is changed to an empty string.
-    #[must_use]
-    pub fn normalized_for_upstream(&self) -> Self {
-        match self {
-            Self::Shell => Self::Function {
-                namespace: None,
-                name: NonEmptyToolName::try_from(crate::tool::shell::SHELL_FUNCTION_NAME)
-                    .expect("shell is a non-empty tool name"),
-            },
-            Self::FileSearch => Self::Function {
-                namespace: None,
-                name: file_search_name(),
-            },
-            Self::Custom { name } => Self::Function {
-                namespace: None,
-                name: name.clone(),
-            },
-            Self::AllowedTools { mode, tools } => Self::AllowedTools {
-                mode: *mode,
-                tools: tools.iter().cloned().map(normalize_allowed_tool).collect(),
-            },
-            // An MCP selector never reaches inference: admission rejects it.
-            choice @ (Self::Auto | Self::None | Self::Required | Self::Function { .. } | Self::Mcp { .. }) => {
-                choice.clone()
-            }
-        }
-    }
-}
-
-fn file_search_name() -> NonEmptyToolName {
-    NonEmptyToolName::try_from("file_search").expect("file_search is a non-empty tool name")
-}
-
-fn normalize_allowed_tool(mut tool: AllowedTool) -> AllowedTool {
-    if tool.type_.as_str() == "file_search" {
-        tool.name = file_search_name();
-    }
-    if matches!(tool.type_.as_str(), "custom" | "file_search") {
-        tool.type_ = NonEmptyToolName::try_from("function").expect("function is a non-empty tool type");
-    }
-    tool
-}
-
 /// Returns the effective tool list, preferring `request_tools` when explicitly
 /// set by the caller, otherwise falling back to the stored configuration.
 #[inline]
@@ -463,34 +383,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn file_search_tool_choice_round_trips_and_normalizes() {
+    fn function_tool_serializes_its_type_tag_first() {
+        let tool = FunctionTool {
+            type_: FunctionToolType::Function,
+            name: "lookup".to_owned(),
+            description: Some("Find a record".to_owned()),
+            parameters: Some(serde_json::json!({"type": "object"})),
+            strict: Some(true),
+        };
+        assert_eq!(
+            serde_json::to_string(&tool).unwrap(),
+            r#"{"type":"function","name":"lookup","description":"Find a record","parameters":{"type":"object"},"strict":true}"#
+        );
+    }
+
+    #[test]
+    fn function_tool_rejects_a_type_other_than_function() {
+        let error = serde_json::from_str::<FunctionTool>(r#"{"type":"custom","name":"lookup"}"#).unwrap_err();
+        assert!(error.to_string().contains("unknown variant `custom`"), "{error}");
+        let tool: FunctionTool = serde_json::from_str(r#"{"type":"function","name":"lookup"}"#).unwrap();
+        assert_eq!(tool.type_, FunctionToolType::Function);
+    }
+
+    #[test]
+    fn file_search_tool_choice_round_trips() {
         let public = serde_json::json!({"type":"file_search"});
         let choice: ToolChoice = serde_json::from_value(public.clone()).unwrap();
         assert_eq!(serde_json::to_value(&choice).unwrap(), public);
-        assert_eq!(
-            serde_json::to_value(choice.normalized_for_upstream()).unwrap(),
-            serde_json::json!({"type":"function","name":"file_search"})
-        );
     }
 
     #[test]
-    fn file_search_allowed_selector_needs_no_name_and_normalizes() {
+    fn web_search_tool_choice_round_trips() {
+        let public = serde_json::json!({"type":"web_search"});
+        let choice: ToolChoice = serde_json::from_value(public.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&choice).unwrap(), public);
+    }
+
+    #[test]
+    fn web_search_tool_choice_rejects_extra_fields() {
+        let err = serde_json::from_value::<ToolChoice>(serde_json::json!({"type":"web_search","name":"x"}))
+            .expect_err("web_search selector accepts only type");
+        assert!(err.to_string().contains("only type"));
+    }
+
+    #[test]
+    fn file_search_allowed_selector_needs_no_name() {
         let public = serde_json::json!({"type":"allowed_tools","mode":"required","tools":[{"type":"file_search"},{"type":"function","name":"weather"}]});
         let choice: ToolChoice = serde_json::from_value(public.clone()).unwrap();
         assert_eq!(serde_json::to_value(&choice).unwrap(), public);
-        assert_eq!(
-            serde_json::to_value(choice.normalized_for_upstream()).unwrap(),
-            serde_json::json!({"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"file_search"},{"type":"function","name":"weather"}]})
-        );
-    }
-
-    #[test]
-    fn file_search_allowed_selector_rejects_noncanonical_internal_name() {
-        let selector = AllowedTool {
-            type_: NonEmptyToolName::try_from("file_search").unwrap(),
-            name: NonEmptyToolName::try_from("other").unwrap(),
-        };
-        assert!(serde_json::to_value(selector).is_err());
     }
 
     #[test]
@@ -513,21 +453,19 @@ mod tests {
     }
 
     #[test]
-    fn mcp_tool_choice_round_trips_and_is_unsupported() {
+    fn mcp_tool_choice_round_trips() {
         for wire in [
             serde_json::json!({"type": "mcp", "server_label": "docs"}),
             serde_json::json!({"type": "mcp", "server_label": "docs", "name": "search"}),
         ] {
             let choice: ToolChoice = serde_json::from_value(wire.clone()).expect("MCP tool_choice parses");
             assert_eq!(serde_json::to_value(&choice).expect("serialize"), wire);
-            assert!(!choice.is_supported());
         }
         assert!(serde_json::from_value::<ToolChoice>(serde_json::json!({"type": "mcp"})).is_err());
         assert!(
             serde_json::from_value::<ToolChoice>(serde_json::json!({"type": "mcp", "server_label": "docs", "name": 1}))
                 .is_err()
         );
-        assert!(ToolChoice::Required.is_supported());
     }
 
     #[test]

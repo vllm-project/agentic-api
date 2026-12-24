@@ -26,13 +26,13 @@ use std::sync::{Arc, Mutex};
 
 use agentic_core::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, WebFetchConfig};
 use agentic_core::executor::{
-    ConversationHandler, ExecutionContext, MessagesRequestContext, MessagesUpstream, ResponseHandler,
-    replay_server_tool_blocks, run_messages_loop, run_messages_stream,
+    ExecutionContext, MessagesRequestContext, MessagesUpstream, replay_server_tool_blocks, run_messages_loop,
+    run_messages_stream,
 };
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
+use agentic_core::tool::messages::{GatewayToolMap, UpstreamServerTools};
 use agentic_core::tool::registry_tools;
 use agentic_core::tool::{GatewayExecutorRegistration, ToolRegistry, WebFetchHandler};
-use agentic_core::types::messages::{GatewayToolMap, UpstreamServerTools};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -189,18 +189,15 @@ async fn harness(cassette: &str) -> Harness {
         .route("/page/release-notes.html", get(page))
         .with_state(backend.clone());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        origin.clone(),
-    )
-    .with_gateway_executor(GatewayExecutorRegistration::WebFetch(Arc::new(
-        WebFetchHandler::from_config(
-            &WebFetchConfig::default().with_allow_private_networks(true),
-            DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
-        ),
-    )));
+    let exec_ctx = TestContext::new(origin.clone())
+        .gateway_executor(GatewayExecutorRegistration::WebFetch(Arc::new(
+            WebFetchHandler::from_config(
+                &WebFetchConfig::default().with_allow_private_networks(true),
+                DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
+            ),
+        )))
+        .build()
+        .await;
     Harness {
         backend,
         origin,
@@ -296,7 +293,7 @@ impl Harness {
         let messages = follow_up["messages"].as_array_mut().unwrap();
         messages.push(json!({"role": "assistant", "content": content}));
         messages.push(json!({"role": "user", "content": "Thanks."}));
-        let key = self.exec_ctx.messages_result_key().unwrap();
+        let key = self.exec_ctx.messages.result_key().unwrap();
         assert!(replay_server_tool_blocks(&mut follow_up, key).unwrap());
         let replayed = follow_up["messages"].as_array().unwrap();
         assert_eq!(
@@ -353,7 +350,13 @@ fn normalized(value: &Value, live_origin: &str) -> Value {
 }
 
 async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegistry {
-    let mut tools = registry_tools(ctx.tools(), &GatewayToolMap::default(), &UpstreamServerTools::default());
+    let mut tools = registry_tools(
+        ctx.tools(),
+        &GatewayToolMap::default(),
+        &UpstreamServerTools::default(),
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = harness.exec_ctx.gateway_executors.clone();
     ToolRegistry::build_with_handlers(&mut tools, &mut executors)
         .await
@@ -363,7 +366,7 @@ async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegist
 #[tokio::test]
 async fn recorded_nonstreaming_web_fetch_turn_replays_through_the_json_loop() {
     let harness = harness("messages-web-fetch-Qwen-Qwen3-8B-nonstreaming.yaml").await;
-    let ctx = MessagesRequestContext::from_value(harness.client_request(false)).expect("context");
+    let ctx = agentic_core::test_support::messages_context(harness.client_request(false)).expect("context");
     let registry = registry(&harness, &ctx).await;
     let upstream = MessagesUpstream::new(&harness.origin, None, reqwest::header::HeaderMap::new());
 
@@ -397,7 +400,7 @@ async fn recorded_nonstreaming_web_fetch_turn_replays_through_the_json_loop() {
 #[tokio::test]
 async fn recorded_streaming_web_fetch_turn_replays_through_the_sse_loop() {
     let harness = harness("messages-web-fetch-Qwen-Qwen3-8B-streaming.yaml").await;
-    let ctx = MessagesRequestContext::from_value(harness.client_request(true)).expect("context");
+    let ctx = agentic_core::test_support::messages_context(harness.client_request(true)).expect("context");
     let registry = registry(&harness, &ctx).await;
     let upstream = MessagesUpstream::new(&harness.origin, None, reqwest::header::HeaderMap::new());
 

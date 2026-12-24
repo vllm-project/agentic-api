@@ -1,0 +1,155 @@
+"""Offline checks for trace preservation and benchmark failure accounting."""
+
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+SPEC = importlib.util.spec_from_file_location(
+    "benchmark", Path(__file__).resolve().parents[1] / "benchmark-inference-backends.py"
+)
+benchmark = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(benchmark)
+
+
+class BenchmarkTests(unittest.TestCase):
+    def test_cpu_uses_only_profiling_window_and_excludes_engine(self):
+        records = [{"metadata": {"benchmark_phase": phase, "request_start_ns": start * 10**9,
+                                  "request_end_ns": end * 10**9}}
+                   for phase, start, end in [("warmup", 1, 9), ("profiling", 10, 12)]]
+        samples = [{"unix": t, "monotonic": t, "processes": {
+                    "gateway": {"pid": 1, "start_ticks": 1, "cpu_seconds": cpu, "rss_bytes": 1024},
+                    "engine": {"pid": 2, "start_ticks": 2, "cpu_seconds": 100 * t, "rss_bytes": 2048}}}
+                   for t, cpu in [(0, 0), (9.9, 50), (10.1, 50.1), (11.9, 50.9), (12.1, 51), (20, 100)]]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "profile_export.jsonl").write_text("\n".join(map(json.dumps, records)))
+            (root / "cpu-samples.jsonl").write_text("\n".join(map(json.dumps, samples)))
+            cpu = benchmark.profiling_cpu(root, ["gateway"])
+            self.assertEqual(cpu["frontend_cpu_seconds"], 1)
+            self.assertEqual(cpu["profiling_records"], 1)
+            self.assertAlmostEqual(cpu["start_overhang_ms"], 100)
+            self.assertAlmostEqual(cpu["end_overhang_ms"], 100)
+            (root / "cpu-samples.jsonl").write_text("\n".join(map(json.dumps, samples[2:])))
+            with self.assertRaisesRegex(ValueError, "do not bracket"):
+                benchmark.profiling_cpu(root, ["gateway"])
+            (root / "cpu-samples.jsonl").write_text("\n".join(map(json.dumps, [samples[0], *samples[2:]])))
+            with self.assertRaisesRegex(ValueError, "500 ms"):
+                benchmark.profiling_cpu(root, ["gateway"])
+            records[0]["metadata"]["request_end_ns"] = 11 * 10**9
+            (root / "profile_export.jsonl").write_text("\n".join(map(json.dumps, records)))
+            with self.assertRaisesRegex(ValueError, "warmup requests overlap"):
+                benchmark.profiling_cpu(root, ["gateway"])
+
+    def test_split_preserves_order_nested_branches_and_hashes(self):
+        traces = [
+            {"id": "../../outside", "requests": [{"hash_ids": [1, 2], "in": 128,
+                "out": 5, "branches": [{"requests": [{"hash_ids": [1], "out": 3}]}]}]},
+            {"id": "second", "requests": [{"hash_ids": [2, 4], "in": 128, "out": 8}]},
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "traces.jsonl"
+            source.write_text("\n".join(json.dumps(trace) for trace in traces) + "\n")
+            provenance = benchmark.prepare_traces(source, root / "split")
+            self.assertEqual(provenance["root_traces"], 2)
+            self.assertFalse(provenance["matches_pinned_062126_256k"])
+            self.assertEqual([json.loads(path.read_text()) for path in sorted((root / "split").glob("*.json"))], traces)
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["split", "traces.jsonl"])
+
+    def test_duplicate_roots_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "traces.jsonl"
+            source.write_text('{"id":"same","requests":[]}\n' * 2)
+            with self.assertRaisesRegex(ValueError, "duplicate trace ID"):
+                benchmark.prepare_traces(source, root / "split")
+
+    def test_exit_zero_does_not_hide_request_failures(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "profile_export_aiperf.json"
+            base = {"request_count": {"avg": 10}, "error_request_count": {"avg": 0}}
+            for extra in ({"error_request_count": {"avg": 1}},
+                          {"context_overflow_count": {"avg": 1}},
+                          {"request_count": {"avg": 0}},
+                          {"was_cancelled": True}):
+                with self.subTest(extra=extra):
+                    path.write_text(json.dumps({**base, **extra}))
+                    self.assertEqual(benchmark.collect_result(root, 0)["status"], "failed")
+            path.write_text(json.dumps(base))
+            self.assertEqual(benchmark.collect_result(root, 0)["status"], "ok")
+            self.assertEqual(benchmark.collect_result(root, 1)["status"], "failed")
+
+    def test_missing_metrics_are_failure_and_missing_latency_is_not_zero(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            result = benchmark.collect_result(root, 0)
+            self.assertEqual(result["status"], "failed")
+            benchmark.report(root, [{"name": "native", **result}])
+            self.assertIn("n/a", (root / "comparison.md").read_text())
+            self.assertIn("failed", (root / "comparison.md").read_text())
+
+    def test_cpu_failure_preserves_exported_agentx_diagnostics(self):
+        profiling_record = {"metadata": {"benchmark_phase": "profiling",
+                                         "request_start_ns": 10**9, "request_end_ns": 2 * 10**9}}
+        cases = [
+            (0, 2, [], "no AgentX profiling request timestamps for CPU attribution"),
+            (7, 2, [profiling_record], "CPU samples do not bracket the complete profiling interval"),
+            (0, 0, [], "no AgentX profiling request timestamps for CPU attribution"),
+        ]
+        for returncode, errors, records, cpu_error in cases:
+            with self.subTest(returncode=returncode, errors=errors, records=records), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source = root / "traces.jsonl"
+                source.write_text('{"id":"trace","requests":[]}\n')
+                output = root / "comparison"
+                exported = {"request_count": {"avg": 3}, "error_request_count": {"avg": errors},
+                            "osl_mismatch_count": {"avg": 1, "unit": "requests"},
+                            "metadata": {"scenario": "agentx"},
+                            "error_summary": [{"error_details": {"type": "TimeoutError"}, "count": errors}]
+                            if errors else []}
+
+                def replay_fixture(command, directory, *args, **kwargs):
+                    directory.mkdir()
+                    (directory / "profile_export_aiperf.json").write_text(json.dumps(exported))
+                    (directory / "profile_export.jsonl").write_text("\n".join(map(json.dumps, records)))
+                    (directory / "cpu-samples.jsonl").write_text("")
+                    return returncode, {}
+
+                with (mock.patch.object(benchmark, "measure", side_effect=replay_fixture),
+                      mock.patch.object(benchmark, "probe", return_value={"data": [{"id": "model"}]}),
+                      mock.patch.object(benchmark.subprocess, "check_output", return_value=benchmark.AGENTX_VERSION),
+                      mock.patch.object(benchmark.signal, "signal")):
+                    code = benchmark.main([
+                        "--native-url", "http://localhost:9066", "--native-frontend", "gateway=1",
+                        "--model", "model", "--traces-jsonl", str(source), "--max-context-length", "61440",
+                        "--concurrency", "1", "--output", str(output),
+                    ])
+                self.assertEqual(code, 1)
+                result, = json.loads((output / "comparison.json").read_text())
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["returncode"], returncode)
+                self.assertEqual(result["successful_requests"], 3)
+                self.assertEqual(result["failed_requests"], errors)
+                self.assertEqual(result["metrics"]["osl_mismatch_count"], exported["osl_mismatch_count"])
+                self.assertEqual(result["error_summary"], exported["error_summary"])
+                self.assertEqual(result["metadata"], exported["metadata"])
+                self.assertNotIn("cpu", result)
+                expected_problems = ([f"AgentX exited {returncode}"] if returncode else [])
+                if errors:
+                    expected_problems.append(f"{errors} request errors, 0 context overflows")
+                self.assertEqual(result["problems"], [*expected_problems, cpu_error])
+                markdown = (output / "comparison.md").read_text()
+                self.assertIn(f"| r1-c1-native | failed | 3 | {errors} | 1.000 requests |", markdown)
+                for problem in result["problems"]:
+                    self.assertIn(problem, markdown)
+
+
+if __name__ == "__main__":
+    unittest.main()

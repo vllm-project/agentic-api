@@ -2,15 +2,15 @@ use http::StatusCode;
 use thiserror::Error;
 
 use crate::StorageError;
-use crate::tool::ToolError;
+use crate::executor::background::BackgroundError;
+use crate::tool::{ToolError, UpstreamRequestError};
+use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
 use crate::types::io::ClientItemError;
 use crate::types::io::input::InputValidationError;
 use crate::types::io::output::McpListTools;
-use crate::types::request_response::{
-    MAX_TOOL_CALLS_PARAM, MaxToolCallsError, UnsupportedParameterError, UpstreamRequestError,
-};
-use crate::utils::common::serialize_to_vec_or_default;
+use crate::types::request_response::{MAX_TOOL_CALLS_PARAM, MaxToolCallsError, UnsupportedParameterError};
+use crate::utils::common::{serialize_to_value, serialize_to_vec_or_default};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceLimit {
@@ -43,10 +43,7 @@ pub enum ExecutorError {
     #[error("storage error: {0}")]
     Storage(#[from] StorageError),
 
-    /// Persistence failed after inference completed.
-    ///
-    /// The source is retained for internal diagnostics while the display
-    /// message remains safe to send to API clients.
+    /// Persistence failed after inference; retain the source without exposing its details to clients.
     #[error("failed to persist response")]
     Persistence(#[source] Box<ExecutorError>),
 
@@ -178,6 +175,9 @@ pub enum ExecutorError {
         .0.server_label
     )]
     McpListToolsFailed(Box<McpListTools>),
+
+    #[error(transparent)]
+    Background(#[from] BackgroundError),
 }
 
 impl From<UpstreamRequestError> for ExecutorError {
@@ -235,13 +235,15 @@ impl ExecutorError {
             Self::FileSearch(error) | Self::Tool(ToolError::FileSearch(error)) => {
                 StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
             }
+            Self::Background(error) => error.http_status(),
             Self::Storage(StorageError::PreviousResponseNotFound { .. })
             | Self::ConversationLocked { .. }
             | Self::Tool(
                 ToolError::Config(_)
                 | ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. },
+                | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. },
             )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
@@ -288,12 +290,14 @@ impl ExecutorError {
                     _ => "server_error",
                 },
             },
+            Self::Background(error) => error.error_type(),
             Self::ConversationLocked { .. }
             | Self::Tool(
                 ToolError::Config(_)
                 | ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. },
+                | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. },
             )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
@@ -307,6 +311,7 @@ impl ExecutorError {
             | Self::PayloadTooLarge(_)
             | Self::Storage(
                 StorageError::ItemConflict
+                | StorageError::ItemReferenceNotFound { .. }
                 | StorageError::ItemCursorNotFound { .. }
                 | StorageError::ResponseNotFound { .. }
                 | StorageError::PreviousResponseNotFound { .. }
@@ -338,6 +343,7 @@ impl ExecutorError {
     #[must_use]
     pub fn error_code(&self) -> &'static str {
         match self.client_visible_error() {
+            Self::Background(error) => error.code(),
             Self::ConversationLocked { .. } => "conversation_locked",
             Self::Storage(StorageError::PreviousResponseNotFound { .. }) => "previous_response_not_found",
             Self::Conflict(_) => "response_already_stored",
@@ -351,6 +357,7 @@ impl ExecutorError {
             Self::UnsupportedValue { code, .. } => code.unwrap_or("unsupported_value"),
             Self::UnsupportedParameter(error) => error.code(),
             Self::Tool(ToolError::UnknownParameter { .. }) => "unknown_parameter",
+            Self::Tool(ToolError::ToolChoiceNotFound { .. }) => "validation_error",
             Self::McpListToolsFailed(_) => "http_error",
             other => other.error_type(),
         }
@@ -361,6 +368,7 @@ impl ExecutorError {
     pub fn error_param(&self) -> Option<&str> {
         match self.client_visible_error() {
             Self::DirectInference { param, .. } => *param,
+            Self::Background(error) => error.param(),
             Self::ClientItem(error) => Some(error.param()),
             Self::FileSearch(error) | Self::Tool(ToolError::FileSearch(error)) => match error {
                 FileSearchError::FileNotFound { param, .. } => Some(*param),
@@ -368,13 +376,15 @@ impl ExecutorError {
                 _ => None,
             },
             Self::Tool(ToolError::UnknownParameter { param }) => Some(param),
+            Self::Tool(ToolError::ToolChoiceNotFound { .. }) => Some("tool_choice"),
             Self::UnsupportedValue { param, .. } => param.as_deref(),
             Self::Storage(StorageError::ItemAlreadyInConversation) => Some("items"),
             Self::Storage(StorageError::ItemConflict) => Some("item"),
             Self::Storage(StorageError::ItemCursorNotFound { .. }) => Some("after"),
             Self::ConversationLocked { .. } => Some("conversation"),
             Self::Storage(StorageError::PreviousResponseNotFound { .. }) => Some("previous_response_id"),
-            Self::Tool(ToolError::MissingOutput { .. } | ToolError::UnknownCallOutput { .. }) => Some("input"),
+            Self::Storage(StorageError::ItemReferenceNotFound { .. })
+            | Self::Tool(ToolError::MissingOutput { .. } | ToolError::UnknownCallOutput { .. }) => Some("input"),
             Self::InvalidMaxToolCalls(_) => Some(MAX_TOOL_CALLS_PARAM),
             Self::InvalidInput(error) => error.error_param(),
             Self::UnsupportedParameter(error) => Some(error.param()),
@@ -392,27 +402,29 @@ impl ExecutorError {
             Self::Storage(
                 error @ (StorageError::ItemAlreadyInConversation
                 | StorageError::ItemConflict
+                | StorageError::ItemReferenceNotFound { .. }
                 | StorageError::ItemCursorNotFound { .. }
                 | StorageError::ResponseNotFound { .. }
                 | StorageError::PreviousResponseNotFound { .. }
                 | StorageError::ConversationNotFound { .. }),
             ) => error.to_string(),
             Self::Storage(StorageError::Database(_)) => "Internal server error".to_owned(),
-            // The recorded mutually exclusive envelope carries no gateway prefix.
-            Self::InvalidInput(error) if error.is_mutually_exclusive() => error.to_string(),
+            // Recorded input rejections carry no gateway prefix.
+            Self::InvalidInput(error) if error.has_recorded_message() => error.to_string(),
             Self::Tool(
                 error @ (ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }),
+                | ToolError::UnknownParameter { .. }
+                | ToolError::ToolChoiceNotFound { .. }),
             ) => error.to_string(),
             other => other.to_string(),
         }
     }
 
-    /// Builds the OpenAI-compatible error object shared by HTTP and SSE.
-    pub(crate) fn response_error(&self) -> serde_json::Value {
-        let code = if matches!(
-            self.client_visible_error(),
+    fn response_error_body<'a>(&'a self, message: &'a str) -> OpenAiErrorBody<'a> {
+        let visible = self.client_visible_error();
+        let null_code = matches!(
+            visible,
             Self::Tool(
                 ToolError::MissingOutput { .. }
                     | ToolError::UnknownCallOutput { .. }
@@ -420,34 +432,52 @@ impl ExecutorError {
                         FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. }
                     )
             ) | Self::Storage(
-                StorageError::ItemCursorNotFound { .. }
+                StorageError::ItemReferenceNotFound { .. }
+                    | StorageError::ItemCursorNotFound { .. }
                     | StorageError::ResponseNotFound { .. }
                     | StorageError::ConversationNotFound { .. }
             ) | Self::UnsupportedValue { code: None, .. }
                 | Self::FileReferencesNotFound { .. }
                 | Self::FileSearch(FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. })
-        ) {
-            serde_json::Value::Null
-        } else {
-            serde_json::json!(self.error_code())
-        };
-        let mut error = serde_json::Map::new();
-        error.insert("message".to_owned(), serde_json::json!(self.error_message()));
-        error.insert("type".to_owned(), serde_json::json!(self.error_type()));
-        error.insert("code".to_owned(), code);
-        if let Some(param) = self.error_param() {
-            error.insert("param".to_owned(), serde_json::json!(param));
-        } else if matches!(
-            self.client_visible_error(),
+                | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
+        );
+        let null_code = null_code
+            || matches!(visible, Self::InvalidInput(error) if error.has_null_code())
+            || matches!(
+                visible,
+                Self::Tool(ToolError::ToolChoiceNotFound { selector, .. }) if !selector.has_error_code()
+            );
+        let null_param = matches!(
+            visible,
             Self::Storage(StorageError::ResponseNotFound { .. } | StorageError::ConversationNotFound { .. })
                 | Self::UnsupportedValue { param: None, .. }
                 | Self::FileReferencesNotFound { .. }
                 | Self::FileSearch(FileSearchError::FileRejected { param: None, .. })
                 | Self::Tool(ToolError::FileSearch(FileSearchError::FileRejected { param: None, .. }))
-        ) {
-            error.insert("param".to_owned(), serde_json::Value::Null);
+                | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
+        );
+        OpenAiErrorBody {
+            message,
+            error_type: self.error_type(),
+            param: self.error_param().map(Some).or_else(|| null_param.then_some(None)),
+            code: (!null_code).then(|| self.error_code()),
         }
-        serde_json::Value::Object(error)
+    }
+
+    /// Builds the OpenAI-compatible error object shared by HTTP and SSE.
+    pub(crate) fn response_error(&self) -> serde_json::Value {
+        serialize_to_value(&self.response_error_body(&self.error_message())).unwrap_or_default()
+    }
+
+    /// The `error` object of a `failed` response: its message, type, code, and parameter when it has one.
+    pub(crate) fn failed_response_error(&self) -> serde_json::Value {
+        serialize_to_value(&OpenAiErrorBody {
+            message: &self.error_message(),
+            error_type: self.error_type(),
+            param: self.error_param().map(Some),
+            code: Some(self.error_code()),
+        })
+        .unwrap_or_default()
     }
 
     /// Serialise the error into the HTTP response body bytes.
@@ -458,7 +488,9 @@ impl ExecutorError {
     pub fn into_response_body(self) -> Vec<u8> {
         match self {
             Self::LLMRequest { body, .. } => body.into_bytes(),
-            other => serialize_to_vec_or_default(&serde_json::json!({ "error": other.response_error() })),
+            other => serialize_to_vec_or_default(&OpenAiErrorEnvelope {
+                error: other.response_error_body(&other.error_message()),
+            }),
         }
     }
 }
@@ -796,7 +828,7 @@ mod tests {
         assert_eq!(
             envelope(background),
             serde_json::json!({"error": {
-                "message": "background mode is not supported; omit `background` or set it to false",
+                "message": "background mode is only supported by HTTP POST /v1/responses; omit `background` or set it to false",
                 "type": "invalid_request_error",
                 "code": "unsupported_value",
                 "param": "background"

@@ -31,7 +31,7 @@ async fn gateway_with(api_key: Option<&str>, body_limit: Option<NonZeroUsize>) -
     config.openai_api_key = api_key.map(str::to_owned);
     config.db_url = Some("sqlite::memory:".into());
     config.tools.file_search.files_storage_dir = Some(files.path().to_owned());
-    let mut state = test_state(&config);
+    let mut state = test_state(&config).await;
     if let Some(limit) = body_limit {
         state.max_request_body_size = limit;
     }

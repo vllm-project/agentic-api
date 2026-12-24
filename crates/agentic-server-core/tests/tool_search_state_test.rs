@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use agentic_core::tool::{ToolSearchHandler, ToolSearchState, model_visible_namespace_member_name};
+use agentic_core::tool::{ToolSearchState, model_visible_namespace_member_name};
 use agentic_core::types::io::InOutItem;
 use agentic_core::{InputItem, RequestPayload, ResponsesInput};
 use serde_json::{Value, json};
@@ -255,7 +255,6 @@ fn unsupported_deferred_tool_kinds_are_rejected_during_state_preparation() {
         }]),
         json!("find a weather tool"),
     );
-    assert!(ToolSearchHandler::request_has_state(&mcp));
     let error = ToolSearchState::build(&mcp).expect_err("a deferred MCP server needs tool_search");
     assert!(
         error
@@ -267,10 +266,7 @@ fn unsupported_deferred_tool_kinds_are_rejected_during_state_preparation() {
         json!([{"type": "custom", "name": "raw_weather", "defer_loading": true}]),
         json!("find a weather tool"),
     );
-    assert!(
-        ToolSearchHandler::request_has_state(&custom),
-        "deferred custom must enter preparation instead of raw proxying"
-    );
+    // The error comes from preparation, so a deferred custom tool is not proxied raw.
     let error = ToolSearchState::build(&custom).expect_err("unsupported deferral must fail during preparation");
     assert!(error.to_string().contains("deferred custom tools are not supported"));
 }

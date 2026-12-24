@@ -3,9 +3,9 @@
 //! Every instrument is created once, from a [`Meter`], and shared through
 //! [`ExecutorMetrics`], which the [`ExecutionContext`] carries. The gateway
 //! binary builds it from the globally registered meter provider after
-//! telemetry is initialized; embedding applications pass their own meter with
-//! [`ExecutionContext::with_metrics`], and without a provider every
-//! instrument is a no-op.
+//! telemetry is initialized; embedding applications set their own on the built
+//! context (`context.metrics = ExecutorMetrics::new(&meter)`), and without a
+//! provider every instrument is a no-op.
 //!
 //! Metrics never depend on the trace sampling decision: they are recorded by
 //! the same guards that finalize spans, not derived from exported spans.
@@ -13,7 +13,6 @@
 //! conversation, tool, model, or URL identifier becomes a metric dimension.
 //!
 //! [`ExecutionContext`]: crate::executor::ExecutionContext
-//! [`ExecutionContext::with_metrics`]: crate::executor::ExecutionContext::with_metrics
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

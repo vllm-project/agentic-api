@@ -5,6 +5,13 @@
 > **Relates to:** #113 (Claude Code integration), the Responses-side ownership model in
 > [`codex-integration.md`](./codex-integration.md), and the loop-consolidation note.
 
+> **Implementation update (0.11.0):** this proposal records the earlier classification design.
+> Native web search/fetch detection and explicit Messages `mcp_toolset` execution are implemented.
+> `mcp_servers` alone remains provider pass-through; an explicit toolset selects gateway execution.
+> `MESSAGES_UPSTREAM_SERVER_TOOLS` selects upstream execution for exact native tool versions.
+> See the current [Messages server-tools guide](../guides/messages-server-tools.md) and
+> [MCP connector contract](mcp-gateway-integration.md#messages-mcp-connector).
+
 ---
 
 ## Problem

@@ -3,6 +3,7 @@ use super::{CodeInterpreterExecutor, CodeInterpreterRuntimeConfig, FakeProvider}
 use crate::executor::engine::upstream_events;
 use crate::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
 use crate::storage::{ConversationStore, DbPool, ResponseStore, create_pool_with_schema};
+use crate::test_support::TestContext;
 use crate::tool::{GatewayExecutors, WebSearchHandler, model_visible_namespace_member_name};
 use crate::types::io::input::{SearchHistory, internal_mcp_tool_name};
 use crate::types::io::{InOutItem, InputItem, OutputItem};
@@ -277,23 +278,26 @@ impl Backends {
         Self { url, model, turn, task }
     }
 
-    fn execution_context(&self, pool: Arc<DbPool>) -> Arc<ExecutionContext> {
+    async fn execution_context(&self, pool: Arc<DbPool>) -> Arc<ExecutionContext> {
         let client = Arc::new(reqwest::Client::new());
         let interpreter =
             CodeInterpreterExecutor::with_provider(CodeInterpreterRuntimeConfig::default(), Arc::new(FakeProvider))
                 .unwrap();
-        let mut exec = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(pool.clone())),
-            ResponseHandler::new(ResponseStore::new(pool)),
-            client.clone(),
-            self.url.clone(),
-        );
+        let mut exec = TestContext::new(self.url.clone())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(pool.clone())),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .client(client.clone())
+            .build()
+            .await;
         exec.gateway_executors = GatewayExecutors::with_code_interpreter(interpreter);
-        Arc::new(exec.with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+        exec.gateway_executors.insert(Arc::new(WebSearchHandler::with_api_key(
             client,
             "recorded-search-key".into(),
             &self.url,
-        ))))
+        )));
+        Arc::new(exec)
     }
     fn mcp_router(mcp_tools: Vec<Value>, mcp_results: Vec<Value>) -> Router {
         Router::new().route(
@@ -399,7 +403,7 @@ async fn replay(scenario: &str, stream: bool, store: bool) {
     let turns = capture["turns"].as_array().unwrap();
     let backends = Backends::start(turns, store).await;
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-    let exec = backends.execution_context(pool.clone());
+    let exec = backends.execution_context(pool.clone()).await;
     let mut history = Vec::<Value>::new();
     let mut recorded_history = Vec::<Value>::new();
     let mut kinds = HashSet::new();

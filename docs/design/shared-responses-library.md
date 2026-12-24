@@ -7,19 +7,48 @@ This is the contract proposal for [#360](https://github.com/vllm-project/agentic
 [core-owned interface and dependency-injection proposal](https://github.com/vllm-project/agentic-api/issues/361#issuecomment-6163200816).
 Cross-project agreement is pending; the review record below lists the decisions still needed.
 
-**Implemented in this branch:** `RoundIngestion::push_frame` accepts the existing `EventFrame`, also used by the HTTP
+### Decisions submitted for this PR's review
+
+This PR targets closure of #360, #361 and #362 together with the already merged #382 and #592. The following
+decisions define the initial contract. Approval records agreement; these are not claims that participating
+projects have already approved the distributed protocol. Implementation of distributed transport and session policy
+remains in #363/#364.
+
+| Decision | Initial contract and owner |
+| --- | --- |
+| Semantic boundary | Agentic API owns `UpstreamRequest`, `GenerationControl`, `EventFrame`, `ResponseUsage`, `ExecutorError` and model capabilities. Adapters reuse them and the existing ingestion path. No new event or usage enum. |
+| Native profile | Text-only Responses, one model recipe, shared vLLM rendering/tokenization/parsing and EngineCore client. Unsupported inputs/options fail admission; model-specific parser support is qualified with the pinned profile. |
+| Control profile | Admission and idle-read timeouts, cancellation on unfinished stream drop, bounded gateway drain and owned-process shutdown, and no automatic inference retry. A progressing turn has no total deadline. A future distributed deadline must be explicitly negotiated and include preparation, queueing and tool rounds. |
+| Preparation placement | Native and initial distributed execution prepare in the gateway through the same vLLM frontend. llm-d receives the exact prepared input before selecting a worker. Remote rendering is a separate optional profile, disabled until its execution identity is qualified. |
+| Distributed protocol | vLLM owns the `vllm.Inference`/`Control`/`Render` protobuf schema. The #363 integration targets that schema; llm-d owns routing and the adapter to its infrastructure. The older `vllm.grpc.engine.VllmEngine` schema is not a fallback. |
+| Logical coordinates | Core owns authenticated tenant scope, a stable opaque session ID, and immutable continuation IDs with explicit parent edges. llm-d consumes these coordinates for policy, without deriving exact cache keys from them. IDs require no shared content-hashing algorithm. |
+| Exact identity and residency | Shared vLLM preparation supplies exact effective input and compatibility metadata; llm-d owns canonical key versioning and confirmed coverage. Engine events establish residency only within a publisher incarnation. Missing identity, event gaps or restart invalidate affected coverage. |
+| Session controls | The initial native profile advertises no remote session-control capability. Soft affinity, retention and each move/prefetch/discard operation require separate typed negotiated support. Worker-pinned sessions remain a separate profile with explicit loss semantics. |
+| Buffering limitation | No new executor queue. Core limits do not bound the pinned vLLM engine-client output queue. The upstream dependency below remains explicit; this PR does not advertise an end-to-end native memory bound. |
+
+For #360, reviewers are deciding this concrete profile and the session/locality rules below. For #361/#362,
+the evidence must establish the implemented profile rather than the unimplemented distributed extensions.
+
+**Shipped in [#382](https://github.com/vllm-project/agentic-api/pull/382):** `RoundIngestion::push_frame` accepts the existing `EventFrame`, also used by the HTTP
 path after normalization. Both paths use `ResponseAccumulator` for lifecycle validation and output assembly, then
 the existing tool translator. Client sequencing remains with `GatewayStreamAccumulator`. Reuse `EventPayload`,
 `SSEEventType`, `ResponseUsage`, and the existing output-item conversions; no separate inference-event enum or
 published Responses crate is needed.
 
-The branch also implements `executor/inference/http/` and `executor/inference/direct/`, with direct runtime injection
+That change also implements `executor/inference/http/` and `executor/inference/direct/`, with direct runtime injection
 through `ExecutionContext::with_direct_inference`. The unpublished `agentic-vllm` crate loads shared vLLM model
 resources, prepares each model request, and converts native output into existing events. This starts implementation
 work from #361/#362 alongside the #360 design. Its integration guide is in `crates/agentic-vllm/README.md`.
 
-**Proposed below:** capability discovery, richer deadlines/cleanup contracts, session/lifecycle metadata, exact input
-identity, and distributed compatibility. gRPC and session-aware routing are not implemented. A live engine smoke test and model-profile qualification remain required before claiming serving parity.
+**Shipped in [#592](https://github.com/vllm-project/agentic-api/pull/592):** structured output and native JSON/SSE
+gateway replays, including stored continuation and a client-owned tool call. This follow-up extends that shared fixture.
+The native runtime now supplies the existing typed model capabilities to shared admission and catalog code. Additional
+gateway regressions cover a built-in tool round, cumulative usage, downstream disconnect, and failure after output.
+
+**Proposed below:** distributed capability negotiation, optional turn deadlines, session/lifecycle metadata, exact
+input identity, and protocol compatibility. gRPC and session-aware routing are not implemented. The upstream output
+queue dependency and live qualification evidence are recorded below; passing local replays does not resolve an
+upstream queue limit or establish cross-project agreement.
 
 ## Owners and existing extension points
 
@@ -83,20 +112,39 @@ awaits client delivery before polling another event. However, the pinned vLLM en
 output queue. Event-size and retained-response limits do **not** bound that queue; an upstream queue budget and live
 slow-consumer/cancellation qualification are still required for an end-to-end memory bound.
 
+### Current control semantics
+
+| Boundary | Implemented contract |
+| --- | --- |
+| Request and history | `UpstreamRequest` carries the existing model-visible `ResponsesInput`/item projection. Shared preparation, tool lowering, rehydration and compaction remain in core. |
+| Capabilities | Native startup intersects configured `ModelCapabilities` with the adapter's text-only profile before building gateway state. Sampling/reasoning restrictions are preserved; unsupported logprobs, cache controls/retention and service tiers cannot be enabled by configuration. |
+| Admission and idle timeout | Direct mode times out admission and each event poll using the existing streaming timeout; zero disables it. HTTP retains its existing transport/idle policy. Neither path introduces a total turn deadline, and progressing streams may outlive the idle timeout. |
+| Cancellation and cleanup | Dropping an unfinished generation drops its engine stream and cancels its attempt token. The vLLM runtime owns abort delivery and task shutdown; the composition binary owns engine-process shutdown. The gateway disconnect test observes release of the native frontend stream, not acknowledgement from a real engine. |
+| Retry and persistence | The gateway does not automatically retry native inference, before or after output. A backend stream error uses the shared error-event path, does not emit successful completion, and does not persist a successful response. Tool calls are executed only after shared ingestion assembles a complete call. |
+| Usage | Native counters are converted into `ResponseUsage`; the existing executor aggregates inference rounds. A gateway-owned tool test checks prompt/output totals across both rounds and public tool-result persistence. |
+| Buffering | Core bounds event size, retained response data and client delivery. The pinned vLLM per-request output channel remains unbounded; those core limits do not cover output accumulated there while downstream delivery is blocked. |
+
+The upstream dependency belongs in vLLM's `engine-core-client`, which owns the per-request output channel and
+stream-interval buffer. It needs an entry limit and a byte budget or maximum delivery size, an overflow error that
+cannot be lost behind a full queue, and cancellation of the affected engine request without blocking unrelated
+requests. Validation must include oversized/terminal outputs, interval batching, slow consumers and engine-side
+abort observation. Land that change upstream, update the workspace pin, and rerun the native gateway and live-engine
+checks before claiming bounded native buffering. This change does not vendor or replace the engine client.
+
 ## Proposed distributed request and control extensions
 
-The broader backend contract extends the implemented direct boundary with session metadata, capability discovery,
-and cleanup registration. `capabilities()` would report the selected backend/model profile. The names in this section
-describe future requirements; reuse existing request, event, usage, and executor-error types when extending them.
+The broader backend contract extends the implemented direct boundary with session metadata, negotiated capabilities,
+and cleanup acknowledgement. Extend the existing request, control, event, usage and error types when implementing
+these requirements; the table does not introduce parallel inference types.
 
 | Contract | Required content and invariant |
 | --- | --- |
-| `InferenceRequest` | A unique inference-attempt ID, selected model, resolved model-visible input, normalized function tools and tool choice, generation settings, optional session coordinates, and explicitly supported extensions. |
+| `UpstreamRequest` and `GenerationControl` | A unique inference-attempt ID, selected model, resolved model-visible input, normalized function tools and tool choice, generation settings, optional session coordinates, and explicitly supported extensions. |
 | Model-visible input | Ordered messages, reasoning, calls and call outputs after history resolution and current compaction. No unresolved `previous_response_id`, storage handle, or gateway-only projection is sent to the model. |
 | Generation settings | Preserve presence and supported values for sampling, output limits, stop behavior, reasoning, structured output, and parallel calls. An omitted value is not automatically the same as zero or false. |
-| `InferenceControl` | Cancellation, an optional monotonic deadline, and limits for input/preparation, queued events, individual events, retained output, and cleanup. |
-| `Generation` | One ordered stream of `Result<EventFrame, InferenceError>`, cancellation on unfinished drop, and runtime-owned cleanup that can be awaited during shutdown. |
-| `InferenceError` | Matchable unsupported-capability, invalid-input, cancellation, deadline, resource-limit, protocol, and backend-failure categories, preserving underlying sources for diagnostics. |
+| `GenerationControl` extensions | Cancellation, an optional monotonic deadline, and limits for input/preparation, queued events, individual events, retained output, and cleanup. |
+| `EventStream` | One ordered stream of `ExecutorResult<EventFrame>`, cancellation on unfinished drop, and runtime-owned cleanup that can be awaited during shutdown. |
+| `ExecutorError` | Matchable unsupported-capability, invalid-input, cancellation, deadline, resource-limit, protocol, and backend-failure categories, preserving underlying sources for diagnostics. |
 
 Extend the existing `RequestPayload::to_upstream_request` and its owning types when an owned request is needed.
 That is already the lowering point for `ResponsesInput::model_input`, namespace/custom/shell forms, tool declaration
@@ -128,10 +176,11 @@ shared-vLLM output -> native EventFrame conversion ---------+       -> ResponseA
 
 `TryFrom<&EventPayload>` on the existing output types constructs items; `ApplyDone` and the accumulator's `MergeDone`
 implementations reconcile completion with retained deltas. `ResponseAccumulator` owns lifecycle, identity, conflict
-checks, and retained-byte accounting. `GatewayStreamAccumulator` owns public sequence numbers, output offsets, and
-client lifecycle emission. Native conversion supplies events to these owners; it does not duplicate their rules.
+checks, and retained-byte accounting. `GatewayStreamAccumulator` owns public sequence numbers and client lifecycle
+emission; `StreamRelay` rebases upstream output indexes for each round. Native conversion supplies events to these
+owners; it does not duplicate their rules.
 
-The proposed native profile selects strict validation and follows this order:
+The native profile selects strict validation and follows this order:
 
 1. `ResponseCreated`, then `ResponseInProgress`.
 2. Zero or more output-item lifecycles: `OutputItemAdded`, optional content/argument events, then `OutputItemDone`.
@@ -204,12 +253,13 @@ signals cancellation; the runtime owns aborting the submitted attempt and joinin
 cannot await cleanup. The generation guard therefore needs a supervised cleanup owner with a bounded shutdown wait
 and reported cleanup errors. Cancellation must not leave an orphan producer blocked on a full channel.
 
-The deadline includes preparation and queueing. Convert the remaining budget to a transport deadline at each hop;
+If a future distributed request supplies a turn deadline, it includes preparation and queueing. Convert the remaining budget to a transport deadline at each hop;
 do not send a process-local `Instant` over the network. Retries and tool rounds consume the enclosing turn's remaining
 budget rather than resetting it. An expired deadline prevents another submission.
 
 Keep synchronous ingestion inline. Prefer a pull-driven stream; every actual queue must declare both an entry limit
-and a byte budget or maximum event size. A full queue applies awaited backpressure, subject to cancellation/deadline.
+and a byte budget or maximum event size. A full queue applies awaited backpressure, subject to cancellation/deadline,
+or fails the affected attempt when waiting would block a shared dispatcher.
 An oversized event fails with a resource-limit error. Bounds include parser buffers, media, authoritative completion
 payloads, and terminal events, not only small deltas. Reuse `ExecutorResponseBudget` for retained output and the
 existing delivery limits; a queue limit is not a total-memory limit. All spawned tasks need a cancellation and join
@@ -225,7 +275,7 @@ second generation. A retry has a fresh attempt ID; tool execution and persistenc
 | Deployment | Preparation and parsing | Execution |
 | --- | --- | --- |
 | Native, #362 | Shared vLLM chat/text request processors and output parsers in the Agentic API process, owned by `agentic-vllm`. | Shared engine client talks to headless Python EngineCore processes. |
-| Distributed, #363 | Prefer the same frontend preparation before routing and the same parsers on returned tokens. Preserve prepared input and parser context across the transport adapter. | llm-d selects a worker after resolved input is available, then forwards through the agreed inference protocol. |
+| Distributed, #363 | Use the same frontend preparation before routing and the same parsers on returned tokens. Preserve prepared input and parser context across the transport adapter. | llm-d selects a worker after resolved input is available, then forwards through the vLLM-owned inference protocol. |
 | Remote preparation, optional | A version-compatible vLLM rendering service can prepare input before placement. Carry its exact tokens, media, effective grammar, and reasoning-gate metadata into execution. Parsing placement and context must also be agreed. | The selected worker executes that prepared input without divergent rendering/truncation. |
 | HTTP compatibility | The upstream owns its existing model preparation/parsing; core normalizes Responses events. | Existing compatible HTTP provider. Exact routing needs separate renderer-exact evidence. |
 
@@ -248,7 +298,7 @@ it neither asserts that KV exists nor authorizes cross-tenant sharing.
 | --- | --- |
 | Tenant scope | Derived from authenticated server context or an explicitly configured single-tenant domain. Client labels cannot override it. |
 | Session ID | Stable policy scope for a resolved lineage, minted/bound by core and scoped to the tenant. |
-| Continuation ID | An opaque, versioned logical/content position with explicit parent relationships. Its canonicalization must be agreed with llm-d; it is not a vLLM block hash. |
+| Continuation ID | An opaque immutable logical position with explicit parent relationships, minted by core after accepting a history transition. Its envelope has a contract version; llm-d treats the ID as opaque, not as a content or block hash. |
 | Branch relationship | A child can point to a shared parent position without changing the parent's accepted history. Several branches/sessions may refer to the same exact blocks. |
 | Inference-attempt ID | One model submission, unique across rounds and retries; cancellation addresses this value. |
 | Public response/conversation IDs | API lookup and lineage references. They resolve to authorized history before internal coordinates are derived. |
@@ -257,6 +307,13 @@ Resolve a conversation within the tenant, then bind its stable identity to the s
 resolve the parent and inherit its session binding; do not use the changing predecessor ID as the stable session ID.
 A first request creates a binding. Unavailable, unauthorized, or conflicting lineage fails through existing
 rehydration rules; it must not become an empty prompt or a cache hit inferred from the supplied ID.
+
+A continuation ID is minted once when core accepts that transition, then reused on retransmission of its lifecycle
+notification. Sibling transitions receive distinct IDs even when their text is identical; deduplication by content
+belongs to exact-input keys. A fork carries the parent's continuation ID and an independent child continuation ID.
+Compaction creates a replacement edge from the accepted pre-compaction position and names the new effective window.
+Persist the binding atomically with the accepted history; a failed or cancelled inference does not advance it.
+These are requirements for #364's implementation, not additional fields already persisted by this branch.
 
 For transient `store: false` continuation, retain the binding with the existing bounded session checkpoint for the
 owner's lifetime. Do not introduce a hidden database dependency. If no retained lineage or trusted binding is
@@ -387,10 +444,13 @@ The schemas below were inspected on 2026-11-24. These are source baselines, not 
 | Cancellation | `Control.Abort`; response-stream drop aborts generation | `VllmEngine.Abort` | Route abort to the same selected attempt/worker; verify delivery and cleanup end to end. |
 | Discovery | Server/API/proto/instance identity, model info, KV source/rank discovery | Health, model info, and more limited server info | Supply missing negotiated metadata explicitly; health success is not compatibility evidence. |
 
-The proposed direction is to use the vLLM-owned schema through llm-d, or an explicitly versioned llm-d adapter for a
-proven compatible subset. No direct wire compatibility is assumed. Unsupported required fields fail admission;
-there is no implicit downgrade to the older schema. `google.protobuf.Struct` fields in upstream protocols do not
-justify an untyped core contract.
+The decision submitted for review is to use the vLLM-owned schema through llm-d. The #363 adapter must discover and
+validate that schema's API/proto identity before admission. Existing deployments exposing only the older llm-d
+schema are unsupported by this initial profile. Supporting them later requires a separately versioned adapter and
+the golden cases in the table; it cannot be an automatic downgrade. vLLM owns schema evolution and generated engine
+bindings, llm-d owns routing/adapter compatibility, and Agentic API owns the public semantic mapping. Unsupported
+required fields fail admission. `google.protobuf.Struct` fields in upstream protocols do not justify an untyped
+core contract.
 
 Record a tested tuple of core contract version, integration version, vLLM revision, llm-d revision, protobuf identity,
 frontend/model identity, and canonical-key/event versions. Schema evolution is additive only when semantics remain
@@ -412,6 +472,40 @@ they do not establish live-engine parity or distributed cache behavior. Direct b
 admission/drop cancellation, idle timeouts, event limits, and custom-tool session continuation through the public
 executor. Native conversion tests cover request preparation, unsupported options, independent block/tool indexes,
 reasoning, terminal status, and exact usage conversion through shared assembly without a running engine.
+
+The native gateway suite from #592 runs shared frontend preparation/parsing, JSON/SSE handlers and SQLite with a
+token-level model double. The follow-up lifecycle cases exercise built-in web search through the existing tool
+dispatcher and second inference round, compare total usage across both rounds, and retrieve the persisted public
+tool result. Disconnect and injected engine-error cases observe frontend-stream cleanup and reject successful
+persistence or automatic retry. Capability cases check rejection before missing-history lookup and engine submission.
+These tests extend the same fixture; they add no second event parser, tool loop or cassette format.
+
+For live evidence, #592 records Qwen2.5-0.5B-Instruct revision `7ae557604adf67be50417f59c2c2f167def9a775`,
+vLLM Metal 0.34.0 and XGrammar 0.2.8, with `qwen3_json` tools and the `none` reasoning parser. The
+[cassette guide](https://github.com/vllm-project/agentic-api/blob/72d7ee821dd52dac9dfa89a5b280920e82c6d936/crates/agentic-server-core/tests/cassettes/README.md#native-responses-structured-output)
+records commands and the reference scenarios. This does not qualify a reasoning parser, real built-in-tool round,
+slow consumer or engine-side cancellation/failure by itself.
+
+The follow-up CUDA qualification uses Qwen3-0.6B revision `c1899de289a04d12100db370d81485cdf75e47ca`, the
+Python vLLM wheel at the workspace's `f2f9edcac` pin, PyTorch 2.14.0/CUDA 13.0, Transformers 5.23.0 and
+XGrammar 0.2.9 on an A800 80 GiB GPU. Native uses `qwen3_json`/`qwen3` parsers; HTTP uses `hermes`/`qwen3`.
+The [native qualification guide](https://github.com/vllm-project/agentic-api/blob/main/crates/agentic-server-native/tests/cassettes/README.md)
+records the model recipe, runner and capture format. Four captures cover the same ten exchanges per mode/transport:
+reasoning generation, stored continuation, client function output, gateway-owned search, retrieval and usage.
+Model wording and exact token counts need not match between frontend implementations.
+
+The live lifecycle probe observes progress with an unread peer stream, engine-client abort dispatch after disconnect,
+and successful subsequent inference. It checks for late output for the cancelled attempt from the matching abort
+dispatch through recovery and a one-second grace window, and verifies absent interrupted responses in
+SQLite. Killing the owned engine launcher during active generation makes the gateway exit with an error and stop
+the owned worker group. The single-engine protocol does not send an abort acknowledgement; this evidence is
+dispatch, quiescence and cleanup, not an acknowledgement or a memory-bound claim. The upstream queue dependency
+remains separate from this finite-load qualification.
+
+The HTTP baseline likewise observes abort dispatch after disconnect and absence of interrupted response storage.
+Killing the owned HTTP upstream during a second generation produces a shared gateway error event without successful
+completion. The HTTP gateway survives loss of its external upstream; the native composition root exits on failure of
+its owned engine. Both modes stop the test-owned workers and preserve failure rather than persisting partial success.
 
 Implementation tests should extend the owning suite and compare observable results, not mirror constructors:
 
@@ -435,12 +529,19 @@ implemented. A unit test of a proposed capability is not evidence that a backend
 | Canonical keys, extra keys, event incarnation/gap recovery | llm-d router/KV-cache + vLLM engine | Pending agreement and conformance evidence. |
 | Typed lifecycle/control actions, acknowledgements and idle-generation support | Agentic API + llm-d + vLLM | Pending agreement; hints envelope alone is insufficient. |
 | gRPC schema owner, supported adapter, version negotiation | vLLM frontend + llm-d | Pending agreement; source differences recorded above. |
-| Usage availability, numeric ranges, error/cleanup and retry policy | Agentic API + adapter owners | Proposed; implement and test under #361–#363. |
+| Usage availability, numeric ranges, error/cleanup and retry policy | Agentic API + adapter owners | Native conversion, cumulative usage, failure and frontend-drop behavior tested; upstream queue limits and distributed acknowledgement/negotiation remain. |
 
-Issue #360 remains open until the participating projects review these decisions and the agreement is linked here.
-The branch implements the contract/HTTP boundary (#360/#361), native inference (#362), and initial route/runtime
-composition and unified launch (#365/#366). Distributed policy work can proceed independently; no launch command or
-migration recommendation is established by this document.
+### Closure conditions for the first three issues
+
+| Issue | Implemented and covered here | Still required before claiming the full issue complete |
+| --- | --- | --- |
+| #360 | Existing typed request/event/error/usage contracts, explicit current control semantics, native capability reporting, and the distributed contract proposal below those boundaries. | Linked review from vLLM and llm-d resolving session identity, exact-input metadata, locality/control semantics, frontend placement and protocol ownership. Local implementation cannot establish that agreement. |
+| #361 | HTTP/direct dispatch through shared ingestion, accumulators, tools and persistence; typed native capability restrictions and existing timeout/cancellation limits. | Accept the documented control profile and resolve or explicitly track the upstream native queue dependency; do not describe the pinned native stack as memory-bounded. |
+| #362 | Shared vLLM preparation/parsing/engine integration; native JSON/SSE continuation, client and gateway tools, usage and failure/cleanup regressions; reproducible pinned CUDA qualification against HTTP. | Review the attached supported-profile evidence. Support for additional model/parser or distributed profiles requires their own qualification. |
+
+The earlier implementation also supplies initial route/runtime composition and unified launch (#365/#366).
+Distributed routing/session implementation remains in #363/#364; cross-adapter load and cache qualification belongs
+to #367. Those milestones do not require another inference event model or a second orchestration path.
 
 [vllm-inference]: https://github.com/vllm-project/vllm/blob/f2f9edcac30d128bc090a3c032e4ba125716a641/rust/proto/inference.proto
 [vllm-control]: https://github.com/vllm-project/vllm/blob/f2f9edcac30d128bc090a3c032e4ba125716a641/rust/proto/control.proto

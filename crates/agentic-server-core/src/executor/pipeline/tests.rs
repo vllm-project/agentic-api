@@ -4,14 +4,16 @@ use super::*;
 use crate::events::{SseLine, normalize_sse_line};
 use crate::executor::error::ResourceLimit;
 use crate::executor::gateway_accumulator::GatewayStreamAccumulator;
+use crate::executor::pipeline::test_support::ingest_lenient;
+use crate::executor::request::RequestContext;
+use crate::executor::upstream::tests::request_context;
 use crate::tool::ToolType;
+use crate::tool::handler::ToolError;
 use crate::types::io::OutputItem;
 use serde_json::{Value, json};
 
 fn pipeline(validation: Validation, tools: &[(&str, ToolType)]) -> RoundIngestion {
     RoundIngestion::new(
-        "resp_1".to_owned(),
-        Some("conv_1".to_owned()),
         validation,
         TranslationContext::new(
             tools
@@ -23,6 +25,15 @@ fn pipeline(validation: Validation, tools: &[(&str, ToolType)]) -> RoundIngestio
         ),
         None,
     )
+}
+
+/// The request whose identity `inject_ids` stamps on these rounds' payloads.
+fn request_identity() -> RequestContext {
+    let mut request = request_context();
+    "resp_1".clone_into(&mut request.response_id);
+    request.conversation_id = Some("conv_1".to_owned());
+    request.original_request.previous_response_id = Some("resp_previous".to_owned());
+    request
 }
 
 fn push(pipeline: &mut RoundIngestion, event: &Value) -> Translation {
@@ -67,7 +78,8 @@ fn normalized_frames_preserve_assembly_translation_and_gateway_ordering() {
     let mut results = Vec::new();
     for direct in [false, true] {
         let mut pipeline = pipeline(Validation::Strict, &[("raw_echo", ToolType::Custom)]);
-        let mut gateway = GatewayStreamAccumulator::new();
+        let mut gateway =
+            GatewayStreamAccumulator::with_max_stream_event_bytes(crate::config::DEFAULT_MAX_STREAM_EVENT_BYTES);
         let mut delivered = Vec::new();
         for event in &events {
             let translation = if direct {
@@ -76,12 +88,16 @@ fn normalized_frames_preserve_assembly_translation_and_gateway_ordering() {
                 push(&mut pipeline, event)
             };
             for mut frame in translation.frames {
-                if gateway.process_event(&mut frame, 3) {
+                // The relay rebases upstream frames onto their round (`emit_upstream`).
+                if let Some(index) = &mut frame.wire.output_index {
+                    *index += 3;
+                }
+                if gateway.process_event(&mut frame) {
                     delivered.push(serde_json::to_value(frame.wire).unwrap());
                 }
             }
         }
-        let payload = pipeline.finish("model", Some("resp_previous"), None).unwrap();
+        let payload = pipeline.finish("model", None).unwrap();
         assert_eq!(payload.output.len(), 2);
         let usage = payload.usage.unwrap();
         assert_eq!(usage.total_tokens, 9);
@@ -103,6 +119,86 @@ fn normalized_frames_preserve_assembly_translation_and_gateway_ordering() {
 }
 
 #[test]
+fn immediate_stop_ingests_typed_items_before_the_terminal_under_both_policies() {
+    for validation in [Validation::Strict, Validation::Lenient] {
+        let mut round = pipeline(validation, &[]);
+        round.has_stop_conditions = true;
+        start(&mut round);
+        let terminal = json!({"type":"response.completed","response":{
+            "id":"resp_1","status":"completed","output":[],"usage":{"output_tokens":1}
+        }});
+        let translation = push(&mut round, &terminal);
+        let [added, done, completed] = translation.frames.as_slice() else {
+            panic!("expected the stopped item lifecycle before the terminal")
+        };
+        let EventPayload::OutputItemAdded {
+            item_id,
+            output_index: Some(0),
+            item_type: SSEItemType::Message,
+            ..
+        } = &added.payload
+        else {
+            panic!("expected a typed message opening at index zero")
+        };
+        assert!(matches!(
+            &done.payload,
+            EventPayload::OutputItemDone {
+                item_id: id,
+                output_index: Some(0),
+                item_type: SSEItemType::Message,
+                ..
+            } if id == item_id
+        ));
+        let repeated = round.push_frame(normalized_frame(&terminal));
+        match validation {
+            Validation::Strict => assert!(repeated.unwrap_err().to_string().contains("after its terminal event")),
+            Validation::Lenient => assert_eq!(repeated.unwrap().frames.len(), 1),
+        }
+        let public = serde_json::to_value(round.finish("model", None).unwrap().output).unwrap();
+        assert_eq!(completed.wire.rest["response"]["output"], public);
+        assert_eq!(public, json!([done.wire.rest["item"]]));
+        assert_eq!(public[0]["id"], item_id.as_str());
+        assert_eq!(public[0]["content"], json!([]));
+    }
+}
+
+#[test]
+fn an_immediate_stop_cannot_replace_an_upstream_item() {
+    let terminal = json!({"type":"response.completed","response":{
+        "id":"resp_1","status":"completed","output":[],"usage":{"output_tokens":1}
+    }});
+    for validation in [Validation::Strict, Validation::Lenient] {
+        let mut round = pipeline(validation, &[]);
+        round.has_stop_conditions = true;
+        start(&mut round);
+        push(
+            &mut round,
+            &json!({"type":"response.output_item.added","output_index":0,
+            "item":{"id":"msg_upstream","type":"message","role":"assistant","status":"in_progress","content":[]}}),
+        );
+        let result = round.push_frame(normalized_frame(&terminal));
+        match validation {
+            Validation::Strict => assert!(result.unwrap_err().to_string().contains("unfinished output items")),
+            Validation::Lenient => {
+                assert_eq!(result.unwrap().frames.len(), 1);
+                let output = round.finish("model", None).unwrap().output;
+                assert_eq!(output.len(), 1);
+                assert_eq!(serde_json::to_value(output).unwrap()[0]["id"], "msg_upstream");
+            }
+        }
+    }
+    let mut strict = pipeline(Validation::Strict, &[]);
+    strict.has_stop_conditions = true;
+    start(&mut strict);
+    let mut orphan = terminal;
+    orphan["response"]["output"] = json!([{
+        "id":"msg_orphan","type":"message","role":"assistant","status":"completed","content":[]
+    }]);
+    let error = strict.push_frame(normalized_frame(&orphan)).unwrap_err();
+    assert!(error.to_string().contains("does not match completed item events"));
+}
+
+#[test]
 fn normalized_frames_enforce_lifecycle_and_terminal_validation() {
     let delta = normalized_frame(&json!({"type":"response.output_text.delta","output_index":0,
         "item_id":"msg_1","content_index":0,"delta":"orphan"}));
@@ -118,7 +214,7 @@ fn normalized_frames_enforce_lifecycle_and_terminal_validation() {
             })))
             .unwrap();
     }
-    let error = missing_terminal.finish("model", None, None).unwrap_err();
+    let error = missing_terminal.finish("model", None).unwrap_err();
     assert!(error.to_string().contains("without a terminal event"));
 }
 
@@ -180,7 +276,7 @@ fn ignored_lines_keep_pending_and_gateway_deferral_boundaries() {
             assert_eq!(result.defer_from_output_index, Some(2));
         }
     }
-    assert_eq!(pipeline.finish("model", None, None).unwrap().output.len(), 1);
+    assert_eq!(pipeline.finish("model", None).unwrap().output.len(), 1);
 }
 
 #[test]
@@ -199,11 +295,12 @@ fn finish_applies_strict_and_lenient_eof_policy_and_folds_unfinished_items() {
             "item_id":"fc_1","delta":"{\"value\":1}"}),
         );
         pipeline.push(ClassifiedSseLine::Done).unwrap();
-        let result = pipeline.finish("model", Some("resp_previous"), Some("instructions"));
+        let result = pipeline.finish("model", Some("instructions"));
         match validation {
             Validation::Strict => assert!(result.unwrap_err().to_string().contains("without a terminal event")),
             Validation::Lenient => {
-                let payload = result.unwrap();
+                let mut payload = result.unwrap();
+                request_identity().inject_ids(&mut payload);
                 assert_eq!(payload.status, "completed");
                 assert_eq!(payload.model, "model");
                 assert_eq!(payload.previous_response_id.as_deref(), Some("resp_previous"));
@@ -236,7 +333,8 @@ fn finish_preserves_terminal_metadata_under_both_policies() {
                     "usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}
                 }}),
             );
-            let payload = pipeline.finish("model", None, None).unwrap();
+            let mut payload = pipeline.finish("model", None).unwrap();
+            request_identity().inject_ids(&mut payload);
             assert_eq!(payload.status, if status == "failed" { "error" } else { status });
             assert_eq!(payload.id, "resp_1");
             assert_eq!(payload.conversation.as_deref(), Some("conv_1"));
@@ -296,7 +394,7 @@ fn native_code_interpreter_stream_passes_through_and_assembles() {
             "response": {"id": "resp_1", "status": "completed", "output": [completed_item.clone()]}
         }),
     );
-    let payload = pipeline.finish("model", None, None).expect("valid native stream");
+    let payload = pipeline.finish("model", None).expect("valid native stream");
     assert_eq!(
         serde_json::to_value(payload.output).expect("serialize output"),
         json!([completed_item])
@@ -329,7 +427,7 @@ fn unfinished_native_and_synthetic_search_require_an_aborted_response() {
                     &json!({"type":terminal,"response":{"id":"resp_1","status":status,"output":[]}}),
                 );
             }
-            let result = pipeline.finish("model", None, None);
+            let result = pipeline.finish("model", None);
             match terminal {
                 None => assert!(result.unwrap_err().to_string().contains("invalid tool-search call")),
                 Some("response.failed") => assert!(result.unwrap().output.is_empty()),
@@ -371,12 +469,115 @@ fn sentinel_sequence_stream_preserves_terminal_usage_and_text() {
         event["sequence_number"] = (-1).into();
         format!("data: {event}")
     });
-    let payload = crate::executor::pipeline::test_support::ingest_lenient(lines, None, "test-model")
-        .expect("sentinel frames remain valid");
+    let payload = ingest_lenient(lines, "test-model").expect("sentinel frames remain valid");
     assert_eq!(payload.status, "completed");
     assert_eq!(payload.output.len(), 1);
     assert!(matches!(&payload.output[0], OutputItem::Message(message) if message.id == "msg_1"));
     let serialized = serde_json::to_value(&payload).unwrap();
     assert_eq!(serialized["output"][0]["content"][0]["text"], "GLOBE");
     assert_eq!(serialized["usage"]["total_tokens"], 18);
+}
+
+/// A hosted search is the gateway's own call, so neither transport holds it to the client search's
+/// rules; a client search is held to them on both.
+#[test]
+fn json_and_stream_classify_a_search_call_the_same_way() {
+    let outputs = [
+        ("unfinished call", vec![search_call("fc_1", "call_1", "in_progress")]),
+        (
+            "repeated call_id",
+            vec![
+                search_call("fc_1", "call_1", "completed"),
+                search_call("fc_2", "call_1", "completed"),
+            ],
+        ),
+    ];
+    for (case, output) in outputs {
+        let response = json!({"id": "resp_1", "object": "response", "status": "completed", "output": output});
+        for hosted in [true, false] {
+            let context = || search_context(hosted);
+
+            let json_body =
+                RoundIngestion::new(Validation::Lenient, context(), None).load_json_body(&response.to_string());
+            let mut stream = RoundIngestion::new(Validation::Lenient, context(), None);
+            let streamed = stream
+                .push(SseLine::parse(&format!(
+                    "data: {}",
+                    json!({"type": "response.completed", "response": response})
+                )))
+                .map(|_| ());
+
+            for (transport, result) in [("JSON body", json_body), ("stream", streamed)] {
+                if hosted {
+                    assert!(result.is_ok(), "{case}, {transport}, hosted search: {result:?}");
+                } else {
+                    assert!(
+                        matches!(result, Err(ExecutorError::Tool(ToolError::InvalidUpstreamToolSearch))),
+                        "{case}, {transport}, client search: {result:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn search_call(id: &str, call_id: &str, status: &str) -> Value {
+    json!({
+        "type": "function_call",
+        "id": id,
+        "call_id": call_id,
+        "name": "tool_search",
+        "arguments": "{}",
+        "status": status
+    })
+}
+
+/// A round where `tool_search` is the client's search, or a hosted search the gateway runs.
+fn search_context(hosted: bool) -> TranslationContext {
+    let context = TranslationContext::new(
+        HashMap::from([("tool_search".to_owned(), ToolType::ToolSearch)]),
+        HashSet::new(),
+        true,
+    );
+    if hosted {
+        context.with_gateway_owned_names(HashSet::from(["tool_search".to_owned()]))
+    } else {
+        context
+    }
+}
+
+/// The public search items derive their ids from the upstream item id, so a repeated id would publish two
+/// items with one id. Both transports reject it before the round's calls are planned, hosted or client.
+#[test]
+fn a_repeated_search_item_id_is_rejected_on_both_transports() {
+    let output = [
+        search_call("fc_1", "call_1", "completed"),
+        search_call("fc_1", "call_2", "completed"),
+    ];
+    let response = json!({"id": "resp_1", "object": "response", "status": "completed", "output": output});
+    let mut events = vec![json!({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress"}})];
+    for (index, item) in output.iter().enumerate() {
+        let mut added = item.clone();
+        added["status"] = json!("in_progress");
+        added["arguments"] = json!("");
+        events.push(json!({"type": "response.output_item.added", "output_index": index, "item": added}));
+        events.push(
+            json!({"type": "response.function_call_arguments.delta", "output_index": index,
+            "item_id": item["id"], "delta": item["arguments"]}),
+        );
+        events.push(json!({"type": "response.output_item.done", "output_index": index, "item": item}));
+    }
+    events.push(json!({"type": "response.completed", "response": response}));
+
+    for hosted in [true, false] {
+        let json_body = RoundIngestion::new(Validation::Lenient, search_context(hosted), None)
+            .load_json_body(&response.to_string());
+        let mut stream = RoundIngestion::new(Validation::Lenient, search_context(hosted), None);
+        let streamed = events
+            .iter()
+            .try_for_each(|event| stream.push(SseLine::parse(&format!("data: {event}"))).map(|_| ()));
+        for (transport, result) in [("JSON body", json_body), ("stream", streamed)] {
+            assert!(result.is_err(), "{transport}, hosted {hosted}: {result:?}");
+        }
+    }
 }

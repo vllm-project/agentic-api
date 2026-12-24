@@ -9,14 +9,15 @@ async fn recorded_two_round_stream_has_exact_stage_tree_and_upstream_parent() {
     ));
     let mut fixture = TestFixture::new(&support::responses_turns(&cassette)).await;
     let (search_url, search_task) = support::search_server(support::Search::Answers).await;
-    let context = Arc::try_unwrap(fixture.exec_ctx).ok().unwrap();
-    fixture.exec_ctx = Arc::new(context.with_gateway_executor(Arc::new(
-        agentic_core::tool::WebSearchHandler::with_api_key(
+    let mut context = Arc::try_unwrap(fixture.exec_ctx).ok().unwrap();
+    context
+        .gateway_executors
+        .insert(Arc::new(agentic_core::tool::WebSearchHandler::with_api_key(
             Arc::new(reqwest::Client::new()),
             "private-search-key".into(),
             &search_url,
-        ),
-    )));
+        )));
+    fixture.exec_ctx = Arc::new(context);
     let mut payload = request(true);
     payload.tools = Some(serde_json::from_value(json!([
         {"type":"web_search_preview"},

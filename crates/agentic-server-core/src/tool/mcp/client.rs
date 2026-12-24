@@ -17,12 +17,16 @@ use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::child_process::TokioChildProcess;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp_reqwest as http_client;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 use super::bounded_http::BoundedMcpHttpClient;
 use super::propagation::W3cPropagation;
+
+#[cfg(feature = "mcp-test-support")]
+#[doc(hidden)]
+pub mod test_support;
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(30);
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -84,9 +88,6 @@ pub enum McpError {
     #[error("MCP tools/list returned a repeated pagination cursor")]
     PaginationLoop,
 
-    #[error("MCP tool arguments must be a JSON object")]
-    InvalidArguments,
-
     #[error("MCP server returned an unexpected response during {operation}")]
     UnexpectedResponse { operation: McpOperation },
 }
@@ -135,10 +136,12 @@ impl McpClient {
         if let Some(headers) = headers.filter(|headers| !headers.is_empty()) {
             let mut custom_headers = HashMap::with_capacity(headers.len());
             for (name, value) in headers {
-                custom_headers.insert(
-                    HeaderName::try_from(name).map_err(McpError::InvalidHeaderName)?,
-                    HeaderValue::try_from(value).map_err(McpError::InvalidHeaderValue)?,
-                );
+                let name = HeaderName::try_from(name).map_err(McpError::InvalidHeaderName)?;
+                let mut value = HeaderValue::try_from(value).map_err(McpError::InvalidHeaderValue)?;
+                if name == http::header::AUTHORIZATION {
+                    value.set_sensitive(true);
+                }
+                custom_headers.insert(name, value);
             }
             config = config.custom_headers(custom_headers);
         }
@@ -295,17 +298,14 @@ impl McpClient {
     ///
     /// # Errors
     ///
-    /// Returns [`McpError::InvalidArguments`] if `arguments` is not a JSON object.
     /// Returns [`McpError::Timeout`] if `tools/call` exceeds the configured timeout.
     /// Returns [`McpError::Operation`] if the server rejects or fails the request.
     /// Returns [`McpError::UnexpectedResponse`] if the server returns another response kind.
-    pub async fn call_tool(&self, name: &str, arguments: Option<Value>) -> Result<CallToolResult, McpError> {
-        let arguments = match arguments {
-            Some(Value::Object(map)) => Some(map),
-            Some(_) => return Err(McpError::InvalidArguments),
-            None => None,
-        };
-
+    pub async fn call_tool(
+        &self,
+        name: &str,
+        arguments: Option<Map<String, Value>>,
+    ) -> Result<CallToolResult, McpError> {
         let mut params = CallToolRequestParams::new(name.to_owned());
         params.arguments = arguments;
         if self.propagate_trace_context {
@@ -363,20 +363,23 @@ async fn pinned_http_client(server_url: &str) -> Result<http_client::Client, Mcp
 }
 
 fn http_client_for_addresses(host: &str, addresses: &[SocketAddr]) -> Result<http_client::Client, McpError> {
-    http_client::Client::builder()
-        .no_proxy()
-        .redirect(http_client::redirect::Policy::none())
+    http_client_builder()
         .resolve_to_addrs(host, addresses)
         .build()
         .map_err(McpError::BuildHttpClient)
 }
 
 fn http_client_for_literal_address() -> Result<http_client::Client, McpError> {
-    http_client::Client::builder()
+    http_client_builder().build().map_err(McpError::BuildHttpClient)
+}
+
+fn http_client_builder() -> http_client::ClientBuilder {
+    let builder = http_client::Client::builder()
         .no_proxy()
-        .redirect(http_client::redirect::Policy::none())
-        .build()
-        .map_err(McpError::BuildHttpClient)
+        .redirect(http_client::redirect::Policy::none());
+    #[cfg(feature = "mcp-test-support")]
+    let builder = test_support::apply_root_certificate(builder);
+    builder
 }
 
 #[cfg(test)]

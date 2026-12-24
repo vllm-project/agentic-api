@@ -292,7 +292,7 @@ async fn start_gateway_with_file_search(upstream_url: &str, file_search: bool) -
         exec_ctx.file_handler = FileHandler::default();
     }
     let exec_ctx = Arc::new(exec_ctx);
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&exec_ctx);
     let (url, task) = common::spawn_gateway(state).await;
     Gateway {

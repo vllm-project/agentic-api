@@ -1,10 +1,12 @@
 //! Agentic executor.
 
 pub mod accumulator;
+pub mod background;
 pub mod compaction;
 pub mod engine;
 pub mod error;
 pub mod inference;
+mod messages_connector;
 pub mod messages_context;
 pub mod messages_loop;
 mod messages_request;
@@ -33,15 +35,13 @@ mod relay;
 mod response_budget;
 mod upstream;
 
+pub use background::{BACKGROUND_FOLLOW_UP, BackgroundError, BackgroundJobs};
 pub use compaction::compact_response;
-pub use engine::{BoxStream, ExecuteRequest, execute, prepare_non_generating_turn};
+pub use engine::{BoxStream, ExecuteRequest, NonGeneratingTurn};
 pub use error::{ExecutorError, ExecutorResult, ResourceLimit};
-pub use messages_context::{MessagesRequestContext, ParsedMessagesRequest};
+pub use messages_connector::prepare_messages_count_tokens;
+pub use messages_context::{DecodedMessagesBody, MessagesRequestContext, ParsedMessagesRequest};
 pub use messages_loop::{MessagesResponse, MessagesUpstream, run_messages_loop};
-pub use messages_request::{
-    declares_gateway_native_web_fetch, normalize_native_server_tools_for_upstream,
-    normalize_native_web_search_for_upstream,
-};
 pub use messages_server_tools::may_carry_gateway_server_tool_blocks;
 pub use messages_server_tools::replay::replay_server_tool_blocks;
 pub use messages_server_tools::sealing::{MESSAGES_RESULT_KEY_ENV, MessagesResultKey, MessagesResultKeyError};

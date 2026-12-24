@@ -31,6 +31,10 @@ pub enum StorageError {
     #[error("No item found with id '{id}'")]
     ItemCursorNotFound { id: String },
 
+    /// A client reference does not identify an item owned by this API.
+    #[error("Item with id '{id}' not found.")]
+    ItemReferenceNotFound { id: String },
+
     /// A conversation item did not have its required sequence number.
     #[error("invalid conversation sequence for conversation '{conversation_id}' item '{item_id}'")]
     InvalidConversationSequence { conversation_id: String, item_id: String },
@@ -54,6 +58,11 @@ pub enum StorageError {
     /// A conversation changed after its version was read.
     #[error("conversation changed while the response was being generated")]
     ConversationConflict { conversation_id: String },
+
+    /// A background job no longer owns its active row: it was cancelled,
+    /// deleted, or failed by another gateway instance after its lease expired.
+    #[error("background response '{response_id}' is no longer owned by this job")]
+    BackgroundClaimLost { response_id: String },
 
     /// Database operation failed.
     ///
@@ -105,19 +114,8 @@ impl StorageError {
                 | Self::PreviousResponseNotFound { .. }
                 | Self::ConversationNotFound { .. }
                 | Self::ItemCursorNotFound { .. }
+                | Self::ItemReferenceNotFound { .. }
         )
-    }
-
-    /// Returns `true` if this error is "not configured".
-    #[must_use]
-    pub fn is_not_configured(&self) -> bool {
-        matches!(self, Self::NotConfigured)
-    }
-
-    /// Returns `true` if this error is a conversation version conflict.
-    #[must_use]
-    pub fn is_conversation_conflict(&self) -> bool {
-        matches!(self, Self::ConversationConflict { .. })
     }
 
     /// Returns `true` when the database rejected a duplicate unique key.
@@ -163,7 +161,7 @@ mod tests {
     fn test_not_found_error_creation() {
         let err = StorageError::not_found("Response", "resp_123");
         assert!(err.is_not_found());
-        assert!(!err.is_not_configured());
+        assert!(!matches!(err, StorageError::NotConfigured));
     }
 
     #[test]
@@ -180,7 +178,7 @@ mod tests {
     fn test_not_configured_error() {
         let err = StorageError::NotConfigured;
         assert!(!err.is_not_found());
-        assert!(err.is_not_configured());
+        assert!(matches!(err, StorageError::NotConfigured));
     }
 
     #[test]

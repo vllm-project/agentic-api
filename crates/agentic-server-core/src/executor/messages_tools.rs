@@ -5,46 +5,44 @@
 //! execution, the fed-back `tool_result`s, and the result blocks a client sees
 //! for its native server tool calls cannot differ between them.
 
-use std::time::Duration;
-
 use futures::future::join_all;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
-use crate::executor::gateway::GatewaySchedulerPolicy;
+use crate::executor::error::ExecutorResult;
+use crate::executor::gateway::{GATEWAY_TOOL_TIMEOUT, GatewaySchedulerPolicy, execute_gateway_call};
 use crate::executor::messages_context::MessagesRequestContext;
 use crate::executor::messages_request::{
     web_fetch_budget_exhausted_result, web_fetch_refused_result, web_search_budget_exhausted_result,
 };
 use crate::executor::messages_server_tools::sealing::MessagesResultKey;
 use crate::executor::messages_server_tools::{
-    NativeOutcome, NativeServerTools, NativeTool, ProjectedResult, Refusal, ServerToolView, fetch_error_message,
-    project_native_call,
+    ClientToolResult, NativeOutcome, NativeServerTools, NativeTool, ProjectedResult, Refusal, ServerToolView,
+    fetch_error_message, project_native_call,
 };
 use crate::executor::messages_usage::ServerToolUses;
 use crate::executor::telemetry::FailureCategory;
 use crate::executor::telemetry::metrics::{ExecutorMetrics, Stage};
+use crate::tool::messages::{GatewayToolMap, tool_use_to_call};
 use crate::tool::web_fetch::{WebFetchArguments, WebFetchErrorCode};
 use crate::tool::web_search::args::{WebSearchArguments, requested_searches};
 use crate::tool::{ToolOwnership, ToolRegistry, ToolType};
 use crate::types::io::output::FunctionToolCall;
+use crate::types::messages::GatewayToolResult;
+use crate::types::messages::content::KnownContentBlock;
 use crate::types::messages::tool_call::MessagesToolCall;
-use crate::types::messages::{GatewayToolResult, ServerToolResultBlock, tool_seam};
+use crate::types::tools::McpDiscoveredToolParam;
+use crate::types::tools::names::{WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 
 #[cfg(test)]
 mod tests;
-
-/// Per gateway-tool-call timeout — a hung tool becomes an error `tool_result`
-/// fed back to the model, never a whole-request failure (edge E5). Matches the
-/// Responses loop's `gateway::GATEWAY_TOOL_TIMEOUT`.
-const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// One executed gateway call: the `tool_result` fed back to the model and, for
 /// a native server tool call, the result block the client sees.
 #[derive(Debug)]
 pub(super) struct ExecutedCall {
     pub(super) tool_result: GatewayToolResult,
-    pub(super) server_result: Option<ServerToolResultBlock>,
+    pub(super) server_result: Option<ClientToolResult>,
     pub(super) uses: ServerToolUses,
 }
 
@@ -97,20 +95,6 @@ enum Dispatched {
     Failed(String),
 }
 
-/// The ownership map for one request: the operator's aliases plus the gateway
-/// tools the request-scoped registry resolved. `web_fetch` is gateway-owned
-/// exactly when the registry bound it to the gateway executor, so the loop's
-/// classification cannot drift from the registry.
-pub(super) fn request_gateway_map(
-    operator: &tool_seam::GatewayToolMap,
-    registry: &ToolRegistry,
-) -> tool_seam::GatewayToolMap {
-    let web_fetch_owned = registry
-        .lookup(tool_seam::WEB_FETCH_EXECUTOR)
-        .is_some_and(|entry| entry.tool_type == ToolType::WebFetch && entry.ownership.is_gateway());
-    operator.clone().with_web_fetch_owned(web_fetch_owned)
-}
-
 /// Execute one round's gateway calls under the shared scheduling policy. The
 /// per-call timeout starts after permit acquisition. A failure or timeout
 /// becomes an error `tool_result` (E5). Each call that runs is traced and
@@ -125,7 +109,7 @@ pub(super) async fn execute_gateway_calls(
     tool_uses: Vec<MessagesToolCall>,
     ctx: &mut MessagesRequestContext,
     registry: &ToolRegistry,
-    gateway_map: &tool_seam::GatewayToolMap,
+    gateway_map: &GatewayToolMap,
     view: ServerToolView<'_>,
     policy: &GatewaySchedulerPolicy,
     metrics: &ExecutorMetrics,
@@ -135,14 +119,22 @@ pub(super) async fn execute_gateway_calls(
     // calls run concurrently.
     let admissions: Vec<_> = tool_uses
         .into_iter()
-        .map(|tool_use| admit(tool_use, ctx, gateway_map, view.native))
+        .map(|tool_use| {
+            let mcp = registry.mcp_tool(&tool_use.name);
+            (admit(tool_use, ctx, gateway_map, view.native, mcp), mcp)
+        })
         .collect();
     let execution_slots = policy.new_round_execution_slots();
-    join_all(
-        admissions
-            .into_iter()
-            .map(|admission| run(admission, registry, view.key, policy, &execution_slots, metrics)),
-    )
+    let execution_slots = &execution_slots;
+    join_all(admissions.into_iter().map(|(admission, mcp)| async move {
+        let mut executed = run(admission, registry, view.key, policy, execution_slots, metrics).await;
+        if mcp.is_some() {
+            executed.server_result = Some(ClientToolResult::Mcp(KnownContentBlock::mcp_tool_result(
+                &executed.tool_result,
+            )));
+        }
+        executed
+    }))
     .await
 }
 
@@ -155,11 +147,12 @@ pub(super) async fn execute_gateway_calls(
 fn admit(
     tool_use: MessagesToolCall,
     ctx: &mut MessagesRequestContext,
-    gateway_map: &tool_seam::GatewayToolMap,
+    gateway_map: &GatewayToolMap,
     native_tools: NativeServerTools,
+    mcp: Option<&McpDiscoveredToolParam>,
 ) -> Admission {
     let MessagesToolCall { id, name, input } = tool_use;
-    let native_tool = native_tools.tool(&name);
+    let native_tool = mcp.is_none().then(|| native_tools.tool(&name)).flatten();
     let input = match input {
         Ok(input) => input,
         // F4: never dispatch with arguments the model did not supply.
@@ -168,12 +161,18 @@ fn admit(
                 tool,
                 input: Value::Null,
             });
-            let result = tool_seam::tool_result_block(&id, format!("{reason}; tool was not run"), true);
+            let result = GatewayToolResult::new(&id, format!("{reason}; tool was not run"), true);
             return Admission::refused(id, native, Refusal::InvalidInput, result);
         }
     };
     let input = Value::Object(input);
-    let call = tool_seam::tool_use_to_call(&id, &name, &input, gateway_map);
+    let call = if mcp.is_some() {
+        // A discovered binding takes precedence over an operator alias with
+        // the same internal name.
+        tool_use_to_call(&id, &name, &input, &GatewayToolMap::default())
+    } else {
+        tool_use_to_call(&id, &name, &input, gateway_map)
+    };
     let native = match native_tool.map(|tool| NativeCall { tool, input }) {
         Some(native)
             if native.tool == NativeTool::WebSearch && WebSearchArguments::from_json(&call.arguments).is_err() =>
@@ -187,14 +186,14 @@ fn admit(
         native => native,
     };
     let admitted = match call.name.as_str() {
-        tool_seam::WEB_SEARCH_EXECUTOR => {
+        WEB_SEARCH_TOOL_NAME => {
             if ctx.admit_searches(requested_searches(&call.arguments)) {
                 Ok(())
             } else {
                 Err((Refusal::MaxUsesExceeded, web_search_budget_exhausted_result(&id)))
             }
         }
-        tool_seam::WEB_FETCH_EXECUTOR => admit_fetch(&id, &call.arguments, ctx),
+        WEB_FETCH_TOOL_NAME => admit_fetch(&id, &call.arguments, ctx),
         _ => Ok(()),
     };
     match admitted {
@@ -280,18 +279,16 @@ async fn run(
             shown(project_native_call(tool, &call.call_id, &input, outcome, key))
         }
         (None, Dispatched::Output { text, failed }) => {
-            ExecutedCall::hidden(tool_seam::tool_result_block(&call.call_id, text, failed))
+            ExecutedCall::hidden(GatewayToolResult::new(&call.call_id, text, failed))
         }
-        (None, Dispatched::Failed(reason)) => {
-            ExecutedCall::hidden(tool_seam::tool_result_block(&call.call_id, reason, true))
-        }
+        (None, Dispatched::Failed(reason)) => ExecutedCall::hidden(GatewayToolResult::new(&call.call_id, reason, true)),
     }
 }
 
 fn shown(projected: ProjectedResult) -> ExecutedCall {
     ExecutedCall {
         tool_result: projected.tool_result,
-        server_result: Some(projected.block),
+        server_result: Some(ClientToolResult::Native(projected.block)),
         uses: projected.uses,
     }
 }
@@ -316,13 +313,8 @@ async fn dispatch(
     let Some(binding) = binding else {
         return Dispatched::Failed(format!("no handler for tool '{name}'"));
     };
-    let _permits = policy.acquire_execution_permits(binding, execution_slots).await;
-    match tokio::time::timeout(
-        GATEWAY_TOOL_TIMEOUT,
-        binding.execute(&call.call_id, &call.name, &call.arguments),
-    )
-    .await
-    {
+    let (_permits, result) = execute_gateway_call(policy, binding, execution_slots, call, GATEWAY_TOOL_TIMEOUT).await;
+    match result {
         // A documented failure is the tool's answer, carried with the
         // output's status so the model knows the call did not succeed.
         Ok(Ok(tool_output)) => {
@@ -337,4 +329,31 @@ async fn dispatch(
             "gateway tool '{name}' timed out after {GATEWAY_TOOL_TIMEOUT:?}"
         )),
     }
+}
+
+/// Resume only connector calls validated by request preparation, before inference.
+/// Both response modes use the same dispatch and history mutation.
+pub(super) async fn resume_pending_mcp(
+    ctx: &mut MessagesRequestContext,
+    registry: &ToolRegistry,
+    map: &GatewayToolMap,
+    view: ServerToolView<'_>,
+    policy: &GatewaySchedulerPolicy,
+    metrics: &ExecutorMetrics,
+) -> ExecutorResult<Vec<ClientToolResult>> {
+    let pending = ctx.take_pending_mcp();
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+    let executed = execute_gateway_calls(pending, ctx, registry, map, view, policy, metrics).await;
+    let mut shown = Vec::with_capacity(executed.len());
+    let results = executed
+        .into_iter()
+        .map(|call| {
+            shown.extend(call.server_result);
+            call.tool_result
+        })
+        .collect::<Vec<_>>();
+    ctx.complete_pending_mcp(&results)?;
+    Ok(shown)
 }

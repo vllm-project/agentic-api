@@ -14,7 +14,7 @@ use crate::executor::{
     request::{ExecutionContext, RequestContext},
     response_budget::ExecutorResponseBudget,
 };
-use crate::tool::{ToolError, ToolSearchHandler};
+use crate::tool::{McpDiscoveryState, ToolError, ToolSearchHandler};
 use crate::types::{
     agent::{AgentCompletion, AgentIdentity, AgentMail, AgentMailContent, AgentTurnKey},
     agent_tree::{StoredAgent, StoredTreeSnapshot},
@@ -51,6 +51,7 @@ pub(in crate::executor::engine) fn prepare_without_inference(
     // moved into preparation and back instead of copying them for every agent.
     let mut settings = request.enriched_request.clone();
     settings.input = ResponsesInput::Items(Vec::new());
+    let names = request.checked_tool_choice_names();
     for agent in &mut restored.agents {
         let mut effective = settings.clone();
         effective.input = ResponsesInput::from(std::mem::take(&mut agent.history));
@@ -59,6 +60,8 @@ pub(in crate::executor::engine) fn prepare_without_inference(
             &agent.loaded_tools,
             request.original_request.tools.is_some(),
         )?;
+        // As a generating turn checks each agent's selector against its searched tools; MCP names wait for discovery.
+        effective.validate_function_tool_choice(McpDiscoveryState::PreDiscovery, names)?;
         agent.history = effective.input.input_items().map(Cow::into_owned).collect();
         if let Some(search) = search {
             agent.loaded_tools = search.into_public_metadata().loaded_tools;
@@ -303,6 +306,9 @@ pub(super) async fn prepare_agent(
         .extend(discovery.iter().filter_map(OutputItem::to_input_item));
     let tool_search = pipeline.tool_search_state().cloned();
     let (ctx, _) = pipeline.into_parts();
+    // Every agent runs the parent's selector, so the parent's request says which of its names to check.
+    ctx.enriched_request
+        .validate_function_tool_choice(McpDiscoveryState::Discovered, parent.checked_tool_choice_names())?;
     Ok(AgentContext {
         discovery,
         discovery_dirty: false,

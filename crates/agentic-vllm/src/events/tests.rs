@@ -1,7 +1,7 @@
+use agentic_core::executor::ExecuteRequest;
 use agentic_core::executor::error::ExecutorResult;
 use agentic_core::executor::inference::direct::DirectInferenceBackend;
-use agentic_core::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::request_response::{RequestPayload, UpstreamRequest};
 use futures::future::BoxFuture;
 use vllm_chat::{AssistantMessage, AssistantToolCall};
@@ -129,13 +129,10 @@ async fn native_blocks_and_calls_share_core_assembly_without_index_collisions_or
         (FinishReason::Stop(None), "completed"),
         (FinishReason::Length, "incomplete"),
     ] {
-        let context = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "invalid-http-url".to_owned(),
-        )
-        .with_direct_inference(Arc::new(ConvertedBackend(sample_events(finish))));
+        let context = TestContext::new("invalid-http-url")
+            .build()
+            .await
+            .with_direct_inference(Arc::new(ConvertedBackend(sample_events(finish))));
         let request: RequestPayload = serde_json::from_value(json!({
             "model":"test","input":"hello","store":false,
             "tools":[{"type":"function","name":"echo","parameters":{"type":"object"}}],

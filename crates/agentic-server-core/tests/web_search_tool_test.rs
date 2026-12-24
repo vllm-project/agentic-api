@@ -1,3 +1,4 @@
+use agentic_core::test_support::TestContext;
 use agentic_core::types::ServiceTier;
 use std::sync::{
     Arc,
@@ -1184,12 +1185,16 @@ async fn build_exec_ctx(llm_url: &str, you_url: String) -> Arc<ExecutionContext>
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
     Arc::new(
-        ExecutionContext::new(conv_handler, resp_handler, Arc::clone(&client), llm_url.to_owned())
-            .with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+        TestContext::new(llm_url.to_owned())
+            .handlers(conv_handler, resp_handler)
+            .client(Arc::clone(&client))
+            .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
                 client,
                 "secret-you-key".to_owned(),
                 &you_url,
-            ))),
+            )))
+            .build()
+            .await,
     )
 }
 
@@ -1840,6 +1845,151 @@ async fn execute_relaxes_forced_tool_choice_after_web_search_result() {
     assert_eq!(request_bodies.len(), 2);
     assert_eq!(request_bodies[0]["tool_choice"], "required");
     assert!(request_bodies[1].get("tool_choice").is_none());
+}
+
+#[tokio::test]
+async fn execute_normalizes_forced_web_search_selector_and_releases_after_search() {
+    let (you_url, mut captured_you, _you_handle) = spawn_mock_you().await;
+    let llm = support::MockServer::start_deque(vec![
+        web_search_function_call_response(),
+        support::text_response("Use async carefully."),
+    ])
+    .await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let web_search: ResponsesTool = serde_json::from_value(serde_json::json!({"type": "web_search_preview"})).unwrap();
+    let selector: ToolChoice = serde_json::from_value(serde_json::json!({"type": "web_search"})).unwrap();
+    let payload = RequestPayload {
+        tools: Some(vec![web_search]),
+        tool_choice: Some(selector),
+        ..base_payload(ResponsesInput::Text("look up rust async".to_owned()))
+    };
+
+    let result = ExecuteRequest::new(payload, Arc::clone(&exec_ctx)).run().await.unwrap();
+    let Either::Left(response) = result else {
+        panic!("expected non-streaming response");
+    };
+    captured_you.recv().await.expect("mock You.com should receive request");
+
+    let request_bodies = llm.request_bodies().await;
+    assert_eq!(request_bodies.len(), 2);
+    assert_eq!(
+        request_bodies[0]["tool_choice"],
+        serde_json::json!({"type": "function", "name": "web_search"}),
+        "the public selector must normalize to the built-in function selector"
+    );
+    assert!(
+        request_bodies[1].get("tool_choice").is_none(),
+        "follow-up inference must be free to answer"
+    );
+    assert_eq!(
+        serde_json::to_value(&response.tool_choice).unwrap(),
+        serde_json::json!({"type": "web_search"}),
+        "the terminal response must preserve the public selector"
+    );
+    let stored = exec_ctx.resp_handler.get_snapshot(&response.id).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&stored.tool_choice).unwrap(),
+        serde_json::json!({"type": "web_search"}),
+        "stored response must preserve the public selector"
+    );
+}
+
+#[tokio::test]
+async fn streamed_forced_web_search_selector_preserves_public_selector_and_relaxes_upstream() {
+    let (you_url, mut captured_you, _you_handle) = spawn_mock_you().await;
+    let llm = support::MockServer::start_deque(vec![
+        web_search_function_call_sse_response("call_search"),
+        text_sse_response("Use async carefully."),
+    ])
+    .await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let web_search: ResponsesTool = serde_json::from_value(serde_json::json!({"type": "web_search_preview"})).unwrap();
+    let selector: ToolChoice = serde_json::from_value(serde_json::json!({"type": "web_search"})).unwrap();
+    let payload = RequestPayload {
+        tools: Some(vec![web_search]),
+        tool_choice: Some(selector),
+        stream: true,
+        ..base_payload(ResponsesInput::Text("look up rust async".to_owned()))
+    };
+
+    let result = ExecuteRequest::new(payload, Arc::clone(&exec_ctx)).run().await.unwrap();
+    let Either::Right(stream) = result else {
+        panic!("expected streaming response");
+    };
+    let chunks: Vec<String> = stream.collect().await;
+    captured_you.recv().await.expect("mock You.com should receive request");
+
+    let request_bodies = llm.request_bodies().await;
+    assert_eq!(request_bodies.len(), 2);
+    assert_eq!(
+        request_bodies[0]["tool_choice"],
+        serde_json::json!({"type": "function", "name": "web_search"}),
+        "the first streaming upstream request must normalize the public selector"
+    );
+    assert!(
+        request_bodies[1].get("tool_choice").is_none(),
+        "follow-up streaming inference must be free to answer"
+    );
+
+    let events = streamed_sse_events(&chunks);
+    let terminal = events
+        .iter()
+        .find(|event| event["type"] == "response.completed")
+        .expect("streaming response should contain response.completed");
+    assert_eq!(
+        terminal["response"]["tool_choice"],
+        serde_json::json!({"type": "web_search"}),
+        "terminal lifecycle event must preserve the public selector"
+    );
+}
+
+#[tokio::test]
+async fn forced_web_search_selector_rejects_missing_declaration_before_inference() {
+    let (you_url, _captured_you, _you_handle) = spawn_mock_you().await;
+    let llm = support::MockServer::start_deque(vec![]).await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let selector: ToolChoice = serde_json::from_value(serde_json::json!({"type": "web_search"})).unwrap();
+    let payload = RequestPayload {
+        tool_choice: Some(selector),
+        ..base_payload(ResponsesInput::Text("look up rust async".to_owned()))
+    };
+
+    let error = ExecuteRequest::new(payload, Arc::clone(&exec_ctx))
+        .run()
+        .await
+        .err()
+        .expect("missing declaration should fail before inference");
+    assert_eq!(error.http_status().as_u16(), 400);
+    assert!(error.error_message().contains("requires a declared web_search tool"));
+    assert!(llm.request_bodies().await.is_empty());
+}
+
+#[tokio::test]
+async fn forced_web_search_selector_rejects_client_function_shadowing() {
+    let (you_url, _captured_you, _you_handle) = spawn_mock_you().await;
+    let llm = support::MockServer::start_deque(vec![]).await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let client_function: ResponsesTool = serde_json::from_value(serde_json::json!({
+        "type": "function",
+        "name": "web_search",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}
+    }))
+    .unwrap();
+    let selector: ToolChoice = serde_json::from_value(serde_json::json!({"type": "web_search"})).unwrap();
+    let payload = RequestPayload {
+        tools: Some(vec![client_function]),
+        tool_choice: Some(selector),
+        ..base_payload(ResponsesInput::Text("look up rust async".to_owned()))
+    };
+
+    let error = ExecuteRequest::new(payload, Arc::clone(&exec_ctx))
+        .run()
+        .await
+        .err()
+        .expect("a client function must not satisfy the built-in selector");
+    assert_eq!(error.http_status().as_u16(), 400);
+    assert!(error.error_message().contains("requires a declared web_search tool"));
+    assert!(llm.request_bodies().await.is_empty());
 }
 
 fn base_payload(input: ResponsesInput) -> RequestPayload {
@@ -2669,12 +2819,13 @@ async fn stream_error_events_escape_error_messages() {
     let conv_handler = ConversationHandler::new(ConversationStore::new(Arc::clone(&pool)));
     let resp_handler = ResponseHandler::new(ResponseStore::new(pool));
     let client = Arc::new(reqwest::Client::new());
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        conv_handler,
-        resp_handler,
-        client,
-        format!("http://{addr}"),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(format!("http://{addr}"))
+            .handlers(conv_handler, resp_handler)
+            .client(client)
+            .build()
+            .await,
+    );
     let payload = RequestPayload {
         model: "test-model".into(),
         input: ResponsesInput::Text("hi".to_owned()),
@@ -3052,4 +3203,88 @@ async fn input_pages_return_stored_items_without_changing_model_history() {
             "the stored web_search_call is lowered to a {kind} for inference"
         );
     }
+}
+
+#[tokio::test]
+async fn a_namespaced_client_function_named_web_search_is_not_run_by_the_gateway() {
+    let (you_url, mut captured_you, _you_handle) = spawn_mock_you().await;
+    let call = serde_json::json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
+        "name": model_visible_namespace_member_name("inventory", "web_search"),
+        "arguments": "{\"query\":\"asset x\"}", "status": "completed"});
+    let llm = support::MockServer::start_deque(vec![support::MockResponse::Json(
+        serde_json::json!({"id": "resp_upstream", "object": "response", "model": "test-model", "status": "completed",
+            "output": [call]})
+        .to_string(),
+    )])
+    .await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let payload = serde_json::from_value(serde_json::json!({
+        "model": "test-model", "input": "Find asset x", "stream": false,
+        "tools": [{"type": "web_search_preview"}, {"type": "namespace", "name": "inventory",
+            "description": "Asset records.", "tools": [{"type": "function", "name": "web_search",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}]}]
+    }))
+    .expect("request with a built-in and a namespaced web_search");
+
+    let Either::Left(response) = ExecuteRequest::new(payload, exec_ctx).run().await.unwrap() else {
+        panic!("expected a blocking response");
+    };
+    assert_eq!(
+        serde_json::to_value(&response.output).unwrap(),
+        serde_json::json!([{"type": "function_call", "id": "fc_1", "call_id": "call_1", "namespace": "inventory",
+            "name": "web_search", "arguments": "{\"query\":\"asset x\"}", "status": "completed"}]),
+        "the client gets its own call back"
+    );
+    assert!(
+        captured_you.try_recv().is_err(),
+        "the search backend never sees the client's arguments"
+    );
+}
+
+#[tokio::test]
+async fn allowed_tools_with_computer_keep_limiting_the_round_after_a_gateway_tool() {
+    let (you_url, _captured_you, _you_handle) = spawn_mock_you().await;
+    let call = |name: &str, arguments: serde_json::Value| {
+        let item = serde_json::json!({"type": "function_call", "id": format!("fc_{name}"),
+            "call_id": format!("call_{name}"), "name": name, "arguments": arguments.to_string(),
+            "status": "completed"});
+        support::MockResponse::Json(
+            serde_json::json!({"id": "resp_upstream", "object": "response", "model": "test-model",
+                "status": "completed", "output": [item]})
+            .to_string(),
+        )
+    };
+    let llm = support::MockServer::start_deque(vec![
+        call("web_search", serde_json::json!({"query": "filters"})),
+        call("computer", serde_json::json!({"actions": [{"type": "screenshot"}]})),
+    ])
+    .await;
+    let exec_ctx = build_exec_ctx(llm.url(), you_url).await;
+    let choice = serde_json::json!({"type": "allowed_tools", "mode": "required",
+        "tools": [{"type": "web_search"}, {"type": "computer"}]});
+    let payload = serde_json::from_value(serde_json::json!({
+        "model": "test-model", "input": "Open the filters", "stream": false, "tool_choice": choice,
+        "tools": [{"type": "web_search"}, {"type": "computer"},
+            {"type": "function", "name": "lookup", "parameters": {"type": "object", "properties": {}}}]
+    }))
+    .expect("request allowing two of its three tools");
+
+    let Either::Left(response) = ExecuteRequest::new(payload, exec_ctx).run().await.unwrap() else {
+        panic!("expected a blocking response");
+    };
+    let response = serde_json::to_value(&response).unwrap();
+    assert_eq!(response["tool_choice"], choice, "echoed as sent");
+    assert_eq!(response["output"][1]["type"], "computer_call", "{response}");
+    let bodies = llm.request_bodies().await;
+    let allowed = |mode: &str| {
+        serde_json::json!({"type": "allowed_tools", "mode": mode, "tools": [
+            {"type": "function", "name": "web_search"}, {"type": "function", "name": "computer"}]})
+    };
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies[0]["tool_choice"], allowed("required"));
+    assert_eq!(
+        bodies[1]["tool_choice"],
+        allowed("auto"),
+        "round 2 still excludes lookup"
+    );
 }

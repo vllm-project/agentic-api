@@ -1,0 +1,3280 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: function
+          name: get_weather
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e98-165e-7b81-96cb-329416319e17
+      object: response
+      created_at: 1797151791
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e98-19e5-7a31-a4ab-bed75151c873
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: message
+        id: msg_a1307075a3014d44
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 2042
+        output_tokens: 4
+        total_tokens: 2046
+        input_tokens_details:
+          cached_tokens: 1072
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+        defer_loading: true
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      - type: unknown
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: function
+          name: get_weather
+      completed_at: 1797151791
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: function
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'json error: Missing required parameter: ''tool_choice.tools[0].name''.
+          at line 1 column 1128'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: function
+          name: not_declared
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Tool choice 'not_declared' not found in 'tools' parameter.
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: custom
+          name: raw_patch
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e98-1b7a-7913-8f48-8d20de44d28e
+      object: response
+      created_at: 1797151793
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e98-1e95-7ba0-a0c5-01395136f0ff
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_8334a64784b9def8
+        content:
+        - type: reasoning_text
+          text: 'The user''s instruction is explicit: I must reply with "OK" only,
+            and I am instructed not to call any tool. The prompt provided to me says
+            "Reply with only OK. Do not call any tool."
+
+
+            I will comply with the instruction directly.
+
+            '
+        summary: []
+      - type: message
+        id: msg_ad1ed8fcb6ef8ba9
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 2042
+        output_tokens: 58
+        total_tokens: 2100
+        input_tokens_details:
+          cached_tokens: 1072
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+        defer_loading: true
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      - type: unknown
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: custom
+          name: raw_patch
+      completed_at: 1797151793
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: namespace
+          name: crm
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'json error: Invalid value: ''namespace''. Supported values are:
+          ''function'', ''custom'', ''mcp'', ''file_search'', ''web_search'', ''shell'',
+          ''code_interpreter'', ''web_search_preview'', ''web_search_preview_2025_03_11'',
+          and ''image_generation''. at line 1 column 1142'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: tool_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'json error: Invalid value: ''tool_search''. Supported values are:
+          ''function'', ''custom'', ''mcp'', ''file_search'', ''web_search'', ''shell'',
+          ''code_interpreter'', ''web_search_preview'', ''web_search_preview_2025_03_11'',
+          and ''image_generation''. at line 1 column 1131'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t7
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: shell
+        environment:
+          type: local
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: shell
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e98-22ac-7351-b2eb-5a01eea63c35
+      object: response
+      created_at: 1797151795
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: incomplete
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e98-2609-7720-be9e-20c33a3a5708
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_88dcb04064dd9e22
+        content:
+        - type: reasoning_text
+          text: 'The user is instructing me to reply with "only OK" and explicitly
+            telling me "Do not call any tool."
+
+            I must follow this instruction strictly.
+
+            No tool calls should be made.
+
+            The response should be just "OK".
+
+
+            Plan:
+
+            1. Output "OK".
+
+            2. End the'
+        summary: []
+      usage:
+        input_tokens: 2230
+        output_tokens: 64
+        total_tokens: 2294
+        input_tokens_details:
+          cached_tokens: 1072
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details:
+        reason: max_output_tokens
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+        defer_loading: true
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      - type: unknown
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: shell
+        environment:
+          type: local
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: shell
+      completed_at: null
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t8
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: shell
+        environment:
+          type: local
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: shell
+          name: shell
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'json error: Unknown parameter: ''tool_choice.tools[0].name''. at
+          line 1 column 1188'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t9
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: code_interpreter
+        container:
+          type: auto
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: code_interpreter
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: code_interpreter is disabled; rebuild
+          with the embedded-code-interpreter feature'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t10
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      - type: code_interpreter
+        container:
+          type: auto
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: code_interpreter
+          name: code_interpreter
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'json error: Unknown parameter: ''tool_choice.tools[0].name''. at
+          line 1 column 1218'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t11
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e98-2cbd-7e52-a0aa-8dc48cfd5ccb
+      object: response
+      created_at: 1797151797
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e98-2fd6-7da0-b0ca-593c1394700b
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_8967964619a40c3d
+        content:
+        - type: reasoning_text
+          text: 'The user wants me to reply with only "OK" and explicitly told me
+            not to call any tool. I should comply with this request.
+
+            '
+        summary: []
+      - type: message
+        id: msg_b655e35fdf04964a
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 2042
+        output_tokens: 33
+        total_tokens: 2075
+        input_tokens_details:
+          cached_tokens: 1072
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+        defer_loading: true
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      - type: unknown
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search
+      completed_at: 1797151797
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t12
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search
+          name: web_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'json error: Unknown parameter: ''tool_choice.tools[0].name''. at
+          line 1 column 1150'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t13
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search_preview
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e98-3451-70b0-839e-57dedd021c11
+      object: response
+      created_at: 1797151799
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e98-37c0-75e0-ab15-2b55f61742af
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: message
+        id: msg_97018ddee175b298
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 2042
+        output_tokens: 4
+        total_tokens: 2046
+        input_tokens_details:
+          cached_tokens: 1072
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+        defer_loading: true
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      - type: unknown
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: web_search_preview
+      completed_at: 1797151799
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t14
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: image_generation
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: Tool choice ''image_generation''
+          is not supported: the gateway provides no image generation tool.'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t15
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e98-40b5-7ee0-8ea3-fd8c409194f9
+      object: response
+      created_at: 1797151802
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e98-4427-75b3-bc2c-840702f57ee5
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_a179bec19c3f6672
+        content:
+        - type: reasoning_text
+          text: 'The user''s request is clear and absolute: "Reply with only OK. Do
+            not call any tool." I have already processed this in the previous turn
+            and provided the exact response. Therefore, I will maintain the same approach.
+
+            '
+        summary: []
+      - type: message
+        id: msg_b363d1bc5ece33be
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 2042
+        output_tokens: 50
+        total_tokens: 2092
+        input_tokens_details:
+          cached_tokens: 1072
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+        defer_loading: true
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      - type: unknown
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+      completed_at: 1797151802
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t16
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+          name: microsoft_docs_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e98-4871-7e61-a469-a1d45f5feb13
+      object: response
+      created_at: 1797151805
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e98-4e01-7273-9d95-b6661c11e136
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_811532c4f10eb46e
+        content:
+        - type: reasoning_text
+          text: 'The user explicitly requested "Reply with only OK. Do not call any
+            tool." and provided a very direct instruction. I must comply with the
+            request and respond with "OK" without any additional text or tool calls.
+            This is a clear directive to follow the exact format requested.
+
+            '
+        summary: []
+      - type: message
+        id: msg_b2cc4587cd9e24f4
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 2042
+        output_tokens: 60
+        total_tokens: 2102
+        input_tokens_details:
+          cached_tokens: 1072
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+        defer_loading: true
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      - type: unknown
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: mcp
+          server_label: microsoft_learn
+          name: microsoft_docs_search
+      completed_at: 1797151805
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t17
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: file_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Tool choice 'file_search' not found in 'tools' parameter.
+        type: invalid_request_error
+        param: tool_choice
+        code: null
+- filename: t18
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      store: false
+      stream: false
+      input: Reply with only OK. Do not call any tool.
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        defer_loading: true
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+      - type: web_search
+      - type: image_generation
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      max_output_tokens: 64
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: made_up_tool
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a26e98-5a1e-76c3-a044-093a7e88d756
+      object: response
+      created_at: 1797151809
+      model: Qwen/Qwen3.6-35B-A3B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a26e98-5e1f-7922-97dc-d441a62030c8
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type:
+                - string
+                - 'null'
+                default: null
+          annotations:
+            read_only: true
+        - name: microsoft_docs_fetch
+          description: 'Fetch and convert a Microsoft Learn documentation webpage
+            to markdown format. This tool retrieves the latest complete content of
+            Microsoft documentation webpages including Azure, .NET, Microsoft 365,
+            and other Microsoft technologies.
+
+
+            ## When to Use This Tool
+
+            - When search results provide incomplete information or truncated content
+
+            - When you need complete step-by-step procedures or tutorials
+
+            - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+            - When search results reference a specific page that seems highly relevant
+
+            - For comprehensive guides that require full context
+
+
+            ## Usage Pattern
+
+            Use this tool AFTER microsoft_docs_search when you identify specific high-value
+            pages that need complete content. The search tool gives you an overview;
+            this tool gives you the complete picture.
+
+
+            ## URL Requirements
+
+            - The URL must be a valid HTML documentation webpage from the microsoft.com
+            domain
+
+            - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+            ## Output Format
+
+            markdown with headings, code blocks, tables, and links preserved.'
+          input_schema:
+            type: object
+            properties:
+              url:
+                description: URL of the Microsoft documentation page to read
+                type: string
+            required:
+            - url
+          annotations:
+            read_only: true
+        - name: microsoft_code_sample_search
+          description: 'Search for code snippets and examples in official Microsoft
+            Learn documentation. This tool retrieves relevant code samples from Microsoft
+            documentation pages providing developers with practical implementation
+            examples and best practices for Microsoft/Azure products and services
+            related coding tasks. This tool will help you use the **LATEST OFFICIAL**
+            code snippets to empower coding capabilities.
+
+
+            ## When to Use This Tool
+
+            - When you are going to provide sample Microsoft/Azure related code snippets
+            in your answers.
+
+            - When you are **generating any Microsoft/Azure related code**.
+
+
+            ## Usage Pattern
+
+            Input a descriptive query, or SDK/class/method name to retrieve related
+            code samples. The optional parameter `language` can help to filter results.
+
+
+            Eligible values for `language` parameter include: csharp javascript typescript
+            python powershell azurecli al sql java kusto cpp go rust ruby php'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a descriptive query, SDK name, method name or code snippet
+                  related to Microsoft/Azure products, services, platforms, developer
+                  tools, frameworks, APIs or SDKs
+                type: string
+              language:
+                description: 'Optional parameter specifying the programming language
+                  of code snippets to retrieve. Can significantly improve search quality
+                  if provided. Eligible values: csharp javascript typescript python
+                  powershell azurecli al sql java kusto cpp go rust ruby php'
+                type:
+                - string
+                - 'null'
+                default: null
+            required:
+            - query
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_873d56050542358b
+        content:
+        - type: reasoning_text
+          text: 'The user wants me to reply with "OK" only and explicitly instructs
+            me not to call any tool. This is a simple instruction. I will comply.
+
+            '
+        summary: []
+      - type: message
+        id: msg_8724729634fbff02
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 2042
+        output_tokens: 37
+        total_tokens: 2079
+        input_tokens_details:
+          cached_tokens: 1072
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the weather for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+      - type: custom
+        name: raw_patch
+        description: Apply a raw patch.
+      - type: namespace
+        name: crm
+        description: Customer records.
+        tools:
+        - type: function
+          name: lookup_customer
+          description: Look up a customer by id.
+          parameters:
+            type: object
+            properties:
+              id:
+                type: string
+            required:
+            - id
+      - type: tool_search
+        description: null
+        parameters: null
+      - type: function
+        name: get_stock_price
+        description: Get a stock price.
+        parameters:
+          type: object
+          properties:
+            symbol:
+              type: string
+          required:
+          - symbol
+        defer_loading: true
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      - type: unknown
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: never
+      tool_choice:
+        type: allowed_tools
+        mode: auto
+        tools:
+        - type: made_up_tool
+      completed_at: 1797151809
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 64
+      store: false
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null

@@ -1,5 +1,6 @@
 //! Root inference tier selection across collaboration, streaming, and persistence.
 use super::*;
+use crate::test_support::TestContext;
 use crate::types::ServiceTier;
 
 async fn tier_model(
@@ -86,16 +87,17 @@ async fn tier_model(
         axum::serve(listener, app).await.unwrap();
     });
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-    let exec = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(pool.clone())),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        format!("http://{address}"),
-    );
-    let exec = exec.with_responses_config(crate::config::ResponsesConfig {
-        prompt_cache_options_supported: cache_options,
-        ..crate::config::ResponsesConfig::default()
-    });
+    let exec = TestContext::new(format!("http://{address}"))
+        .handlers(
+            ConversationHandler::new(ConversationStore::new(pool.clone())),
+            ResponseHandler::new(ResponseStore::new(pool)),
+        )
+        .responses_config(crate::config::ResponsesConfig {
+            prompt_cache_options_supported: cache_options,
+            ..crate::config::ResponsesConfig::default()
+        })
+        .build()
+        .await;
     (Arc::new(exec), server)
 }
 

@@ -35,15 +35,18 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::proxy::ProxyState;
 use agentic_core::storage::{ConversationStore, DbPool, ResponseMetadata, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::io::{InputItem, ResponsesInput};
 use agentic_server::app::{AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, WebSocketTracker};
 
 use common::persist_turn;
-use common::{spawn_gateway, spawn_mock_llm, test_config, test_state, test_state_with_max_request_body_size};
+use common::{
+    spawn_forecast_mcp, spawn_gateway, spawn_mock_llm, test_config, test_state, test_state_with_max_request_body_size,
+};
 
 /// Deliberately tiny ceiling used to exercise the limit without large allocations.
 const SMALL_REQUEST_SIZE_LIMIT: NonZeroUsize = NonZeroUsize::new(500).expect("nonzero");
@@ -212,14 +215,21 @@ struct StorageBackedState {
 async fn storage_backed_state(llm_url: &str) -> StorageBackedState {
     let db = TestDb::new();
     let pool = create_pool_with_schema(Some(&db.url())).await.unwrap();
-    let config = test_config(llm_url);
+    let mut config = test_config(llm_url);
+    // These functional tests exercise conversation routes without a bearer
+    // token, so leave the key unset (the documented unauthenticated mode).
+    config.openai_api_key = None;
     let client = Arc::new(reqwest::Client::new());
-    let exec_ctx = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
-        client,
-        config.llm_api_base.clone(),
-    ));
+    let exec_ctx = Arc::new(
+        TestContext::new(config.llm_api_base.clone())
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
+            )
+            .client(client)
+            .build()
+            .await,
+    );
     let proxy_state = ProxyState::new(config.clone()).expect("proxy state");
     let state = AppState {
         proxy_state,
@@ -229,9 +239,6 @@ async fn storage_backed_state(llm_url: &str) -> StorageBackedState {
         readiness_tracker: agentic_server::app::ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base,
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key,
         max_request_body_size: DEFAULT_MAX_REQUEST_BODY_SIZE,
     };
     StorageBackedState { state, pool, _db: db }
@@ -646,7 +653,7 @@ async fn test_http_sse_tool_search_three_request_continuation_stays_public() {
         final_message_sse(),
     ])
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let client = reqwest::Client::new();
     let deferred_weather = serde_json::json!({
         "type":"function","name":"get_weather","description":"Get weather",
@@ -734,7 +741,7 @@ async fn test_http_sse_tool_search_three_request_continuation_stays_public() {
 async fn test_store_false_executes_json_without_storage() {
     // Arrange
     let (llm_url, _h1) = spawn_mock_vllm_json().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -755,7 +762,7 @@ async fn test_store_false_executes_json_without_storage() {
 #[tokio::test]
 async fn code_interpreter_disabled_rejects_before_http_upstream_inference() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -788,7 +795,7 @@ async fn code_interpreter_disabled_rejects_before_http_upstream_inference() {
 #[tokio::test]
 async fn unsupported_mcp_options_reject_before_the_stream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     for (server, message) in [
         (
@@ -831,7 +838,7 @@ async fn unsupported_mcp_options_reject_before_the_stream() {
 #[tokio::test]
 async fn lone_client_code_interpreter_function_reaches_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -855,7 +862,7 @@ async fn lone_client_code_interpreter_function_reaches_upstream() {
 #[tokio::test]
 async fn code_interpreter_name_collision_fails_before_inference() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -893,7 +900,7 @@ async fn code_interpreter_name_collision_fails_before_inference() {
 async fn test_structured_input_without_message_type_is_accepted() {
     // Arrange
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act — the exact payload reported in #150: a message item with structured
     // `content` parts but no top-level `"type"` field.
@@ -943,7 +950,7 @@ async fn test_store_false_manual_tool_search_replay_loads_returned_function() {
         }]
     }))
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -1016,7 +1023,7 @@ async fn test_store_false_fresh_tool_search_lowers_and_translates_blocking_call(
         }]
     }))
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -1100,7 +1107,7 @@ async fn test_blocking_tool_search_rejects_invalid_upstream_arguments_as_bad_gat
         }]
     }))
     .await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -1128,7 +1135,7 @@ async fn test_blocking_tool_search_rejects_invalid_upstream_arguments_as_bad_gat
 #[tokio::test]
 async fn test_store_false_rejects_unknown_text_format_before_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let request_body = r#"{"model":"test","input":"hi","store":false,"stream":false,"text":{"format":{"type":"provider_format","provider_option":true}}}"#;
 
     let response = reqwest::Client::new()
@@ -1146,7 +1153,7 @@ async fn test_store_false_rejects_unknown_text_format_before_upstream() {
 #[tokio::test]
 async fn test_duplicate_routing_field_is_rejected_before_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let request_body = r#"{"model":"test","input":"hi","store":true,"store":false}"#;
 
     let response = reqwest::Client::new()
@@ -1167,7 +1174,7 @@ async fn test_duplicate_routing_field_is_rejected_before_upstream() {
 #[tokio::test]
 async fn test_invalid_json_is_rejected_before_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/responses"))
@@ -1187,7 +1194,7 @@ async fn test_invalid_json_is_rejected_before_upstream() {
 #[tokio::test]
 async fn test_unsupported_input_item_is_rejected_before_upstream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let client = reqwest::Client::new();
 
     for store in [false, true] {
@@ -1200,7 +1207,7 @@ async fn test_unsupported_input_item_is_rejected_before_upstream() {
                     "stream": stream,
                     "input": [
                         {"role": "user", "content": "hi"},
-                        {"type": "computer_call", "id": "cu_1", "call_id": "call_1", "action": {"type": "click"}}
+                        {"type": "local_shell_call", "id": "lsh_1", "call_id": "call_1", "action": {"type": "exec"}}
                     ]
                 }))
                 .send()
@@ -1223,7 +1230,7 @@ async fn test_unsupported_input_item_is_rejected_before_upstream() {
 async fn test_store_false_with_web_search_reaches_executor() {
     // Arrange
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -1601,13 +1608,8 @@ async fn test_unsupported_parameters_are_rejected_for_both_store_values() {
     let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
     let client = reqwest::Client::new();
     let post = |request: serde_json::Value| client.post(format!("{gateway_url}/v1/responses")).json(&request).send();
+    // `background: true` runs in background mode; background_responses_test covers its rejected combinations.
     let unsupported = [
-        (
-            "background",
-            serde_json::json!(true),
-            "unsupported_value",
-            "background mode is not supported; omit `background` or set it to false",
-        ),
         (
             "prompt",
             serde_json::json!({"id": "pmpt_1", "version": "2"}),
@@ -1625,6 +1627,12 @@ async fn test_unsupported_parameters_are_rejected_for_both_store_values() {
             serde_json::json!(true),
             "unsupported_parameter",
             "enable_response_messages is not supported; the gateway does not return upstream input or output messages",
+        ),
+        (
+            "background_options",
+            serde_json::json!({"completion_window": "2h"}),
+            "unsupported_parameter",
+            "background_options is not supported; omit it, and a background response runs at once, as with the default `soonest` completion window",
         ),
     ];
 
@@ -1719,33 +1727,542 @@ async fn test_non_boolean_background_is_rejected_for_both_store_values() {
     llm.abort();
 }
 
+/// An `mcp` selector naming a server the request does not declare fails as the Responses API fails it, before any
+/// upstream call, whether stored or not and whether streamed or not.
 #[tokio::test]
-async fn test_mcp_tool_choice_is_rejected_on_direct_and_typed_routes() {
+async fn test_mcp_tool_choice_naming_an_undeclared_server_is_rejected_before_upstream() {
     let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
     let fixture = storage_backed_state(&llm_url).await;
     let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
     let client = reqwest::Client::new();
-    for store in [false, true] {
-        let response = client
-            .post(format!("{gateway_url}/v1/responses"))
-            .json(&serde_json::json!({"model": "test", "input": "hi", "store": store,
-                "tool_choice": {"type": "mcp", "server_label": "docs"}}))
-            .send()
-            .await
-            .expect("response request");
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "store={store}");
-        let body: serde_json::Value = response.json().await.expect("error body");
-        assert_eq!(
-            body["error"],
-            serde_json::json!({"message": "MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead",
-                "type": "invalid_request_error", "code": "unsupported_value", "param": "tool_choice"}),
-            "store={store}"
-        );
+    for choice in [
+        serde_json::json!({"type": "mcp", "server_label": "docs"}),
+        serde_json::json!({
+            "type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "docs"}]
+        }),
+    ] {
+        for (store, stream) in [(false, false), (true, false), (false, true), (true, true)] {
+            let response = client
+                .post(format!("{gateway_url}/v1/responses"))
+                .json(
+                    &serde_json::json!({"model": "test", "input": "hi", "store": store, "stream": stream,
+                    "tool_choice": choice}),
+                )
+                .send()
+                .await
+                .expect("response request");
+            let case = format!("{choice} store={store} stream={stream}");
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{case}");
+            let body: serde_json::Value = response.json().await.expect("error body");
+            assert_eq!(
+                body["error"],
+                serde_json::json!({"message": "MCP server 'docs' not found in 'tools' parameter.",
+                    "type": "invalid_request_error", "code": null, "param": "tool_choice"}),
+                "{case}"
+            );
+        }
     }
     assert!(
         requests.lock().await.is_empty(),
-        "an MCP tool_choice never reaches the upstream"
+        "an undeclared MCP server never reaches the upstream"
     );
+    gateway.abort();
+    llm.abort();
+}
+
+/// The Responses API's envelope for a `tool_choice` naming no offered tool: a single selector carries
+/// `validation_error`, an `allowed_tools` entry no code.
+fn tool_choice_not_found(name: &str, code: Option<&str>) -> serde_json::Value {
+    serde_json::json!({"error": {
+        "message": format!("Tool choice '{name}' not found in 'tools' parameter."),
+        "type": "invalid_request_error",
+        "param": "tool_choice",
+        "code": code
+    }})
+}
+
+#[tokio::test]
+async fn test_undeclared_function_tool_choice_is_rejected_before_upstream() {
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let tools = serde_json::json!([{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}]);
+    for (choice, expected) in [
+        (
+            serde_json::json!({"type": "function", "name": "not_declared"}),
+            tool_choice_not_found("not_declared", Some("validation_error")),
+        ),
+        (
+            serde_json::json!({
+                "type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]
+            }),
+            tool_choice_not_found("not_declared", None),
+        ),
+    ] {
+        for (stream, background, multi_agent) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, false, true),
+        ] {
+            let mut body = serde_json::json!({
+                "model": "test",
+                "input": "hi",
+                "store": true,
+                "stream": stream,
+                "background": background,
+                "tools": tools,
+                "tool_choice": choice
+            });
+            if multi_agent {
+                body["multi_agent"] = serde_json::json!({"enabled": true});
+            }
+            let response = client
+                .post(format!("{gateway_url}/v1/responses"))
+                .json(&body)
+                .send()
+                .await
+                .expect("response request");
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "stream={stream}, background={background}, multi_agent={multi_agent}, choice={choice}"
+            );
+            let body: serde_json::Value = response.json().await.expect("error body");
+            assert_eq!(
+                body, expected,
+                "stream={stream}, background={background}, multi_agent={multi_agent}, choice={choice}"
+            );
+        }
+    }
+    assert!(
+        requests.lock().await.is_empty(),
+        "an undeclared function tool_choice never reaches the upstream"
+    );
+
+    // Continuation inheriting `tools` still rejects an undeclared `tool_choice` override.
+    let first = client
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test",
+            "input": "hi",
+            "store": true,
+            "tools": tools
+        }))
+        .send()
+        .await
+        .expect("first response");
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_body: serde_json::Value = first.json().await.expect("first body");
+    let first_id = first_body["id"].as_str().expect("response id");
+    let continuation = client
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test",
+            "input": "again",
+            "store": true,
+            "stream": true,
+            "previous_response_id": first_id,
+            "tool_choice": {"type": "function", "name": "not_declared"}
+        }))
+        .send()
+        .await
+        .expect("continuation response");
+    assert_eq!(continuation.status(), StatusCode::BAD_REQUEST);
+    let continuation_body: serde_json::Value = continuation.json().await.expect("continuation error body");
+    assert_eq!(
+        continuation_body,
+        tool_choice_not_found("not_declared", Some("validation_error"))
+    );
+    assert_eq!(requests.lock().await.len(), 1);
+    gateway.abort();
+    llm.abort();
+}
+
+/// Only a selector naming no offered tool fails a stream with an HTTP status, as the Responses API does; another tool
+/// configuration error raised before the first event still fails the stream it reports in.
+#[tokio::test]
+async fn test_streaming_reports_other_tool_config_errors_in_the_stream() {
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let response = reqwest::Client::new()
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test",
+            "input": "hi",
+            "stream": true,
+            "tools": [{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}],
+            "tool_choice": {"type": "custom", "name": "not_declared"}
+        }))
+        .send()
+        .await
+        .expect("response request");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.text().await.expect("stream body");
+    assert!(body.contains("invalid tool config"), "{body}");
+    assert!(requests.lock().await.is_empty(), "no inference runs");
+    gateway.abort();
+    llm.abort();
+}
+
+/// A selector stored before undeclared function selectors were rejected still continues when the follow-up sends
+/// neither `tools` nor `tool_choice`: it is forwarded as the version that stored it forwarded it.
+#[tokio::test]
+async fn test_inherited_stored_function_selector_still_continues() {
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let tools = serde_json::json!([{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}]);
+    for (declared, stored) in [
+        (
+            serde_json::json!({"type": "function", "name": "get_weather"}),
+            serde_json::json!({"type": "function", "name": "not_declared"}),
+        ),
+        (
+            serde_json::json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "get_weather"}]}),
+            serde_json::json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]}),
+        ),
+    ] {
+        let first = client
+            .post(format!("{gateway_url}/v1/responses"))
+            .json(&serde_json::json!({
+                "model": "test", "input": "hi", "store": true, "tools": tools, "tool_choice": declared
+            }))
+            .send()
+            .await
+            .expect("first response");
+        assert_eq!(first.status(), StatusCode::OK);
+        let first_id = first.json::<serde_json::Value>().await.expect("first body")["id"]
+            .as_str()
+            .expect("response id")
+            .to_owned();
+        // Rewrites the stored selector to one an earlier gateway version accepted and stored.
+        let (metadata,): (String,) = sqlx::query_as("SELECT metadata FROM responses WHERE id = $1")
+            .bind(&first_id)
+            .fetch_one(fixture.pool.as_ref())
+            .await
+            .expect("stored metadata");
+        let mut metadata: serde_json::Value = serde_json::from_str(&metadata).expect("metadata JSON");
+        metadata["effective_tool_choice"] = stored.clone();
+        sqlx::query("UPDATE responses SET metadata = $1 WHERE id = $2")
+            .bind(metadata.to_string())
+            .bind(&first_id)
+            .execute(fixture.pool.as_ref())
+            .await
+            .expect("rewrite the stored selector");
+
+        for stream in [false, true] {
+            let sent = requests.lock().await.len();
+            let continuation = client
+                .post(format!("{gateway_url}/v1/responses"))
+                .json(&serde_json::json!({
+                    "model": "test", "input": "again", "store": true, "stream": stream, "previous_response_id": first_id
+                }))
+                .send()
+                .await
+                .expect("continuation response");
+            let context = format!("stream={stream}, stored={stored}");
+            let status = continuation.status();
+            let body = continuation.text().await.expect("continuation body");
+            assert_eq!(status, StatusCode::OK, "{context}: {body}");
+            assert!(!body.contains("not found in 'tools' parameter"), "{context}: {body}");
+            let requests = requests.lock().await;
+            assert_eq!(requests.len(), sent + 1, "{context}");
+            assert_eq!(
+                requests[sent]["tool_choice"], stored,
+                "{context}: the stored selector is forwarded as stored"
+            );
+        }
+
+        // A selector the client sends is still checked against the inherited tools.
+        let explicit = client
+            .post(format!("{gateway_url}/v1/responses"))
+            .json(&serde_json::json!({
+                "model": "test", "input": "again", "store": true, "previous_response_id": first_id, "tool_choice": stored
+            }))
+            .send()
+            .await
+            .expect("explicit continuation response");
+        assert_eq!(explicit.status(), StatusCode::BAD_REQUEST, "stored={stored}");
+    }
+    gateway.abort();
+    llm.abort();
+}
+
+/// A multi-agent tree whose stored selector predates the function-selector check still continues: each stored agent,
+/// the root and its child, is prepared with the root request's answer to whether its selector was inherited.
+#[tokio::test]
+async fn test_inherited_stored_function_selector_continues_a_multi_agent_tree() {
+    // The root spawns a child, then every agent answers with its own message.
+    let message = |turn: usize| {
+        serde_json::json!({
+            "id": format!("mock_{turn}"),
+            "object": "response",
+            "status": "completed",
+            "model": "test",
+            "created_at": 0,
+            "output": [{
+                "type": "message",
+                "id": format!("msg_{turn}"),
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "done", "annotations": []}]
+            }]
+        })
+    };
+    let spawn = serde_json::json!({
+        "id": "mock_spawn",
+        "object": "response",
+        "status": "completed",
+        "model": "test",
+        "created_at": 0,
+        "output": [{
+            "type": "function_call",
+            "id": "fc_spawn",
+            "call_id": "call_spawn",
+            "name": "spawn_agent",
+            "arguments": "{\"task_name\":\"weather\",\"message\":\"Check the weather.\"}",
+            "status": "completed"
+        }]
+    });
+    let (llm_url, requests, llm) =
+        spawn_mock_vllm_json_capture_sequence(std::iter::once(spawn).chain((0..8).map(message)).collect()).await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let first = client
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test", "input": "hi", "store": true, "multi_agent": {"enabled": true},
+            "tools": [{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}],
+            "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "get_weather"}]}
+        }))
+        .send()
+        .await
+        .expect("first response");
+    let status = first.status();
+    let first: serde_json::Value = first.json().await.expect("first body");
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let first_id = first["id"].as_str().expect("response id").to_owned();
+    let stored = serde_json::json!({
+        "type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "not_declared"}]
+    });
+    let (metadata,): (String,) = sqlx::query_as("SELECT metadata FROM responses WHERE id = $1")
+        .bind(&first_id)
+        .fetch_one(fixture.pool.as_ref())
+        .await
+        .expect("stored metadata");
+    let mut metadata: serde_json::Value = serde_json::from_str(&metadata).expect("metadata JSON");
+    let agents = metadata["multi_agent_tree"]["agents"]
+        .as_array()
+        .expect("the first turn stored an agent tree");
+    assert_eq!(
+        agents.len(),
+        2,
+        "the stored tree holds the root and its child: {agents:?}"
+    );
+    metadata["effective_tool_choice"] = stored.clone();
+    sqlx::query("UPDATE responses SET metadata = $1 WHERE id = $2")
+        .bind(metadata.to_string())
+        .bind(&first_id)
+        .execute(fixture.pool.as_ref())
+        .await
+        .expect("rewrite the stored selector");
+
+    let sent = requests.lock().await.len();
+    let continuation = client
+        .post(format!("{gateway_url}/v1/responses"))
+        .json(&serde_json::json!({
+            "model": "test", "input": "again", "store": true, "previous_response_id": first_id
+        }))
+        .send()
+        .await
+        .expect("continuation response");
+    let status = continuation.status();
+    let body = continuation.text().await.expect("continuation body");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let requests = requests.lock().await;
+    assert!(requests.len() > sent, "{body}");
+    for request in &requests[sent..] {
+        assert_eq!(
+            request["tool_choice"], stored,
+            "every agent forwards the stored selector as stored"
+        );
+    }
+    gateway.abort();
+    llm.abort();
+}
+
+/// A compaction turn runs no agent, yet stores its selector, so the selector is checked against the declared tools
+/// before the turn runs, with or without `multi_agent`.
+#[tokio::test]
+async fn test_compaction_turn_rejects_an_undeclared_function_selector() {
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture().await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let input =
+        serde_json::json!([{"type": "message", "role": "user", "content": "hi"}, {"type": "compaction_trigger"}]);
+    let tools = serde_json::json!([{"type": "function", "name": "get_weather", "parameters": {"type": "object"}}]);
+    let name = "not_declared";
+    for multi_agent in [false, true] {
+        let mut body = serde_json::json!({
+            "model": "test", "input": input, "store": true, "tools": tools,
+            "tool_choice": {"type": "function", "name": name}
+        });
+        if multi_agent {
+            body["multi_agent"] = serde_json::json!({"enabled": true});
+        }
+        let response = client
+            .post(format!("{gateway_url}/v1/responses"))
+            .json(&body)
+            .send()
+            .await
+            .expect("compaction request");
+        let status = response.status();
+        let body: serde_json::Value = response.json().await.expect("error body");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+        assert_eq!(body, tool_choice_not_found(name, Some("validation_error")));
+    }
+    assert!(requests.lock().await.is_empty(), "no compaction summary is requested");
+    let stored = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM responses")
+        .fetch_one(fixture.pool.as_ref())
+        .await
+        .expect("count responses");
+    assert_eq!(stored, 0, "a rejected compaction turn stores nothing");
+    gateway.abort();
+    llm.abort();
+}
+
+/// Only discovery confirms an MCP name in a function selector, and it runs before the first event: a name the server
+/// does not expose gets a 400 on JSON and streamed requests, single-agent and multi-agent, and one it exposes is forced
+/// upstream.
+#[tokio::test]
+async fn test_mcp_function_selector_is_checked_after_discovery() {
+    let mcp_url = spawn_forecast_mcp().await;
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture_body(serde_json::json!({
+        "id": "mock_id",
+        "object": "response",
+        "status": "completed",
+        "model": "test",
+        "created_at": 0,
+        "output": [{
+            "type": "message",
+            "id": "msg_done",
+            "role": "assistant",
+            "status": "completed",
+            "content": [{"type": "output_text", "text": "done", "annotations": []}]
+        }]
+    }))
+    .await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let tools = serde_json::json!([{
+        "type": "mcp", "server_label": "stub", "server_url": mcp_url, "require_approval": "never"
+    }]);
+    for (stream, multi_agent) in [(false, false), (true, false), (false, true), (true, true)] {
+        for (name, offered) in [("mcp__stub__missing", false), ("mcp__stub__forecast", true)] {
+            if offered && stream && multi_agent {
+                // This JSON-only mock never ends a streamed multi-agent run, whatever the selector.
+                continue;
+            }
+            let context = format!("stream={stream}, multi_agent={multi_agent}, name={name}");
+            let mut body = serde_json::json!({
+                "model": "test", "input": "hi", "store": true, "stream": stream, "tools": tools,
+                "tool_choice": {"type": "function", "name": name}
+            });
+            if multi_agent {
+                body["multi_agent"] = serde_json::json!({"enabled": true});
+            }
+            let sent = requests.lock().await.len();
+            let response = client
+                .post(format!("{gateway_url}/v1/responses"))
+                .json(&body)
+                .send()
+                .await
+                .expect("response request");
+            let status = response.status();
+            let body = response.text().await.expect("response body");
+            let requests = requests.lock().await;
+            if offered {
+                assert_eq!(status, StatusCode::OK, "{context}: {body}");
+                assert!(!body.contains("not found in 'tools' parameter"), "{context}: {body}");
+                assert_eq!(requests.len(), sent + 1, "{context}");
+                assert_eq!(requests[sent]["tool_choice"]["name"], name, "{context}");
+            } else {
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{context}: {body}");
+                let body: serde_json::Value = serde_json::from_str(&body).expect("JSON error body");
+                assert_eq!(body, tool_choice_not_found(name, Some("validation_error")), "{context}");
+                assert_eq!(requests.len(), sent, "{context}: no inference runs");
+            }
+        }
+    }
+    gateway.abort();
+    llm.abort();
+}
+
+/// A `function` selector may force a multi-agent collaboration tool, which the executor offers upstream as a
+/// function; without multi-agent the name is not declared.
+#[tokio::test]
+async fn test_function_tool_choice_may_force_a_collaboration_tool() {
+    // Each upstream call answers with its own message, as a model would; a repeated item ID is not a new turn.
+    let (llm_url, requests, llm) = spawn_mock_vllm_json_capture_sequence(
+        (0..10)
+            .map(|turn| {
+                serde_json::json!({
+                    "id": format!("mock_{turn}"),
+                    "object": "response",
+                    "status": "completed",
+                    "model": "test",
+                    "created_at": 0,
+                    "output": [{
+                        "type": "message",
+                        "id": format!("msg_{turn}"),
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": "done", "annotations": []}]
+                    }]
+                })
+            })
+            .collect(),
+    )
+    .await;
+    let fixture = storage_backed_state(&llm_url).await;
+    let (gateway_url, gateway) = spawn_gateway(fixture.state.clone()).await;
+    let client = reqwest::Client::new();
+    let forced = serde_json::json!({"type": "function", "name": "list_agents"});
+    for multi_agent in [true, false] {
+        let mut body = serde_json::json!({"model": "test", "input": "hi", "store": true, "tool_choice": forced});
+        if multi_agent {
+            body["multi_agent"] = serde_json::json!({"enabled": true});
+        }
+        let response = client
+            .post(format!("{gateway_url}/v1/responses"))
+            .json(&body)
+            .send()
+            .await
+            .expect("response request");
+        let status = response.status();
+        let body: serde_json::Value = response.json().await.expect("response body");
+        if multi_agent {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let requests = requests.lock().await;
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["tool_choice"], forced);
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(body, tool_choice_not_found("function", Some("validation_error")));
+            assert_eq!(
+                requests.lock().await.len(),
+                1,
+                "a rejected selector never reaches the upstream"
+            );
+        }
+    }
     gateway.abort();
     llm.abort();
 }
@@ -1855,7 +2372,7 @@ async fn test_executor_route_rejects_malformed_text_configuration_before_upstrea
 #[tokio::test]
 async fn test_gateway_normalization_preserves_ignore_eos() {
     let (llm_url, requests, llm_handle) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, gateway_handle) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, gateway_handle) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let client = reqwest::Client::new();
 
     for ignore_eos in [None, Some(false), Some(true)] {
@@ -1896,7 +2413,7 @@ async fn test_gateway_normalization_preserves_ignore_eos() {
 async fn test_gateway_normalization_preserves_parallel_tool_calls() {
     // Arrange
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -1924,7 +2441,7 @@ async fn test_gateway_normalization_preserves_parallel_tool_calls() {
 async fn test_gateway_normalization_allows_parallel_tool_calls_true() {
     // Arrange
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -1952,7 +2469,7 @@ async fn test_gateway_normalization_allows_parallel_tool_calls_true() {
 async fn test_store_false_executes_large_json_body() {
     // Arrange
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     let prompt = "x".repeat(100 * 1024);
 
     // Act
@@ -1981,7 +2498,7 @@ async fn test_store_false_executes_large_json_body() {
 async fn test_store_false_executes_sse_without_storage() {
     // Arrange
     let (llm_url, _requests, _h1) = spawn_tool_search_sse_sequence(vec![final_message_sse()]).await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -2010,7 +2527,7 @@ async fn test_store_false_executes_sse_without_storage() {
 async fn test_store_true_hides_internal_persistence_error_details() {
     // Arrange — mock vLLM returns 200, but the executor cannot persist into the disabled test store.
     let (llm_url, _h1) = spawn_mock_vllm_json().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act
     let resp = reqwest::Client::new()
@@ -2030,7 +2547,7 @@ async fn test_store_true_hides_internal_persistence_error_details() {
 #[tokio::test]
 async fn test_streaming_store_true_hides_persistence_details_without_sequence_gap() {
     let (llm_url, _requests, _h1) = spawn_tool_search_sse_sequence(vec![final_message_sse()]).await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     let resp = reqwest::Client::new()
         .post(format!("{gw_url}/v1/responses"))
@@ -2171,7 +2688,7 @@ async fn http_sse_conversation_turn_appends_after_a_turn_stored_while_it_streame
 async fn test_oversized_body_returns_413() {
     // Arrange — LLM is never reached (gateway rejects the body first)
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gw_url, _h2) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
     // Act — 11 MB body
     let resp = reqwest::Client::new()
@@ -2192,7 +2709,7 @@ async fn test_oversized_body_returns_413() {
 async fn test_configured_request_size_limit_rejects_oversized_body() {
     // Arrange — a 500-byte ceiling; the LLM is never reached.
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_max_request_body_size(&test_config(&llm_url), SMALL_REQUEST_SIZE_LIMIT);
+    let state = test_state_with_max_request_body_size(&test_config(&llm_url), SMALL_REQUEST_SIZE_LIMIT).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     // Act
@@ -2216,7 +2733,7 @@ async fn test_configured_request_size_limit_rejects_oversized_body() {
 async fn test_configured_request_size_limit_rejects_oversized_compaction_body() {
     // Arrange — `/v1/responses/compact` reads through the same configured ceiling.
     let (llm_url, _h1) = spawn_mock_llm().await;
-    let state = test_state_with_max_request_body_size(&test_config(&llm_url), SMALL_REQUEST_SIZE_LIMIT);
+    let state = test_state_with_max_request_body_size(&test_config(&llm_url), SMALL_REQUEST_SIZE_LIMIT).await;
     let (gw_url, _h2) = spawn_gateway(state).await;
 
     // Act
@@ -2237,7 +2754,8 @@ async fn test_raised_request_size_limit_admits_larger_body() {
     // Arrange — the same payload shape that a 500-byte ceiling would reject.
     let (llm_url, requests, _h1) = spawn_mock_vllm_json_capture().await;
     let state =
-        test_state_with_max_request_body_size(&test_config(&llm_url), NonZeroUsize::new(64 * 1024).expect("nonzero"));
+        test_state_with_max_request_body_size(&test_config(&llm_url), NonZeroUsize::new(64 * 1024).expect("nonzero"))
+            .await;
     let (gw_url, _h2) = spawn_gateway(state).await;
     let prompt = "x".repeat(4 * 1024);
 
@@ -2714,7 +3232,7 @@ async fn test_http_stored_tool_image_output_survives_continuation() {
 #[tokio::test]
 async fn test_store_false_preserves_image_content_extensions() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture_bytes().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
     // Typed normalization preserves extension fields on image content parts.
     let request_body = format!(
         r#"{{"model":"test","store":false,"stream":false,"input":[{{"type":"message","role":"user","content":[{{"type":"input_image","image_url":"{RED_PIXEL_PNG}","detail":"low","x_future_field":"kept"}},{{"type":"input_text","text":"stateless execution"}}]}}]}}"#

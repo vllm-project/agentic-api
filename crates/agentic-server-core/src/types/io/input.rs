@@ -12,9 +12,7 @@ pub(crate) use conversions::internal_mcp_tool_name;
 pub use file_text::InputFileError;
 pub(crate) use file_text::kinds::{IMAGE_MEDIA_TYPES, is_image_media_type};
 pub(crate) use history_naming::HistoryNaming;
-pub(crate) use search_history::{
-    SearchHistory, SearchHistoryDefect, TOOL_SEARCH_NAME, hosted_search_output_text, is_search_item,
-};
+pub(crate) use search_history::{SearchHistory, SearchHistoryDefect, hosted_search_output_text, is_search_item};
 pub(super) use tool_search::check_tool_search_call_id;
 pub use tool_search::{InputToolSearchCall, ToolSearchOutputMessage};
 pub use validation::InputValidationError;
@@ -33,15 +31,16 @@ use either::Either;
 use serde::{Deserialize, Serialize};
 
 use crate::types::event::MessageStatus;
+use crate::types::tools::names::SHELL_FUNCTION_NAME;
 
-use super::{InOutItem, OutputItem};
-
-use super::code_interpreter::CodeInterpreterCall;
+use super::computer::{ComputerCall, ComputerCallOutputMessage};
 use super::multi_agent::{AgentAttribution, InputAgentMessage, InputMultiAgentCall, InputMultiAgentCallOutput};
 use super::output::{
-    CustomToolCall, FunctionToolCall, McpCall, McpListTools, MessagePhase, ReasoningOutput, WebSearchCall,
+    CustomToolCall, FileSearchCall, FunctionToolCall, McpCall, McpListTools, MessagePhase, ReasoningOutput,
+    WebSearchCall,
 };
 use super::shell::{ShellCall, ShellCallOutputMessage, ShellCallStatus};
+use super::{InOutItem, OutputItem, code_interpreter::CodeInterpreterCall};
 
 /// The optional wire discriminator of a message input item.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -69,6 +68,11 @@ pub struct InputMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<MessageStatus>,
     pub content: InputMessageContent,
+}
+
+/// A sampled stop may complete an assistant turn before it has any content parts.
+fn allows_empty_message(role: &str, status: Option<MessageStatus>) -> bool {
+    role == "assistant" && status == Some(MessageStatus::Completed)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -208,7 +212,7 @@ impl From<ShellCall> for InputFunctionToolCall {
             agent: call.agent,
             id: call.id.as_deref().and_then(function_call_item_id),
             call_id: call.call_id,
-            name: "shell".to_owned(),
+            name: SHELL_FUNCTION_NAME.to_owned(),
             namespace: None,
             // The action contains only JSON-compatible values and string map keys.
             arguments: serde_json::to_string(&call.action).expect("shell action serializes to JSON"),
@@ -274,6 +278,9 @@ pub struct CustomToolCallOutputMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum InputItem {
+    /// A stored public item resolved before model input is constructed.
+    #[serde(rename = "item_reference")]
+    ItemReference { id: String },
     #[serde(rename = "multi_agent_call")]
     MultiAgentCall(InputMultiAgentCall),
     #[serde(rename = "multi_agent_call_output")]
@@ -301,8 +308,15 @@ pub enum InputItem {
     ShellCall(ShellCall),
     #[serde(rename = "shell_call_output")]
     ShellCallOutput(ShellCallOutputMessage),
+    #[serde(rename = "computer_call")]
+    ComputerCall(ComputerCall),
+    #[serde(rename = "computer_call_output")]
+    ComputerCallOutput(ComputerCallOutputMessage),
     #[serde(rename = "reasoning")]
     Reasoning(ReasoningOutput),
+    /// A public file-search call supplied as request history.
+    #[serde(rename = "file_search_call")]
+    FileSearchCall(FileSearchCall),
     /// A public web-search call supplied as request history.
     #[serde(rename = "web_search_call")]
     WebSearchCall(WebSearchCall),
@@ -392,6 +406,16 @@ impl ResponsesInput {
             InOutItem::Input(InputItem::CompactionTrigger))))
     }
 
+    /// Whether the input carries a computer call or its output.
+    #[must_use]
+    pub fn has_computer_items(&self) -> bool {
+        matches!(self, Self::Items(items) if items.iter().any(|item| matches!(
+            item,
+            InOutItem::Input(InputItem::ComputerCall(_) | InputItem::ComputerCallOutput(_))
+                | InOutItem::Output(OutputItem::ComputerCall(_))
+        )))
+    }
+
     /// Whether the input replays a call to an async tool.
     #[must_use]
     pub fn has_async_call(&self) -> bool {
@@ -464,6 +488,7 @@ fn function_call_item_id(item_id: &str) -> Option<String> {
     if let Some(suffix) = item_id
         .strip_prefix("ctc_")
         .or_else(|| item_id.strip_prefix("sh_"))
+        .or_else(|| item_id.strip_prefix("cu_"))
         .filter(|suffix| !suffix.is_empty())
     {
         return Some(format!("fc_{suffix}"));
@@ -772,7 +797,6 @@ mod tests {
     #[test]
     fn unmodeled_input_item_types_fail_deserialization() {
         for kind in [
-            "computer_call",
             "image_generation_call",
             "file_search_call",
             "local_shell_call",
@@ -813,6 +837,7 @@ mod tests {
     fn explicit_non_message_types_cannot_fall_back_to_shorthand() {
         for kind in [
             serde_json::json!("computer_call"),
+            serde_json::json!("computer_call_output"),
             serde_json::json!("function_call"),
             serde_json::json!("web_search_call"),
             serde_json::json!("mcp_call"),

@@ -1,5 +1,6 @@
 //! Synthetic inference integration; reference cassettes belong to integration qualification.
 use super::*;
+use crate::test_support::TestContext;
 #[path = "multi_agent_tests/client_tools.rs"]
 mod client_tools;
 #[path = "multi_agent_tests/explicit_compaction.rs"]
@@ -232,12 +233,13 @@ async fn setup_with_compaction_gate(
         axum::serve(listener, app).await.unwrap();
     });
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-    let exec = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(pool.clone())),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        format!("http://{address}"),
-    );
+    let exec = TestContext::new(format!("http://{address}"))
+        .handlers(
+            ConversationHandler::new(ConversationStore::new(pool.clone())),
+            ResponseHandler::new(ResponseStore::new(pool)),
+        )
+        .build()
+        .await;
     (Arc::new(exec), server)
 }
 

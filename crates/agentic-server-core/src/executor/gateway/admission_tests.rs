@@ -1,6 +1,7 @@
 //! `max_tool_calls` admission through the gateway scheduler and its public lifecycle.
 
 use super::*;
+use crate::executor::response_budget::test_support::test_budget;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -117,9 +118,7 @@ async fn plan_and_run(
     budget: &mut BuiltInToolCallBudget,
 ) -> (GatewayScheduler, Vec<GatewayCallResult>) {
     let scheduler = GatewayScheduler::plan_with_budget(items, registry, 0, GatewaySchedulerPolicy::default(), budget);
-    let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-        .await
-        .expect("round executes");
+    let results = run_round(&scheduler, &test_budget()).await.expect("round executes");
     (scheduler, results)
 }
 
@@ -148,7 +147,7 @@ async fn refused_calls_never_execute_and_only_the_first_is_public() {
     assert!(!results[2].omitted);
     assert!(results[3].omitted && results[3].public_output.is_none());
 
-    let public = public_output_items(&items, &registry, &results).expect("public projection");
+    let public = public_output_items(&items, false, &registry, &results).expect("public projection");
     let statuses: Vec<_> = public
         .iter()
         .map(|item| match item {
@@ -239,11 +238,9 @@ async fn omitted_refusals_keep_later_public_indexes_contiguous() {
     assert_eq!(scheduler.public_item_index(0), Some(0));
     assert_eq!(scheduler.public_item_index(1), None);
     assert_eq!(scheduler.public_item_index(2), Some(1));
-    let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-        .await
-        .expect("round executes");
+    let results = run_round(&scheduler, &test_budget()).await.expect("round executes");
     assert!(results[1].omitted);
-    let public = public_output_items(&items, &registry, &results).expect("public projection");
+    let public = public_output_items(&items, false, &registry, &results).expect("public projection");
     assert_eq!(public.len(), 2);
     assert!(matches!(public[1], OutputItem::Message(_)));
 }
@@ -343,7 +340,6 @@ async fn refused_code_interpreter_completes_at_interpreting_without_a_completed_
         started_output: Some(started),
         completed_output: refused,
         follow_up_output: None,
-        arguments: None,
     };
 
     let (sender, mut receiver) = mpsc::channel(64);

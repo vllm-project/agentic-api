@@ -1,9 +1,10 @@
 pub mod code_interpreter;
+pub mod computer;
 pub mod input;
 mod item;
 pub use item::{
-    ClientItemError, DeletedResponse, InOutItem, InvalidItemLimit, ItemInclude, ItemLimit, ItemOrder, ItemPage,
-    ListItemsResponse,
+    ApplyInclude, ClientItemError, DeletedResponse, InOutItem, InvalidItemLimit, ItemInclude, ItemLimit, ItemOrder,
+    ItemPage, ListItemsResponse,
 };
 pub mod multi_agent;
 pub mod output;
@@ -15,6 +16,10 @@ pub mod web_search;
 
 pub use code_interpreter::{
     CodeInterpreterCall, CodeInterpreterCallOutput, CodeInterpreterCallStatus, CodeInterpreterCallStreamEvent,
+};
+pub use computer::{
+    ComputerAction, ComputerCall, ComputerCallOutputMessage, ComputerCallStatus, ComputerItemError,
+    ComputerModifierKeys, ComputerMouseButton, ComputerPoint, ComputerSafetyCheck, ComputerScreenshot,
 };
 pub use input::{
     CompactionItem, CustomToolCallOutputMessage, FunctionToolResultMessage, InputContent, InputFileContent,
@@ -28,10 +33,10 @@ pub use multi_agent::{
 };
 pub use output::{
     ApplyDone, CustomToolCall, FunctionToolCall, GatewayCallStatus, McpCall, McpCallError, McpCallStatus, McpListTool,
-    McpListTools, McpToolExecutionError, McpToolExecutionErrorContent, MessagePhase, OutputItem, OutputMessage,
-    OutputMessageContent, OutputTextContent, OutputTextLogprob, ReasoningOutput, ReasoningTextContent, ToolSearchCall,
-    TopLogprob, WebSearchAction, WebSearchActionError, WebSearchActionFindInPage, WebSearchActionOpenPage,
-    WebSearchActionSearch, WebSearchCall, WebSearchCallStatus, WebSearchSource,
+    McpListTools, McpToolExecutionError, McpToolExecutionErrorContent, MessagePhase, OutputItem,
+    OutputItemPayloadError, OutputMessage, OutputMessageContent, OutputTextContent, OutputTextLogprob, ReasoningOutput,
+    ReasoningTextContent, ToolSearchCall, TopLogprob, WebSearchAction, WebSearchActionError, WebSearchActionFindInPage,
+    WebSearchActionOpenPage, WebSearchActionSearch, WebSearchCall, WebSearchCallStatus, WebSearchSource,
 };
 pub use output::{FileCitation, FileSearchCall, FileSearchCallResult, FileSearchCallStatus, OutputAnnotation};
 pub use reasoning::{
@@ -42,6 +47,8 @@ pub use shell::{
     ShellCall, ShellCallAction, ShellCallLimit, ShellCallOutcome, ShellCallOutputContent, ShellCallOutputMessage,
     ShellCallStatus,
 };
-pub use tools::{AllowedTool, AllowedToolsMode, FunctionTool, ToolChoice};
+pub use tools::{
+    AllowedTool, AllowedToolsMode, BuiltInSelector, FunctionTool, FunctionToolType, ToolChoice, UnknownAllowedTool,
+};
 pub(crate) use tools::{resolve_tool_choice, resolve_tools};
 pub use usage::{InputTokenDetails, OutputTokenDetails, ResponseUsage};

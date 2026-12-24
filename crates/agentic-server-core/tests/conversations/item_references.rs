@@ -4,14 +4,13 @@ use super::{conversation_rows, message_with_id, persist_turn, response_rows, tes
 use agentic_core::storage::{ResponseMetadata, ResponseStore, StorageError};
 use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::io::{InOutItem, ItemOrder};
-use std::sync::Arc;
 
 /// A response history row stores its content under a `item_…` row ID and keeps the public ID in
 /// `items.public_id`. Adding that public ID to a conversation must resolve the stored row.
 #[tokio::test]
 async fn repeated_response_history_public_id_is_refused_across_conversation_batches() {
     let store = test_store().await;
-    let responses = ResponseStore::new(Arc::new(store.pool().unwrap().clone()));
+    let responses = ResponseStore::new(store.pool_arc());
     let original = message_with_id("msg_history", "stored content");
     responses
         .persist("resp_history", None, vec![original], None, &ResponseMetadata::default())
@@ -35,7 +34,7 @@ async fn repeated_response_history_public_id_is_refused_across_conversation_batc
 #[tokio::test]
 async fn response_history_public_ids_are_reused_in_order() {
     let store = test_store().await;
-    let responses = ResponseStore::new(Arc::new(store.pool().unwrap().clone()));
+    let responses = ResponseStore::new(store.pool_arc());
     let first = message_with_id("msg_first", "first content");
     let second = message_with_id("msg_second", "second content");
     responses

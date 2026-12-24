@@ -1,6 +1,9 @@
+mod upstream_output;
 mod validation;
+
+pub(crate) use upstream_output::{SearchOutputRules, validate_blocking_response};
 pub(crate) use validation::ensure_request_prepared;
-use validation::{input_contains_tool_search_state, request_contains_tool_search_state, validate_tool_search_request};
+use validation::{input_contains_tool_search_state, validate_tool_search_request};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -9,20 +12,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::types::event::{MessageStatus, ResponseStatus};
-pub(crate) use crate::types::io::input::TOOL_SEARCH_NAME;
-use crate::types::io::output::FunctionToolCall;
-use crate::types::io::{FunctionTool, InputItem, ResponsesInput, ToolChoice, ToolSearchCall};
+use crate::types::io::{
+    AgentAttribution, AllowedTool, FunctionTool, FunctionToolType, InputItem, ResponsesInput, ToolChoice,
+    ToolSearchCall, output::FunctionToolCall,
+};
 use crate::types::request_response::RequestPayload;
 use crate::types::tools::{
     CodexNamespaceMember, CodexNamespaceToolParam, ResponsesTool, ToolSearchExecution, ToolSearchStatus,
-    ToolSearchToolParam,
+    ToolSearchToolParam, names::TOOL_SEARCH_NAME,
 };
 use crate::utils::common::{deserialize_from_str, deserialize_from_value};
 
 pub(crate) use super::catalog::mcp_namespace_name;
 use super::catalog::{McpLoads, NamespaceMemberRecords, PriorCalls, ToolCatalog, tool_identity};
-use super::handler::{ToolError, ToolHandler};
-use super::registry::ToolType;
+use super::handler::NOT_LOADED_MESSAGE;
+use super::{ToolError, ToolHandler, ToolType, model_visible_namespace_member_name};
 pub(crate) use crate::types::io::output::tool_search_call::public_tool_search_item_id as public_item_id;
 
 const DEFAULT_DESCRIPTION: &str = "Search the client tool catalog";
@@ -43,14 +47,6 @@ tool's name";
 pub struct ToolSearchHandler;
 
 impl ToolSearchHandler {
-    /// Whether this request carries a tool-search declaration, deferred
-    /// definition, or replayed tool-search item and therefore needs the
-    /// executor's preparation path.
-    #[must_use]
-    pub fn request_has_state<T: ?Sized, C>(request: &RequestPayload<T, C>) -> bool {
-        request_contains_tool_search_state(request, &request.input)
-    }
-
     /// Prepare the private inference view from fully rehydrated public state.
     ///
     /// # Errors
@@ -95,7 +91,7 @@ impl ToolSearchHandler {
     fn function_tool(param: &ToolSearchToolParam) -> FunctionTool {
         let normalized = Self::normalized_param(param);
         FunctionTool {
-            type_: "function".to_owned(),
+            type_: FunctionToolType::Function,
             name: TOOL_SEARCH_NAME.to_owned(),
             description: normalized.description,
             parameters: normalized.parameters,
@@ -515,19 +511,17 @@ fn validate_effective_tool_choice(
         Some(ToolChoice::Function { namespace, name }) => {
             let model_name = namespace.as_deref().map_or_else(
                 || name.as_str().to_owned(),
-                |namespace| super::model_visible_namespace_member_name(namespace, name.as_str()),
+                |namespace| model_visible_namespace_member_name(namespace, name.as_str()),
             );
             withheld_function_names.contains(&model_name)
         }
-        Some(ToolChoice::AllowedTools { tools, .. }) => tools
-            .iter()
-            .any(|tool| tool.type_.as_str() == "function" && withheld_function_names.contains(tool.name.as_str())),
+        Some(ToolChoice::AllowedTools { tools, .. }) => tools.iter().any(
+            |tool| matches!(tool, AllowedTool::Function { name } if withheld_function_names.contains(name.as_str())),
+        ),
         _ => false,
     };
     if targets_withheld {
-        return Err(ToolError::Config(
-            "tool_choice targets a function before its definition is loaded".to_owned(),
-        ));
+        return Err(ToolError::Config(NOT_LOADED_MESSAGE.to_owned()));
     }
     Ok(())
 }
@@ -583,7 +577,7 @@ pub(crate) fn started_public_call(call: &FunctionToolCall) -> Result<ToolSearchC
         agent: call.agent.clone(),
         id: public_item_id(&call.id),
         call_id: Some(call.call_id.clone()),
-        execution: crate::types::tools::ToolSearchExecution::Client,
+        execution: ToolSearchExecution::Client,
         arguments: Value::Object(Map::new()),
         status: ToolSearchStatus::InProgress,
     })
@@ -655,10 +649,12 @@ pub(crate) fn strict_started_function(item: &Value) -> Result<FunctionToolCall, 
     Ok(function)
 }
 
+/// An upstream search call as sent, before it becomes a [`FunctionToolCall`]. That type defaults a missing
+/// `id`, `call_id`, `name`, `arguments` or `status`; an upstream search call must carry each of them.
 #[derive(Debug, Deserialize)]
 struct StrictFunctionToolCall {
     #[serde(default)]
-    agent: Option<crate::types::io::AgentAttribution>,
+    agent: Option<AgentAttribution>,
     id: String,
     call_id: String,
     name: String,
@@ -713,64 +709,6 @@ fn json_value(arguments: &str) -> Result<Value, ToolError> {
     deserialize_from_str(arguments).map_err(|_| invalid_upstream_search_call())
 }
 
-pub(crate) fn validate_blocking_response(
-    body: &str,
-    tool_search_enabled: bool,
-    withheld_function_names: &HashSet<String>,
-) -> Result<(), ToolError> {
-    if !tool_search_enabled && withheld_function_names.is_empty() && !might_contain_tool_search_wire(body) {
-        return Ok(());
-    }
-    let value: Value = match deserialize_from_str(body) {
-        Ok(value) => value,
-        Err(_) => return Ok(()),
-    };
-    let status = value
-        .get("status")
-        .and_then(Value::as_str)
-        .map_or(ResponseStatus::Completed, |status| status.parse().unwrap_or_default());
-    let allow_unfinished = matches!(status, ResponseStatus::Error | ResponseStatus::Incomplete);
-    let mut call_ids = HashSet::new();
-    for item in value.get("output").and_then(Value::as_array).into_iter().flatten() {
-        if item.get("type").and_then(Value::as_str) == Some("function_call")
-            && item
-                .get("name")
-                .and_then(Value::as_str)
-                .is_some_and(|name| withheld_function_names.contains(name))
-        {
-            return Err(invalid_upstream_withheld_function_call());
-        }
-        match item.get("type").and_then(Value::as_str) {
-            Some("tool_search_call") => {
-                let call = strict_native_call(item.clone())?;
-                if !call_ids.insert(native_call_id(&call)?.to_owned()) {
-                    return Err(invalid_upstream_search_call());
-                }
-                if !allow_unfinished && call.status != ToolSearchStatus::Completed {
-                    return Err(invalid_upstream_search_call());
-                }
-            }
-            Some("function_call")
-                if tool_search_enabled && item.get("name").and_then(Value::as_str) == Some(TOOL_SEARCH_NAME) =>
-            {
-                let call = strict_function_call(item)?;
-                if !call_ids.insert(call.call_id.clone()) {
-                    return Err(invalid_upstream_search_call());
-                }
-                if !allow_unfinished && call.status != MessageStatus::Completed {
-                    return Err(invalid_upstream_search_call());
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn might_contain_tool_search_wire(wire: &str) -> bool {
-    wire.contains(TOOL_SEARCH_NAME)
-}
-
 /// The deferred entries the synthetic search declaration lists: functions and namespaces not fully loaded, then
 /// deferred MCP servers.
 fn catalog_entries(catalog: &ToolCatalog) -> Vec<CatalogEntry> {
@@ -806,6 +744,7 @@ fn catalog_entries(catalog: &ToolCatalog) -> Vec<CatalogEntry> {
                 | ResponsesTool::FileSearch(_)
                 | ResponsesTool::CodeInterpreter(_)
                 | ResponsesTool::Shell(_)
+                | ResponsesTool::Computer(_)
                 | ResponsesTool::Custom(_)
                 | ResponsesTool::Unknown => None,
             }
@@ -942,6 +881,7 @@ pub(crate) fn offered_tools(
             | ResponsesTool::FileSearch(_)
             | ResponsesTool::CodeInterpreter(_)
             | ResponsesTool::Shell(_)
+            | ResponsesTool::Computer(_)
             | ResponsesTool::Custom(_)
             | ResponsesTool::Unknown => Some(tool.clone()),
         })
@@ -969,6 +909,7 @@ fn available_public_tools(public_tools: &[ResponsesTool], loaded_tools: &[Respon
             | ResponsesTool::FileSearch(_)
             | ResponsesTool::CodeInterpreter(_)
             | ResponsesTool::Shell(_)
+            | ResponsesTool::Computer(_)
             | ResponsesTool::Custom(_)
             | ResponsesTool::Unknown => {}
         }
@@ -1015,6 +956,7 @@ fn available_public_tools(public_tools: &[ResponsesTool], loaded_tools: &[Respon
             | ResponsesTool::FileSearch(_)
             | ResponsesTool::CodeInterpreter(_)
             | ResponsesTool::Shell(_)
+            | ResponsesTool::Computer(_)
             | ResponsesTool::Custom(_)
             | ResponsesTool::Unknown => Some(tool.clone()),
             ResponsesTool::ToolSearch(_) => None,
@@ -1042,6 +984,7 @@ fn private_definition(tool: &ResponsesTool, catalog: &ToolCatalog) -> Option<Res
         | ResponsesTool::FileSearch(_)
         | ResponsesTool::CodeInterpreter(_)
         | ResponsesTool::Shell(_)
+        | ResponsesTool::Computer(_)
         | ResponsesTool::Custom(_)
         | ResponsesTool::Unknown => None,
     }

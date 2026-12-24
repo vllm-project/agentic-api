@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use agentic_core::executor::{ExecuteRequest, compact_response, execute};
+use agentic_core::executor::{ExecuteRequest, compact_response};
 use agentic_core::types::io::OutputItem;
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use agentic_core::{CompactRequest, InputItem};
@@ -262,7 +262,8 @@ async fn check_compaction(provider: Provider) -> Vec<Value> {
     }))
     .expect("valid follow-up request");
     let response = support::unwrap_blocking(
-        execute(payload, Arc::clone(&fixture.exec_ctx))
+        ExecuteRequest::new(payload, Arc::clone(&fixture.exec_ctx))
+            .run()
             .await
             .expect("execute recorded follow-up"),
     );

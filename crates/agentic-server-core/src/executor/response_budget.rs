@@ -8,12 +8,15 @@
 //! completion, so a new variable-sized field is added in exactly one place.
 mod annotation;
 mod client_outputs;
+mod computer;
 mod file_search;
 mod input;
 mod reasoning;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 
@@ -29,11 +32,7 @@ use crate::types::io::{
 use crate::types::request_response::IncompleteDetails;
 #[cfg(test)]
 use crate::types::request_response::ResponsePayload;
-
-#[cfg(test)]
-pub use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
-#[cfg(test)]
-pub(super) const MAX_EXECUTOR_RESPONSE_BYTES: usize = DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
+use crate::utils::common::try_add_within;
 
 /// Fixed charge for every retained container: an input message, output item, content part,
 /// a shell command, a JSON array or object. It bounds structural growth that
@@ -47,11 +46,6 @@ pub(super) struct ExecutorResponseBudget {
 }
 
 impl ExecutorResponseBudget {
-    #[cfg(test)]
-    pub(super) fn new() -> Self {
-        Self::with_limit(MAX_EXECUTOR_RESPONSE_BYTES)
-    }
-
     pub(super) fn with_limit(limit: usize) -> Self {
         Self {
             limit,
@@ -65,17 +59,14 @@ impl ExecutorResponseBudget {
     }
 
     pub(super) fn consume(&self, bytes: usize) -> ExecutorResult<()> {
-        let limit = self.limit;
-        self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                let next = used.checked_add(bytes)?;
-                if next > limit { None } else { Some(next) }
-            })
-            .map(|_| ())
-            .map_err(|_| ExecutorError::ResourceLimitExceeded {
+        if try_add_within(&self.used, bytes, self.limit) {
+            Ok(())
+        } else {
+            Err(ExecutorError::ResourceLimitExceeded {
                 limit: ResourceLimit::ResponseBudget,
-                max_bytes: limit,
+                max_bytes: self.limit,
             })
+        }
     }
 }
 
@@ -297,6 +288,7 @@ impl RetainedSize for WebSearchAction {
                     + search
                         .queries
                         .iter()
+                        .flatten()
                         .map(|query| RETAINED_CONTAINER_OVERHEAD_BYTES + query.len())
                         .sum::<usize>()
                     + search
@@ -480,6 +472,7 @@ impl RetainedSize for OutputItem {
             Self::CodeInterpreterCall(item) => item.retained_bytes(),
             Self::CustomToolCall(item) => item.retained_bytes(),
             Self::ShellCall(item) => item.retained_bytes(),
+            Self::ComputerCall(item) => item.retained_bytes(),
             Self::Reasoning(item) => item.retained_bytes(),
             Self::ToolSearchCall(item) => item.retained_bytes(),
             Self::FileSearchCall(item) => item.retained_bytes(),
@@ -521,6 +514,9 @@ pub(in crate::executor) fn retained_response_bytes(response: &ResponsePayload) -
         response.error.as_ref(),
     )
 }
+
+#[cfg(test)]
+pub(super) mod test_support;
 
 #[cfg(test)]
 mod tests {

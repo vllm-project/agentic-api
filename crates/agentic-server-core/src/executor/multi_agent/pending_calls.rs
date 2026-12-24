@@ -98,24 +98,11 @@ pub struct PendingClientCalls {
 }
 
 impl PendingClientCalls {
-    /// Create a table with an independent cumulative byte ceiling. Engine
-    /// integration shares its response budget through `with_budget`.
+    /// Create a table charging `budget`, which the engine shares with the response.
     /// `max_calls` includes resolved records retained for duplicate detection.
     ///
     /// # Errors
     /// Rejects an empty response ID or insufficient retained-byte capacity.
-    pub fn new(
-        response_id: String,
-        max_calls: NonZeroUsize,
-        max_retained_bytes: usize,
-    ) -> Result<Self, ClientCallError> {
-        Self::with_budget(
-            response_id,
-            max_calls,
-            ExecutorResponseBudget::with_limit(max_retained_bytes),
-        )
-    }
-
     pub(in crate::executor) fn with_budget(
         response_id: String,
         max_calls: NonZeroUsize,
@@ -371,12 +358,12 @@ mod tests {
     use std::collections::HashMap;
 
     fn registry() -> (AgentRegistry, AgentTurnKey, AgentTurnKey) {
-        let mut agents = AgentRegistry::new(
+        let mut agents = AgentRegistry::with_budget(
             RegistryLimits {
                 max_agents: NonZeroUsize::new(4).unwrap(),
                 max_mailbox_messages: NonZeroUsize::new(8).unwrap(),
             },
-            65_536,
+            ExecutorResponseBudget::with_limit(65_536),
         )
         .unwrap();
         let agent = AgentIdentity::root();
@@ -433,7 +420,12 @@ mod tests {
     }
 
     fn table() -> PendingClientCalls {
-        PendingClientCalls::new("resp_test".into(), NonZeroUsize::new(8).unwrap(), 65_536).unwrap()
+        PendingClientCalls::with_budget(
+            "resp_test".into(),
+            NonZeroUsize::new(8).unwrap(),
+            ExecutorResponseBudget::with_limit(65_536),
+        )
+        .unwrap()
     }
 
     fn async_call(id: &str, turn: &AgentTurnKey) -> ClientCallRegistration {
@@ -617,7 +609,12 @@ mod tests {
     #[test]
     fn registration_is_atomic_and_retains_resolved_ids_within_its_limit() {
         let (agents, root, child) = registry();
-        let mut calls = PendingClientCalls::new("resp_test".into(), NonZeroUsize::new(2).unwrap(), 4096).unwrap();
+        let mut calls = PendingClientCalls::with_budget(
+            "resp_test".into(),
+            NonZeroUsize::new(2).unwrap(),
+            ExecutorResponseBudget::with_limit(4096),
+        )
+        .unwrap();
         let stale = AgentTurnKey {
             agent: child.agent,
             turn: AgentTurnId::new(),

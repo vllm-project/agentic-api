@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use agentic_core::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
 use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+use agentic_core::test_support::TestContext;
 use agentic_core::types::request_response::RequestPayload;
 use axum::Router;
 use axum::body::Bytes;
@@ -60,12 +61,15 @@ async fn durable_context(llm_url: String) -> Arc<ExecutionContext> {
         DATABASE.fetch_add(1, Ordering::Relaxed)
     );
     let pool = create_pool_with_schema(Some(&url)).await.expect("storage pool");
-    Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ))
+    Arc::new(
+        TestContext::new(llm_url)
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .build()
+            .await,
+    )
 }
 
 fn deferred_weather() -> Value {

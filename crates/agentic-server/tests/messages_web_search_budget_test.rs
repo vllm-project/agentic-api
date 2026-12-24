@@ -141,7 +141,7 @@ async fn assert_max_uses_limits_searches(tool: &Value, stream: bool) {
     config.tools.web_search.api_key = Some("local-key".to_owned());
     config.tools.web_search.base_url = Some(backend_url);
     let context = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-    let mut state = common::test_state(&config);
+    let mut state = common::test_state(&config).await;
     state.exec_ctx = Arc::clone(&context);
     let (url, gateway) = common::spawn_gateway(state).await;
 

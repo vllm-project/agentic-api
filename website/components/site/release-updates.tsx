@@ -1,7 +1,7 @@
 import { ArrowUpRight } from 'lucide-react';
 import { REPO } from '@/lib/site';
 
-const RELEASE = 'v0.10.0';
+const RELEASE = 'v0.11.0';
 
 export function ReleaseUpdates() {
   return (
@@ -13,8 +13,8 @@ export function ReleaseUpdates() {
         <span className="eyebrow">RELEASE UPDATE</span>
         <h2 id="release-heading">New in {RELEASE}</h2>
         <p>
-          Search your documents, keep agents moving, and see how each request
-          runs.
+          Run responses in the background, connect Messages to MCP tools, and
+          use direct vLLM inference from source.
         </p>
         <a className="text-link" href={`${REPO}/releases/tag/${RELEASE}`}>
           Read the release notes <ArrowUpRight size={16} />
@@ -23,23 +23,23 @@ export function ReleaseUpdates() {
       <div>
         <ul className="release-highlights">
           <li>
-            <strong>File search with citations.</strong> Files and vector-store
-            APIs, sqlite-vec semantic search, and pluggable storage contracts.
+            <strong>Background Responses.</strong> Submit long-running work,
+            poll its status, and cancel queued or running requests.
           </li>
           <li>
-            <strong>More ways to continue.</strong> Asynchronous client tools,
-            WebSocket multi-agent execution and steering, and opt-in Messages
-            threads.
+            <strong>Messages MCP connectors.</strong> Discover and call MCP
+            tools, then continue the conversation in a Messages thread.
           </li>
           <li>
-            <strong>Operational visibility.</strong> OpenTelemetry metrics, MCP
-            trace propagation, and per-caller request rate limits.
+            <strong>Direct vLLM inference.</strong> Source builds can connect to
+            a managed headless EngineCore. Packaged CLI workflows use the HTTP
+            backend.
           </li>
         </ul>
         <p className="release-upgrade">
-          <strong>Upgrading from 0.9?</strong> Back up stored history first.
-          Incompatible default SQLite history is reset; incompatible custom
-          databases need a reset or a new database.{' '}
+          <strong>Upgrading from 0.10?</strong> Back up stored history first.
+          Databases containing older model-facing file-search history require
+          fresh storage.{' '}
           <a href={`${REPO}/blob/${RELEASE}/CHANGELOG.md#upgrade-notes`}>
             Read the upgrade notes
           </a>

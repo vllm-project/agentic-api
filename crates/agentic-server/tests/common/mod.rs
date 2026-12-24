@@ -1,5 +1,6 @@
 pub mod otlp_stub;
 
+use agentic_core::test_support::TestContext;
 use agentic_core::types::model_capabilities::ModelCapabilities;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -7,22 +8,60 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use http::StatusCode;
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use agentic_core::config::Config;
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
 use agentic_core::proxy::ProxyState;
 use agentic_core::readiness::llm_readiness_client;
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::storage::ConversationStore;
 use agentic_core::storage::{ResponseMetadata, StoreResult};
 use agentic_core::types::io::InOutItem;
 use agentic_server::app::{
-    AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ReadinessTracker, ServerConfig, WebSocketTracker, build_router,
+    AppState, DEFAULT_MAX_REQUEST_BODY_SIZE, ReadinessTracker, ServerConfig, WebSocketTracker, build_router_with_auth,
 };
+
+/// A stub MCP server whose `tools/list` offers one tool, `forecast`, and whose calls answer `forecast result`.
+/// Returns its URL.
+#[allow(dead_code)]
+pub async fn spawn_forecast_mcp() -> String {
+    let app = Router::new().route(
+        "/mcp",
+        post(|axum::Json(request): axum::Json<Value>| async move {
+            let id = request["id"].clone();
+            if id.is_null() {
+                // A notification such as `notifications/initialized`.
+                return StatusCode::ACCEPTED.into_response();
+            }
+            let reply = match request["method"].as_str() {
+                Some("initialize") => serde_json::json!({"result": {
+                    "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "stub", "version": "0"}
+                }}),
+                Some("tools/list") => serde_json::json!({"result": {"tools": [{
+                    "name": "forecast", "description": "Forecast a city.",
+                    "inputSchema": {"type": "object", "properties": {"city": {"type": "string"}}}
+                }]}}),
+                Some("tools/call") => serde_json::json!({"result": {
+                    "content": [{"type": "text", "text": "forecast result"}], "isError": false
+                }}),
+                _ => serde_json::json!({"error": {"code": -32601, "message": "method not found"}}),
+            };
+            let mut body = serde_json::json!({"jsonrpc": "2.0", "id": id});
+            if let (Some(body), Some(reply)) = (body.as_object_mut(), reply.as_object()) {
+                body.extend(reply.clone());
+            }
+            axum::Json(body).into_response()
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("mock MCP socket");
+    let address = listener.local_addr().expect("mock MCP address");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("mock MCP server") });
+    format!("http://{address}/mcp")
+}
 
 pub fn test_config(llm_url: &str) -> Config {
     Config {
@@ -43,21 +82,18 @@ pub fn test_config(llm_url: &str) -> Config {
 
 // Used by other test modules, not directly by conversations_test
 #[allow(dead_code)]
-pub fn test_state(config: &Config) -> AppState {
-    test_state_with_max_request_body_size(config, DEFAULT_MAX_REQUEST_BODY_SIZE)
+pub async fn test_state(config: &Config) -> AppState {
+    test_state_with_max_request_body_size(config, DEFAULT_MAX_REQUEST_BODY_SIZE).await
 }
 
 // Used by other test modules, not directly by conversations_test
 #[allow(dead_code)]
-pub fn test_state_with_max_request_body_size(config: &Config, max_request_body_size: NonZeroUsize) -> AppState {
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        config.llm_api_base.clone(),
-    )
-    .with_responses_config(config.responses)
-    .with_model_capabilities(config.model_capabilities.clone());
+pub async fn test_state_with_max_request_body_size(config: &Config, max_request_body_size: NonZeroUsize) -> AppState {
+    let exec_ctx = TestContext::new(config.llm_api_base.clone())
+        .responses_config(config.responses)
+        .model_capabilities(config.model_capabilities.clone())
+        .build()
+        .await;
     let exec_ctx = Arc::new(exec_ctx);
     let proxy_state = ProxyState::new(config.clone()).expect("proxy state");
     AppState {
@@ -68,9 +104,6 @@ pub fn test_state_with_max_request_body_size(config: &Config, max_request_body_s
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token: CancellationToken::new(),
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base.clone(),
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key.clone(),
         max_request_body_size,
     }
 }
@@ -87,7 +120,7 @@ pub async fn spawn_mock_llm() -> (String, tokio::task::JoinHandle<()>) {
 /// Spawn the gateway router bound to a random port.
 #[allow(dead_code)]
 pub async fn spawn_gateway(state: AppState) -> (String, tokio::task::JoinHandle<()>) {
-    let router = build_router(state, &ServerConfig::from_env());
+    let router = build_router_with_auth(state, &ServerConfig::from_env(), None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

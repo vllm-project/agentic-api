@@ -1,18 +1,21 @@
 //! Model preparation and lifetime, separate from per-request tool preparation.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use agentic_core::executor::error::{ExecutorError, ExecutorResult};
 use agentic_core::executor::inference::direct::{DirectInferenceBackend, EventStream, GenerationControl};
+use agentic_core::types::ServiceTier;
+use agentic_core::types::model_capabilities::{InputModalities, ModelCapabilities};
 use agentic_core::types::request_response::UpstreamRequest;
 use futures::future::BoxFuture;
 use http::StatusCode;
 use tokio::sync::watch;
-use vllm_chat::{ChatLlm, LoadModelBackendsOptions, load_model_backends};
+use vllm_chat::{ChatLlm, Error as ChatError, LoadModelBackendsOptions, load_model_backends};
 use vllm_engine_core_client::{EngineCoreClient, EngineCoreClientConfig};
 use vllm_llm::EngineCoreLlm;
-use vllm_text::TextLlm;
+use vllm_text::{Error as TextError, TextLlm, TokenIdsError};
 
 use crate::model_config::ModelConfig;
 use crate::{Result, events, prepare};
@@ -61,6 +64,24 @@ impl VllmBackend {
     #[must_use]
     pub fn max_model_len(&self) -> u32 {
         self.chat.text().llm().info().max_model_len
+    }
+
+    /// Intersect the configured model settings with this adapter's supported profile.
+    /// The same result governs request admission and the gateway's model catalog.
+    /// Operator restrictions on sampling and reasoning remain in force.
+    #[must_use]
+    pub fn model_capabilities(&self, configured: &ModelCapabilities) -> ModelCapabilities {
+        let model = self.model_name();
+        let mut supported = configured.for_model(model).cloned().unwrap_or_default();
+        supported.input_modalities = Some(InputModalities::Text);
+        supported.logprobs_supported = Some(false);
+        supported.prompt_cache_options_supported = Some(false);
+        supported.prompt_cache_retention_supported = Some(false);
+        supported
+            .service_tiers
+            .get_or_insert_with(|| vec![ServiceTier::Auto, ServiceTier::Default])
+            .retain(|tier| matches!(tier, ServiceTier::Auto | ServiceTier::Default));
+        ModelCapabilities::new(BTreeMap::from([(model.to_owned(), supported)]))
     }
 
     /// Observe permanent frontend/engine failure through the shared vLLM lifecycle signal.
@@ -115,8 +136,13 @@ impl DirectInferenceBackend for VllmBackend {
         control: GenerationControl,
     ) -> BoxFuture<'a, ExecutorResult<EventStream>> {
         Box::pin(async move {
-            let request = prepare::chat_request(request, &control.request_id, self.chat.served_model_name())
-                .map_err(|error| *error)?;
+            let request = prepare::chat_request(
+                request,
+                &control.request_id,
+                self.chat.served_model_name(),
+                self.chat.text().request_processor().structured_outputs_backend(),
+            )
+            .map_err(|error| *error)?;
             let stream = tokio::select! {
                 biased;
                 () = control.cancellation.cancelled() => {
@@ -137,9 +163,13 @@ pub(crate) fn backend_error(error: impl std::error::Error + Send + Sync + 'stati
     }
 }
 
-fn request_error(error: vllm_chat::Error) -> ExecutorError {
+fn request_error(error: ChatError) -> ExecutorError {
     let (status, param) = if error.is_request_validation_error() {
-        (StatusCode::BAD_REQUEST, error.param())
+        let param = match &error {
+            ChatError::Text(TextError::TokenIds(TokenIdsError::OutOfVocab { parameter, .. })) => Some(*parameter),
+            _ => error.param(),
+        };
+        (StatusCode::BAD_REQUEST, param)
     } else if error.is_unavailable() {
         (StatusCode::SERVICE_UNAVAILABLE, None)
     } else {

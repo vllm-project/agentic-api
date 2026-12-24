@@ -1,8 +1,11 @@
 //! Conversation storage handler — owns all conversation store operations.
 
-use crate::storage::{ConversationData, ConversationSnapshot, ConversationStore, ResponseMetadata, StorageError};
-use crate::types::conversations::ConversationMetadata;
-use crate::types::io::InOutItem;
+use crate::storage::{
+    ConversationData, ConversationSnapshot, ConversationStore, QueuedTurn, ResponseCheckpoint, ResponseMetadata,
+    StorageError,
+};
+use crate::types::conversations::{ConversationMetadata, ConversationResponse};
+use crate::types::io::{InOutItem, InputItem};
 use crate::types::io::{ItemPage, ListItemsResponse};
 use crate::types::request_response::ResponsePayload;
 
@@ -30,18 +33,20 @@ impl ConversationHandler {
         tenant_id: &str,
         metadata: &ConversationMetadata,
         items: &[InOutItem],
-    ) -> ExecutorResult<ConversationData> {
+    ) -> ExecutorResult<ConversationResponse> {
         if items.len() > 20 {
             return Err(ExecutorError::InvalidRequest(
                 "a conversation accepts at most 20 initial items".into(),
             ));
         }
         InOutItem::admit_all(items, "items")?;
+        InOutItem::validate_computer_items(items, "items")?;
         let mut items = items.to_vec();
         self.mint_unknown_ids(tenant_id, &mut items).await?;
         self.store
             .create(tenant_id, metadata, &items)
             .await
+            .map(conversation_response)
             .map_err(ExecutorError::Storage)
     }
 
@@ -52,12 +57,15 @@ impl ConversationHandler {
         if supplied.is_empty() {
             return Ok(());
         }
-        let stored = self.store.stored_item_ids(tenant_id, &supplied).await?;
-        for item in items
-            .iter_mut()
-            .filter(|item| item.id().is_some_and(|id| !stored.contains(id)))
-        {
-            item.set_id(item.minted_id());
+        let stored = self.store.get_input_items_by_id(tenant_id, &supplied).await?;
+        for item in items {
+            if let Some(existing) = item.id().and_then(|id| stored.get(id)) {
+                *item = existing.clone();
+            } else if let InOutItem::Input(InputItem::ItemReference { id }) = item {
+                return Err(StorageError::ItemReferenceNotFound { id: id.clone() }.into());
+            } else if item.id().is_some() {
+                item.set_id(item.minted_id());
+            }
         }
         Ok(())
     }
@@ -66,10 +74,11 @@ impl ConversationHandler {
     ///
     /// # Errors
     /// Returns an error if the conversation does not exist or storage fails.
-    pub async fn retrieve(&self, tenant_id: &str, conversation_id: &str) -> ExecutorResult<ConversationData> {
+    pub async fn retrieve(&self, tenant_id: &str, conversation_id: &str) -> ExecutorResult<ConversationResponse> {
         self.store
             .retrieve(tenant_id, conversation_id)
             .await
+            .map(conversation_response)
             .map_err(ExecutorError::Storage)
     }
 
@@ -82,10 +91,11 @@ impl ConversationHandler {
         tenant_id: &str,
         conversation_id: &str,
         metadata: ConversationMetadata,
-    ) -> ExecutorResult<ConversationData> {
+    ) -> ExecutorResult<ConversationResponse> {
         self.store
             .update_metadata(tenant_id, conversation_id, metadata)
             .await
+            .map(conversation_response)
             .map_err(ExecutorError::Storage)
     }
 
@@ -123,18 +133,21 @@ impl ConversationHandler {
         tenant_id: &str,
         conversation_id: &str,
         mut items: Vec<InOutItem>,
-    ) -> ExecutorResult<Vec<InOutItem>> {
+    ) -> ExecutorResult<ListItemsResponse> {
         if items.is_empty() || items.len() > 20 {
             return Err(ExecutorError::InvalidRequest(
                 "items must contain between 1 and 20 items".into(),
             ));
         }
         InOutItem::admit_all(&items, "items")?;
+        InOutItem::validate_computer_items(&items, "items")?;
         self.mint_unknown_ids(tenant_id, &mut items).await?;
-        self.store
+        let created = self
+            .store
             .create_items(tenant_id, conversation_id, items)
             .await
-            .map_err(ExecutorError::Storage)
+            .map_err(ExecutorError::Storage)?;
+        Ok(ListItemsResponse::new(created, false))
     }
 
     /// Lists items in a conversation with pagination.
@@ -183,10 +196,11 @@ impl ConversationHandler {
         tenant_id: &str,
         conversation_id: &str,
         item_id: &str,
-    ) -> ExecutorResult<ConversationData> {
+    ) -> ExecutorResult<ConversationResponse> {
         self.store
             .delete_item(tenant_id, conversation_id, item_id)
             .await
+            .map(conversation_response)
             .map_err(ExecutorError::Storage)
     }
 
@@ -203,22 +217,47 @@ impl ConversationHandler {
         snapshot: Option<&ResponsePayload>,
         metadata: &ResponseMetadata,
     ) -> ExecutorResult<()> {
-        let conversation_id = ctx
-            .conversation_id
-            .as_deref()
-            .ok_or_else(|| ExecutorError::InvalidRequest("conversation is required for persist".into()))?;
-        let checkpoint = ctx
-            .checkpoint
-            .as_ref()
-            .ok_or_else(|| ExecutorError::InvalidRequest("conversation checkpoint is required for persist".into()))?;
-
+        let (conversation_id, checkpoint) = turn_target(ctx)?;
         self.store
             .persist(conversation_id, checkpoint, &ctx.response_id, items, snapshot, metadata)
             .await
-            .map_err(|error| match error {
-                source @ StorageError::ConversationConflict { .. } => ExecutorError::ConversationLocked { source },
-                other => ExecutorError::Storage(other),
-            })
+            .map_err(turn_error)
+    }
+
+    /// Stores a background turn as `queued`, as [`Self::persist`] stores a finished one; its job appends the output.
+    ///
+    /// # Errors
+    /// As [`Self::persist`].
+    pub(crate) async fn enqueue_background(&self, ctx: &RequestContext, turn: QueuedTurn<'_>) -> ExecutorResult<()> {
+        let (conversation_id, checkpoint) = turn_target(ctx)?;
+        self.store
+            .enqueue_background(conversation_id, checkpoint, turn)
+            .await
+            .map_err(turn_error)
+    }
+}
+
+fn conversation_response(data: ConversationData) -> ConversationResponse {
+    ConversationResponse::new(data.conversation_id, data.created_at, data.metadata)
+}
+
+/// The conversation a turn is stored in, and the checkpoint it continued.
+fn turn_target(ctx: &RequestContext) -> ExecutorResult<(&str, &ResponseCheckpoint)> {
+    let conversation_id = ctx
+        .conversation_id
+        .as_deref()
+        .ok_or_else(|| ExecutorError::InvalidRequest("conversation is required for persist".into()))?;
+    let checkpoint = ctx
+        .checkpoint
+        .as_ref()
+        .ok_or_else(|| ExecutorError::InvalidRequest("conversation checkpoint is required for persist".into()))?;
+    Ok((conversation_id, checkpoint))
+}
+
+fn turn_error(error: StorageError) -> ExecutorError {
+    match error {
+        source @ StorageError::ConversationConflict { .. } => ExecutorError::ConversationLocked { source },
+        other => ExecutorError::Storage(other),
     }
 }
 
@@ -226,6 +265,7 @@ impl ConversationHandler {
 mod tests {
     use super::*;
     use crate::storage::{ResponseCheckpoint, ResponseMetadata, create_pool_with_schema};
+    use crate::test_support::TestContext;
     use crate::types::io::ResponsesInput;
     use crate::types::io::{InputItem, InputMessageContent};
     use crate::types::request_response::RequestPayload;
@@ -291,7 +331,10 @@ mod tests {
         ctx.relax_tool_choice();
 
         let responses = crate::executor::ResponseHandler::new(crate::storage::ResponseStore::disabled());
-        let exec = crate::executor::ExecutionContext::new(handler, responses, std::sync::Arc::default(), String::new());
+        let exec = TestContext::new(String::new())
+            .handlers(handler, responses)
+            .build()
+            .await;
         let input_only = crate::executor::persist::TurnOutput::Empty;
         crate::executor::persist::persist(ctx, input_only, None, &exec).await?;
 

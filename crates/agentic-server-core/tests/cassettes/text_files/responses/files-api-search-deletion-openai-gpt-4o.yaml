@@ -1,0 +1,414 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS0yYzdhNzUwMGU1YTRiOTRjNDIxNWZlOTI4MTNjYmVjNA0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLTJjN2E3NTAwZTVhNGI5NGM0MjE1ZmU5MjgxM2NiZWM0DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0ibm90ZXMudHh0Ig0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluDQoNCkRlcGxveW1lbnQgY2hlY2tsaXN0Ci0gUmVnaW9uOiBldS13ZXN0Ci0gUmVsZWFzZSBjb2Rld29yZDogUEFQQVlBLTcKLSBPd25lcjogcGxhdGZvcm0gdGVhbQoNCi0tMmM3YTc1MDBlNWE0Yjk0YzQyMTVmZTkyODEzY2JlYzQtLQ0K
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: multipart/form-data; boundary=2c7a7500e5a4b94c4215fe92813cbec4
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: file
+      id: file-EkmhD71tMNDrbsRbTocufB
+      purpose: assistants
+      filename: notes.txt
+      bytes: 91
+      created_at: 1796302651
+      expires_at: null
+      status: processed
+      status_details: null
+- filename: t2
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      file_ids:
+      - file-EkmhD71tMNDrbsRbTocufB
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_6b11673ce6648191ad3afb3c7d321b68
+      object: vector_store
+      created_at: 1796302653
+      name: null
+      description: null
+      usage_bytes: 0
+      file_counts:
+        in_progress: 1
+        completed: 0
+        failed: 0
+        cancelled: 0
+        total: 1
+      status: in_progress
+      expires_after: null
+      expires_at: null
+      last_active_at: 1796302653
+      metadata: {}
+- filename: t3
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-EkmhD71tMNDrbsRbTocufB
+      object: vector_store.file
+      usage_bytes: 1114
+      created_at: 1796302654
+      vector_store_id: vs_6b11673ce6648191ad3afb3c7d321b68
+      status: completed
+      last_error: null
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      attributes: {}
+- filename: t4
+  request:
+    method: DELETE
+    path: /v1/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: file
+      deleted: true
+      id: file-EkmhD71tMNDrbsRbTocufB
+- filename: t5
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-EkmhD71tMNDrbsRbTocufB
+      object: vector_store.file
+      usage_bytes: 1114
+      created_at: 1796302654
+      vector_store_id: vs_6b11673ce6648191ad3afb3c7d321b68
+      status: completed
+      last_error: null
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      attributes: {}
+- filename: t6
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-EkmhD71tMNDrbsRbTocufB
+      object: vector_store.file
+      usage_bytes: 1114
+      created_at: 1796302654
+      vector_store_id: vs_6b11673ce6648191ad3afb3c7d321b68
+      status: completed
+      last_error: null
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      attributes: {}
+- filename: t7
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-EkmhD71tMNDrbsRbTocufB
+      object: vector_store.file
+      usage_bytes: 1114
+      created_at: 1796302654
+      vector_store_id: vs_6b11673ce6648191ad3afb3c7d321b68
+      status: completed
+      last_error: null
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      attributes: {}
+- filename: t8
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-EkmhD71tMNDrbsRbTocufB
+      object: vector_store.file
+      usage_bytes: 1114
+      created_at: 1796302654
+      vector_store_id: vs_6b11673ce6648191ad3afb3c7d321b68
+      status: completed
+      last_error: null
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      attributes: {}
+- filename: t9
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-EkmhD71tMNDrbsRbTocufB
+      object: vector_store.file
+      usage_bytes: 1114
+      created_at: 1796302654
+      vector_store_id: vs_6b11673ce6648191ad3afb3c7d321b68
+      status: completed
+      last_error: null
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      attributes: {}
+- filename: t10
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-EkmhD71tMNDrbsRbTocufB
+      object: vector_store.file
+      usage_bytes: 1114
+      created_at: 1796302654
+      vector_store_id: vs_6b11673ce6648191ad3afb3c7d321b68
+      status: completed
+      last_error: null
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      attributes: {}
+- filename: t11
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-EkmhD71tMNDrbsRbTocufB
+      object: vector_store.file
+      usage_bytes: 1114
+      created_at: 1796302654
+      vector_store_id: vs_6b11673ce6648191ad3afb3c7d321b68
+      status: completed
+      last_error: null
+      chunking_strategy:
+        type: static
+        static:
+          max_chunk_size_tokens: 800
+          chunk_overlap_tokens: 400
+      attributes: {}
+- filename: t12
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/files
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-EkmhD71tMNDrbsRbTocufB
+        object: vector_store.file
+        usage_bytes: 1114
+        created_at: 1796302654
+        vector_store_id: vs_6b11673ce6648191ad3afb3c7d321b68
+        status: completed
+        last_error: null
+        chunking_strategy:
+          type: static
+          static:
+            max_chunk_size_tokens: 800
+            chunk_overlap_tokens: 400
+        attributes: {}
+      first_id: file-EkmhD71tMNDrbsRbTocufB
+      last_id: file-EkmhD71tMNDrbsRbTocufB
+      has_more: false
+- filename: t13
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68/search
+    query_params: {}
+    body:
+      query: release codeword
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - release codeword
+      data:
+      - file_id: file-EkmhD71tMNDrbsRbTocufB
+        filename: notes.txt
+        score: 0.7904001539168596
+        attributes: {}
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team'
+      has_more: false
+      next_page: null
+- filename: t14
+  request:
+    method: DELETE
+    path: /v1/vector_stores/vs_6b11673ce6648191ad3afb3c7d321b68
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_6b11673ce6648191ad3afb3c7d321b68
+      object: vector_store.deleted
+      deleted: true
+- filename: t15
+  request:
+    method: DELETE
+    path: /v1/files/file-EkmhD71tMNDrbsRbTocufB
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      detail:
+        code: null
+        message: 'No such File object: file-EkmhD71tMNDrbsRbTocufB'
+      error:
+        code: null
+        message: 'No such File object: file-EkmhD71tMNDrbsRbTocufB'
+        param: id
+        type: invalid_request_error

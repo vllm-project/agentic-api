@@ -1,0 +1,1963 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS1mMmVmNmVkODdkZGY3YmUyNzJmOTcwNzk5YzdjNjU5Yg0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLWYyZWY2ZWQ4N2RkZjdiZTI3MmY5NzA3OTljN2M2NTliDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0ibm90ZXMudHh0Ig0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluDQoNCkRlcGxveW1lbnQgY2hlY2tsaXN0Ci0gUmVnaW9uOiBldS13ZXN0Ci0gUmVsZWFzZSBjb2Rld29yZDogUEFQQVlBLTcKLSBPd25lcjogcGxhdGZvcm0gdGVhbQoNCi0tZjJlZjZlZDg3ZGRmN2JlMjcyZjk3MDc5OWM3YzY1OWItLQ0K
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: multipart/form-data; boundary=f2ef6ed87ddf7be272f970799c7c659b
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+      object: file
+      bytes: 91
+      created_at: 1796303128
+      filename: notes.txt
+      purpose: assistants
+      status: processed
+- filename: t2
+  request:
+    method: POST
+    path: /v1/files
+    query_params: {}
+    body_base64: LS0zNzM0YmRjNjUxNGZmOGFjOTY3MzUyZWQ5OGEzMTkyNw0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwdXJwb3NlIg0KDQphc3Npc3RhbnRzDQotLTM3MzRiZGM2NTE0ZmY4YWM5NjczNTJlZDk4YTMxOTI3DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImZpbGUiOyBmaWxlbmFtZT0idGVhbS1ub3Rlcy50eHQiDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW4NCg0KRGVwbG95bWVudCBjaGVja2xpc3QKLSBSZWdpb246IGV1LXdlc3QKLSBSZWxlYXNlIGNvZGV3b3JkOiBQQVBBWUEtNwotIE93bmVyOiBwbGF0Zm9ybSB0ZWFtCg0KLS0zNzM0YmRjNjUxNGZmOGFjOTY3MzUyZWQ5OGEzMTkyNy0tDQo=
+    body_encoding: base64
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: multipart/form-data; boundary=3734bdc6514ff8ac967352ed98a31927
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a23c02-898c-7061-a7b5-d13147125324
+      object: file
+      bytes: 91
+      created_at: 1796303128
+      filename: team-notes.txt
+      purpose: assistants
+      status: processed
+- filename: t3
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      name: agentic-api-recorder
+      file_ids:
+      - file-01a23c02-8957-72d2-aeea-178e8925cd99
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      object: vector_store
+      created_at: 1796303129
+      name: agentic-api-recorder
+      usage_bytes: 91
+      file_counts:
+        in_progress: 0
+        completed: 1
+        failed: 0
+        cancelled: 0
+        total: 1
+      status: completed
+      metadata: {}
+- filename: t4
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      object: vector_store
+      created_at: 1796303129
+      name: agentic-api-recorder
+      usage_bytes: 91
+      file_counts:
+        in_progress: 0
+        completed: 1
+        failed: 0
+        cancelled: 0
+        total: 1
+      status: completed
+      metadata: {}
+- filename: t5
+  request:
+    method: GET
+    path: /v1/vector_stores
+    query_params:
+      limit: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+        object: vector_store
+        created_at: 1796303129
+        name: agentic-api-recorder
+        usage_bytes: 91
+        file_counts:
+          in_progress: 0
+          completed: 1
+          failed: 0
+          cancelled: 0
+          total: 1
+        status: completed
+        metadata: {}
+      first_id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      last_id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      has_more: false
+- filename: t6
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/files
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+        object: vector_store.file
+        created_at: 1796303129
+        vector_store_id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+        status: completed
+        usage_bytes: 91
+        attributes: {}
+        chunking_strategy:
+          type: auto
+        last_error: null
+      first_id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+      last_id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+      has_more: false
+- filename: t7
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/files/file-01a23c02-8957-72d2-aeea-178e8925cd99
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+      object: vector_store.file
+      created_at: 1796303129
+      vector_store_id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      status: completed
+      usage_bytes: 91
+      attributes: {}
+      chunking_strategy:
+        type: auto
+      last_error: null
+- filename: t8
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/files
+    query_params: {}
+    body:
+      file_id: file-01a23c02-898c-7061-a7b5-d13147125324
+      attributes:
+        department: engineering
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a23c02-898c-7061-a7b5-d13147125324
+      object: vector_store.file
+      created_at: 1796303129
+      vector_store_id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      status: completed
+      usage_bytes: 91
+      attributes:
+        department: engineering
+      chunking_strategy:
+        type: auto
+      last_error: null
+- filename: t9
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/files
+    query_params: {}
+    body:
+      file_id: file-00000000-0000-7000-8000-000000000000
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: File not found
+        type: not_found
+        code: not_found
+- filename: t10
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/search
+    query_params: {}
+    body:
+      query: release codeword
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - release codeword
+      data:
+      - file_id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+        filename: notes.txt
+        score: 0.26720767500096954
+        attributes: {}
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      - file_id: file-01a23c02-898c-7061-a7b5-d13147125324
+        filename: team-notes.txt
+        score: 0.26720767500096954
+        attributes:
+          department: engineering
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      has_more: false
+      next_page: null
+- filename: t11
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/search
+    query_params: {}
+    body:
+      query: release codeword
+      max_num_results: 1
+      filters:
+        type: eq
+        key: department
+        value: engineering
+      ranking_options:
+        score_threshold: 0.0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - release codeword
+      data:
+      - file_id: file-01a23c02-898c-7061-a7b5-d13147125324
+        filename: team-notes.txt
+        score: 0.3652261267751422
+        attributes:
+          department: engineering
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      has_more: false
+      next_page: null
+- filename: t12
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/search
+    query_params: {}
+    body:
+      query:
+      - release codeword
+      - deployment owner
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - release codeword
+      - deployment owner
+      data:
+      - file_id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+        filename: notes.txt
+        score: 0.26720767500096954
+        attributes: {}
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      - file_id: file-01a23c02-898c-7061-a7b5-d13147125324
+        filename: team-notes.txt
+        score: 0.26720767500096954
+        attributes:
+          department: engineering
+        content:
+        - type: text
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      has_more: false
+      next_page: null
+- filename: t13
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/search
+    query_params: {}
+    body:
+      query: release codeword
+      filters:
+        type: between
+        key: department
+        value: x
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Failed to deserialize the JSON body into the target type: filters:
+          data did not match any variant of untagged enum SearchFilter at line 1 column
+          88'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t14
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/search
+    query_params: {}
+    body:
+      query: release codeword
+      max_num_results: 0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: max_num_results must be between 1 and 50
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t15
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_00000000000000000000000000/search
+    query_params: {}
+    body:
+      query: release codeword
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Vector store not found
+        type: not_found
+        code: not_found
+- filename: t16
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      input: What is the release codeword in the deployment notes? Reply with only
+        the codeword.
+      max_output_tokens: 4096
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      include:
+      - file_search_call.results
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a23c02-8bb6-7720-92fb-3bc1b7ff8981
+      object: response
+      created_at: 1796303139
+      model: Qwen/Qwen3.8-27B-FP8
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_95bdcefb1ac7bd40
+        content:
+        - type: reasoning_text
+          text: 'I need to find the release code name in the deployment notes. Let
+            me try searching the files.
+
+            '
+        summary: []
+      - type: file_search_call
+        id: fs_fc_b7c608f719dde347
+        status: completed
+        queries:
+        - deployment notes release codeword
+        - deployment notes release code word
+        results:
+        - file_id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+          filename: notes.txt
+          score: 0.35357282609876745
+          attributes: {}
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+        - file_id: file-01a23c02-898c-7061-a7b5-d13147125324
+          filename: team-notes.txt
+          score: 0.35357282609876745
+          attributes:
+            department: engineering
+          text: 'Deployment checklist
+
+            - Region: eu-west
+
+            - Release codeword: PAPAYA-7
+
+            - Owner: platform team
+
+            '
+      - type: reasoning
+        id: rs_b9a01a058d0f35e1
+        content:
+        - type: reasoning_text
+          text: 'The deployment memo states that the release code name is PAPAYA-7.
+            I will reply only with the code name.
+
+            '
+        summary: []
+      - type: message
+        id: msg_b2722060c70e7e04
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            PAPAYA-7'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 1209
+        output_tokens: 96
+        total_tokens: 1305
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      tool_choice: auto
+      completed_at: 1796303139
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 4096
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t17
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: true
+      input: What is the release codeword in the deployment notes? Reply with only
+        the codeword.
+      max_output_tokens: 4096
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      include:
+      - file_search_call.results
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a23c02-b2db-74c2-bbe3-16c5493a1cfb","created_at":1796303139,"incomplete_details":null,"instructions":null,"metadata":{},"model":"Qwen/Qwen3.8-27B-FP8","object":"response","output":[],"parallel_tool_calls":false,"temperature":1.0,"tool_choice":"auto","tools":[{"type":"file_search","vector_store_ids":["vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6"]}],"top_p":1.0,"background":false,"max_output_tokens":4096,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"reasoning":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a23c02-b2db-74c2-bbe3-16c5493a1cfb","created_at":1796303139,"incomplete_details":null,"instructions":null,"metadata":{},"model":"Qwen/Qwen3.8-27B-FP8","object":"response","output":[],"parallel_tool_calls":false,"temperature":1.0,"tool_choice":"auto","tools":[{"type":"file_search","vector_store_ids":["vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6"]}],"top_p":1.0,"background":false,"max_output_tokens":4096,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"reasoning":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_ba22eef49643f75a","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_part.added
+
+      '
+    - 'data: {"type":"response.reasoning_part.added","sequence_number":3,"output_index":0,"content_index":0,"item_id":"rs_ba22eef49643f75a","part":{"text":"","type":"reasoning_text"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":4,"output_index":0,"content_index":0,"delta":"The","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":5,"output_index":0,"content_index":0,"delta":"
+      user","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":6,"output_index":0,"content_index":0,"delta":"
+      is","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":7,"output_index":0,"content_index":0,"delta":"
+      asking","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":8,"output_index":0,"content_index":0,"delta":"
+      for","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":9,"output_index":0,"content_index":0,"delta":"
+      the","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":10,"output_index":0,"content_index":0,"delta":"
+      release","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":11,"output_index":0,"content_index":0,"delta":"
+      cod","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":12,"output_index":0,"content_index":0,"delta":"ew","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":13,"output_index":0,"content_index":0,"delta":"ord","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":14,"output_index":0,"content_index":0,"delta":"
+      within","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":15,"output_index":0,"content_index":0,"delta":"
+      the","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":16,"output_index":0,"content_index":0,"delta":"
+      \"","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":17,"output_index":0,"content_index":0,"delta":"deployment","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":18,"output_index":0,"content_index":0,"delta":"
+      notes","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":19,"output_index":0,"content_index":0,"delta":".\"","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":20,"output_index":0,"content_index":0,"delta":"
+      I","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":21,"output_index":0,"content_index":0,"delta":"
+      need","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":22,"output_index":0,"content_index":0,"delta":"
+      to","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":23,"output_index":0,"content_index":0,"delta":"
+      search","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":24,"output_index":0,"content_index":0,"delta":"
+      the","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":25,"output_index":0,"content_index":0,"delta":"
+      file","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":26,"output_index":0,"content_index":0,"delta":"
+      to","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":27,"output_index":0,"content_index":0,"delta":"
+      find","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":28,"output_index":0,"content_index":0,"delta":"
+      it","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":29,"output_index":0,"content_index":0,"delta":".","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":30,"output_index":0,"content_index":0,"delta":"\n","item_id":"rs_ba22eef49643f75a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":31,"output_index":0,"content_index":0,"item_id":"rs_ba22eef49643f75a","text":"The
+      user is asking for the release codeword within the \"deployment notes.\" I need
+      to search the file to find it.\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_part.done
+
+      '
+    - 'data: {"type":"response.reasoning_part.done","sequence_number":32,"output_index":0,"content_index":0,"item_id":"rs_ba22eef49643f75a","part":{"text":"The
+      user is asking for the release codeword within the \"deployment notes.\" I need
+      to search the file to find it.\n","type":"reasoning_text"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":33,"output_index":0,"item":{"id":"rs_ba22eef49643f75a","summary":[],"type":"reasoning","content":[{"text":"The
+      user is asking for the release codeword within the \"deployment notes.\" I need
+      to search the file to find it.\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":34,"output_index":1,"item":{"type":"file_search_call","id":"fs_8b5c6f6b49b48a08","status":"in_progress","queries":["deployment
+      notes release codeword","release codeword deployment"],"results":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.file_search_call.in_progress
+
+      '
+    - 'data: {"type":"response.file_search_call.in_progress","sequence_number":35,"output_index":1,"item_id":"fs_8b5c6f6b49b48a08"}
+
+      '
+    - '
+
+      '
+    - 'event: response.file_search_call.searching
+
+      '
+    - 'data: {"type":"response.file_search_call.searching","sequence_number":36,"output_index":1,"item_id":"fs_8b5c6f6b49b48a08"}
+
+      '
+    - '
+
+      '
+    - 'event: response.file_search_call.completed
+
+      '
+    - 'data: {"type":"response.file_search_call.completed","sequence_number":37,"output_index":1,"item_id":"fs_8b5c6f6b49b48a08"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":38,"output_index":1,"item":{"type":"file_search_call","id":"fs_8b5c6f6b49b48a08","status":"completed","queries":["deployment
+      notes release codeword","release codeword deployment"],"results":[{"file_id":"file-01a23c02-8957-72d2-aeea-178e8925cd99","filename":"notes.txt","score":0.35357282609876745,"attributes":{},"text":"Deployment
+      checklist\n- Region: eu-west\n- Release codeword: PAPAYA-7\n- Owner: platform
+      team\n"},{"file_id":"file-01a23c02-898c-7061-a7b5-d13147125324","filename":"team-notes.txt","score":0.35357282609876745,"attributes":{"department":"engineering"},"text":"Deployment
+      checklist\n- Region: eu-west\n- Release codeword: PAPAYA-7\n- Owner: platform
+      team\n"}]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":39,"output_index":2,"item":{"id":"rs_9be25b8485e743c2","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_part.added
+
+      '
+    - 'data: {"type":"response.reasoning_part.added","sequence_number":40,"output_index":2,"content_index":0,"item_id":"rs_9be25b8485e743c2","part":{"text":"","type":"reasoning_text"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":41,"output_index":2,"content_index":0,"delta":"The","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":42,"output_index":2,"content_index":0,"delta":"
+      cod","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":43,"output_index":2,"content_index":0,"delta":"ew","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":44,"output_index":2,"content_index":0,"delta":"ord","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":45,"output_index":2,"content_index":0,"delta":"
+      is","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":46,"output_index":2,"content_index":0,"delta":"
+      PAP","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":47,"output_index":2,"content_index":0,"delta":"AYA","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":48,"output_index":2,"content_index":0,"delta":"-","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":49,"output_index":2,"content_index":0,"delta":"7","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":50,"output_index":2,"content_index":0,"delta":".","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":51,"output_index":2,"content_index":0,"delta":"\n","item_id":"rs_9be25b8485e743c2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":52,"output_index":2,"content_index":0,"item_id":"rs_9be25b8485e743c2","text":"The
+      codeword is PAPAYA-7.\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_part.done
+
+      '
+    - 'data: {"type":"response.reasoning_part.done","sequence_number":53,"output_index":2,"content_index":0,"item_id":"rs_9be25b8485e743c2","part":{"text":"The
+      codeword is PAPAYA-7.\n","type":"reasoning_text"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":54,"output_index":2,"item":{"id":"rs_9be25b8485e743c2","summary":[],"type":"reasoning","content":[{"text":"The
+      codeword is PAPAYA-7.\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":55,"output_index":3,"item":{"id":"msg_812381c70f7241c5","content":[],"role":"assistant","status":"in_progress","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"type":"response.content_part.added","sequence_number":56,"output_index":3,"content_index":0,"item_id":"msg_812381c70f7241c5","part":{"annotations":[],"text":"","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":57,"output_index":3,"content_index":0,"delta":"\n\nP","item_id":"msg_812381c70f7241c5","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":58,"output_index":3,"content_index":0,"delta":"AP","item_id":"msg_812381c70f7241c5","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":59,"output_index":3,"content_index":0,"delta":"AYA","item_id":"msg_812381c70f7241c5","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":60,"output_index":3,"content_index":0,"delta":"-","item_id":"msg_812381c70f7241c5","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":61,"output_index":3,"content_index":0,"delta":"7","item_id":"msg_812381c70f7241c5","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.done
+
+      '
+    - 'data: {"type":"response.output_text.done","sequence_number":62,"output_index":3,"content_index":0,"item_id":"msg_812381c70f7241c5","logprobs":[],"text":"\n\nPAPAYA-7"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"type":"response.content_part.done","sequence_number":63,"output_index":3,"content_index":0,"item_id":"msg_812381c70f7241c5","part":{"annotations":[],"text":"\n\nPAPAYA-7","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":64,"output_index":3,"item":{"id":"msg_812381c70f7241c5","content":[{"annotations":[],"text":"\n\nPAPAYA-7","type":"output_text","logprobs":[]}],"role":"assistant","status":"completed","type":"message","summary":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.completed
+
+      '
+    - 'data: {"type":"response.completed","sequence_number":65,"response":{"id":"resp_01a23c02-b2db-74c2-bbe3-16c5493a1cfb","object":"response","created_at":1796303148,"model":"Qwen/Qwen3.8-27B-FP8","status":"completed","output":[{"type":"reasoning","id":"rs_ba22eef49643f75a","content":[{"type":"reasoning_text","text":"The
+      user is asking for the release codeword within the \"deployment notes.\" I need
+      to search the file to find it.\n"}],"summary":[],"status":"completed"},{"type":"file_search_call","id":"fs_8b5c6f6b49b48a08","status":"completed","queries":["deployment
+      notes release codeword","release codeword deployment"],"results":[{"file_id":"file-01a23c02-8957-72d2-aeea-178e8925cd99","filename":"notes.txt","score":0.35357282609876745,"attributes":{},"text":"Deployment
+      checklist\n- Region: eu-west\n- Release codeword: PAPAYA-7\n- Owner: platform
+      team\n"},{"file_id":"file-01a23c02-898c-7061-a7b5-d13147125324","filename":"team-notes.txt","score":0.35357282609876745,"attributes":{"department":"engineering"},"text":"Deployment
+      checklist\n- Region: eu-west\n- Release codeword: PAPAYA-7\n- Owner: platform
+      team\n"}]},{"type":"reasoning","id":"rs_9be25b8485e743c2","content":[{"type":"reasoning_text","text":"The
+      codeword is PAPAYA-7.\n"}],"summary":[],"status":"completed"},{"type":"message","id":"msg_812381c70f7241c5","role":"assistant","status":"completed","content":[{"type":"output_text","text":"\n\nPAPAYA-7","annotations":[],"logprobs":[]}]}],"usage":{"input_tokens":1215,"output_tokens":88,"total_tokens":1303,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}},"incomplete_details":null,"error":null,"previous_response_id":null,"instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[{"type":"file_search","vector_store_ids":["vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6"]}],"tool_choice":"auto","completed_at":1796303148,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":1.0,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":1.0,"reasoning":null,"max_output_tokens":4096,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t18
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      input: What is the release codeword in the deployment notes? Reply with only
+        the codeword.
+      max_output_tokens: 4096
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+        max_num_results: 1
+        filters:
+          type: eq
+          key: department
+          value: engineering
+      tool_choice:
+        type: file_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a23c02-d586-7353-b246-51fa73fded5e
+      object: response
+      created_at: 1796303156
+      model: Qwen/Qwen3.8-27B-FP8
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_991d5ef76c4a003a
+        content:
+        - type: reasoning_text
+          text: 'The user is asking for the release codeword in the deployment notes.
+            Let''s try searching the file.
+
+            '
+        summary: []
+      - type: file_search_call
+        id: fs_fc_9281ff86576ada5e
+        status: completed
+        queries:
+        - deployment notes release codeword
+        results: null
+      - type: reasoning
+        id: rs_a9e088f2995b445e
+        content:
+        - type: reasoning_text
+          text: 'The release codename in the deployment notes is PAPAYA-7.
+
+            '
+        summary: []
+      - type: message
+        id: msg_a2d9285ec33cd97e
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            PAPAYA-7'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 1099
+        output_tokens: 80
+        total_tokens: 1179
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+        max_num_results: 1
+        filters:
+          type: eq
+          key: department
+          value: engineering
+      tool_choice:
+        type: file_search
+      completed_at: 1796303156
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 4096
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t19
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      input: Which codeword did you find in the notes? Reply with only the codeword.
+      previous_response_id: resp_01a23c02-8bb6-7720-92fb-3bc1b7ff8981
+      max_output_tokens: 4096
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a23c02-f5a7-7093-85fe-41a6895be2b6
+      object: response
+      created_at: 1796303159
+      model: Qwen/Qwen3.8-27B-FP8
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_933de9a5ff519cb0
+        content:
+        - type: reasoning_text
+          text: 'The user is asking for the codeword I found. I just need to reply
+            with only the codeword.
+
+            '
+        summary: []
+      - type: message
+        id: msg_98eadced21a68fb3
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            PAPAYA-7'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 845
+        output_tokens: 33
+        total_tokens: 878
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a23c02-8bb6-7720-92fb-3bc1b7ff8981
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      tool_choice: auto
+      completed_at: 1796303159
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 4096
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t20
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      input: Which codeword did you find in the notes? Reply with only the codeword.
+      previous_response_id: resp_01a23c02-8bb6-7720-92fb-3bc1b7ff8981
+      max_output_tokens: 4096
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a23c03-0338-79a2-8274-632b8d553ce8
+      object: response
+      created_at: 1796303164
+      model: Qwen/Qwen3.8-27B-FP8
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_bbe78bfbc0e254fc
+        content:
+        - type: reasoning_text
+          text: 'The user is asking again for the codeword found in the notes. I already
+            found it: PAPAYA-7. I should reply with only the codeword.
+
+            '
+        summary: []
+      - type: message
+        id: msg_93430ad637d429f6
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            PAPAYA-7'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 845
+        output_tokens: 44
+        total_tokens: 889
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a23c02-8bb6-7720-92fb-3bc1b7ff8981
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      tool_choice: auto
+      completed_at: 1796303164
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 4096
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t21
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      input: What is the release codeword in the deployment notes? Reply with only
+        the codeword.
+      max_output_tokens: 4096
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_00000000000000000000000000
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Vector store not found
+        type: not_found
+        code: not_found
+- filename: t22
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      input: What is the release codeword in the deployment notes? Reply with only
+        the codeword.
+      max_output_tokens: 4096
+      tools:
+      - type: file_search
+        vector_store_ids: []
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: file_search requires between 1
+          and 16 non-empty vector_store_ids (at most 256 bytes each)'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t23
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      input: What is the release codeword in the deployment notes? Reply with only
+        the codeword.
+      max_output_tokens: 4096
+      tools:
+      - type: file_search
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'tool error: invalid tool config: file_search requires between 1
+          and 16 non-empty vector_store_ids (at most 256 bytes each)'
+        type: invalid_request_error
+        code: invalid_request_error
+- filename: t24
+  request:
+    method: DELETE
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/files/file-01a23c02-898c-7061-a7b5-d13147125324
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a23c02-898c-7061-a7b5-d13147125324
+      object: vector_store.file.deleted
+      deleted: true
+- filename: t25
+  request:
+    method: GET
+    path: /v1/files/file-01a23c02-898c-7061-a7b5-d13147125324
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a23c02-898c-7061-a7b5-d13147125324
+      object: file
+      bytes: 91
+      created_at: 1796303128
+      filename: team-notes.txt
+      purpose: assistants
+      status: processed
+- filename: t26
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/files
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+        object: vector_store.file
+        created_at: 1796303129
+        vector_store_id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+        status: completed
+        usage_bytes: 91
+        attributes: {}
+        chunking_strategy:
+          type: auto
+        last_error: null
+      first_id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+      last_id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+      has_more: false
+- filename: t27
+  request:
+    method: DELETE
+    path: /v1/files/file-01a23c02-8957-72d2-aeea-178e8925cd99
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a23c02-8957-72d2-aeea-178e8925cd99
+      object: file
+      deleted: true
+- filename: t28
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/files/file-01a23c02-8957-72d2-aeea-178e8925cd99
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Vector store file not found
+        type: not_found
+        code: not_found
+- filename: t29
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/search
+    query_params: {}
+    body:
+      query: release codeword
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: vector_store.search_results.page
+      search_query:
+      - release codeword
+      data: []
+      has_more: false
+      next_page: null
+- filename: t30
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      input: Which codeword did you find in the notes? Reply with only the codeword.
+      previous_response_id: resp_01a23c02-8bb6-7720-92fb-3bc1b7ff8981
+      max_output_tokens: 4096
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a23c03-2b6c-7973-9032-376ce2cbe2ff
+      object: response
+      created_at: 1796303174
+      model: Qwen/Qwen3.8-27B-FP8
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_b7557400b239ba07
+        content:
+        - type: reasoning_text
+          text: 'The user is asking again for the codeword I found. I already found
+            PAPAYA-7 in my previous search. I should respond with only the codeword.
+
+            '
+        summary: []
+      - type: message
+        id: msg_860da3147c461f36
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            PAPAYA-7'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 845
+        output_tokens: 44
+        total_tokens: 889
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a23c02-8bb6-7720-92fb-3bc1b7ff8981
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      tool_choice: auto
+      completed_at: 1796303174
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 4096
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t31
+  request:
+    method: DELETE
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+      object: vector_store.deleted
+      deleted: true
+- filename: t32
+  request:
+    method: GET
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Vector store not found
+        type: not_found
+        code: not_found
+- filename: t33
+  request:
+    method: POST
+    path: /v1/vector_stores/vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6/search
+    query_params: {}
+    body:
+      query: release codeword
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Vector store not found
+        type: not_found
+        code: not_found
+- filename: t34
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      input: What is the release codeword in the deployment notes? Reply with only
+        the codeword.
+      max_output_tokens: 4096
+      tools:
+      - type: file_search
+        vector_store_ids:
+        - vs_01a23c02-89c2-7503-a1e3-a62bcaf732e6
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: Vector store not found
+        type: not_found
+        code: not_found
+- filename: t35
+  request:
+    method: DELETE
+    path: /v1/files/file-01a23c02-898c-7061-a7b5-d13147125324
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: file-01a23c02-898c-7061-a7b5-d13147125324
+      object: file
+      deleted: true

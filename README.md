@@ -34,7 +34,8 @@ flowchart LR
         T["🛠️ Server-side tools<br/>web search · web fetch · MCP · code interpreter"]
         P["💾 Persistence<br/>SQLite · PostgreSQL"]
     end
-    A -->|"🚀 <code>POST /v1/responses</code> · <code>/v1/messages</code><br/>⚙️ stateless&nbsp;&nbsp;🤝 OpenAI/Anthropic-compatible"| V(["🚀 vLLM core<br/>inference engine"])
+    A -->|"HTTP upstream<br/><code>/v1/responses</code> · <code>/v1/messages</code>"| V(["🚀 vLLM or compatible<br/>HTTP inference server"])
+    A -->|"Direct inference · source builds<br/>shared vLLM Rust frontend · Responses"| N(["🚀 Managed headless<br/>vLLM EngineCore"])
 
     classDef client fill:#FFE8B3,stroke:#F59E0B,stroke-width:2px,color:#7C2D12
     classDef inner fill:#E0E7FF,stroke:#6366F1,stroke-width:2px,color:#312E81
@@ -42,10 +43,10 @@ flowchart LR
 
     class C client
     class S,T,P inner
-    class V engine
+    class V,N engine
     style A fill:#F5F3FF,stroke:#8B5CF6,stroke-width:2px,color:#5B21B6
     linkStyle 0 stroke:#F59E0B,stroke-width:2px
-    linkStyle 1 stroke:#22C55E,stroke-width:2px
+    linkStyle 1,2 stroke:#22C55E,stroke-width:2px
 ```
 
 > [!TIP]
@@ -54,10 +55,12 @@ flowchart LR
 ## ✨ Key Features
 
 - 🔄 **Stateful conversations**: the server manages history through `previous_response_id` or the Conversations API, so clients stop replaying full transcripts.
-- 🛠️ **Server-side tools**: an explicit [ownership model](#-tool-ownership) decides what runs where. Web search (You.com, Brave, Tavily, Serply, Keenable, or SearXNG), web fetch, MCP, file search, and an opt-in embedded code interpreter run on the gateway.
+- 🛠️ **Server-side tools**: an explicit [ownership model](#-tool-ownership) decides what runs where. Web search (You.com, Brave, Tavily, Serply, Keenable, Sofya, or SearXNG), web fetch, MCP, file search, and an opt-in embedded code interpreter run on the gateway.
 - 🤝 **Multi-agent orchestration**: one Responses request can spawn and coordinate subagents server-side ([details](#-multi-agent-responses)).
 - 📡 **Every transport**: non-streaming HTTP, SSE streaming, and WebSocket with `stream_id` multiplexing.
 - 🧰 **Codex and Claude Code ready**: Codex-shaped Responses traffic and Anthropic Messages traffic keep the tool declarations and item shapes each client depends on.
+- ⏳ **Background responses**: `background: true` returns a queued response at once; poll or cancel it later ([details](docs/api/index.md#background-mode)).
+- ⚡ **Direct vLLM inference**: source builds can call a managed headless vLLM EngineCore through the shared Rust frontend, alongside the existing HTTP upstream backend. Both reuse Responses state, tools, and compaction ([setup and supported profile](docs/guides/configuration.md#direct-inference-in-source-builds)).
 - 🗜️ **Compaction**: automatic and explicit context compaction through `/v1/responses/compact` ([guide](docs/guides/responses-compaction.md)).
 - 🔭 **Observability**: opt-in OpenTelemetry traces and metrics over OTLP ([guide](docs/deploying/observability.md)).
 - ✅ **Compatibility tested**: validated against the [Open Responses](https://www.openresponses.org/) suite, with replay-cassette tests for OpenAI, vLLM, SGLang, and NVIDIA Dynamo traffic.
@@ -66,8 +69,9 @@ flowchart LR
 
 | Endpoint | Description |
 | --- | --- |
-| `POST /v1/responses` · `GET /v1/responses` (WebSocket) | Responses API with state, tools, and streaming |
-| `GET` · `DELETE /v1/responses/{id}` · `GET /v1/responses/{id}/input_items` | Retrieve, delete, and list the input of a stored response |
+| `POST /v1/responses` · `GET /v1/responses` (WebSocket) | Responses API with state, tools, streaming, and background mode |
+| `GET` · `DELETE /v1/responses/{id}` · `GET /v1/responses/{id}/input_items` | Retrieve (or poll a background response), delete, and list the input of a stored response |
+| `POST /v1/responses/{id}/cancel` | Cancel a background response |
 | `POST /v1/responses/compact` | Compact direct input or a stored response chain |
 | `/v1/conversations` · `/v1/conversations/{id}/items` | Conversations API |
 | `POST /v1/messages` · `POST /v1/messages/count_tokens` | Anthropic Messages API with a server-side loop for gateway-owned tools |
@@ -79,6 +83,9 @@ flowchart LR
 
 Planned: stateful Messages and the Interactions API. See the [API reference](docs/api/index.md) for routing,
 authentication, retrieval, and WebSocket details.
+
+Export the generated OpenAPI contract with `cargo run -p agentic-server --example export_openapi > openapi.json`.
+The same routes register in Axum; CI checks the contract and uploads it as `agentic-api-openapi`.
 
 ## 🚀 Quickstart
 
@@ -133,25 +140,25 @@ postgresql://...` for a shared session. See the [quickstart guide](docs/guides/q
 
 ## 🐍 Python installation
 
-The [`agentic-api` package on PyPI](https://pypi.org/project/agentic-api/0.10.0/) bundles the Rust gateway, the
+The [`agentic-api` package on PyPI](https://pypi.org/project/agentic-api/0.11.0/) bundles the Rust gateway, the
 `agentic` CLI, and a small Python launcher. Wheels cover Linux x86_64 (glibc 2.17+), macOS Intel, and macOS Apple
 Silicon on Python 3.10+.
 
 ```bash
-uvx --from agentic-api==0.10.0 agentic --version
-uvx --from agentic-api==0.10.0 agentic serve --upstream http://existing-vllm:8000
+uvx --from agentic-api==0.11.0 agentic --version
+uvx --from agentic-api==0.11.0 agentic serve --upstream http://existing-vllm:8000
 
-python -m pip install agentic-api==0.10.0                # remote mode, no vLLM
-python -m pip install "agentic-api[local]==0.10.0"       # also installs the pinned vLLM runtime
+python -m pip install agentic-api==0.11.0                # remote mode, no vLLM
+python -m pip install "agentic-api[local]==0.11.0"       # also installs the pinned vLLM runtime
 ```
 
 With uv:
 
 ```bash
-uv pip install agentic-api==0.10.0
-uv pip install "agentic-api[local]==0.10.0"
-uvx --from agentic-api==0.10.0 agentic-api doctor
-uvx --from agentic-api==0.10.0 agentic-api serve --vllm-base-url http://existing-vllm:8000
+uv pip install agentic-api==0.11.0
+uv pip install "agentic-api[local]==0.11.0"
+uvx --from agentic-api==0.11.0 agentic-api doctor
+uvx --from agentic-api==0.11.0 agentic-api serve --vllm-base-url http://existing-vllm:8000
 ```
 
 See [Python installation and workflows](docs/guides/python-installation.md) for managed vLLM, `doctor` output, and
@@ -195,6 +202,15 @@ claude -p "summarize the files in this directory"
 Claude Code's own tools stay client-owned. Its native web search and web fetch tools run on the gateway; see
 [Gateway server tools on `/v1/messages`](docs/guides/messages-server-tools.md). With OIDC enabled, send the token in
 `ANTHROPIC_AUTH_TOKEN` and leave `ANTHROPIC_API_KEY` unset ([GitHub authentication with Dex](docs/deploying/github-oidc.md)).
+
+### Remote MCP tools with the Messages connector
+
+Messages applications can declare remote HTTPS MCP servers through `mcp_servers` and
+`tools: [{"type":"mcp_toolset","mcp_server_name":"example"}]` using the
+`mcp-client-2025-11-20` connector shape. The gateway returns `mcp_tool_use` and
+`mcp_tool_result` blocks and supports replay and token counting.
+Mixed client/MCP calls wait for matching client results before MCP execution.
+See the [Messages MCP connector guide](docs/design/mcp-gateway-integration.md#messages-mcp-connector).
 
 ## ⚙️ Configuration
 

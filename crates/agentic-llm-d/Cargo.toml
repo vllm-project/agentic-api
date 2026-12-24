@@ -15,6 +15,7 @@ clap.workspace = true
 jsonwebtoken.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -25,7 +26,7 @@ tracing-subscriber.workspace = true
 workspace = true
 
 [dev-dependencies]
-agentic-core = { workspace = true, features = [] }
+agentic-core = { workspace = true, features = ["test-support"] }
 reqwest = { workspace = true, features = ["json"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

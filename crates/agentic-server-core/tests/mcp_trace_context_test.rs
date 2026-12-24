@@ -23,7 +23,7 @@ use opentelemetry::propagation::TextMapCompositePropagator;
 use opentelemetry::trace::{TraceContextExt as _, TracerProvider as _};
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tracing::Instrument as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -87,7 +87,7 @@ async fn call_under_root(pool: &McpClientPool, inbound_baggage: &str) -> String 
     let trace_id = format!("{}", root.context().span().span_context().trace_id());
     pool.get("tools")
         .expect("connected")
-        .call_tool("echo", Some(json!({})))
+        .call_tool("echo", Some(Map::new()))
         .instrument(root)
         .await
         .expect("tools/call");

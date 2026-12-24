@@ -2,13 +2,14 @@
 
 use std::env;
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
-use std::process::Stdio;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
 
 use agentic_core::error::Error;
 use tokio::process::{Child, Command};
 
-use crate::agentic_cli::{Harness, HarnessOptions};
+use crate::agentic_cli::Harness;
 use crate::agentic_harness::{CLAUDE_CANONICAL_MODEL, HarnessEnv, prepare_claude_home_with_state, prepare_codex_home};
 
 use super::{HarnessModel, claude_effort};
@@ -25,6 +26,38 @@ const fn harness_binary_names(harness: Harness) -> (&'static str, &'static str) 
 pub(super) fn harness_binary(harness: Harness) -> OsString {
     let (binary_name, override_name) = harness_binary_names(harness);
     env::var_os(override_name).unwrap_or_else(|| binary_name.into())
+}
+
+/// Verify that the selected harness binary (or its override) is available on disk or in `PATH`.
+///
+/// # Errors
+///
+/// Returns a configuration error when the binary cannot be located.
+pub fn validate_harness_binary(harness: Harness) -> Result<(), Error> {
+    let (_, override_name) = harness_binary_names(harness);
+    let binary = harness_binary(harness);
+    if !executable_available(&binary) {
+        return Err(Error::Config(format!(
+            "{} not found; install it or set {override_name}",
+            binary.to_string_lossy()
+        )));
+    }
+    Ok(())
+}
+
+fn executable_available(binary: &OsStr) -> bool {
+    let path = Path::new(binary);
+    if path.components().count() > 1 {
+        path.is_file()
+    } else {
+        which(binary).is_some()
+    }
+}
+
+fn which(binary: &OsStr) -> Option<PathBuf> {
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|path| path.join(binary))
+        .find(|path| path.is_file())
 }
 
 pub(super) fn harness_launch_args(
@@ -75,23 +108,28 @@ pub(super) fn validate_claude_passthrough(passthrough: &[String]) -> Result<(), 
     Ok(())
 }
 
-pub(super) fn harness_environment(
+pub(super) fn prepare_harness_environment(
     harness_model: &HarnessModel,
     gateway_url: &str,
-    options: &HarnessOptions,
+    api_key: Option<&str>,
+    inherit_claude_auth_token: bool,
     session_root: &Path,
     claude_state_root: &Path,
 ) -> Result<HarnessEnv, Error> {
-    let inherited_auth_token = env::var("ANTHROPIC_AUTH_TOKEN")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
+    let inherited_auth_token = inherit_claude_auth_token
+        .then(|| {
+            env::var("ANTHROPIC_AUTH_TOKEN")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .flatten();
     let mut environment = match harness_model {
         HarnessModel::Codex(selection) => prepare_codex_home(
             session_root,
             gateway_url,
             &selection.model,
             &selection.capabilities,
-            options.common.api_key.as_deref(),
+            api_key,
         )
         .map_err(Error::from),
         HarnessModel::Claude(model) => prepare_claude_home_with_state(
@@ -100,7 +138,7 @@ pub(super) fn harness_environment(
             gateway_url,
             model,
             inherited_auth_token.as_deref(),
-            options.common.api_key.as_deref(),
+            api_key,
         )
         .map_err(Error::from),
     }?;
@@ -128,6 +166,11 @@ pub(super) fn spawn_harness(
         .map_err(|error| Error::Config(format!("failed to launch {binary_name} ({override_name}): {error}")))
 }
 
+pub(super) async fn stop_harness(child: &mut Child) -> io::Result<ExitStatus> {
+    let _ = child.kill().await;
+    child.wait().await
+}
+
 pub(super) fn build_harness_command(
     binary: &OsStr,
     harness: Harness,
@@ -152,27 +195,4 @@ pub(super) fn build_harness_command(
     harness_command.stdout(Stdio::inherit());
     harness_command.stderr(Stdio::inherit());
     harness_command
-}
-
-pub(super) fn prepare_attached_harness_environment(
-    harness_model: &HarnessModel,
-    session_root: &Path,
-    claude_state_root: &Path,
-    gateway_url: &str,
-    api_key: Option<&str>,
-) -> Result<HarnessEnv, Error> {
-    match harness_model {
-        HarnessModel::Codex(selection) => prepare_codex_home(
-            session_root,
-            gateway_url,
-            &selection.model,
-            &selection.capabilities,
-            api_key,
-        )
-        .map_err(Error::from),
-        HarnessModel::Claude(model) => {
-            prepare_claude_home_with_state(session_root, claude_state_root, gateway_url, model, None, api_key)
-                .map_err(Error::from)
-        }
-    }
 }

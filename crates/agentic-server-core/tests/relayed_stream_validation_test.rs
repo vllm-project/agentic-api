@@ -304,7 +304,15 @@ async fn strict_relay_decoder_preserves_web_search_item_id_fallback() {
     }
 }
 
-const RECORDED_UPSTREAM_INCOMPATIBILITIES: [(&str, &str, usize, usize); 5] = [
+const RECORDED_UPSTREAM_INCOMPATIBILITIES: [(&str, &str, usize, usize); 6] = [
+    // OpenAI's own streamed background create, dropped by the recorder while the response runs. It begins `queued`, a
+    // status no upstream sends the gateway, which never asks its upstream for background mode.
+    (
+        "responses/response-background-stream-openai.yaml",
+        "invalid request: upstream response is invalid: unknown variant `queued`, expected one of `in_progress`, `completed`, `failed`, `incomplete`",
+        1,
+        0,
+    ),
     (
         "store_false/multi-agent-store-false-model-dependencies-streaming.yaml",
         "invalid request: upstream stream event does not match its active output item: inconsistent item ID, output_index, or kind",

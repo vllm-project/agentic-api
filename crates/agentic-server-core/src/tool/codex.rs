@@ -3,6 +3,7 @@ use crate::types::io::InOutItem;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use super::function::FunctionHandler;
 use super::handler::{ToolError, ToolHandler};
 use super::registry::{ToolEntry, ToolType};
 use crate::types::io::{FunctionTool, InputFunctionToolCall, InputItem, ResponsesInput, ToolChoice};
@@ -305,9 +306,7 @@ impl ToolHandler for CodexNamespaceHandler {
             .tools
             .iter()
             .filter_map(|member| match member {
-                CodexNamespaceMember::Function(function) => {
-                    Some(super::function::FunctionHandler::model_visible_tool(function))
-                }
+                CodexNamespaceMember::Function(function) => Some(FunctionHandler::model_visible_tool(function)),
                 CodexNamespaceMember::Unknown => None,
             })
             .collect()

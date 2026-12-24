@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::Error;
+
 /// Upload purposes the Files API accepts, in the order `OpenAI` reports them.
 pub const FILE_PURPOSES: [&str; 6] = ["fine-tune", "assistants", "batch", "user_data", "vision", "evals"];
 
@@ -41,7 +43,7 @@ pub enum FileSearchError {
         source: std::io::Error,
     },
     #[error("local file storage configuration failed: {0}")]
-    Configuration(#[source] Box<crate::error::Error>),
+    Configuration(#[source] Box<Error>),
     #[error("file blob store failed")]
     BlobStore(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("file search repository failed")]

@@ -4,14 +4,16 @@ use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
 use std::sync::Arc;
 
+use super::models::background::{Claim, claim_in_tx};
 use super::models::{item, response};
 use super::pool::DbPool;
 use super::types::item::{decode_public, encode};
-use super::types::response::snapshot_output_count;
+use super::types::response::{encode_history, snapshot_output_count};
 use super::types::{ResponseCheckpoint, ResponseData, ResponseMetadata, StorageError, StoreResult};
 use crate::types::io::InOutItem;
 use crate::types::request_response::ResponsePayload;
-use crate::utils::common::serialize_to_string;
+
+mod background;
 
 /// Response storage operations.
 #[derive(Clone, Debug)]
@@ -47,21 +49,25 @@ impl ResponseStore {
         self.pool.as_deref().ok_or(StorageError::NotConfigured)
     }
 
-    /// Retrieves and decodes a stored response by ID.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the response is missing or invalid, the database query fails, or the store is disabled.
-    pub async fn get(&self, response_id: &str) -> StoreResult<ResponseData> {
+    /// Loads a stored response row or maps absence to [`StorageError::ResponseNotFound`].
+    async fn fetch_row(&self, response_id: &str) -> StoreResult<response::Response> {
         response::get(self.pool()?, response_id)
             .await?
             .ok_or_else(|| StorageError::ResponseNotFound {
                 id: response_id.to_owned(),
             })
-            .and_then(ResponseData::try_from)
     }
 
-    /// Retrieves the snapshot of a response: the response exactly as returned, or `None` when it was stored
+    /// Retrieves typed continuation metadata and history references without decoding the response snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the response is missing or invalid, the database query fails, or the store is disabled.
+    pub async fn get(&self, response_id: &str) -> StoreResult<ResponseData> {
+        self.fetch_row(response_id).await.and_then(ResponseData::try_from)
+    }
+
+    /// Retrieves the response snapshot with optional result expansions, or `None` when it was stored
     /// without one (a `store: false` session checkpoint).
     ///
     /// # Errors
@@ -69,11 +75,8 @@ impl ResponseStore {
     /// Returns an error if the response is missing, the snapshot is invalid, the database query fails, or the
     /// store is disabled.
     pub async fn get_snapshot(&self, response_id: &str) -> StoreResult<Option<ResponsePayload>> {
-        response::get(self.pool()?, response_id)
+        self.fetch_row(response_id)
             .await?
-            .ok_or_else(|| StorageError::ResponseNotFound {
-                id: response_id.to_owned(),
-            })?
             .snapshot
             .as_deref()
             .map(ResponsePayload::try_from)
@@ -116,11 +119,7 @@ impl ResponseStore {
     /// # Errors
     /// Returns an error for a missing response, missing or invalid history, unavailable storage, or query failure.
     pub async fn get_input_items(&self, response_id: &str) -> StoreResult<Option<Vec<InOutItem>>> {
-        let row = response::get(self.pool()?, response_id)
-            .await?
-            .ok_or_else(|| StorageError::ResponseNotFound {
-                id: response_id.to_owned(),
-            })?;
+        let row = self.fetch_row(response_id).await?;
         let Some(output_count) = row.snapshot.as_deref().map(snapshot_output_count).transpose()? else {
             return Ok(None);
         };
@@ -189,6 +188,20 @@ impl ResponseStore {
         snapshot: Option<&ResponsePayload>,
         metadata: &ResponseMetadata,
     ) -> StoreResult<Vec<String>> {
+        self.insert(response_id, parent, new_items, snapshot, metadata, None)
+            .await
+    }
+
+    /// [`Self::persist`], also marking the row as a `queued` background response for `claim`'s owner.
+    async fn insert(
+        &self,
+        response_id: &str,
+        parent: Option<&ResponseCheckpoint>,
+        new_items: Vec<InOutItem>,
+        snapshot: Option<&ResponsePayload>,
+        metadata: &ResponseMetadata,
+        claim: Option<Claim<'_>>,
+    ) -> StoreResult<Vec<String>> {
         let pool = self.pool()?;
 
         let previous_response_id = parent.and_then(|parent| parent.response_id.as_deref());
@@ -207,7 +220,7 @@ impl ResponseStore {
         // History rows get their own row IDs, so repeated public IDs keep every position.
         let created = item::create_in_tx(&mut tx, new_items, None).await?;
         item_ids.extend(created.into_iter().map(|item| item.id));
-        let history_item_ids_json = serialize_to_string(&item_ids)?;
+        let history_item_ids_json = encode_history(&item_ids)?;
 
         response::create_in_tx(
             &mut tx,
@@ -219,6 +232,9 @@ impl ResponseStore {
             Some(&metadata_json),
         )
         .await?;
+        if let Some(claim) = claim {
+            claim_in_tx(&mut tx, response_id, claim).await?;
+        }
         tx.commit().await?;
 
         Ok(item_ids)
@@ -441,6 +457,33 @@ mod tests {
     fn test_response_store_disabled() {
         let store = ResponseStore::disabled();
         assert!(store.pool().is_err());
+    }
+
+    #[tokio::test]
+    async fn missing_response_returns_response_not_found_across_read_methods() {
+        let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await.unwrap();
+        let store = ResponseStore::new(pool);
+
+        assert!(matches!(
+            store.get("resp_missing").await,
+            Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
+        ));
+        assert!(matches!(
+            store.get_snapshot("resp_missing").await,
+            Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
+        ));
+        assert!(matches!(
+            store.get_input_items("resp_missing").await,
+            Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
+        ));
+        assert!(matches!(
+            store.rehydrate("resp_missing").await,
+            Err(StorageError::ResponseNotFound { ref id }) if id == "resp_missing"
+        ));
+        assert!(matches!(
+            ResponseStore::disabled().get_snapshot("resp_missing").await,
+            Err(StorageError::NotConfigured)
+        ));
     }
 
     #[test]

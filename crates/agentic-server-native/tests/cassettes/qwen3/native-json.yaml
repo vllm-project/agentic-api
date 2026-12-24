@@ -1,0 +1,1044 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input: Remember the marker ORCHID. What is 17 times 19? Think briefly, then
+        answer with the number.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 2048
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230cb-5f18-7dd3-af64-f6ad393ef78e
+      object: response
+      created_at: 1796114978
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230cb-5f19-70e1-8e04-0d9e0b76d5ac_0
+        content:
+        - type: reasoning_text
+          text: "Okay, so I need to figure out what 17 times 19 is. Let me start by\
+            \ recalling multiplication. I know that multiplying two numbers can be\
+            \ done by breaking them down. Maybe I can use the standard algorithm for\
+            \ multiplication. Let me try that.\n\nFirst, I can think of 17 times 19.\
+            \ I remember that multiplying by 19 is the same as multiplying by 20 and\
+            \ then subtracting 1. So, 17 times 19 is equal to 17 times 20 minus 17.\
+            \ Let me calculate that. 17 times 20 is straightforward. 17 times 2 is\
+            \ 34, so 17 times 20 is 340. Then subtract 17 from that. 340 minus 17.\
+            \ Let me do that subtraction. 340 minus 10 is 330, then minus 7 more is\
+            \ 323. So, 17 times 19 equals 323. \n\nWait, let me check if there's another\
+            \ way to do this to confirm. Maybe using the distributive property. 17\
+            \ times 19 can also be thought of as 17 times (20 - 1). Which is the same\
+            \ as 17*20 - 17*1, which again gives 340 - 17 = 323. Yep, same result.\
+            \ \n\nAlternatively, I can use the standard multiplication method. Let's\
+            \ write it out:\n\n   17\nx 19\n------\n   17 (17*9)\n  17 (17*10)\n------\n\
+            \   323\n\nAdding those two numbers: 17 + 170 = 187, then plus 3 is 323.\
+            \ That matches. \n\nSo, all methods point to 323. I think that's correct.\
+            \ Let me just verify with another approach. Maybe using the fact that\
+            \ 19 is 10 + 9, so 17*(10 + 9) = 17*10 + 17*9. 17*10 is 170, and 17*9\
+            \ is 153. Adding those together: 170 + 153 = 323. Yep, that works too.\
+            \ \n\nI don't see any mistakes in my calculations. All methods confirm\
+            \ that 17 multiplied by 19 is 323. So, the answer should be 323."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230cb-5f19-70e1-8e04-0d9e0b76d5ac_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'To find the product of 17 and 19, we can use the distributive property:
+
+
+            $$
+
+            17 \times 19 = 17 \times (20 - 1) = 17 \times 20 - 17 \times 1 = 340 -
+            17 = 323
+
+            $$
+
+
+            This confirms that $17 \times 19 = 323$.
+
+
+            $$
+
+            \boxed{323}
+
+            $$'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 34
+        output_tokens: 661
+        total_tokens: 695
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 551
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796114978
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t2
+  request:
+    method: GET
+    path: /v1/responses/resp_01a230cb-5f18-7dd3-af64-f6ad393ef78e
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230cb-5f18-7dd3-af64-f6ad393ef78e
+      object: response
+      created_at: 1796114978
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230cb-5f19-70e1-8e04-0d9e0b76d5ac_0
+        content:
+        - type: reasoning_text
+          text: "Okay, so I need to figure out what 17 times 19 is. Let me start by\
+            \ recalling multiplication. I know that multiplying two numbers can be\
+            \ done by breaking them down. Maybe I can use the standard algorithm for\
+            \ multiplication. Let me try that.\n\nFirst, I can think of 17 times 19.\
+            \ I remember that multiplying by 19 is the same as multiplying by 20 and\
+            \ then subtracting 1. So, 17 times 19 is equal to 17 times 20 minus 17.\
+            \ Let me calculate that. 17 times 20 is straightforward. 17 times 2 is\
+            \ 34, so 17 times 20 is 340. Then subtract 17 from that. 340 minus 17.\
+            \ Let me do that subtraction. 340 minus 10 is 330, then minus 7 more is\
+            \ 323. So, 17 times 19 equals 323. \n\nWait, let me check if there's another\
+            \ way to do this to confirm. Maybe using the distributive property. 17\
+            \ times 19 can also be thought of as 17 times (20 - 1). Which is the same\
+            \ as 17*20 - 17*1, which again gives 340 - 17 = 323. Yep, same result.\
+            \ \n\nAlternatively, I can use the standard multiplication method. Let's\
+            \ write it out:\n\n   17\nx 19\n------\n   17 (17*9)\n  17 (17*10)\n------\n\
+            \   323\n\nAdding those two numbers: 17 + 170 = 187, then plus 3 is 323.\
+            \ That matches. \n\nSo, all methods point to 323. I think that's correct.\
+            \ Let me just verify with another approach. Maybe using the fact that\
+            \ 19 is 10 + 9, so 17*(10 + 9) = 17*10 + 17*9. 17*10 is 170, and 17*9\
+            \ is 153. Adding those together: 170 + 153 = 323. Yep, that works too.\
+            \ \n\nI don't see any mistakes in my calculations. All methods confirm\
+            \ that 17 multiplied by 19 is 323. So, the answer should be 323."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230cb-5f19-70e1-8e04-0d9e0b76d5ac_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'To find the product of 17 and 19, we can use the distributive property:
+
+
+            $$
+
+            17 \times 19 = 17 \times (20 - 1) = 17 \times 20 - 17 \times 1 = 340 -
+            17 = 323
+
+            $$
+
+
+            This confirms that $17 \times 19 = 323$.
+
+
+            $$
+
+            \boxed{323}
+
+            $$'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 34
+        output_tokens: 661
+        total_tokens: 695
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 551
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796114978
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input: What marker did I ask you to remember? Think briefly and repeat it.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 2048
+      previous_response_id: resp_01a230cb-5f18-7dd3-af64-f6ad393ef78e
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230cb-95a4-74a2-9c99-be9e452604ce
+      object: response
+      created_at: 1796114988
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230cb-95a8-78a2-8244-8439c92ed199_0
+        content:
+        - type: reasoning_text
+          text: "Okay, so the user asked me to remember the marker \"ORCHID\" and\
+            \ then find out what 17 times 19 is. Let me think. First, I need to confirm\
+            \ if \"ORCHID\" is the correct marker they're referring to. The user mentioned\
+            \ \"Remember the marker ORCHID,\" so I should check if that's a known\
+            \ term or if it's a typo. \n\nWait, maybe \"ORCHID\" is a name or a brand?\
+            \ I don't recall any specific marker named ORCHID. Let me think again.\
+            \ The user might have confused the marker with another one. Alternatively,\
+            \ maybe it's a play on words. For example, \"ORCHID\" could be a reference\
+            \ to something else. But since the user is asking me to remember it, perhaps\
+            \ I should just confirm if it's correct. \n\nAlternatively, maybe the\
+            \ user is testing if I can recognize the marker. If I can't recall, I\
+            \ should explain that I need to check. But since the user is asking me\
+            \ to think briefly and then answer, maybe I should proceed with the calculation\
+            \ they mentioned earlier. \n\nWait, the user's previous question was about\
+            \ 17 times 19, and I provided the answer. Now they're asking me to think\
+            \ briefly and repeat the marker. So maybe they want me to confirm if \"\
+            ORCHID\" is the correct marker. But since I don't have that information,\
+            \ I should state that I need to check. However, since the user is asking\
+            \ me to think briefly and then answer, perhaps I should proceed with the\
+            \ answer they provided. \n\nAlternatively, maybe \"ORCHID\" is a term\
+            \ related to something else. For example, in some contexts, \"ORCHID\"\
+            \ could be a name or a symbol. But without more context, I can't be sure.\
+            \ However, since the user is asking me to think briefly and then answer,\
+            \ I should proceed with the answer they gave earlier. \n\nSo, the answer\
+            \ is 323. The user might have confused the marker, but since I need to\
+            \ answer based on the information given, I'll go with that."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230cb-95a8-78a2-8244-8439c92ed199_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'The marker "ORCHID" is not a standard term I recognize. However,
+            the calculation of $17 \times 19$ is as follows:
+
+
+            $$
+
+            17 \times 19 = 323
+
+            $$
+
+
+            $$
+
+            \boxed{323}
+
+            $$'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 164
+        output_tokens: 502
+        total_tokens: 666
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 437
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a230cb-5f18-7dd3-af64-f6ad393ef78e
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796114988
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t4
+  request:
+    method: GET
+    path: /v1/responses/resp_01a230cb-95a4-74a2-9c99-be9e452604ce/input_items
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a230cb-954c-7591-9099-2936e2888c73
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: Remember the marker ORCHID. What is 17 times 19? Think briefly, then
+            answer with the number.
+      - type: reasoning
+        id: rs_infer_01a230cb-5f19-70e1-8e04-0d9e0b76d5ac_0
+        content:
+        - type: reasoning_text
+          text: "Okay, so I need to figure out what 17 times 19 is. Let me start by\
+            \ recalling multiplication. I know that multiplying two numbers can be\
+            \ done by breaking them down. Maybe I can use the standard algorithm for\
+            \ multiplication. Let me try that.\n\nFirst, I can think of 17 times 19.\
+            \ I remember that multiplying by 19 is the same as multiplying by 20 and\
+            \ then subtracting 1. So, 17 times 19 is equal to 17 times 20 minus 17.\
+            \ Let me calculate that. 17 times 20 is straightforward. 17 times 2 is\
+            \ 34, so 17 times 20 is 340. Then subtract 17 from that. 340 minus 17.\
+            \ Let me do that subtraction. 340 minus 10 is 330, then minus 7 more is\
+            \ 323. So, 17 times 19 equals 323. \n\nWait, let me check if there's another\
+            \ way to do this to confirm. Maybe using the distributive property. 17\
+            \ times 19 can also be thought of as 17 times (20 - 1). Which is the same\
+            \ as 17*20 - 17*1, which again gives 340 - 17 = 323. Yep, same result.\
+            \ \n\nAlternatively, I can use the standard multiplication method. Let's\
+            \ write it out:\n\n   17\nx 19\n------\n   17 (17*9)\n  17 (17*10)\n------\n\
+            \   323\n\nAdding those two numbers: 17 + 170 = 187, then plus 3 is 323.\
+            \ That matches. \n\nSo, all methods point to 323. I think that's correct.\
+            \ Let me just verify with another approach. Maybe using the fact that\
+            \ 19 is 10 + 9, so 17*(10 + 9) = 17*10 + 17*9. 17*10 is 170, and 17*9\
+            \ is 153. Adding those together: 170 + 153 = 323. Yep, that works too.\
+            \ \n\nI don't see any mistakes in my calculations. All methods confirm\
+            \ that 17 multiplied by 19 is 323. So, the answer should be 323."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230cb-5f19-70e1-8e04-0d9e0b76d5ac_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'To find the product of 17 and 19, we can use the distributive property:
+
+
+            $$
+
+            17 \times 19 = 17 \times (20 - 1) = 17 \times 20 - 17 \times 1 = 340 -
+            17 = 323
+
+            $$
+
+
+            This confirms that $17 \times 19 = 323$.
+
+
+            $$
+
+            \boxed{323}
+
+            $$'
+          annotations: []
+          logprobs: []
+      - type: message
+        id: msg_01a230cb-bd7a-70e2-90e3-40604023a835
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: What marker did I ask you to remember? Think briefly and repeat it.
+      has_more: false
+      first_id: msg_01a230cb-954c-7591-9099-2936e2888c73
+      last_id: msg_01a230cb-bd7a-70e2-90e3-40604023a835
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input: Call get_weather for Paris exactly once.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 2048
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the current temperature for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      tool_choice:
+        type: function
+        name: get_weather
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230cb-c0b5-7770-8039-1ee2b45fa826
+      object: response
+      created_at: 1796114992
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230cb-c0b5-7770-8039-1efc45908b82_0
+        content:
+        - type: reasoning_text
+          text: Okay, the user wants me to call the get_weather function for Paris
+            exactly once. Let me check the available tools. The function get_weather
+            requires a city parameter. The user specified Paris, so I need to make
+            sure to pass that. I'll structure the tool call with the city as "Paris".
+            Let me double-check the parameters to ensure there are no other required
+            fields. The function only needs the city, so that's all. Alright, I'll
+            generate the JSON object inside the tool_call tags.
+        summary: []
+        status: completed
+      - type: function_call
+        id: fc_infer_01a230cb-c0b5-7770-8039-1efc45908b82_1
+        call_id: call_88ed5682ae0b4444b45e13e3
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+        status: completed
+      usage:
+        input_tokens: 165
+        output_tokens: 126
+        total_tokens: 291
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 102
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the current temperature for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      tool_choice:
+        type: function
+        name: get_weather
+      completed_at: 1796114992
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input:
+      - type: function_call_output
+        call_id: call_88ed5682ae0b4444b45e13e3
+        output: Paris is 21 degrees Celsius.
+      - role: user
+        content: What temperature did the tool report? Answer in one sentence.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 2048
+      previous_response_id: resp_01a230cb-c0b5-7770-8039-1ee2b45fa826
+      tools: []
+      tool_choice: none
+      instructions: Briefly report the weather from the tool result.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230cb-d042-7b31-a9cd-15cebcee5e24
+      object: response
+      created_at: 1796114994
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230cb-d046-70d1-9959-ab00ffeb69a2_0
+        content:
+        - type: reasoning_text
+          text: Okay, the user asked for the temperature in Paris from the tool result.
+            The tool returned 21 degrees Celsius. I need to present this in one sentence.
+            Let me check if there's any additional info needed, but the response is
+            straightforward. Just state the temperature clearly.
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230cb-d046-70d1-9959-ab00ffeb69a2_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: The tool reported a temperature of 21 degrees Celsius in Paris.
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 88
+        output_tokens: 75
+        total_tokens: 163
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 56
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a230cb-c0b5-7770-8039-1ee2b45fa826
+      instructions: Briefly report the weather from the tool result.
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: none
+      completed_at: 1796114994
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t7
+  request:
+    method: GET
+    path: /v1/responses/resp_01a230cb-d042-7b31-a9cd-15cebcee5e24/input_items
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a230cb-cdb9-7211-82bf-12e6576b8430
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: Call get_weather for Paris exactly once.
+      - type: reasoning
+        id: rs_infer_01a230cb-c0b5-7770-8039-1efc45908b82_0
+        content:
+        - type: reasoning_text
+          text: Okay, the user wants me to call the get_weather function for Paris
+            exactly once. Let me check the available tools. The function get_weather
+            requires a city parameter. The user specified Paris, so I need to make
+            sure to pass that. I'll structure the tool call with the city as "Paris".
+            Let me double-check the parameters to ensure there are no other required
+            fields. The function only needs the city, so that's all. Alright, I'll
+            generate the JSON object inside the tool_call tags.
+        summary: []
+        status: completed
+      - type: function_call
+        id: fc_infer_01a230cb-c0b5-7770-8039-1efc45908b82_1
+        call_id: call_88ed5682ae0b4444b45e13e3
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+        status: completed
+      - type: function_call_output
+        id: fc_01a230cb-d634-7633-bb78-e5be76431af2
+        status: completed
+        call_id: call_88ed5682ae0b4444b45e13e3
+        output: Paris is 21 degrees Celsius.
+      - type: message
+        id: msg_01a230cb-d634-7633-bb78-e5d37c7aeed0
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: What temperature did the tool report? Answer in one sentence.
+      has_more: false
+      first_id: msg_01a230cb-cdb9-7211-82bf-12e6576b8430
+      last_id: msg_01a230cb-d634-7633-bb78-e5d37c7aeed0
+- filename: t8
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input: Search for the native qualification marker, then quote the marker returned
+        by search.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 2048
+      tools:
+      - type: web_search
+      tool_choice:
+        type: web_search
+      max_tool_calls: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230cb-d83a-7e53-bc0e-0acec2e26d53
+      object: response
+      created_at: 1796115008
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230cb-d83a-7e53-bc0e-0ada3dba79ed_0
+        content:
+        - type: reasoning_text
+          text: 'Okay, the user wants to search for the native qualification marker
+            and then quote the marker returned by the search. Let me break this down.
+
+
+            First, I need to figure out what the native qualification marker refers
+            to. From what I know, in some contexts, especially in education or certification,
+            a "native qualification marker" might be a specific label or identifier
+            used to denote a person''s qualifications. For example, in some countries,
+            it could be a code or a name that signifies a person''s status.
+
+
+            Next, the user wants to perform a search for this marker. Since the tools
+            provided include a web_search function, I should use that. The function
+            allows multiple queries, so maybe I can search for different aspects of
+            the marker. The user didn''t specify the exact query, so I''ll need to
+            make sure the search is comprehensive.
+
+
+            I should structure the tool call with the web_search function. The query
+            parameter should be the main search term. Since the user mentioned "native
+            qualification marker," I''ll use that as the query. Also, the parameters
+            like count, freshness, country, etc., can be set to default values unless
+            specified. The user didn''t mention any specific filters, so sticking
+            to basic settings should be okay.
+
+
+            Wait, the user wants to "quote the marker returned by search." So after
+            getting the results, I need to extract the marker from the search results.
+            But the tool''s function is to search, not to extract data. So maybe the
+            web_search function will return the marker''s details, and then I can
+            quote it. But since the tool is for searching, perhaps the response will
+            include the marker''s name or code.
+
+
+            I need to make sure the function call is correctly formatted. Let me check
+            the parameters again. The function requires a query and queries array.
+            The user''s query is a single search, so maybe just one query. The queries
+            array can have multiple entries, but since the user didn''t specify, maybe
+            just one. The count can be set to 1 or 100, but the user didn''t specify,
+            so defaulting to 100 might be better.
+
+
+            Putting it all together, the tool call should be web_search with the query
+            set to "native qualification marker" and maybe include other parameters.
+            That should retrieve the necessary information and then allow the user
+            to quote the marker.'
+        summary: []
+        status: completed
+      - type: web_search_call
+        id: ws_infer_01a230cb-d83a-7e53-bc0e-0ada3dba79ed_1
+        status: completed
+        action:
+          type: search
+          query: native qualification marker
+          queries:
+          - native qualification marker
+          sources:
+          - url: https://example.com/qualification
+            title: Qualification marker
+      - type: reasoning
+        id: rs_infer_01a230cc-00f4-7b23-afe3-d717f4627047_0
+        content:
+        - type: reasoning_text
+          text: "Okay, the user asked to search for the native qualification marker\
+            \ and then quote the marker returned by the search. Let me check the tool\
+            \ response.\n\nThe web_search tool returned a result with a link to \"\
+            example.com/qualification\" and a snippet stating \"The native qualification\
+            \ marker is SAPPHIRE.\" The metadata includes the query \"native qualification\
+            \ marker\". \n\nSo, the marker is SAPPHIRE. The user wants to quote it,\
+            \ so I should present that as the answer. I need to make sure to mention\
+            \ the marker's name and confirm that it's the result from the search.\
+            \ No other details are provided, so just stick to the given information.\
+            \ Alright, time to format the response."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230cc-00f4-7b23-afe3-d717f4627047_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: The native qualification marker is **SAPPHIRE**.
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 1432
+        output_tokens: 655
+        total_tokens: 2087
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 612
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: 1
+      service_tier: default
+      tools:
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      tool_choice:
+        type: web_search
+      completed_at: 1796115008
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t9
+  request:
+    method: GET
+    path: /v1/responses/resp_01a230cb-d83a-7e53-bc0e-0acec2e26d53
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230cb-d83a-7e53-bc0e-0acec2e26d53
+      object: response
+      created_at: 1796115008
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230cb-d83a-7e53-bc0e-0ada3dba79ed_0
+        content:
+        - type: reasoning_text
+          text: 'Okay, the user wants to search for the native qualification marker
+            and then quote the marker returned by the search. Let me break this down.
+
+
+            First, I need to figure out what the native qualification marker refers
+            to. From what I know, in some contexts, especially in education or certification,
+            a "native qualification marker" might be a specific label or identifier
+            used to denote a person''s qualifications. For example, in some countries,
+            it could be a code or a name that signifies a person''s status.
+
+
+            Next, the user wants to perform a search for this marker. Since the tools
+            provided include a web_search function, I should use that. The function
+            allows multiple queries, so maybe I can search for different aspects of
+            the marker. The user didn''t specify the exact query, so I''ll need to
+            make sure the search is comprehensive.
+
+
+            I should structure the tool call with the web_search function. The query
+            parameter should be the main search term. Since the user mentioned "native
+            qualification marker," I''ll use that as the query. Also, the parameters
+            like count, freshness, country, etc., can be set to default values unless
+            specified. The user didn''t mention any specific filters, so sticking
+            to basic settings should be okay.
+
+
+            Wait, the user wants to "quote the marker returned by search." So after
+            getting the results, I need to extract the marker from the search results.
+            But the tool''s function is to search, not to extract data. So maybe the
+            web_search function will return the marker''s details, and then I can
+            quote it. But since the tool is for searching, perhaps the response will
+            include the marker''s name or code.
+
+
+            I need to make sure the function call is correctly formatted. Let me check
+            the parameters again. The function requires a query and queries array.
+            The user''s query is a single search, so maybe just one query. The queries
+            array can have multiple entries, but since the user didn''t specify, maybe
+            just one. The count can be set to 1 or 100, but the user didn''t specify,
+            so defaulting to 100 might be better.
+
+
+            Putting it all together, the tool call should be web_search with the query
+            set to "native qualification marker" and maybe include other parameters.
+            That should retrieve the necessary information and then allow the user
+            to quote the marker.'
+        summary: []
+        status: completed
+      - type: web_search_call
+        id: ws_infer_01a230cb-d83a-7e53-bc0e-0ada3dba79ed_1
+        status: completed
+        action:
+          type: search
+          query: native qualification marker
+          queries:
+          - native qualification marker
+          sources:
+          - url: https://example.com/qualification
+            title: Qualification marker
+      - type: reasoning
+        id: rs_infer_01a230cc-00f4-7b23-afe3-d717f4627047_0
+        content:
+        - type: reasoning_text
+          text: "Okay, the user asked to search for the native qualification marker\
+            \ and then quote the marker returned by the search. Let me check the tool\
+            \ response.\n\nThe web_search tool returned a result with a link to \"\
+            example.com/qualification\" and a snippet stating \"The native qualification\
+            \ marker is SAPPHIRE.\" The metadata includes the query \"native qualification\
+            \ marker\". \n\nSo, the marker is SAPPHIRE. The user wants to quote it,\
+            \ so I should present that as the answer. I need to make sure to mention\
+            \ the marker's name and confirm that it's the result from the search.\
+            \ No other details are provided, so just stick to the given information.\
+            \ Alright, time to format the response."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230cc-00f4-7b23-afe3-d717f4627047_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: The native qualification marker is **SAPPHIRE**.
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 1432
+        output_tokens: 655
+        total_tokens: 2087
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 612
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: 1
+      service_tier: default
+      tools:
+      - type: web_search_preview
+        search_context_size: null
+        filters: null
+        user_location: null
+      tool_choice:
+        type: web_search
+      completed_at: 1796115008
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t10
+  request:
+    method: GET
+    path: /v1/responses/resp_01a230cb-d83a-7e53-bc0e-0acec2e26d53/input_items
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a230cc-0d1e-7392-9c15-98a01b489e04
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: Search for the native qualification marker, then quote the marker
+            returned by search.
+      has_more: false
+      first_id: msg_01a230cc-0d1e-7392-9c15-98a01b489e04
+      last_id: msg_01a230cc-0d1e-7392-9c15-98a01b489e04

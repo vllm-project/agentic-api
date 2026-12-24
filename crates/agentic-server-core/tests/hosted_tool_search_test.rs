@@ -6,6 +6,7 @@
 
 mod support;
 
+use agentic_core::test_support::TestContext;
 use agentic_core::types::conversations::ConversationMetadata;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -72,13 +73,8 @@ async fn spawn_llm(responses: Vec<Value>) -> (String, Requests) {
     (format!("http://{address}"), requests)
 }
 
-fn context(llm_url: String) -> Arc<ExecutionContext> {
-    Arc::new(ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ))
+async fn context(llm_url: String) -> Arc<ExecutionContext> {
+    Arc::new(TestContext::new(llm_url).build().await)
 }
 
 fn upstream(id: &str, output: Value) -> Value {
@@ -170,7 +166,7 @@ async fn blocking_search_loads_a_deferred_function_for_the_next_round() {
             &json!("weather in Paris?"),
             &json!([{"type": "tool_search"}, deferred_weather()]),
         ),
-        context(llm_url),
+        context(llm_url).await,
     )
     .await;
 
@@ -233,7 +229,7 @@ async fn blocking_search_with_a_query_and_no_match_returns_an_empty_output() {
             &json!("find a tool"),
             &json!([{"type": "tool_search"}, deferred_weather()]),
         ),
-        context(llm_url),
+        context(llm_url).await,
     )
     .await;
     let items = output(&response);
@@ -281,7 +277,7 @@ async fn query_loads_one_namespace_member_and_its_call_keeps_the_namespace() {
             &json!("time zone of Paris?"),
             &json!([{"type": "tool_search"}, travel()]),
         ),
-        context(llm_url),
+        context(llm_url).await,
     )
     .await;
     let items = output(&response);
@@ -299,7 +295,7 @@ async fn query_loads_one_namespace_member_and_its_call_keeps_the_namespace() {
 
 #[tokio::test]
 async fn validation_matches_the_reference_where_the_gateway_can() {
-    let context = context("http://127.0.0.1:9".to_owned());
+    let context = context("http://127.0.0.1:9".to_owned()).await;
     let error = |input: Value| {
         let context = Arc::clone(&context);
         async move {
@@ -341,31 +337,6 @@ async fn validation_matches_the_reference_where_the_gateway_can() {
         message.contains("deferred MCP servers require hosted tool_search"),
         "{message}"
     );
-
-    // The Responses API fails a deferred MCP tool_choice with a 500. The gateway does not support an MCP
-    // tool_choice at all, deferred or not, and says so with a typed 400 naming the parameter.
-    for deferred in [true, false] {
-        let mut server = json!({"type": "mcp", "server_label": "docs", "server_url": "http://127.0.0.1:9/mcp",
-            "require_approval": "never"});
-        if deferred {
-            server["defer_loading"] = json!(true);
-        }
-        let payload: RequestPayload = serde_json::from_value(json!({"model": "test", "input": "x",
-            "tools": [{"type": "tool_search"}, server, deferred_weather()],
-            "tool_choice": {"type": "mcp", "server_label": "docs", "name": "search"}}))
-        .expect("an MCP tool_choice parses");
-        let Err(error) = Box::pin(ExecuteRequest::new(payload, Arc::clone(&context)).run()).await else {
-            panic!("an MCP tool_choice is rejected")
-        };
-        assert_eq!(error.http_status().as_u16(), 400);
-        let body: Value = serde_json::from_slice(&error.into_response_body()).expect("error body");
-        assert_eq!(
-            body,
-            json!({"error": {"message": "MCP tool_choice is not supported; use `auto`, `required`, or a function `tool_choice` instead",
-                "type": "invalid_request_error", "code": "unsupported_value", "param": "tool_choice"}}),
-            "deferred={deferred}"
-        );
-    }
 }
 
 #[tokio::test]
@@ -373,7 +344,7 @@ async fn parallel_tool_calls_is_allowed_for_hosted_search() {
     let (llm_url, _) = spawn_llm(vec![upstream("up_1", json!([message("ok")]))]).await;
     let mut payload = request(&json!("hi"), &json!([{"type": "tool_search"}, deferred_weather()]));
     payload.parallel_tool_calls = Some(true);
-    let response = run(payload, context(llm_url)).await;
+    let response = run(payload, context(llm_url).await).await;
     assert_eq!(output(&response)[0]["type"], "message");
 }
 
@@ -457,7 +428,7 @@ async fn deferred_mcp_server_is_listed_searched_as_a_namespace_and_called() {
             &json!("echo something"),
             &json!([{"type": "tool_search"}, deferred_mcp(&mcp_url, Some("Echo tools."))]),
         ),
-        context(llm_url),
+        context(llm_url).await,
     )
     .await;
     let items = output(&response);
@@ -526,7 +497,7 @@ async fn stateless_hosted_mcp_search_preserves_loads_and_discovery_across_turns(
             )
             .await;
             // Disabled stores also ensure neither request can depend on durable history or agent-tree state.
-            let context = context(llm_url);
+            let context = context(llm_url).await;
             let mut server = deferred_mcp(&mcp_url, Some("Echo and reverse tools."));
             if stream {
                 server["allowed_tools"] = json!(["echo", "reverse"]);
@@ -602,6 +573,52 @@ async fn stateless_hosted_mcp_search_preserves_loads_and_discovery_across_turns(
     }
 }
 
+/// The Responses API fails an MCP `tool_choice` on a deferred server with a 500. The gateway rejects a selector that
+/// must pick a tool search has not loaded, as it does a deferred function, before any upstream call; an
+/// `allowed_tools` entry in `auto` mode picks no unloaded tool, so the request runs with `tool_choice: "none"`.
+#[tokio::test]
+async fn mcp_tool_choice_on_a_deferred_server_offers_only_loaded_tools() {
+    let (mcp_url, _, _) = spawn_mcp().await;
+    let (llm_url, requests) = spawn_llm(vec![upstream("up_1", json!([message("done")]))]).await;
+    let context = context(llm_url).await;
+    let tools = json!([{"type": "tool_search"}, deferred_mcp(&mcp_url, None)]);
+    let not_loaded = "tool_choice targets a function before its definition is loaded";
+    for (choice, expected) in [
+        (
+            json!({"type": "mcp", "server_label": "stub", "name": "echo"}),
+            not_loaded,
+        ),
+        (json!({"type": "mcp", "server_label": "stub"}), not_loaded),
+        (
+            json!({"type": "allowed_tools", "mode": "required", "tools": [{"type": "mcp", "server_label": "stub"}]}),
+            "tool_choice allowed_tools names no tool the model is offered",
+        ),
+    ] {
+        let mut payload = request(&json!("hi"), &tools);
+        payload.tool_choice = Some(serde_json::from_value(choice.clone()).expect("tool_choice parses"));
+        let Err(error) = Box::pin(ExecuteRequest::new(payload, Arc::clone(&context)).run()).await else {
+            panic!("{choice} is rejected")
+        };
+        assert_eq!(error.http_status().as_u16(), 400, "{choice}");
+        assert!(error.to_string().ends_with(expected), "{choice}: {error}");
+    }
+    assert!(
+        requests.lock().await.is_empty(),
+        "a rejected selector never reaches the upstream"
+    );
+
+    let mut payload = request(&json!("hi"), &tools);
+    payload.tool_choice = Some(
+        serde_json::from_value(
+            json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "mcp", "server_label": "stub"}]}),
+        )
+        .expect("tool_choice parses"),
+    );
+    let response = run(payload, context).await;
+    assert_eq!(output(&response).last().expect("an item")["type"], "message");
+    assert_eq!(requests.lock().await[0]["tool_choice"], "none");
+}
+
 #[tokio::test]
 async fn deferred_mcp_without_description_gets_an_empty_namespace_description() {
     let (mcp_url, _, _) = spawn_mcp().await;
@@ -618,7 +635,7 @@ async fn deferred_mcp_without_description_gets_an_empty_namespace_description() 
             &json!("x"),
             &json!([{"type": "tool_search"}, deferred_mcp(&mcp_url, None)]),
         ),
-        context(llm_url),
+        context(llm_url).await,
     )
     .await;
     let items = output(&response);
@@ -751,7 +768,7 @@ async fn stateless_client_search_exposes_a_partially_loaded_namespace_to_the_mod
                 upstream("up_done", json!([message("Europe/Paris")])),
             ])
             .await;
-            let context = context(llm_url);
+            let context = context(llm_url).await;
             let mut payload = request(&json!("Find the time zone for Paris."), &tools);
             payload.stream = stream;
             payload.multi_agent = multi_agent.then(|| serde_json::from_value(json!({"enabled":true})).unwrap());
@@ -809,7 +826,7 @@ async fn spawn_child_hosted_search_llm() -> (Arc<ExecutionContext>, Requests, Jo
         }),
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let context = context(format!("http://{}", listener.local_addr().unwrap()));
+    let context = context(format!("http://{}", listener.local_addr().unwrap())).await;
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (context, requests, task)
 }
@@ -938,7 +955,7 @@ async fn stateless_tool_search_switches_from_client_to_hosted_mcp_with_full_hist
             upstream("up_hosted_done", json!([message("Hosted MCP complete.")])),
         ])
         .await;
-        let context = context(llm_url);
+        let context = context(llm_url).await;
         let mut payload = request(
             &json!("Discover weather."),
             &json!([
@@ -1021,7 +1038,7 @@ async fn search_does_not_count_toward_max_tool_calls() {
     let payload: RequestPayload = serde_json::from_value(json!({"model": "test", "input": "x", "store": false,
         "max_tool_calls": 1, "tools": [{"type": "tool_search"}, deferred_mcp(&mcp_url, None)]}))
     .expect("request");
-    let response = run(payload, context(llm_url)).await;
+    let response = run(payload, context(llm_url).await).await;
     let kinds: Vec<_> = output(&response)
         .iter()
         .map(|item| item["type"].as_str().unwrap_or_default().to_owned())
@@ -1059,7 +1076,7 @@ async fn unreachable_mcp_server_fails_the_request_like_openai() {
             &json!("weather?"),
             &json!([{"type": "tool_search"}, server, deferred_weather()]),
         );
-        let Err(error) = Box::pin(ExecuteRequest::new(payload, context(llm_url)).run()).await else {
+        let Err(error) = Box::pin(ExecuteRequest::new(payload, context(llm_url).await).run()).await else {
             panic!("a failed MCP listing fails the request")
         };
         assert_eq!(error.http_status().as_u16(), 424, "deferred={deferred}");
@@ -1096,7 +1113,7 @@ async fn allowed_tools_matching_nothing_lists_no_tools_and_completes() {
         } else {
             json!([server])
         };
-        let response = run(request(&json!("weather?"), &tools), context(llm_url.clone())).await;
+        let response = run(request(&json!("weather?"), &tools), context(llm_url.clone()).await).await;
         assert_eq!(response.status, "completed", "deferred={deferred}");
         let items = output(&response);
         assert_eq!(items[0]["type"], "mcp_list_tools");
@@ -1105,7 +1122,7 @@ async fn allowed_tools_matching_nothing_lists_no_tools_and_completes() {
         let mut history = vec![json!({"role":"user", "content":"weather?"})];
         history.extend(items);
         history.push(json!({"role":"user", "content":"continue"}));
-        let followup = run(request(&json!(history), &tools), context(llm_url.clone())).await;
+        let followup = run(request(&json!(history), &tools), context(llm_url.clone()).await).await;
         assert!(output(&followup).iter().all(|item| item["type"] != "mcp_list_tools"));
     }
     let requests = requests.lock().await;
@@ -1163,7 +1180,7 @@ async fn streaming_unreachable_mcp_server_ends_with_error_and_response_failed() 
         &json!([{"type": "tool_search"}, server, deferred_weather()]),
     );
     payload.stream = true;
-    let events = run_streaming(payload, context(llm_url)).await;
+    let events = run_streaming(payload, context(llm_url).await).await;
     let kinds: Vec<_> = events
         .iter()
         .map(|event| event["type"].as_str().unwrap_or_default())
@@ -1310,7 +1327,7 @@ async fn recorded_openai_hosted_transcript_replays_as_input() {
             &replay,
             &json!([{"type": "tool_search", "execution": "server"}, deferred_weather()]),
         ),
-        context(llm_url),
+        context(llm_url).await,
     )
     .await;
     assert_eq!(output(&response)[0]["type"], "message");
@@ -1455,7 +1472,7 @@ async fn streaming_search_has_only_added_and_done_events_in_output_order() {
         &json!([{"type": "tool_search"}, deferred_weather()]),
     );
     payload.stream = true;
-    let events = run_streaming(payload, context(llm_url)).await;
+    let events = run_streaming(payload, context(llm_url).await).await;
 
     let sequence: Vec<_> = events
         .iter()
@@ -1523,12 +1540,15 @@ async fn durable_context_with_conversations(llm_url: String) -> (Arc<ExecutionCo
     );
     let pool = create_pool_with_schema(Some(&url)).await.expect("storage pool");
     let conversations = ConversationStore::new(Arc::clone(&pool));
-    let context = Arc::new(ExecutionContext::new(
-        ConversationHandler::new(conversations.clone()),
-        ResponseHandler::new(ResponseStore::new(pool)),
-        Arc::new(reqwest::Client::new()),
-        llm_url,
-    ));
+    let context = Arc::new(
+        TestContext::new(llm_url)
+            .handlers(
+                ConversationHandler::new(conversations.clone()),
+                ResponseHandler::new(ResponseStore::new(pool)),
+            )
+            .build()
+            .await,
+    );
     (context, conversations)
 }
 
@@ -1658,7 +1678,7 @@ async fn conversation_and_session_continuations_restore_hosted_loads() {
                 if use_session {
                     payload["previous_response_id"] = json!(previous_id);
                 } else {
-                    payload["conversation"] = json!(conversation.conversation_id);
+                    payload["conversation"] = json!(conversation.id);
                 }
                 let payload: RequestPayload = serde_json::from_value(payload).expect("request");
                 let execution = ExecuteRequest::new(payload, Arc::clone(&context));
@@ -1731,7 +1751,7 @@ async fn streaming_items_after_a_search_in_the_same_round_shift_by_its_output() 
     );
     payload.stream = true;
     payload.parallel_tool_calls = Some(true);
-    let events = run_streaming(payload, context(llm_url)).await;
+    let events = run_streaming(payload, context(llm_url).await).await;
 
     assert_eq!(
         item_events(&events),
@@ -1763,7 +1783,7 @@ async fn streaming_two_searches_in_one_round_announce_items_in_output_order() {
     );
     payload.stream = true;
     payload.parallel_tool_calls = Some(true);
-    let events = run_streaming(payload, context(llm_url)).await;
+    let events = run_streaming(payload, context(llm_url).await).await;
 
     assert_eq!(
         item_events(&events),
@@ -1792,7 +1812,7 @@ async fn streaming_search_with_an_eager_mcp_call_in_one_round_keeps_output_order
     );
     payload.stream = true;
     payload.parallel_tool_calls = Some(true);
-    let events = run_streaming(payload, context(llm_url)).await;
+    let events = run_streaming(payload, context(llm_url).await).await;
 
     assert_eq!(
         item_events(&events),
@@ -1820,7 +1840,7 @@ async fn streaming_searches_around_a_client_call_keep_output_order() {
     );
     payload.stream = true;
     payload.parallel_tool_calls = Some(true);
-    let events = run_streaming(payload, context(llm_url)).await;
+    let events = run_streaming(payload, context(llm_url).await).await;
 
     assert_eq!(
         item_events(&events),
@@ -1886,7 +1906,7 @@ async fn assert_search_output_does_not_wait_for_the_gated_call(round_items: Vec<
     );
     payload.stream = true;
     payload.parallel_tool_calls = Some(true);
-    let Either::Right(mut stream) = ExecuteRequest::new(payload, context(llm_url))
+    let Either::Right(mut stream) = ExecuteRequest::new(payload, context(llm_url).await)
         .run()
         .await
         .expect("streaming execution")
@@ -1967,7 +1987,7 @@ async fn async_continuation_after_a_search_keeps_the_call_unqualified_for_the_mo
     .await;
     let response = run(
         request(&json!("weather?"), &json!([{"type": "tool_search"}, weather])),
-        context(llm_url),
+        context(llm_url).await,
     )
     .await;
 
@@ -2016,7 +2036,7 @@ async fn streaming_mcp_search_then_call_numbers_every_item() {
         &json!([{"type": "tool_search"}, deferred_mcp(&mcp_url, None)]),
     );
     payload.stream = true;
-    let events = run_streaming(payload, context(llm_url)).await;
+    let events = run_streaming(payload, context(llm_url).await).await;
     assert_eq!(
         item_events(&events),
         [
@@ -2049,7 +2069,7 @@ async fn operator_configured_server_can_default_to_deferred_with_a_catalog_descr
         mcp_servers: HashMap::from([("stub".to_owned(), entry)]),
         ..ToolRuntimeConfig::default()
     };
-    let mut context = (*context(llm_url)).clone();
+    let mut context = (*context(llm_url).await).clone();
     context.gateway_executors =
         GatewayExecutors::from_config(Arc::new(reqwest::Client::new()), &config).expect("gateway executors");
     // The request names the configured server without deferring it itself.
@@ -2145,12 +2165,12 @@ async fn multi_agent_stores_the_hosted_pair_once() {
         .expect("conversation");
     let payload: RequestPayload = serde_json::from_value(json!({
         "model": "test", "input": "weather?", "store": true, "multi_agent": {"enabled": true},
-        "conversation": conversation.conversation_id, "tools": [{"type": "tool_search"}, deferred_weather()]
+        "conversation": conversation.id, "tools": [{"type": "tool_search"}, deferred_weather()]
     }))
     .expect("request");
     run(payload, Arc::clone(&context)).await;
     let items = conversations
-        .rehydrate(&conversation.conversation_id)
+        .rehydrate(&conversation.id)
         .await
         .expect("conversation items");
     let kinds: Vec<_> = items
@@ -2185,7 +2205,7 @@ async fn tool_choice_cannot_force_an_unloaded_mcp_tool() {
         "tool_choice": {"type": "function", "name": "mcp__stub__echo"}
     }))
     .expect("request");
-    let Err(error) = Box::pin(ExecuteRequest::new(payload, context(llm_url)).run()).await else {
+    let Err(error) = Box::pin(ExecuteRequest::new(payload, context(llm_url).await).run()).await else {
         panic!("an unloaded MCP tool cannot be forced")
     };
     assert_eq!(error.http_status().as_u16(), 400);
@@ -2368,7 +2388,7 @@ async fn two_searches_in_one_round_each_get_a_call_and_output() {
         &json!([{"type": "tool_search"}, deferred_weather(), travel()]),
     );
     payload.parallel_tool_calls = Some(true);
-    let response = run(payload, context(llm_url)).await;
+    let response = run(payload, context(llm_url).await).await;
     let ids: Vec<_> = output(&response)
         .iter()
         .map(|item| item["id"].as_str().unwrap_or_default().to_owned())
@@ -2395,7 +2415,10 @@ async fn replayed_hosted_history_allows_parallel_tool_calls_without_a_declaratio
         ]
     }))
     .expect("request");
-    assert_eq!(output(&run(payload, context(llm_url)).await)[0]["type"], "message");
+    assert_eq!(
+        output(&run(payload, context(llm_url).await).await)[0]["type"],
+        "message"
+    );
 }
 
 /// The model cannot call a deferred MCP tool before a search loads it: the response fails and the MCP server never
@@ -2407,13 +2430,13 @@ async fn an_unloaded_deferred_mcp_tool_is_never_called() {
     let tools = json!([{"type": "tool_search"}, deferred_mcp(&mcp_url, None)]);
 
     let (llm_url, _) = spawn_llm(vec![upstream("up_1", json!([echo.clone()]))]).await;
-    let blocking = Box::pin(ExecuteRequest::new(request(&json!("echo"), &tools), context(llm_url)).run()).await;
+    let blocking = Box::pin(ExecuteRequest::new(request(&json!("echo"), &tools), context(llm_url).await).run()).await;
     assert!(blocking.is_err(), "the unloaded call fails the response");
 
     let (llm_url, _) = spawn_streaming_llm(vec![sse("up_1", &[echo])]).await;
     let mut streaming = request(&json!("echo"), &tools);
     streaming.stream = true;
-    let events = run_streaming(streaming, context(llm_url)).await;
+    let events = run_streaming(streaming, context(llm_url).await).await;
     let last = events.last().expect("a terminal event");
     assert_eq!(last["type"], "response.failed", "{last}");
 
@@ -2429,7 +2452,8 @@ async fn malformed_hosted_search_arguments_keep_their_blocking_and_streaming_ans
     let tools = json!([{"type": "tool_search"}, deferred_weather()]);
 
     let (llm_url, _) = spawn_llm(vec![upstream("up_1", json!([malformed.clone()]))]).await;
-    let blocking = Box::pin(ExecuteRequest::new(request(&json!("weather?"), &tools), context(llm_url)).run()).await;
+    let blocking =
+        Box::pin(ExecuteRequest::new(request(&json!("weather?"), &tools), context(llm_url).await).run()).await;
     assert!(blocking.is_err(), "blocking validation refuses the call");
 
     let (llm_url, _) = spawn_streaming_llm(vec![
@@ -2439,7 +2463,7 @@ async fn malformed_hosted_search_arguments_keep_their_blocking_and_streaming_ans
     .await;
     let mut streaming = request(&json!("weather?"), &tools);
     streaming.stream = true;
-    let events = run_streaming(streaming, context(llm_url)).await;
+    let events = run_streaming(streaming, context(llm_url).await).await;
     let last = events.last().expect("a terminal event");
     assert_eq!(last["type"], "response.completed", "{last}");
     let search_output = events

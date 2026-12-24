@@ -71,7 +71,7 @@ impl Upstream {
 async fn embeddings_request_and_response_are_forwarded_unchanged() {
     let upstream = Upstream::new(StatusCode::OK, UPSTREAM_EMBEDDINGS);
     let (upstream_url, _upstream) = upstream.spawn().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&upstream_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&upstream_url)).await).await;
     let request = r#"{"model":"m",  "input":["hi"],"encoding_format":"float","unknown_request_field":7}"#;
 
     let response = reqwest::Client::new()
@@ -92,7 +92,7 @@ async fn embeddings_request_and_response_are_forwarded_unchanged() {
 async fn upstream_errors_are_forwarded_unchanged() {
     let upstream = Upstream::new(StatusCode::BAD_REQUEST, UPSTREAM_ERROR);
     let (upstream_url, _upstream) = upstream.spawn().await;
-    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&upstream_url))).await;
+    let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&upstream_url)).await).await;
 
     let response = reqwest::Client::new()
         .post(format!("{gateway_url}/v1/embeddings"))
@@ -110,7 +110,8 @@ async fn upstream_errors_are_forwarded_unchanged() {
 async fn oversized_body_is_rejected_before_the_upstream_is_called() {
     let upstream = Upstream::new(StatusCode::OK, UPSTREAM_EMBEDDINGS);
     let (upstream_url, _upstream) = upstream.spawn().await;
-    let state = test_state_with_max_request_body_size(&test_config(&upstream_url), NonZeroUsize::new(64).unwrap());
+    let state =
+        test_state_with_max_request_body_size(&test_config(&upstream_url), NonZeroUsize::new(64).unwrap()).await;
     let (gateway_url, _gateway) = spawn_gateway(state).await;
 
     let response = reqwest::Client::new()

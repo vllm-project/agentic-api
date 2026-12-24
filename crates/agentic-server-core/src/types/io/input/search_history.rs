@@ -18,11 +18,9 @@ use super::{
 };
 use crate::types::event::MessageStatus;
 use crate::types::io::{AgentAttribution, InOutItem, OutputItem};
+use crate::types::tools::names::TOOL_SEARCH_NAME;
 use crate::types::tools::{FunctionToolParam, ResponsesTool, ToolSearchExecution, ToolSearchStatus};
 use crate::utils::common::serialize_to_string;
-
-/// The function the model calls to search; see `tool::tool_search`.
-pub(crate) const TOOL_SEARCH_NAME: &str = "tool_search";
 
 /// The model-facing text of a hosted search that loaded nothing. It says why, so a model does
 /// not keep repeating a filter that matches nothing or a path it has already loaded.
@@ -262,6 +260,7 @@ impl ResponsesInput {
                 | ResponsesTool::FileSearch(_)
                 | ResponsesTool::CodeInterpreter(_)
                 | ResponsesTool::Shell(_)
+                | ResponsesTool::Computer(_)
                 | ResponsesTool::Custom(_)
                 | ResponsesTool::Unknown => None,
             })
@@ -337,6 +336,7 @@ fn canonical_search_output(tools: &[ResponsesTool]) -> String {
             | ResponsesTool::FileSearch(_)
             | ResponsesTool::CodeInterpreter(_)
             | ResponsesTool::Shell(_)
+            | ResponsesTool::Computer(_)
             | ResponsesTool::Custom(_)
             | ResponsesTool::Unknown => None,
         })

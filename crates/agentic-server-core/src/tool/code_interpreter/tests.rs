@@ -2,6 +2,7 @@
 mod multi_agent;
 
 use super::*;
+use crate::test_support::TestContext;
 
 #[test]
 fn normalizes_to_a_closed_function_contract() {
@@ -191,7 +192,7 @@ impl CodeInterpreterProvider for RecordedInterpreter {
 )]
 async fn recorded_hosted_steering_drains_real_interpreter_before_successor() {
     use crate::executor::session::SteeringQueue;
-    use crate::executor::{ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler, ResponseSession};
+    use crate::executor::{ConversationHandler, ExecuteRequest, ResponseHandler, ResponseSession};
     use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
     use crate::tool::GatewayExecutors;
     use crate::types::io::ToolChoice;
@@ -369,12 +370,13 @@ async fn recorded_hosted_steering_drains_real_interpreter_before_successor() {
             axum::serve(listener, app).await.unwrap();
         });
         let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-        let mut exec = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(pool.clone())),
-            ResponseHandler::new(ResponseStore::new(pool.clone())),
-            Arc::new(reqwest::Client::new()),
-            url,
-        );
+        let mut exec = TestContext::new(url)
+            .handlers(
+                ConversationHandler::new(ConversationStore::new(pool.clone())),
+                ResponseHandler::new(ResponseStore::new(pool.clone())),
+            )
+            .build()
+            .await;
         exec.gateway_executors = GatewayExecutors::with_code_interpreter(interpreter);
         let exec = Arc::new(exec);
         let session = ResponseSession::new(NonZeroUsize::new(1024).unwrap(), NonZeroUsize::new(4_000_000).unwrap());

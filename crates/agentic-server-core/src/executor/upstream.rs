@@ -11,8 +11,8 @@ use crate::executor::relay::StreamRelay;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::translate::TranslationContext;
-use crate::tool::{ToolRegistry, ToolSearchState};
-use crate::types::io::{InputItem, InputMessage, MultiAgentAction};
+use crate::tool::{McpDiscoveryState, ToolRegistry, ToolSearchState};
+use crate::types::io::{AllowedTool, InputItem, InputMessage, MultiAgentAction, ToolChoice};
 use crate::types::request_response::{ResponsePayload, UpstreamRequest, UpstreamTool};
 use crate::utils::common::serialized_size_up_to;
 use std::sync::Arc;
@@ -77,6 +77,8 @@ pub async fn upstream_request(
     guidance: Option<&InputMessage>,
     withheld: Option<&ToolRegistry>,
 ) -> ExecutorResult<String> {
+    // The split (llm-d) flow lowers here without the executor's preparation or MCP discovery.
+    ctx.validate_function_tool_choice(McpDiscoveryState::Discovered)?;
     encode_request(&model_request(exec_ctx, ctx, stream, guidance, withheld).await?)
 }
 
@@ -111,6 +113,9 @@ async fn model_request<'a>(
         }
         tools.extend(collaboration::tools());
     }
+    if withheld.is_some() {
+        keep_offered_tool_choice(&mut request);
+    }
     if let Some(guidance) = guidance {
         request.input.to_mut().push(InputItem::Message(guidance.clone()));
     }
@@ -121,6 +126,33 @@ async fn model_request<'a>(
         )));
     }
     Ok(request)
+}
+
+/// Narrows an `allowed_tools` selector to the functions the request still offers once withheld gateway tools are
+/// removed: `none` when it allows none of them, and no selector when the request offers no tools.
+fn keep_offered_tool_choice(request: &mut UpstreamRequest<'_>) {
+    let Some(ToolChoice::AllowedTools { tools: allowed, .. }) = request.tool_choice.as_mut() else {
+        return;
+    };
+    let Some(offered) = request.tools.as_deref() else {
+        request.tool_choice = None;
+        return;
+    };
+    allowed.retain(|entry| match entry {
+        AllowedTool::Function { name } => offered
+            .iter()
+            .any(|UpstreamTool::Function(function)| function.name == name.as_str()),
+        // Lowering already turned custom, built-in and MCP entries into function entries. An unknown entry type is
+        // forwarded as sent, as on the first round; the gateway does not know which tool it names.
+        AllowedTool::Custom { .. }
+        | AllowedTool::BuiltIn(_)
+        | AllowedTool::Mcp { .. }
+        | AllowedTool::ImageGeneration
+        | AllowedTool::Other(_) => true,
+    });
+    if allowed.is_empty() {
+        request.tool_choice = Some(ToolChoice::None);
+    }
 }
 
 /// The model request for the pipeline's next round, once its request is prepared. The future borrows the request
@@ -279,12 +311,15 @@ async fn fetch_direct_payload(
 pub(super) mod tests {
 
     use super::*;
+    use crate::config::DEFAULT_MAX_RETAINED_RESPONSE_BYTES;
     use crate::events::SseLine;
     use crate::executor::error::ResourceLimit;
-    use crate::executor::modes::{ConversationHandler, FileHandler, ResponseHandler};
+    use crate::executor::modes::FileHandler;
     use crate::executor::pipeline::RoundIngestion;
     use crate::executor::relay::RelayLimits;
-    use crate::storage::{ConversationStore, ResponseStore, create_pool_with_schema};
+    use crate::executor::response_budget::test_support::test_budget;
+    use crate::storage::create_pool_with_schema;
+    use crate::test_support::TestContext;
     use crate::tool::file_search::FileSearchService;
     use crate::types::file_search::FileSearchConfig;
     use crate::types::io::ResponsesInput;
@@ -293,7 +328,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn agent_guidance_is_last_and_never_mutates_canonical_history() {
-        let exec_ctx = execution_context();
+        let exec_ctx = execution_context().await;
         let mut ctx = request_context();
         ctx.enriched_request.instructions = Some("caller instructions".into());
         ctx.enriched_request.input = serde_json::from_value(serde_json::json!([
@@ -354,7 +389,7 @@ pub(super) mod tests {
         assert_eq!(context.tool_type("raw_echo"), ToolType::Custom);
         assert_eq!(context.tool_type("tool_search"), ToolType::ToolSearch);
         assert_eq!(context.tool_type("unknown"), ToolType::Function);
-        let mut pipeline = RoundIngestion::new("resp_1".to_owned(), None, Validation::Lenient, context, None);
+        let mut pipeline = RoundIngestion::new(Validation::Lenient, context, None);
         let line = format!(
             "data: {}",
             serde_json::json!({
@@ -391,7 +426,7 @@ pub(super) mod tests {
         let json_context = translation_context(&registry, &agent);
         drop(registry);
 
-        let mut ingestion = RoundIngestion::new("resp_1".to_owned(), None, Validation::Lenient, stream_context, None);
+        let mut ingestion = RoundIngestion::new(Validation::Lenient, stream_context, None);
         let created = serde_json::json!({"type":"response.created","response":{
             "id":"upstream","status":"in_progress","tools":[],
             "tool_choice":{"type":"function","name":"raw_echo"}
@@ -419,7 +454,7 @@ pub(super) mod tests {
         let translated = ingestion.push(SseLine::parse(&format!("data: {done}"))).unwrap();
         assert_eq!(translated.frames[0].wire.rest["item"]["namespace"], "travel");
         assert_eq!(translated.frames[0].wire.rest["item"]["name"], "timezone");
-        let stream_payload = ingestion.finish("test", None, None).unwrap();
+        let stream_payload = ingestion.finish("test", None).unwrap();
         let body = serde_json::json!({"id":"upstream","status":"completed","output":[item]}).to_string();
         let json_payload = agent
             .run_with_json_body(&body, Validation::Lenient, json_context, None)
@@ -470,7 +505,7 @@ pub(super) mod tests {
         let lowered = serde_json::json!([
             {"type":"function","name":"web_search","parameters":{"type":"object","properties":{"query":{"type":"string"}}}}
         ]);
-        let mut ingestion = RoundIngestion::new("resp_1".to_owned(), None, Validation::Lenient, stream_context, None);
+        let mut ingestion = RoundIngestion::new(Validation::Lenient, stream_context, None);
         for frame in [
             serde_json::json!({"type":"response.created","response":{
                 "id":"upstream","status":"in_progress","tools":lowered,"tool_choice":"auto"
@@ -555,7 +590,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn code_interpreter_and_mcp_declarations_stay_public_without_internal_fields() {
-        let exec_ctx = execution_context();
+        let exec_ctx = execution_context().await;
         let (request, public_tools) = code_interpreter_and_mcp_request();
 
         // Inference keeps the lowered function schemas, and never carries request-scoped
@@ -592,7 +627,7 @@ pub(super) mod tests {
             {"type":"function","name":"code_interpreter","parameters":{"type":"object"}},
             {"type":"function","name":"mcp__weather__forecast","parameters":{"type":"object"}}
         ]);
-        let mut ingestion = RoundIngestion::new("resp_1".to_owned(), None, Validation::Lenient, stream_context, None);
+        let mut ingestion = RoundIngestion::new(Validation::Lenient, stream_context, None);
         for frame in [
             serde_json::json!({"type":"response.created","response":{
                 "id":"upstream","status":"in_progress","tools":lowered,"tool_choice":"auto"
@@ -634,13 +669,8 @@ pub(super) mod tests {
         );
     }
 
-    fn execution_context() -> ExecutionContext {
-        ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::new()),
-            "http://localhost:8000".to_owned(),
-        )
+    async fn execution_context() -> ExecutionContext {
+        TestContext::new("http://localhost:8000").build().await
     }
 
     pub(in crate::executor) fn request_context() -> RequestContext {
@@ -665,12 +695,12 @@ pub(super) mod tests {
 
     #[test]
     fn executor_response_budget_is_shared_across_rounds() {
-        let budget = ExecutorResponseBudget::new();
+        let budget = test_budget();
         budget
-            .consume(crate::executor::response_budget::MAX_EXECUTOR_RESPONSE_BYTES / 2)
+            .consume(DEFAULT_MAX_RETAINED_RESPONSE_BYTES / 2)
             .expect("first round should fit");
         budget
-            .consume(crate::executor::response_budget::MAX_EXECUTOR_RESPONSE_BYTES / 2)
+            .consume(DEFAULT_MAX_RETAINED_RESPONSE_BYTES / 2)
             .expect("second round should consume the budget");
         let error = budget.consume(1).expect_err("next round must exceed shared budget");
         assert!(matches!(
@@ -701,12 +731,10 @@ pub(super) mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        let context = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()),
-            format!("http://{address}"),
-        );
+        let context = TestContext::new(format!("http://{address}"))
+            .client(Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()))
+            .build()
+            .await;
         (context, server)
     }
 
@@ -731,11 +759,11 @@ pub(super) mod tests {
             StreamRelay::client(sender, RelayLimits::default()),
             None,
         );
-        let live = fetch_stream_payload(&mut live_agent, &exec_ctx, &registry, 0, &ExecutorResponseBudget::new())
+        let live = fetch_stream_payload(&mut live_agent, &exec_ctx, &registry, 0, &test_budget())
             .await
             .unwrap();
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
-        let collected = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &ExecutorResponseBudget::new())
+        let collected = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &test_budget())
             .await
             .unwrap();
         server.abort();
@@ -791,7 +819,7 @@ pub(super) mod tests {
                     StreamRelay::detached()
                 };
                 let mut agent = AgentPipeline::new(request_context(), None, relay, None);
-                let error = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &ExecutorResponseBudget::new())
+                let error = fetch_stream_payload(&mut agent, &exec_ctx, &registry, 0, &test_budget())
                     .await
                     .expect_err("translation must reject the stream");
                 assert!(error.to_string().contains(expected_error), "{error}");
@@ -861,12 +889,10 @@ pub(super) mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()),
-            format!("http://{address}"),
-        );
+        let exec_ctx = TestContext::new(format!("http://{address}"))
+            .client(Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()))
+            .build()
+            .await;
         let budget = ExecutorResponseBudget::with_limit(500 * 1024);
 
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
@@ -1057,15 +1083,9 @@ pub(super) mod tests {
         let (sender, mut receiver) = tokio::sync::mpsc::channel(128);
         let limits = RelayLimits::with_event_bytes(exec_ctx.responses_config.max_stream_event_bytes);
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::client(sender, limits), None);
-        let result = fetch_stream_payload(
-            &mut agent,
-            &exec_ctx,
-            &ToolRegistry::default(),
-            0,
-            &ExecutorResponseBudget::new(),
-        )
-        .await
-        .expect("2 MiB stream should succeed under default config");
+        let result = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &test_budget())
+            .await
+            .expect("2 MiB stream should succeed under default config");
         server.abort();
         assert_eq!(result.output.len(), 1);
         let mut saw_output_item_done = false;
@@ -1316,24 +1336,16 @@ pub(super) mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let mut exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()),
-            format!("http://{address}"),
-        );
+        let mut exec_ctx = TestContext::new(format!("http://{address}"))
+            .client(Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()))
+            .build()
+            .await;
         exec_ctx.responses_config.max_upstream_sse_line_bytes = 500;
 
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
-        let error = fetch_stream_payload(
-            &mut agent,
-            &exec_ctx,
-            &ToolRegistry::default(),
-            0,
-            &ExecutorResponseBudget::new(),
-        )
-        .await
-        .expect_err("line exceeding max_upstream_sse_line_bytes must fail");
+        let error = fetch_stream_payload(&mut agent, &exec_ctx, &ToolRegistry::default(), 0, &test_budget())
+            .await
+            .expect_err("line exceeding max_upstream_sse_line_bytes must fail");
         assert!(matches!(
             error,
             ExecutorError::ResourceLimitExceeded {
@@ -1360,12 +1372,10 @@ pub(super) mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();
         });
-        let mut exec_ctx = ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::disabled()),
-            ResponseHandler::new(ResponseStore::disabled()),
-            Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()),
-            format!("http://{address}"),
-        );
+        let mut exec_ctx = TestContext::new(format!("http://{address}"))
+            .client(Arc::new(reqwest::Client::builder().no_proxy().build().unwrap()))
+            .build()
+            .await;
         exec_ctx.responses_config.max_upstream_json_bytes = 1000;
 
         let mut agent = AgentPipeline::new(request_context(), None, StreamRelay::detached(), None);
@@ -1397,7 +1407,7 @@ pub(super) mod tests {
             .await
             .unwrap();
 
-        let mut exec_ctx = execution_context();
+        let mut exec_ctx = execution_context().await;
         exec_ctx.file_handler = FileHandler::new(service);
         let mut ctx = request_context();
         ctx.enriched_request.input = serde_json::from_value(serde_json::json!([

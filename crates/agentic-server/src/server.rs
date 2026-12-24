@@ -85,9 +85,6 @@ async fn build_state(
         readiness_tracker: ReadinessTracker::default(),
         shutdown_token,
         websocket_tracker: WebSocketTracker::default(),
-        llm_api_base: config.llm_api_base.clone(),
-        skip_llm_ready_check: config.skip_llm_ready_check,
-        openai_api_key: config.openai_api_key.clone(),
         max_request_body_size,
     })
 }
@@ -106,15 +103,17 @@ async fn serve_gateway(
     };
     let shutdown_token = state.shutdown_token.clone();
     let websocket_tracker = state.websocket_tracker.clone();
-    let messages_threads = state.exec_ctx.messages_threads.clone();
+    let messages_threads = state.exec_ctx.messages.threads.clone();
     let shutdown_on_error = shutdown_token.clone();
     let cleanup_service = state.exec_ctx.file_handler.service().cloned();
+    let background_jobs = state.exec_ctx.background_jobs().clone();
+    let agent_sessions = state.exec_ctx.agent_sessions.clone();
     let router = build_router_with_auth(state, &server_config, authenticator);
     let listener = TcpListener::bind(&addr).await?;
     let addr = listener.local_addr()?;
     info!("gateway listening on {addr}");
     let mut cleanup_workers = JoinSet::new();
-    if let Some(service) = cleanup_service {
+    if let Ok(service) = cleanup_service {
         let cleanup_shutdown = shutdown_token.clone();
         cleanup_workers.spawn(async move {
             let mut interval = tokio::time::interval_at(
@@ -139,8 +138,15 @@ async fn serve_gateway(
         gateway_listener(listener),
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async move {
-        shutdown_token.cancelled().await;
+    .with_graceful_shutdown({
+        let background_jobs = background_jobs.clone();
+        let agent_sessions = agent_sessions.clone();
+        async move {
+            shutdown_token.cancelled().await;
+            // Stop admitting and stop running jobs while connections drain.
+            background_jobs.begin_shutdown();
+            agent_sessions.begin_shutdown();
+        }
     })
     .into_future();
     tokio::pin!(server);
@@ -172,6 +178,9 @@ async fn serve_gateway(
     }
     websocket_tracker.wait_until_idle().await;
     messages_threads.shutdown().await;
+    // Each stopped job records its row `failed` within the drain timeout.
+    background_jobs.shutdown().await;
+    agent_sessions.shutdown().await;
     result?;
     Ok(())
 }

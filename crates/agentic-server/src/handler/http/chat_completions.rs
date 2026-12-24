@@ -6,6 +6,7 @@
 //! so both paths are forwarded to `{llm_api_base}` verbatim: no translation, no
 //! state, no gateway tool loop. Streaming responses are relayed as they arrive.
 
+use agentic_core::executor::telemetry::Api;
 use axum::extract::{Request, State};
 use axum::response::Response;
 
@@ -25,7 +26,7 @@ use crate::app::AppState;
     tag = "chat",
 ))]
 pub async fn chat_completions(State(state): State<AppState>, req: Request) -> Response {
-    passthrough(&state, req, "/v1/chat/completions").await
+    passthrough(&state, req, "/v1/chat/completions", Api::ChatCompletions).await
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -41,5 +42,5 @@ pub async fn chat_completions(State(state): State<AppState>, req: Request) -> Re
     tag = "chat",
 ))]
 pub async fn completions(State(state): State<AppState>, req: Request) -> Response {
-    passthrough(&state, req, "/v1/completions").await
+    passthrough(&state, req, "/v1/completions", Api::Completions).await
 }

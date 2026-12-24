@@ -21,6 +21,7 @@ impl RetainedSize for ActiveItem {
                 .as_ref()
                 .map_or(RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedSize::retained_bytes),
             Self::ToolSearchCall { item } => item.retained_bytes(),
+            Self::ComputerCall { item } => item.retained_bytes(),
             Self::WebSearchCall { item } => item
                 .as_ref()
                 .map_or(RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedSize::retained_bytes),

@@ -85,8 +85,9 @@ vllm serve Qwen/Qwen3-30B-A3B-FP8 \
 ```
 
 The second `--served-model-name` entry publishes a slash-free alias alongside the canonical name. Direct API calls
-work with either, but `agentic run claude` (0.4.0+) rejects model names containing `/`, so testing the deployment
-with the [harness CLI](../guides/harness-cli-testing.md) needs the alias.
+work with either. `agentic run claude` accepts a canonical model ID containing `/` and passes it through unchanged;
+use `--model` with the full ID you want to test. The [harness CLI guide](../guides/harness-cli-testing.md) explains
+how to override the default model for a harness session.
 
 The `--host 0.0.0.0` setting matters because the vLLM process must accept traffic
 from the Docker network.
@@ -462,6 +463,9 @@ Keenable works with `value: keenable` and needs no Secret: without `KEENABLE_API
 public endpoint (default host `https://api.keenable.ai`). Add a `KEENABLE_API_KEY` variable from a secret to use the
 keyed endpoint.
 
+Sofya works like Tavily and Serply with `value: sofya`, a `SOFYA_API_KEY` variable read from a `sofya-api-key` secret
+key, and the default endpoint `https://sofya.co`.
+
 To avoid a search vendor account altogether, point the gateway at a self-hosted
 [SearXNG](https://docs.searxng.org/) Service instead. The gateway only talks to that
 instance; SearXNG forwards queries to the engines enabled in its `settings.yml`, so an
@@ -504,7 +508,8 @@ defaults, and the variables that change them:
               value: "20"
 ```
 
-The same settings live under `[web_fetch]` in `config.toml`; the README describes the
+The same settings live under `[web_fetch]` in `config.toml`; the
+[Messages server tools guide](../guides/messages-server-tools.md) describes the
 per-request contract (`max_uses`, domain filters, `max_content_tokens`, error codes).
 
 ## Optional: deploy with llm-d

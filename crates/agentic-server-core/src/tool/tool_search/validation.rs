@@ -1,8 +1,8 @@
-use super::TOOL_SEARCH_NAME;
 use crate::tool::ToolError;
 use crate::tool::declaration::responses_declarations;
 use crate::types::io::{InOutItem, InputItem, ResponsesInput};
 use crate::types::request_response::RequestPayload;
+use crate::types::tools::names::TOOL_SEARCH_NAME;
 use crate::types::tools::{CodexNamespaceMember, ResponsesTool, ToolSearchExecution};
 
 pub(super) fn validate_tool_search_request(
@@ -52,10 +52,7 @@ pub(super) fn validate_tool_search_request(
     Ok(true)
 }
 
-pub(super) fn request_contains_tool_search_state<T: ?Sized, C>(
-    request: &RequestPayload<T, C>,
-    input: &ResponsesInput,
-) -> bool {
+fn request_contains_tool_search_state(request: &RequestPayload, input: &ResponsesInput) -> bool {
     input_contains_tool_search_state(input)
         || request
             .tools
@@ -91,6 +88,7 @@ pub(super) fn tool_has_deferred_definition(tool: &ResponsesTool) -> bool {
         | ResponsesTool::FileSearch(_)
         | ResponsesTool::CodeInterpreter(_)
         | ResponsesTool::Shell(_)
+        | ResponsesTool::Computer(_)
         | ResponsesTool::Unknown => false,
     }
 }
@@ -122,6 +120,7 @@ pub(super) fn has_reserved_tool_search_name(tool: &ResponsesTool) -> bool {
         | ResponsesTool::FileSearch(_)
         | ResponsesTool::CodeInterpreter(_)
         | ResponsesTool::Shell(_)
+        | ResponsesTool::Computer(_)
         | ResponsesTool::Unknown => false,
     }
 }

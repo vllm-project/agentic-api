@@ -6,6 +6,18 @@ configuration, or set `DATABASE_URL`/`--db-url` to select a different database.
 
 ## Direct inference in source builds
 
+The direct backend calls vLLM EngineCore through the shared Rust frontend instead
+of sending inference HTTP requests. It reuses the Responses executor's history,
+tools, streaming, persistence, and compaction; clients still connect to the
+gateway's HTTP/SSE or WebSocket endpoints. The HTTP backend remains available for
+separately served vLLM or other compatible inference servers.
+
+| Launcher | Inference path |
+| --- | --- |
+| `agentic serve --upstream URL` / `agentic run codex --upstream URL` | HTTP upstream |
+| `agentic serve` / `agentic run codex` without `--upstream` | Direct vLLM via `agentic-server-native` and `model.config` |
+| `agentic-api serve --model MODEL` | Python launcher's existing managed HTTP mode |
+
 `agentic serve` and `agentic run codex` select HTTP when `--upstream URL` is supplied. Without it, they start
 `agentic-server-native`, which loads `$AGENTIC_API_HOME/model.config` (default `~/.agentic-api/model.config`) and
 owns a headless vLLM engine. An inherited `LLM_API_BASE` or a saved `config.toml` upstream URL does not change that
@@ -63,6 +75,24 @@ A permanent engine/frontend health failure drains the gateway and stops the owne
 Messages, return 501; use `--upstream` for Claude Code. If `OPENAI_API_KEY` is configured without OIDC, direct
 mode validates it locally on protected routes. A live GPU/model test remains required before serving qualification.
 
+In direct mode, `[models."<served-model-id>"]` settings are restricted by the native adapter's supported profile.
+The catalog advertises text input only; configuration cannot enable logprobs, prompt-cache options/retention or
+service tiers other than `auto` and `default`. Sampling and reasoning restrictions still apply. Unsupported settings
+are rejected by shared admission before history lookup or inference, including `prompt_cache_retention`.
+
+For structured Responses output, set `text.format` to `{"type":"json_object"}` or supply a
+`json_schema` format with a `name` and `schema`. The managed Rust frontend uses XGrammar.
+Each request selects its own format, including turns continued with `previous_response_id`.
+
+Native Responses requests can also use vLLM's `stop` (a nonempty string or a list of nonempty strings)
+and `stop_token_ids` (IDs in the served model's vocabulary). The default limits are four stop strings and
+128 distinct token IDs, configurable through `VLLM_MAX_STOP_STRINGS` and `VLLM_MAX_STOP_TOKEN_IDS`.
+A match ends generation with status `completed`. Set `include_stop_str_in_output: true` to include the matched
+text or the decoded stop token in the answer. Special tokens follow the model's decoding rules.
+Each continuation selects its own stop conditions.
+If native inference rejects a stop field before the first streaming event, the gateway returns HTTP 400
+with the field name in `error.param`.
+
 ## Gateway settings
 
 On startup, Agentic API creates `~/.agentic-api` and loads `~/.agentic-api/config.toml` when that file exists. On the
@@ -78,12 +108,12 @@ llm_api_base = "http://127.0.0.1:5050"
 # database_url = "postgresql://agentic-api@localhost/agentic_api"
 
 [web_search]
-# Search backend for the gateway-owned web_search tool: "you" (default), "brave", "tavily", "serply", "keenable", or "searxng".
+# Search backend for the gateway-owned web_search tool: "you" (default), "brave", "tavily", "serply", "keenable", "sofya", or "searxng".
 provider = "you"
 base_url = "https://ydc-index.io"
 api_key_env = "YOU_API_KEY"
 # Concurrent provider requests inside one batched web-search call; unset uses
-# the provider default (Brave: 1; You.com, Tavily, Serply, Keenable and SearXNG: max_concurrent_gateway_calls).
+# the provider default (Brave: 1; You.com, Tavily, Serply, Keenable, Sofya and SearXNG: max_concurrent_gateway_calls).
 # max_concurrent_queries = 1
 
 [web_fetch]
@@ -129,6 +159,11 @@ max_upstream_sse_line_bytes = 16777216
 # Defaults to 16 MiB (16777216).
 max_stream_event_bytes = 16777216
 
+# HTTP background responses: per-instance running and waiting job limits.
+background_max_concurrent = 16
+background_max_queued = 64
+background_timeout_seconds = 1800
+
 [models."Qwen/Qwen3-VL-8B-Instruct"]
 # Input modalities to advertise for this served model ID.
 # Accepted values are "text" and "text" + "image"; text is always required.
@@ -164,15 +199,21 @@ capability metadata needs this override. An explicit `["text"]` wins over upstre
 to text. Unknown modality names, empty lists, duplicates, and image-only lists are rejected at startup with the
 offending file and line.
 
+An explicit text-only override also rejects submitted image content in Responses messages and client tool outputs
+before history lookup or inference. Unconfigured models keep upstream-owned input admission; the catalog's text-only
+fallback does not impose a request restriction. Native inference always supplies the explicit text-only override
+and still rejects unsupported media when converting resolved history.
+
 This matters because Codex reads its local model catalog and strips image content from a request before sending it
 when the catalog says the model is text-only, so a missing override blocks image input even against a vision-capable
 upstream.
 
 `supported_reasoning_levels` lists the reasoning effort levels Codex offers and Responses requests may explicitly
-select for that served model, in catalog order. Levels use the shared vocabulary (`none`, `minimal`, `low`, `medium`,
-`high`, `xhigh`, and `max`); unknown names, empty lists, and repeated levels are rejected at startup. Each level's
-Codex-facing description comes from a fixed table. Without this setting, the catalog displays `["low", "medium",
-"high"]`, but that fallback does not restrict requests.
+select for that served model, in catalog order. These are the accepted configuration names from the shared vocabulary
+(`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`); they are not a promise that every served model
+supports every name. Select only the levels the served model and its chat template support. Unknown names, empty
+lists, and repeated levels are rejected at startup. Each level's Codex-facing description comes from a fixed table.
+Without this setting, the catalog displays `["low", "medium", "high"]`, but that fallback does not restrict requests.
 
 Existing explicit `supported_reasoning_levels` lists now also govern request admission, rather than only catalog
 display. Check that deployed lists include every effort clients should be allowed to request.
@@ -251,6 +292,31 @@ With that file in place, inject only the secret when starting the server:
 YOU_API_KEY="<your-you.com-api-key>" agentic-server
 ```
 
+## Background responses
+
+The `[responses]` background settings above bound HTTP `background: true` requests.
+`AGENTIC_BACKGROUND_MAX_CONCURRENT`, `AGENTIC_BACKGROUND_MAX_QUEUED`, and
+`AGENTIC_BACKGROUND_TIMEOUT_SECONDS` override the corresponding file values.
+Concurrency and timeout must be at least one; a zero queue admits only running jobs.
+A full instance returns `503 background_capacity_exceeded`. The timeout starts when
+the job enters `in_progress`, and expired jobs become `failed`.
+
+Jobs require storage and currently support non-streaming, single-agent HTTP requests.
+Replicas sharing a database coordinate through renewable job leases; keep their
+clocks synchronized. Shutdown fails pending jobs, and jobs are not resumed after
+a restart. See [Background mode](../api/index.md#background-mode) for polling,
+cancellation, and the complete limitations.
+
+## Messages server-tool execution
+
+`[messages_gateway] upstream_server_tools` is a comma-separated string of exact
+native web search/fetch versions for the upstream to execute. Its environment override
+is `MESSAGES_UPSTREAM_SERVER_TOOLS`; the default is empty. For example,
+`upstream_server_tools = "web_search_20250305"` passes that version through without
+running the gateway's search provider. Unknown versions fail configuration validation.
+See [Messages server tools](messages-server-tools.md#upstream-hosted-server-tools)
+for mixed execution and MCP connector setup.
+
 ## MCP servers and secrets
 
 Restrict the file to the service account (for example, `chmod 600 ~/.agentic-api/config.toml`), especially if you add
@@ -282,9 +348,8 @@ and web fetch tools for Claude Code in [Gateway server tools on `/v1/messages`](
 ### Typed upstream timeouts
 
 The shared HTTP client constructed by `ExecutionContext::from_config` has a fixed
-10-second connect timeout. `ExecutionContext::new` accepts an existing client unchanged;
-embedders must set its connection policy themselves. This shared client is also used by
-configured gateway tools. Transparent HTTP proxying has its own transport policy.
+10-second connect timeout. This shared client is also used by configured gateway tools.
+Transparent HTTP proxying has its own transport policy.
 
 `STREAMING_CHUNK_TIMEOUT_S` (default 600 seconds; zero disables it) bounds the complete
 request-send/response-header wait for typed streaming inference and each subsequent wait

@@ -1,5 +1,6 @@
 //! Recorded Responses/tool exchanges exercise stream ownership, not provider qualification.
 
+use agentic_core::test_support::TestContext;
 use agentic_core::types::io::InOutItem;
 mod support;
 
@@ -68,12 +69,15 @@ impl Fixture {
         )
         .await;
         let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
-        let context = Arc::new(ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
-            Arc::new(reqwest::Client::new()),
-            server.url().into(),
-        ));
+        let context = Arc::new(
+            TestContext::new(server.url())
+                .handlers(
+                    ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                    ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
+                )
+                .build()
+                .await,
+        );
         Self { context, pool, server }
     }
 
@@ -205,13 +209,9 @@ async fn tool_fixture(panic: bool) -> (Fixture, Arc<ControlledSearch>, RequestPa
         dropped: Arc::new(AtomicUsize::new(0)),
         panic,
     });
-    fixture.context = Arc::new(
-        fixture
-            .context
-            .as_ref()
-            .clone()
-            .with_gateway_executor(Arc::clone(&handler)),
-    );
+    let mut context = fixture.context.as_ref().clone();
+    context.gateway_executors.insert(Arc::clone(&handler));
+    fixture.context = Arc::new(context);
     let mut request = request(&cassette.turns[0], true);
     request.tools = Some(serde_json::from_value(json!([{"type":"web_search_preview"}])).unwrap());
     (fixture, handler, request)

@@ -51,6 +51,9 @@ than assuming that OpenAI and the gateway accept the same requests.
 | `replayed-items` | 26 | Generated-ID reuse, two copies of an ID with different content, wrong-prefix IDs, function call/output history without public item IDs, seed immutability after probes; then a forced `get_weather` call resent with its output, with `conversation` and with `previous_response_id`, each `store: true` and `store: false`, listing each conversation after the resend. |
 | `call-ids` | Up to 17 | Function call history whose `call_id` repeats in one input (two calls and outputs, two calls and one output, one call and two outputs, a call repeated after its output) or is empty; `previous_response_id` continuations that repeat a stored turn's forced call or send its output twice, plus a normal control; conversations created with a repeated or empty `call_id`, or appended to with a reused one, then a turn. Each request names its case in `x-run-id`; a conversation's follow-ups run only after it is created. JSON only. |
 | `tool-items` | 48 plus additional pages | Replay existing parallel builtin/client/mixed tools, shell, code interpreter, tool search, and the multi-agent review task; inspect complete input pages after each response and a final continuation. |
+| `background` | 25 (24 when continuing a cancelled response is refused) | `background: true`: a completed response (retrieval, input items, cancel, continuation, cancelling a foreground response); a long response cancelled while it runs (input items and continuation before and after, a second cancel, an unknown ID); the same in a conversation, with its items while running, after the cancel, and after a turn completes; and `store: false`. Status polls go to the provider directly and are not recorded. JSON only. |
+| `background-edges` | 33 (32 when the foreground turn sent during a background one is refused without an ID) | Background mode against other writers: deleting a response just created and one running (then retrieval, input items, cancel); a foreground turn in a conversation while a background turn on it runs (items while running and after, each turn's input items); and two turns answering one pending call, once with the foreground turn finishing first and once with the background turn finishing first (the conversation's items, also when the background turn has finished and the foreground turn has not, and a follow-up). Each request carries its case in `x-run-id`. JSON only. |
+| `background-stream` | 11 (6 when the streamed create is refused) | `stream=true` and `starting_after` on a foreground response's retrieval, then a streamed background response: its create, a replay from the start, and a resume from `starting_after`, each dropped after a few events while it runs, then a cancel and plain retrievals. Each request carries its case in `x-run-id`. |
 
 From the worktree root, with an inference server already running:
 
@@ -157,6 +160,21 @@ Listed items get OpenAI's omitted statuses: a client function call is
 before that tolerate their absence while checking other values. Function, custom, and shell result types retain their IDs
 and statuses. Stored results use `fc_`, `ctco_`, and `sho_` IDs respectively.
 Explicit statuses are kept.
+
+The `background` replay mocks inference by prompt: each prompt gets its recorded
+completion, and the long prompt stays open until a cancel drops it. After a short
+background create, the replay polls the gateway until the response finishes, as
+the recorder polled the provider. Both recordings are replayed, and the gateway's
+status codes and errors are checked against OpenAI's turn at the same position. The
+final `store: false` turn is not replayed: OpenAI queues it, and the gateway returns `400`.
+The `background-edges` and `background-stream` replays pair turns by their `x-run-id`
+case instead. The streamed background turns are not replayed: OpenAI streams them,
+and the gateway returns `400` until the follow-up tracked from its `stream` error.
+
+The proxy records a retrieval sent with `stream=true` as an event stream, and keeps a
+stream the client drops as the events it received, marked `client_closed: true`.
+OpenAI resumes a background stream only while the response runs: retrieving a
+finished one with `stream=true` got no response, so no scenario sends that request.
 Gateway-created function results receive their identity and completed status at
 creation. Input-item listings return stored items without classifying gateway call/result
 pairs by their projected IDs. The gateway tool capture predates removal of that
@@ -169,6 +187,56 @@ are checked within each provider's pages, while client input must match across p
 
 Reference: [Responses input items](https://developers.openai.com/api/reference/resources/responses/subresources/input_items/methods/list)
 and [Conversation items](https://developers.openai.com/api/reference/resources/conversations/subresources/items/methods/list).
+
+## Native Responses structured output
+
+The two `responses/response-structured-output-native-*.yaml` captures contain the same nine requests over
+JSON and SSE. They exercise an ordered schema, retrieval, a replacement schema, a plain-text continuation,
+and three answers to one stored function call (explicit text, omitted format and schema). The last input
+page ties the tool output to its original call. The reference for the schema, markers, tool and plain-text
+answers is the existing OpenAI WebSocket capture for `settings-automatic`, `settings-explicit` and
+`settings-explicit-defaults` in `multi_turn_steering/`. The replacement schema is an additional native probe.
+
+Run the offline replay with `cargo test --locked -p agentic-server-native --test structured_output`.
+It runs the native vLLM frontend, HTTP handlers and SQLite. A local ASCII tokenizer exposes the rendered
+history. A token-level model double checks that history and the decoder constraint before emitting the
+captured answer or a Qwen tool call. Both transports
+check the returned format and output. SSE also checks the deltas and completed item.
+
+The same test target includes scripted lifecycle regressions for native capability rejection, downstream disconnect,
+failure after partial output, and a gateway-owned web-search round with cumulative usage and stored public output.
+These cases use the same frontend/gateway fixture and a local search endpoint; they are not additional live captures
+and do not establish engine-side abort or bounded engine-client buffering.
+
+Additional live native/HTTP qualification belongs to
+[`agentic-server-native/tests/cassettes`](../../../agentic-server-native/tests/cassettes/README.md).
+Its recorder imports this directory's shared proxy and request helpers. That suite covers Qwen3 reasoning,
+client and gateway tool continuations, and JSON/SSE storage/usage behavior; the accompanying GPU runner checks
+disconnect and owned-engine failure cleanup. Keep native-specific scenarios there instead of enlarging the shared recorder.
+
+The live captures used Qwen/Qwen2.5-0.5B-Instruct revision `7ae557604adf67be50417f59c2c2f167def9a775` on
+vLLM Metal 0.34.0 with XGrammar 0.2.8. To repeat with model sampling, start the
+[native gateway](../../../../docs/guides/configuration.md#direct-inference-in-source-builds) with that model,
+SQLite, `tool_call_parser = "qwen3_json"`, `reasoning_parser = "none"` and `generation_config = "vllm"`,
+then run the same requests and assertions against it.
+
+```bash
+NATIVE_STRUCTURED_OUTPUT_URL=http://127.0.0.1:9000 \
+  cargo test --locked -p agentic-server-native --test structured_output live_native_structured_output -- --ignored --exact
+```
+
+To regenerate the captures, run the shared recorder once per transport against that gateway.
+
+```bash
+cassettes=crates/agentic-server-core/tests/cassettes
+for transport in json sse; do
+    stream=--no-stream
+    if [ "$transport" = sse ]; then stream=--stream; fi
+    python "$cassettes/record_cassette.py" --mode items --items-scenario response-structured-output \
+      --turns 9 --gateway http://127.0.0.1:9000 --model Qwen/Qwen2.5-0.5B-Instruct "$stream" \
+      --output "$cassettes/responses/response-structured-output-native-$transport.yaml"
+done
+```
 
 ## Mid-turn steering exploration
 
@@ -613,6 +681,7 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_custom_tool_cassettes.sh` | Matching two-turn custom-tool flows (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_async_tool_cassettes.py` | Async function/custom tool scenarios and probes; each scenario declares its modes | OpenAI reference and gateway (vLLM: unrecorded sampling) |
 | `record_shell_cassettes.sh` | Four two-turn local-shell scenarios (streaming + non-streaming) | gateway and OpenAI reference |
+| `record_computer_cassettes.sh` | Computer-use task loop (JSON, SSE, WebSocket), `tool_choice`, replay, `file_id` screenshot and rejections | gateway and OpenAI reference |
 | `record_mcp_cassettes.sh` | Native MCP counter tool discovery and calls (streaming + non-streaming); with `MCP_RECORD_CASE=approval`, one turn per `require_approval` form against Microsoft Learn MCP (`mcp-approval` items scenario) | gateway and OpenAI reference |
 | `record_web_search_cassettes.sh` | Matching web-search calls (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_max_tool_calls_cassettes.sh` | `max_tool_calls` validation, per-tool exhaustion, call counting, and WebSocket scenarios | gateway and OpenAI reference |
@@ -999,6 +1068,50 @@ bash crates/agentic-server-core/tests/cassettes/record_max_tool_calls_cassettes.
 groups; `MAX_TOOL_CALLS_SKIP_LEGS` omits legs a provider cannot run. The gateway `code-interpreter` legs need the
 embedded-code-interpreter gateway described above.
 
+### `allowed_tools` selectors (OpenAI reference and gateway)
+
+`tool_choice/allowed-tools-selectors-openai-reference-gpt-5.6-nonstreaming.yaml` records which `allowed_tools` entry
+shapes the Responses API accepts (#550, #616): one unstored, non-streaming turn per shape, `mode: auto`, a prompt that
+asks for no tool call. Accepted: `function` and `custom` with `name`; `shell`, `code_interpreter`, `web_search`,
+`web_search_preview` and `image_generation` without `name` (`web_search` is echoed as `web_search_preview`); `mcp`
+with `server_label`, with or without `name`. Rejected: a missing function `name`, a `name` on a built-in entry, an
+undeclared tool, `namespace` and `tool_search` entries, and unknown types. A local shell and code interpreter cannot
+be declared in one request, so those turns declare one each. Every turn, accepted or not, is kept.
+
+`allowed-tools-selectors-gateway-Qwen-Qwen3.6-35B-A3B-FP8-nonstreaming.yaml` records the same turns through the
+gateway (vLLM upstream, a build without the code interpreter, MCP host `learn.microsoft.com` allowed). It matches the
+reference except where the gateway differs on purpose or by its build: rejected entries carry the gateway's error
+envelope; `code_interpreter` is refused because the build has none; `image_generation` is undeclared (the gateway has
+no image tool); an undeclared `file_search` keeps the gateway's message; an unknown type is forwarded (the Responses
+API rejects it).
+
+The same script records `tool_choice/function-selectors-<provider>-nonstreaming.yaml` (`SELECTOR_SCENARIOS` picks
+the scenarios; all by default): seven `function` selectors resolved against the declared tools. With no `tools`, the
+Responses API rejects a single selector and an `allowed_tools` function entry with `Tool choice 'function' not found
+in 'tools' parameter.`; with tools, an undeclared function and a namespace member named without its namespace get
+`Tool choice '<name>' not found in 'tools' parameter.`. The reference rejects any `tool_choice.namespace` as an unknown
+parameter. The gateway matches the reference on the other turns and reads `namespace` to force a Codex namespace
+member: a declared member is forced, and a mismatched namespace or member reuses the undeclared-tool message.
+
+`tool_choice/mcp-tool-choice-<provider>-nonstreaming.yaml` records eight `mcp` selectors against the Microsoft Learn
+MCP server: a single selector naming `microsoft_docs_search` and one naming only the server, an undeclared server, an
+unknown tool name and a tool removed by the server's `allowed_tools`, and `allowed_tools` entries in `required` mode
+naming a tool, in `auto` mode naming an unknown tool, and naming an undeclared server. The gateway recording matches
+the reference's status on every turn, its error object on the four rejected ones, and the echoed selector on the
+accepted ones (the reference writes an omitted `name` as `null`); both make the forced call on `t1`. vLLM does not
+force a call for the `allowed_tools` selector in `required` mode that `t2` and `t6` lower to, so those complete without
+one upstream. `gateway_mcp_selector_recording_matches_the_reference` checks the recordings, and
+`mcp_selectors_naming_an_undeclared_server_are_rejected_with_the_reference_error` replays the undeclared-server turns.
+
+```bash
+OPENAI_API_KEY=sk-... \
+bash crates/agentic-server-core/tests/cassettes/record_allowed_tools_cassettes.sh
+
+AGENTIC_MCP_ALLOWED_HOSTS=learn.microsoft.com  # on the gateway
+ALLOWED_TOOLS_RECORD_SET=gateway GATEWAY_URL=http://127.0.0.1:9010 MODEL=Qwen/Qwen3.6-35B-A3B-FP8 \
+bash crates/agentic-server-core/tests/cassettes/record_allowed_tools_cassettes.sh
+```
+
 ### Hosted tool search (OpenAI reference and gateway)
 
 The recorder captures hosted tool search (`{"type": "tool_search"}`), run by OpenAI and by the gateway, for
@@ -1169,7 +1282,13 @@ bytes and boundary.
 | `files-api` | text model | every upload purpose with text, image, PDF (`notes.pdf`), empty, and binary content; listing with `limit`, `after`, and `purpose` plus invalid list parameters; metadata and content retrieval; repeated deletion |
 | `files-input` | text model | `input_file` by `file_id` (text, PDF, image), inline PDF `file_data`, `file_url`, `file_id` with `filename` or `file_data`, `input_image` by `file_id` (image with `detail`, PDF, with `image_url`), a missing file, `store: false`, streaming, then continuing after deleting the response, the file, or a conversation item's file |
 | `files-search` | text model | vector store creation with `file_ids`, retrieval and listing, attaching a file with `attributes`, search with filters, ranking, list queries, and invalid parameters, then the Responses `file_search` tool with `include`, streaming, `tool_choice`, filters, continuation, missing or empty `vector_store_ids`, and after detaching, deleting a file, and deleting the store |
+| `files-search-history` | text model | search without including results and answer only `READY`; retrieve the response and history with and without `include`; recall the unquoted codeword and deployment owner with no tools, using both `previous_response_id` and a conversation; delete the recorded resources (24 HTTP exchanges) |
+| `files-search-deletion` | no inference | upload and ingest a file, delete the upload, poll its vector-store attachment for up to 60 seconds, then inspect listing and search before cleanup; captures eventual deletion without assuming immediate disappearance |
 | `files-compact` | text model | client-facing `/v1/responses/compact` over a file by `file_id`, inline `file_data`, `previous_response_id`, and a conversation, a turn continuing each window, then the window and compaction again after the files are deleted |
+
+The `files-search-deletion` captures preserve a timing difference: OpenAI still returned the attachment and its
+search passage after 60 seconds of polling; the gateway removed both immediately. The captures do not establish
+an upper bound for OpenAI's eventual deletion and are not normalized to claim identical status codes.
 
 **Recorded configuration.** vLLM 0.33.0 (`vllm/vllm-openai:latest`) serving `Qwen/Qwen2.5-3B-Instruct` for
 `files-text`/`files-errors` and `Qwen/Qwen2.5-VL-3B-Instruct` for `files-image`, with the gateway on port 9000. On a
@@ -1193,7 +1312,9 @@ OPENAI_API_KEY=sk-... bash crates/agentic-server-core/tests/cassettes/record_tex
 The script validates each recording before promoting it: every successful reference answer must contain `PAPAYA-7`
 (text) or `red` and `blue` (image), the text and image gateway recordings must contain both the reference answer and
 its continuation, every `files-errors` turn must be an error, and `files-input`, `files-search`, and `files-compact`
-must each contain at least one answer with `PAPAYA-7`. `file_id_reference_replay_test.rs` replays the gateway Files
+must each contain at least one answer with `PAPAYA-7`. `files-search-history` requires all 24 exchanges to succeed,
+both first answers to contain only `READY`, and both continuations to recall `PAPAYA-7` and `platform team`.
+`file_id_reference_replay_test.rs` replays the gateway Files
 rows and compares them with the `OpenAI` reference rows: upload rules, download-by-purpose, `purpose`-filtered
 listing, unknown IDs, and the deleted object must match. Other list-parameter validation messages stay
 gateway-specific. Vector store ingestion is polled directly against the provider, outside the cassette, so the recorded turns stay fixed. Error status, code, and message are recorded verbatim as the evidence;
@@ -1222,10 +1343,45 @@ contract, and a gateway set that replays the same scenarios through the gateway 
 scenario records only the modes that answer a distinct question. With `--provider vllm --sample N` it measures, without
 recording, how a model server continues around a pending call with and without the gateway's hints.
 
+### Computer use (gateway and OpenAI)
+
+Use `record_computer_cassettes.sh` from this directory. It records the scripted legs in `computer/scenarios.py`
+against `OpenAI` (`COMPUTER_RECORD_SET=openai`, the default, model `gpt-6.2-sol`) and the gateway
+(`COMPUTER_RECORD_SET=gateway` with `GATEWAY_URL` and `GATEWAY_MODEL`). Every leg uses the declaration
+`{"type":"computer"}`:
+
+- `loop`: the task to a final answer, one `computer_call_output` per round chained by `previous_response_id`, then
+  `input_items` with and without `include[]=computer_call_output.output.image_url` and a retrieval (JSON and SSE),
+  and the same loop over WebSocket (`websocket`). The last allowed round sends `tool_choice: none`, so a model that
+  has not finished still ends with a message.
+- `tool-choice`: `tool_choice: {"type":"computer"}` (JSON and SSE).
+- `allowed-tools`: an `allowed_tools` selector with mode `required` and a computer entry (JSON and SSE).
+- `replay`: a `store: false` replay of a forced call and its output.
+- `item-reference`: a stored forced call sent back by `item_reference`, followed by its output.
+- `file-id`: a screenshot uploaded to the Files API (`purpose: vision`) and returned by `file_id`.
+- `errors`: an output for an unknown `call_id`, a non-screenshot output, an empty screenshot, an output without the
+  tool declared, replayed calls with an unknown action, the legacy `action`, and empty `actions`, and
+  `computer_use_preview`.
+
+No browser runs. The client's screenshots are fixed 1024x768 renders of `computer/inputs/catalog.html`
+(`computer/inputs/render.sh`), chosen by a simulated three-state screen (filters closed, open, searched) from the
+model's actual actions; the `computer(actions=...)` callback serves the WebSocket leg through `--tool-outputs`. Requests
+and responses are captured live.
+
+The gateway legs were recorded against Qwen3.6 (`Qwen/Qwen3.6-35B-A3B-FP8`, `MAX_OUTPUT_TOKENS=16384`, and `32768` for
+`replay`) with `COMPUTER_SKIP_LEGS="allowed-tools item-reference"`: the gateway accepts no `item_reference` input, and
+the vLLM upstream does not honour an `allowed_tools` selector even when the gateway lowers its entry to the `computer`
+function, so Qwen3.6 answers it with raw tool-call text. Those two
+legs are `OpenAI`-only evidence. Qwen3.6 sometimes writes off-schema `computer` arguments under `tool_choice: auto`
+(which the gateway rejects with a typed failure) or reasons past the output budget, so a gateway leg was recorded again
+until every turn completed; a capture whose turn ended `incomplete`, `failed`, or in an error event was discarded.
+A capture was also discarded when Qwen3.6 answered without operating the screen, or when its final text was raw
+tool-call markup rather than an answer. Every loop capture must contain computer calls and submitted screenshots
+(`computer_recordings_test.rs`).
+
 ### Shell (gateway and OpenAI)
 
-See [the shell recording guide](shell/README.md) for branch build, gateway startup,
-and recording commands. Each scenario records two requests: a shell call, then
+Use `record_shell_cassettes.sh` from this directory with the gateway configured as described above. Each scenario records two requests: a shell call, then
 matching structured `shell_call_output` and a follow-up user message chained with
 `previous_response_id`. The cases cover successful output, stderr with a nonzero
 exit code, timeout, and multiple commands with ordered outputs. Both streaming
@@ -1244,7 +1400,9 @@ preserves the structured stdout/stderr/outcome entries.
 
 ### Codex custom tools (gateway, vLLM, and OpenAI)
 
-The custom fixture uses a Lark grammar and records two turns: the model returns raw `custom_tool_call.input`, then the
+These captures preserve an earlier native custom-tool experiment. Its grammar-constrained declaration is rejected
+by the current gateway normalization path; use the unformatted [custom-tool recorder](#custom-tool-gateway-and-openai)
+for current gateway qualification. The historical custom fixture uses a Lark grammar and records two turns: the model returns raw `custom_tool_call.input`, then the
 recorder submits the matching `custom_tool_call_output` before the follow-up user message.
 
 ```bash
@@ -1449,3 +1607,45 @@ record_compaction basic basic
 record_compaction tool-prior-compaction tool-prior
 record_compaction followup followup
 ```
+
+## Agents Sessions
+
+`record_agent_sessions.py` records conversation-only Agents sessions through this same
+proxy. Streaming creation returns 201; streaming GET subscriptions use `Accept` or the
+`stream` query parameter. The recorder retains `Idempotency-Key` and holds each scenario in
+memory until it completes, without creating temporary files. Successful captures replace their named scenario within a group,
+preserving the group's other scenarios. Each turn carries a `scenario` label alongside its
+captured request and response; `filename: tN` numbers requests within the combined file.
+
+There are five groups, each with an OpenAI and gateway YAML:
+
+| Group | Scenarios |
+| --- | --- |
+| `lifecycle` | lifecycle, history, initial-input, controls, cross-api-history, compaction |
+| `streaming` | stream, disconnect, stream-options, reasoning |
+| `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
+| `validation` | validation |
+| `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
+
+```bash
+# OPENAI_API_KEY must be set in the environment.
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py --provider openai --scenario all
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
+  --provider gateway --base-url http://localhost:9026 --model Qwen/Qwen2.5-7B-Instruct --scenario all
+```
+
+`--scenario all` records all twenty-one scenarios. Use `--group tools` to refresh all tool
+cases or `--scenario mcp` to refresh only MCP within `sessions-tools-PROVIDER.yaml`.
+Web search requires the gateway's configured search
+provider credentials; MCP uses the public OpenAI developer documentation server and the tiktoken server from the
+Responses mixed-tool fixture. Start the test gateway with `AGENTIC_MCP_ALLOWED_HOSTS=developers.openai.com,gitmcp.io`. The
+recorder polls asynchronous status directly without adding polling noise to fixtures.
+Every created session is deleted in a `finally` block. Use one writer per provider and
+output directory; use `--proxy-port` to record different providers concurrently. These fixtures are real captures, not
+hand-authored expectations. The HTTP regression tests consume OpenAI validation and
+client-tool/history fixtures while executing against a mock Responses upstream.
+
+`cross-api-history` compares item references with copying complete messages between Sessions,
+Conversations, and Responses. `compaction` records compatibility settings, the rejected public
+threshold parameter, and continuation/history for each accepted setting. These short turns
+verify settings; they do not establish that automatic context compaction occurred.

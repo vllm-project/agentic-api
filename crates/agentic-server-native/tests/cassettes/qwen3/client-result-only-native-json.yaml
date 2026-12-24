@@ -1,0 +1,640 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input: Remember the marker ORCHID. What is 17 times 19? Think briefly, then
+        answer with the number.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 2048
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230c8-c4b4-7db2-8059-6898442395f0
+      object: response
+      created_at: 1796114807
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230c8-c4b5-7291-9e7e-f96cdcd0effc_0
+        content:
+        - type: reasoning_text
+          text: "Okay, so I need to figure out what 17 times 19 is. Let me start by\
+            \ recalling multiplication. I know that multiplying two numbers can be\
+            \ done by breaking them down. Maybe I can use the standard algorithm for\
+            \ multiplication. Let me try that.\n\nFirst, I can think of 17 times 19.\
+            \ I remember that multiplying by 19 is the same as multiplying by 20 and\
+            \ then subtracting 1. So, 17 times 19 is equal to 17 times 20 minus 17.\
+            \ Let me calculate that. 17 times 20 is straightforward. 17 times 2 is\
+            \ 34, so 17 times 20 is 340. Then subtract 17 from that. 340 minus 17.\
+            \ Let me do that subtraction. 340 minus 10 is 330, then minus 7 more is\
+            \ 323. So, 17 times 19 equals 323. \n\nWait, let me check if there's another\
+            \ way to do this to confirm. Maybe using the distributive property. 17\
+            \ times 19 can also be thought of as 17 times (20 - 1). Which is the same\
+            \ as 17*20 - 17*1, which again gives 340 - 17 = 323. Yep, same result.\
+            \ \n\nAlternatively, I can use the standard multiplication method. Let's\
+            \ write it out:\n\n   17\nx 19\n------\n   17 (17*9)\n  17 (17*10)\n------\n\
+            \   323\n\nAdding those two numbers: 17 + 170 = 187, then plus 3 is 323.\
+            \ That matches. \n\nSo, all methods point to 323. I think that's correct.\
+            \ Let me just verify with another approach. Maybe using the fact that\
+            \ 19 is 10 + 9, so 17*(10 + 9) = 17*10 + 17*9. 17*10 is 170, and 17*9\
+            \ is 153. Adding those together: 170 + 153 = 323. Yep, that works too.\
+            \ \n\nI don't see any mistakes in my calculations. All methods confirm\
+            \ that 17 multiplied by 19 is 323. So, the answer should be 323."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230c8-c4b5-7291-9e7e-f96cdcd0effc_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'To find the product of 17 and 19, we can use the distributive property:
+
+
+            $$
+
+            17 \times 19 = 17 \times (20 - 1) = 17 \times 20 - 17 \times 1 = 340 -
+            17 = 323
+
+            $$
+
+
+            This confirms that $17 \times 19 = 323$.
+
+
+            $$
+
+            \boxed{323}
+
+            $$'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 34
+        output_tokens: 661
+        total_tokens: 695
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 551
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796114807
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t2
+  request:
+    method: GET
+    path: /v1/responses/resp_01a230c8-c4b4-7db2-8059-6898442395f0
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230c8-c4b4-7db2-8059-6898442395f0
+      object: response
+      created_at: 1796114807
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230c8-c4b5-7291-9e7e-f96cdcd0effc_0
+        content:
+        - type: reasoning_text
+          text: "Okay, so I need to figure out what 17 times 19 is. Let me start by\
+            \ recalling multiplication. I know that multiplying two numbers can be\
+            \ done by breaking them down. Maybe I can use the standard algorithm for\
+            \ multiplication. Let me try that.\n\nFirst, I can think of 17 times 19.\
+            \ I remember that multiplying by 19 is the same as multiplying by 20 and\
+            \ then subtracting 1. So, 17 times 19 is equal to 17 times 20 minus 17.\
+            \ Let me calculate that. 17 times 20 is straightforward. 17 times 2 is\
+            \ 34, so 17 times 20 is 340. Then subtract 17 from that. 340 minus 17.\
+            \ Let me do that subtraction. 340 minus 10 is 330, then minus 7 more is\
+            \ 323. So, 17 times 19 equals 323. \n\nWait, let me check if there's another\
+            \ way to do this to confirm. Maybe using the distributive property. 17\
+            \ times 19 can also be thought of as 17 times (20 - 1). Which is the same\
+            \ as 17*20 - 17*1, which again gives 340 - 17 = 323. Yep, same result.\
+            \ \n\nAlternatively, I can use the standard multiplication method. Let's\
+            \ write it out:\n\n   17\nx 19\n------\n   17 (17*9)\n  17 (17*10)\n------\n\
+            \   323\n\nAdding those two numbers: 17 + 170 = 187, then plus 3 is 323.\
+            \ That matches. \n\nSo, all methods point to 323. I think that's correct.\
+            \ Let me just verify with another approach. Maybe using the fact that\
+            \ 19 is 10 + 9, so 17*(10 + 9) = 17*10 + 17*9. 17*10 is 170, and 17*9\
+            \ is 153. Adding those together: 170 + 153 = 323. Yep, that works too.\
+            \ \n\nI don't see any mistakes in my calculations. All methods confirm\
+            \ that 17 multiplied by 19 is 323. So, the answer should be 323."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230c8-c4b5-7291-9e7e-f96cdcd0effc_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'To find the product of 17 and 19, we can use the distributive property:
+
+
+            $$
+
+            17 \times 19 = 17 \times (20 - 1) = 17 \times 20 - 17 \times 1 = 340 -
+            17 = 323
+
+            $$
+
+
+            This confirms that $17 \times 19 = 323$.
+
+
+            $$
+
+            \boxed{323}
+
+            $$'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 34
+        output_tokens: 661
+        total_tokens: 695
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 551
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796114807
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input: What marker did I ask you to remember? Think briefly and repeat it.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 2048
+      previous_response_id: resp_01a230c8-c4b4-7db2-8059-6898442395f0
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230c8-fabc-72d2-89c7-007ef792ad06
+      object: response
+      created_at: 1796114817
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230c8-fabf-7792-a31c-a62ab3584112_0
+        content:
+        - type: reasoning_text
+          text: "Okay, so the user asked me to remember the marker \"ORCHID\" and\
+            \ then find out what 17 times 19 is. Let me think. First, I need to confirm\
+            \ if \"ORCHID\" is the correct marker they're referring to. The user mentioned\
+            \ \"Remember the marker ORCHID,\" so I should check if that's a known\
+            \ term or if it's a typo. \n\nWait, maybe \"ORCHID\" is a name or a brand?\
+            \ I don't recall any specific marker named ORCHID. Let me think again.\
+            \ The user might have confused the marker with another one. Alternatively,\
+            \ maybe it's a play on words. For example, \"ORCHID\" could be a reference\
+            \ to something else. But since the user is asking me to remember it, perhaps\
+            \ I should just confirm if it's correct. \n\nAlternatively, maybe the\
+            \ user is testing if I can recognize the marker. If I can't recall, I\
+            \ should explain that I need to check. But since the user is asking me\
+            \ to think briefly and then answer, maybe I should proceed with the calculation\
+            \ they mentioned earlier. \n\nWait, the user's previous question was about\
+            \ 17 times 19, and I provided the answer. Now they're asking me to think\
+            \ briefly and repeat the marker. So maybe they want me to confirm if \"\
+            ORCHID\" is the correct marker. But since I don't have that information,\
+            \ I should state that I need to check. However, since the user is asking\
+            \ me to think briefly and then answer, perhaps I should proceed with the\
+            \ answer they provided. \n\nAlternatively, maybe \"ORCHID\" is a term\
+            \ related to something else. For example, in some contexts, \"ORCHID\"\
+            \ could be a name or a symbol. But without more context, I can't be sure.\
+            \ However, since the user is asking me to think briefly and then answer,\
+            \ I should proceed with the answer they gave earlier. \n\nSo, the answer\
+            \ is 323. The user might have confused the marker, but since I need to\
+            \ answer based on the information given, I'll go with that."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230c8-fabf-7792-a31c-a62ab3584112_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'The marker "ORCHID" is not a standard term I recognize. However,
+            the calculation of $17 \times 19$ is as follows:
+
+
+            $$
+
+            17 \times 19 = 323
+
+            $$
+
+
+            $$
+
+            \boxed{323}
+
+            $$'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 164
+        output_tokens: 502
+        total_tokens: 666
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 437
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a230c8-c4b4-7db2-8059-6898442395f0
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: auto
+      completed_at: 1796114817
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t4
+  request:
+    method: GET
+    path: /v1/responses/resp_01a230c8-fabc-72d2-89c7-007ef792ad06/input_items
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a230c8-f990-7213-aa1e-c160178c8897
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: Remember the marker ORCHID. What is 17 times 19? Think briefly, then
+            answer with the number.
+      - type: reasoning
+        id: rs_infer_01a230c8-c4b5-7291-9e7e-f96cdcd0effc_0
+        content:
+        - type: reasoning_text
+          text: "Okay, so I need to figure out what 17 times 19 is. Let me start by\
+            \ recalling multiplication. I know that multiplying two numbers can be\
+            \ done by breaking them down. Maybe I can use the standard algorithm for\
+            \ multiplication. Let me try that.\n\nFirst, I can think of 17 times 19.\
+            \ I remember that multiplying by 19 is the same as multiplying by 20 and\
+            \ then subtracting 1. So, 17 times 19 is equal to 17 times 20 minus 17.\
+            \ Let me calculate that. 17 times 20 is straightforward. 17 times 2 is\
+            \ 34, so 17 times 20 is 340. Then subtract 17 from that. 340 minus 17.\
+            \ Let me do that subtraction. 340 minus 10 is 330, then minus 7 more is\
+            \ 323. So, 17 times 19 equals 323. \n\nWait, let me check if there's another\
+            \ way to do this to confirm. Maybe using the distributive property. 17\
+            \ times 19 can also be thought of as 17 times (20 - 1). Which is the same\
+            \ as 17*20 - 17*1, which again gives 340 - 17 = 323. Yep, same result.\
+            \ \n\nAlternatively, I can use the standard multiplication method. Let's\
+            \ write it out:\n\n   17\nx 19\n------\n   17 (17*9)\n  17 (17*10)\n------\n\
+            \   323\n\nAdding those two numbers: 17 + 170 = 187, then plus 3 is 323.\
+            \ That matches. \n\nSo, all methods point to 323. I think that's correct.\
+            \ Let me just verify with another approach. Maybe using the fact that\
+            \ 19 is 10 + 9, so 17*(10 + 9) = 17*10 + 17*9. 17*10 is 170, and 17*9\
+            \ is 153. Adding those together: 170 + 153 = 323. Yep, that works too.\
+            \ \n\nI don't see any mistakes in my calculations. All methods confirm\
+            \ that 17 multiplied by 19 is 323. So, the answer should be 323."
+        summary: []
+        status: completed
+      - type: message
+        id: msg_infer_01a230c8-c4b5-7291-9e7e-f96cdcd0effc_1
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: 'To find the product of 17 and 19, we can use the distributive property:
+
+
+            $$
+
+            17 \times 19 = 17 \times (20 - 1) = 17 \times 20 - 17 \times 1 = 340 -
+            17 = 323
+
+            $$
+
+
+            This confirms that $17 \times 19 = 323$.
+
+
+            $$
+
+            \boxed{323}
+
+            $$'
+          annotations: []
+          logprobs: []
+      - type: message
+        id: msg_01a230c9-2172-7fc0-9e2b-3d4bc5e52b44
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: What marker did I ask you to remember? Think briefly and repeat it.
+      has_more: false
+      first_id: msg_01a230c8-f990-7213-aa1e-c160178c8897
+      last_id: msg_01a230c9-2172-7fc0-9e2b-3d4bc5e52b44
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input: Call get_weather for Paris exactly once.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 2048
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the current temperature for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      tool_choice:
+        type: function
+        name: get_weather
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230c9-2339-7633-8e5b-cce59242e1d2
+      object: response
+      created_at: 1796114821
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230c9-233a-7dc0-9208-bf71e2881d84_0
+        content:
+        - type: reasoning_text
+          text: Okay, the user wants me to call the get_weather function for Paris
+            exactly once. Let me check the available tools. The function get_weather
+            requires a city parameter. The user specified Paris, so I need to make
+            sure to pass that. I'll structure the tool call with the city as "Paris".
+            Let me double-check the parameters to ensure there are no other required
+            fields. The function only needs the city, so that's all. Alright, I'll
+            generate the JSON object inside the tool_call tags.
+        summary: []
+        status: completed
+      - type: function_call
+        id: fc_infer_01a230c9-233a-7dc0-9208-bf71e2881d84_1
+        call_id: call_16fd8768b7a5444b93963014
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+        status: completed
+      usage:
+        input_tokens: 165
+        output_tokens: 126
+        total_tokens: 291
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 102
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: default
+      tools:
+      - type: function
+        name: get_weather
+        description: Get the current temperature for a city.
+        parameters:
+          type: object
+          properties:
+            city:
+              type: string
+          required:
+          - city
+          additionalProperties: false
+        strict: true
+      tool_choice:
+        type: function
+        name: get_weather
+      completed_at: 1796114821
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input:
+      - type: function_call_output
+        call_id: call_16fd8768b7a5444b93963014
+        output: Paris is 21 degrees Celsius.
+      store: true
+      stream: false
+      temperature: 0
+      max_output_tokens: 2048
+      previous_response_id: resp_01a230c9-2339-7633-8e5b-cce59242e1d2
+      tools: []
+      tool_choice: none
+      instructions: Briefly report the weather from the tool result.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a230c9-3067-7902-b1f5-936ee616ad65
+      object: response
+      created_at: 1796114823
+      model: Qwen/Qwen3-0.6B
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_infer_01a230c9-306a-7b81-8e5a-fc9f256b7ba6_0
+        content:
+        - type: reasoning_text
+          text: 'Okay, the user asked me to call get_weather for Paris exactly once.
+            I generated the tool call with the city parameter set to Paris. Then,
+            the response came back saying Paris is 21 degrees Celsius. Now, I need
+            to present this information clearly. Let me make sure to state the temperature
+            in a friendly and concise manner. I should mention the city and the temperature,
+            and maybe add a note about the weather being mild. That should cover it
+            without any extra details. Let me check if there''s anything else needed,
+            but the response seems straightforward. Alright, time to format the answer.
+
+            '
+        summary: []
+        status: completed
+      usage:
+        input_tokens: 177
+        output_tokens: 124
+        total_tokens: 301
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 121
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a230c9-2339-7633-8e5b-cce59242e1d2
+      instructions: Briefly report the weather from the tool result.
+      max_tool_calls: null
+      service_tier: default
+      tools: []
+      tool_choice: none
+      completed_at: 1796114823
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.0
+      reasoning: null
+      max_output_tokens: 2048
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null

@@ -40,7 +40,28 @@ use crate::utils::common::serialize_to_string;
 
 /// Per-call budget; expiry yields a model-facing error. `Duration::ZERO` disables it.
 /// Total request latency can span multiple rounds and calls.
-const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Keep the returned permits through result conversion so materialized outputs stay bounded.
+pub(super) async fn execute_gateway_call<'a>(
+    policy: &GatewaySchedulerPolicy,
+    binding: &'a GatewayBinding,
+    execution_slots: &'a Semaphore,
+    call: &FunctionToolCall,
+    timeout: Duration,
+) -> (
+    policy::GatewayExecutionPermits<'a>,
+    Result<Result<ToolOutput, ToolError>, tokio::time::error::Elapsed>,
+) {
+    let permits = policy.acquire_execution_permits(binding, execution_slots).await;
+    let execution = binding.execute(&call.call_id, &call.name, &call.arguments);
+    let result = if timeout.is_zero() {
+        Ok(execution.await)
+    } else {
+        tokio::time::timeout(timeout, execution).await
+    };
+    (permits, result)
+}
 
 #[derive(Clone)]
 pub(super) struct GatewayCallResult {
@@ -73,7 +94,6 @@ pub(super) struct GatewayEventPlan {
     completed_output: Option<OutputItem>,
     /// Complete at planning time; emitted after `completed_output` at the next index.
     follow_up_output: Option<OutputItem>,
-    arguments: Option<String>,
 }
 
 #[derive(Clone)]
@@ -155,7 +175,7 @@ impl GatewayScheduler {
                 let OutputItem::FunctionCall(call) = item else {
                     return None;
                 };
-                let entry = registry.lookup(&call.name)?;
+                let entry = registry.lookup_call(call)?;
                 let ToolOwnership::Gateway(binding) = &entry.ownership else {
                     return None;
                 };
@@ -217,7 +237,6 @@ impl GatewayScheduler {
                         started_output,
                         completed_output,
                         follow_up_output,
-                        arguments: Some(call.arguments.clone()),
                     },
                 })
             })
@@ -370,43 +389,24 @@ impl GatewayScheduler {
             return planned_call_result(item_index, &result, events.follow_up_output, response_budget)
                 .map(|result| (result, GatewayCallStatus::Completed));
         }
-        let _permits = self.policy.acquire_execution_permits(&binding, execution_slots).await;
-
-        let dispatched = if self.timeout.is_zero() {
-            binding.execute(&call.call_id, &call.name, &call.arguments).await
-        } else {
-            match tokio::time::timeout(
-                self.timeout,
-                binding.execute(&call.call_id, &call.name, &call.arguments),
-            )
-            .await
-            {
-                Ok(output) => output,
-                Err(_elapsed) => Err(ToolError::Execution(format!(
-                    "gateway tool '{}' timed out after {:?}",
-                    call.name, self.timeout
-                ))),
-            }
-        };
+        let (_permits, result) =
+            execute_gateway_call(&self.policy, &binding, execution_slots, &call, self.timeout).await;
+        let dispatched = result.unwrap_or_else(|_| {
+            Err(ToolError::Execution(format!(
+                "gateway tool '{}' timed out after {:?}",
+                call.name, self.timeout
+            )))
+        });
         let (output, status) = match dispatched {
             Ok(output) => (output, GatewayCallStatus::Completed),
-            Err(ToolError::FileSearch(error)) => (
-                execution_error_output(&call, &error.public_message())?,
+            Err(error) => (
+                execution_error_output(&call, &error.into_call_failure_message()?)?,
                 GatewayCallStatus::Failed,
             ),
-            Err(ToolError::Execution(message) | ToolError::Config(message)) => {
-                (execution_error_output(&call, &message)?, GatewayCallStatus::Failed)
-            }
-            Err(
-                error @ (ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::InvalidUpstreamToolSearch
-                | ToolError::UpstreamWithheldFunctionCall),
-            ) => return Err(ExecutorError::from(error)),
         };
         enforce_gateway_tool_output_size(output.output.len())?;
-        response_budget.consume(output.output.len())?;
+        // The turn keeps both the model's text and the public result.
+        response_budget.consume(output.output.len() + output.public_output.as_ref().map_or(0, String::len))?;
         let public_output = binding.public_output(&call, &output, status);
         let result = GatewayCallResult::new(
             item_index,
@@ -500,6 +500,7 @@ mod tests {
     use crate::executor::gateway_accumulator::StreamEvent;
     use crate::executor::pipeline::test_support::ingest_lenient_to_eof;
     use crate::executor::relay::{RelayLimits, StreamRelay};
+    use crate::executor::response_budget::test_support::test_budget;
     use crate::types::io::output::{FunctionToolCall, McpListTool, McpListTools};
     use crate::types::io::{
         CodeInterpreterCall, CodeInterpreterCallOutput, CodeInterpreterCallStatus, CompactionItem, InOutItem,
@@ -895,7 +896,7 @@ mod tests {
             Duration::from_millis(1),
             &mut BuiltInToolCallBudget::new(None),
         );
-        let result = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let result = run_round(&scheduler, &test_budget())
             .await
             .expect("timeout is isolated as an error output, not a dispatch failure")
             .remove(0);
@@ -938,7 +939,7 @@ mod tests {
             Duration::ZERO,
             &mut BuiltInToolCallBudget::new(None),
         );
-        let result = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let result = run_round(&scheduler, &test_budget())
             .await
             .expect("a missing provider is isolated as an error output, not a dispatch failure")
             .remove(0);
@@ -1006,7 +1007,7 @@ mod tests {
             &mut BuiltInToolCallBudget::new(None),
         );
 
-        let error = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let error = run_round(&scheduler, &test_budget())
             .await
             .err()
             .expect("materialized gateway error output must be bounded");
@@ -1039,7 +1040,7 @@ mod tests {
             &mut BuiltInToolCallBudget::new(None),
         );
 
-        let error = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let error = run_round(&scheduler, &test_budget())
             .await
             .err()
             .expect("oversized output must fail");
@@ -1078,8 +1079,7 @@ mod tests {
         let (sender, _receiver) = mpsc::channel(32);
         let mut relay = StreamRelay::client(sender, RelayLimits::default());
 
-        let Err(error) = super::emit_calls_in_order(&scheduler, &ExecutorResponseBudget::new(), &mut relay).await
-        else {
+        let Err(error) = super::emit_calls_in_order(&scheduler, &test_budget(), &mut relay).await else {
             panic!("oversized output must fail");
         };
 
@@ -1169,7 +1169,7 @@ mod tests {
             GatewaySchedulerPolicy::default(),
             &mut BuiltInToolCallBudget::new(None),
         );
-        let budget = ExecutorResponseBudget::new();
+        let budget = test_budget();
 
         // The emitter takes the first result, then stalls as a client that stopped reading would.
         let stalled = tokio::time::timeout(
@@ -1233,8 +1233,8 @@ mod tests {
             &mut BuiltInToolCallBudget::new(None),
         );
 
-        let first_task = tokio::spawn(async move { run_round(&first, &ExecutorResponseBudget::new()).await });
-        let second_task = tokio::spawn(async move { run_round(&second, &ExecutorResponseBudget::new()).await });
+        let first_task = tokio::spawn(async move { run_round(&first, &test_budget()).await });
+        let second_task = tokio::spawn(async move { run_round(&second, &test_budget()).await });
 
         for _ in 0..MAX_CONCURRENT_MATERIALIZATIONS {
             tokio::time::timeout(Duration::from_secs(1), entered_rx.recv())
@@ -1305,7 +1305,7 @@ mod tests {
             assert!(matches!(plans[1].started_output, Some(OutputItem::WebSearchCall(_))));
         }
 
-        let results = run_round(&scheduler, &ExecutorResponseBudget::new())
+        let results = run_round(&scheduler, &test_budget())
             .await
             .expect("all scheduled slots complete");
         assert_eq!(results.len(), 2);
@@ -1366,9 +1366,7 @@ mod tests {
             GatewaySchedulerPolicy::default(),
             &mut BuiltInToolCallBudget::new(None),
         );
-        let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-            .await
-            .expect("all calls execute");
+        let results = run_round(&scheduler, &test_budget()).await.expect("all calls execute");
         let elapsed = started.elapsed();
 
         assert_eq!(results.len(), 4);
@@ -1409,9 +1407,7 @@ mod tests {
             policy,
             &mut BuiltInToolCallBudget::new(None),
         );
-        let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-            .await
-            .expect("all calls execute");
+        let results = run_round(&scheduler, &test_budget()).await.expect("all calls execute");
         let elapsed = started.elapsed();
 
         assert_eq!(results.len(), 4);
@@ -1496,9 +1492,7 @@ mod tests {
             GatewaySchedulerPolicy::default(),
             &mut BuiltInToolCallBudget::new(None),
         );
-        let results = run_round(&scheduler, &ExecutorResponseBudget::new())
-            .await
-            .expect("all calls execute");
+        let results = run_round(&scheduler, &test_budget()).await.expect("all calls execute");
         let elapsed = started.elapsed();
 
         assert_eq!(results.len(), 4);
@@ -1594,7 +1588,6 @@ mod tests {
                 output_index: u32::try_from(item_index).expect("test item index fits in u32"),
                 started_output: None,
                 completed_output: None,
-                arguments: Some(call.arguments.clone()),
             },
             call,
             execution: GatewayExecutionPlan::Bound(binding),
@@ -1632,7 +1625,7 @@ mod tests {
             metrics: None,
         };
 
-        let execution = tokio::spawn(async move { run_round(&scheduler, &ExecutorResponseBudget::new()).await });
+        let execution = tokio::spawn(async move { run_round(&scheduler, &test_budget()).await });
         tokio::time::timeout(Duration::from_secs(1), blocked_started.notified())
             .await
             .expect("first same-tool call starts");
@@ -1692,7 +1685,7 @@ mod tests {
             metrics: None,
         };
         let no_permits = Semaphore::new(0);
-        let budget = ExecutorResponseBudget::new();
+        let budget = test_budget();
         let result = tokio::time::timeout(Duration::from_secs(1), async {
             scheduler.results_in_order(&no_permits, &budget).next().await
         })
@@ -1736,7 +1729,7 @@ mod tests {
             metrics: None,
         };
 
-        let execution = tokio::spawn(async move { run_round(&scheduler, &ExecutorResponseBudget::new()).await });
+        let execution = tokio::spawn(async move { run_round(&scheduler, &test_budget()).await });
         tokio::time::timeout(Duration::from_secs(1), blocked_started.notified())
             .await
             .expect("first call starts");
@@ -1768,8 +1761,8 @@ mod tests {
             )],
         );
         let discovered_output = OutputItem::McpListTools(list_tools.clone());
-        let public_output =
-            super::public_output_items(&[discovered_output], &ToolRegistry::default(), &[]).expect("public output");
+        let public_output = super::public_output_items(&[discovered_output], false, &ToolRegistry::default(), &[])
+            .expect("public output");
         let plans = super::mcp_list_tools_event_plans(&public_output, 0);
         let (sender, mut receiver) = mpsc::channel(32);
         let mut relay = StreamRelay::client(sender, RelayLimits::default());
@@ -1853,7 +1846,7 @@ mod tests {
         let data_lines = chunks
             .iter()
             .filter_map(|chunk| chunk.lines().find(|line| line.starts_with("data: ")).map(str::to_owned));
-        let response = ingest_lenient_to_eof(data_lines, None, "test-model").expect("valid SSE stream");
+        let response = ingest_lenient_to_eof(data_lines, "test-model").expect("valid SSE stream");
         assert_eq!(response.output.len(), 1);
         assert!(matches!(response.output[0], OutputItem::Compaction(_)));
     }
@@ -1872,7 +1865,6 @@ mod tests {
                 outputs: None,
             })),
             completed_output: None,
-            arguments: None,
         }];
         let final_item = OutputItem::CodeInterpreterCall(CodeInterpreterCall {
             agent: None,
@@ -1952,7 +1944,7 @@ mod tests {
             "mcp_1",
             "counter",
             "increment",
-            "",
+            call.arguments.clone(),
             McpCallStatus::InProgress,
             None,
             None,
@@ -1962,7 +1954,6 @@ mod tests {
             output_index: 0,
             started_output: Some(started),
             completed_output: None,
-            arguments: Some(call.arguments.clone()),
         }];
         let (sender, mut receiver) = mpsc::channel(32);
         let mut relay = StreamRelay::client(sender, RelayLimits::default());
@@ -2053,13 +2044,12 @@ mod tests {
                 "mcp_1",
                 "counter",
                 "increment",
-                "",
+                call.arguments.clone(),
                 McpCallStatus::InProgress,
                 None,
                 None,
             ))),
             completed_output: None,
-            arguments: Some(call.arguments.clone()),
         }];
         let results = vec![GatewayCallResult {
             item_index: 0,

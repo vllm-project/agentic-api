@@ -13,14 +13,14 @@ use std::sync::{Arc, Mutex};
 
 use agentic_core::config::{DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS, WebFetchConfig};
 use agentic_core::executor::{
-    ConversationHandler, ExecutionContext, ExecutorError, MessagesRequestContext, MessagesResultKey, MessagesUpstream,
-    ResponseHandler, run_messages_loop, run_messages_stream,
+    ExecutionContext, ExecutorError, MessagesRequestContext, MessagesResultKey, MessagesUpstream, run_messages_loop,
+    run_messages_stream,
 };
-use agentic_core::storage::{ConversationStore, ResponseStore};
+use agentic_core::test_support::TestContext;
+use agentic_core::tool::messages::GatewayToolMap;
 use agentic_core::tool::{
     GatewayExecutorRegistration, ToolRegistry, WebFetchHandler, WebSearchHandler, registry_tools,
 };
-use agentic_core::types::messages::GatewayToolMap;
 use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -164,11 +164,11 @@ impl Harness {
 
     /// A gateway on the same backends that holds `key` (another replica, or
     /// this one after a restart).
-    fn with_key(&self, key: MessagesResultKey) -> Self {
+    async fn with_key(&self, key: MessagesResultKey) -> Self {
         Self {
             backend: self.backend.clone(),
             url: self.url.clone(),
-            exec_ctx: self.exec_ctx.clone().with_messages_result_key(key),
+            exec_ctx: gateway(&self.url, key).await,
         }
     }
 }
@@ -189,20 +189,23 @@ async fn harness() -> Harness {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = Arc::new(reqwest::Client::new());
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::clone(&client),
-        url.clone(),
-    )
-    .with_gateway_executor(Arc::new(WebSearchHandler::with_api_key(
-        client,
-        "test-key".to_owned(),
-        &url,
-    )))
-    .with_messages_result_key(configured_key());
+    let exec_ctx = gateway(&url, configured_key()).await;
     Harness { backend, url, exec_ctx }
+}
+
+/// A gateway whose inference and search backends are at `url`, holding `key`.
+async fn gateway(url: &str, key: MessagesResultKey) -> ExecutionContext {
+    let client = Arc::new(reqwest::Client::new());
+    TestContext::new(url)
+        .client(Arc::clone(&client))
+        .gateway_executor(Arc::new(WebSearchHandler::with_api_key(
+            client,
+            "test-key".to_owned(),
+            url,
+        )))
+        .messages_result_key(key)
+        .build()
+        .await
 }
 
 fn native_search() -> Value {
@@ -216,9 +219,11 @@ fn request(messages: &Value, tools: &Value, stream: bool) -> Value {
 async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegistry {
     let mut tools = registry_tools(
         ctx.tools(),
-        &harness.exec_ctx.messages_gateway_tools,
-        &harness.exec_ctx.messages_upstream_server_tools,
-    );
+        &harness.exec_ctx.messages.gateway_tools,
+        &harness.exec_ctx.messages.upstream_server_tools,
+        &[],
+    )
+    .expect("valid declarations");
     let mut executors = harness.exec_ctx.gateway_executors.clone();
     ToolRegistry::build_with_handlers(&mut tools, &mut executors)
         .await
@@ -229,7 +234,7 @@ async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegist
 /// final usage, or the error the gateway refused it with.
 async fn run(harness: &Harness, request: Value) -> Result<(Value, Value), Box<ExecutorError>> {
     let stream = request["stream"] == true;
-    let ctx = MessagesRequestContext::from_value(request).map_err(Box::new)?;
+    let ctx = agentic_core::test_support::messages_context(request).map_err(Box::new)?;
     let registry = registry(harness, &ctx).await;
     let upstream = MessagesUpstream::new(&harness.url, None, reqwest::header::HeaderMap::new());
     if !stream {
@@ -659,10 +664,10 @@ async fn a_native_call_in_a_round_that_does_not_run_stays_hidden() {
 async fn a_hidden_call_beside_a_native_call_is_not_replayed() {
     for stream in [false, true] {
         let mut harness = harness().await;
-        harness.exec_ctx = harness
+        harness
             .exec_ctx
-            .clone()
-            .with_gateway_executor(GatewayExecutorRegistration::WebFetch(Arc::new(
+            .gateway_executors
+            .insert(GatewayExecutorRegistration::WebFetch(Arc::new(
                 WebFetchHandler::from_config(
                     &WebFetchConfig::default().with_allow_private_networks(true),
                     DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
@@ -765,7 +770,7 @@ async fn alias_and_plain_function_calls_stay_hidden() {
     ] {
         for stream in [false, true] {
             let mut harness = harness().await;
-            harness.exec_ctx.messages_gateway_tools = GatewayToolMap::from_env_str("WebSearch=web_search");
+            harness.exec_ctx.messages.gateway_tools = GatewayToolMap::from_env_str("WebSearch=web_search");
             harness.script(vec![
                 assistant(
                     &[json!({"type": "tool_use", "id": "t1", "name": name, "input": {"query": "rust"}})],
@@ -912,11 +917,12 @@ async fn the_key_decides_whether_results_replay() {
     );
     let (content, _) = run(&harness, first.clone()).await.unwrap();
 
-    let replica = harness.with_key(configured_key());
+    let replica = harness.with_key(configured_key()).await;
     assert_replays_the_original_rounds(&replica, &first, &content, false).await;
 
-    let restarted =
-        harness.with_key(MessagesResultKey::from_secret(b"another operator secret, also 32+ bytes").unwrap());
+    let restarted = harness
+        .with_key(MessagesResultKey::from_secret(b"another operator secret, also 32+ bytes").unwrap())
+        .await;
     restarted.script(vec![assistant(&[text("Searching again.")], "end_turn")]);
     let mut messages = first["messages"].as_array().unwrap().clone();
     messages.push(json!({"role": "assistant", "content": content}));

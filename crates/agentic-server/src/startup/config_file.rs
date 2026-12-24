@@ -18,15 +18,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct WebSearchFileConfig {
-    /// Search backend (`you`, `brave`, `tavily`, `searxng`, `serply`, or `keenable`); unset selects You.com.
+    /// Search backend (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, or `sofya`); unset selects
+    /// You.com.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<WebSearchProviderKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
     /// Environment variable holding the provider's API key; unset uses the
     /// provider's conventional variable (`YOU_API_KEY`, `BRAVE_API_KEY`,
-    /// `TAVILY_API_KEY`, `SEARXNG_API_KEY`, `SERPLY_API_KEY`, `KEENABLE_API_KEY`);
-    /// SearXNG needs no key unless a proxy demands one, and Keenable falls back
+    /// `TAVILY_API_KEY`, `SEARXNG_API_KEY`, `SERPLY_API_KEY`, `KEENABLE_API_KEY`,
+    /// `SOFYA_API_KEY`); SearXNG needs no key unless a proxy demands one, and Keenable falls back
     /// to its key-free public endpoint without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
@@ -215,6 +216,12 @@ pub(crate) struct ResponsesFileConfig {
     pub max_upstream_sse_line_bytes: Option<NonZeroUsize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_stream_event_bytes: Option<NonZeroUsize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_max_concurrent: Option<NonZeroUsize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_max_queued: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_timeout_seconds: Option<NonZeroU64>,
 }
 
 impl ResponsesFileConfig {
@@ -224,6 +231,9 @@ impl ResponsesFileConfig {
             && self.max_upstream_json_bytes.is_none()
             && self.max_upstream_sse_line_bytes.is_none()
             && self.max_stream_event_bytes.is_none()
+            && self.background_max_concurrent.is_none()
+            && self.background_max_queued.is_none()
+            && self.background_timeout_seconds.is_none()
     }
 }
 

@@ -28,8 +28,7 @@ use crate::executor::telemetry::metrics::Stage;
 use crate::executor::telemetry::stages::inference_round;
 use crate::executor::upstream::{fetch_blocking_payload, fetch_stream_payload};
 use crate::tool::{ToolRegistry, record_discovered_mcp_tools, responses_declarations};
-use crate::types::io::input::InputFunctionToolCall;
-use crate::types::io::{InOutItem, InputItem, OutputItem, ResponseUsage, ResponsesInput};
+use crate::types::io::{OutputItem, ResponseUsage, ResponsesInput};
 use crate::types::request_response::ResponsePayload;
 
 /// Outcome of inspecting one inference round's output, deciding whether the
@@ -151,7 +150,7 @@ impl AgentExecutionState {
         output
     }
     pub(super) fn requires_client_action(&self, item: &OutputItem) -> bool {
-        item.requires_client_action(&self.registry)
+        self.registry.requires_client_action(item)
     }
     pub(super) fn restart(&mut self) {
         self.next_round = 0;
@@ -283,7 +282,8 @@ impl<'a> AgentTurn<'a> {
         let gateway_results = self
             .execute_round_output(&current_output, output_offset, response_budget)
             .await?;
-        payload.output = public_output_items(&current_output, &self.registry, &gateway_results)?;
+        let cut_off = upstream_cut_off(&payload);
+        payload.output = public_output_items(&current_output, cut_off, &self.registry, &gateway_results)?;
         payload.output.splice(0..0, compaction);
         if self.tool_call_budget.has_refused() {
             self.pipeline.withhold_builtin_tools();
@@ -294,7 +294,7 @@ impl<'a> AgentTurn<'a> {
             self.append_round_input(&current_output, &payload.output, multi_agent);
         }
         let hosted_loads = hosted_search::hosted_search_loads(&gateway_results);
-        self.record_gateway_results(&current_output, gateway_results);
+        self.record_gateway_results(gateway_results);
         // Loads persist with the response whatever this round decided.
         self.load_hosted_tools(&hosted_loads).await?;
         Ok(RoundResult { payload, decision })
@@ -405,24 +405,9 @@ impl<'a> AgentTurn<'a> {
         }
     }
 
-    /// Give the model each built-in tool's output. File-search calls and their outputs also stay in item history so
-    /// a later turn can use the same retrieved context, even when the public item omits `results`.
-    fn record_gateway_results(&mut self, output: &[OutputItem], results: Vec<GatewayCallResult>) {
+    /// Give the model each built-in tool's output; history keeps the public output items.
+    fn record_gateway_results(&mut self, results: Vec<GatewayCallResult>) {
         for result in results {
-            if matches!(&result.public_output, Some(OutputItem::FileSearchCall(_)))
-                && let Some(OutputItem::FunctionCall(call)) = output.get(result.item_index)
-            {
-                self.pipeline
-                    .request
-                    .new_input_items
-                    .push(InOutItem::Input(InputItem::FunctionCall(InputFunctionToolCall::from(
-                        call.clone(),
-                    ))));
-                self.pipeline
-                    .request
-                    .new_input_items
-                    .extend(result.input.iter().cloned().map(InOutItem::Input));
-            }
             self.pipeline.request.enriched_request.input.extend(result.input);
         }
     }
@@ -469,5 +454,37 @@ impl<'a> AgentTurn<'a> {
         )
         .await?;
         Ok(gateway_results)
+    }
+}
+
+/// Whether the upstream ended the response early, so its last output item may be unfinished. A steering cut does not
+/// count: the gateway then stops reading before the upstream says how the response ended.
+fn upstream_cut_off(payload: &ResponsePayload) -> bool {
+    let steered = payload
+        .incomplete_details
+        .as_ref()
+        .is_some_and(|details| details.reason.as_deref() == Some("steered"));
+    payload.status == "incomplete" && !steered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_upstream_stop_cuts_an_item_off() {
+        for (status, reason, cut_off) in [
+            ("incomplete", Some("max_output_tokens"), true),
+            ("incomplete", None, true),
+            ("incomplete", Some("steered"), false),
+            ("completed", None, false),
+        ] {
+            let payload = serde_json::from_value(serde_json::json!({
+                "id": "resp_1", "object": "response", "created_at": 0, "model": "test-model", "status": status,
+                "incomplete_details": reason.map(|reason| serde_json::json!({"reason": reason})), "output": []
+            }))
+            .unwrap();
+            assert_eq!(upstream_cut_off(&payload), cut_off, "{status} {reason:?}");
+        }
     }
 }

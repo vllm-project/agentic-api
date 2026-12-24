@@ -56,7 +56,7 @@ impl Harness {
         let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
         config.db_url = Some("sqlite://?mode=memory".into());
         let exec = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
-        let mut state = common::test_state(&config);
+        let mut state = common::test_state(&config).await;
         state.exec_ctx = Arc::clone(&exec);
         let (url, gateway) = common::spawn_gateway(state).await;
         Self {

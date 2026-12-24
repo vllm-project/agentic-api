@@ -4,13 +4,14 @@
 #[allow(dead_code)]
 mod common;
 
+use agentic_core::test_support::TestContext;
 use agentic_core::types::conversations::ConversationMetadata;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agentic_core::executor::{ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{ConversationHandler, ResponseHandler};
 use agentic_core::storage::pool::DbPool;
 use agentic_core::storage::{ConversationStore, ResponseMetadata, ResponseStore, create_pool_with_schema};
 use agentic_core::types::RequestPayload;
@@ -100,13 +101,17 @@ impl Fixture {
             .timeout(Duration::from_secs(5))
             .build()
             .expect("HTTP client");
-        let mut state = common::test_state(&config);
-        state.exec_ctx = Arc::new(ExecutionContext::new(
-            ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
-            ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
-            Arc::new(client.clone()),
-            config.llm_api_base,
-        ));
+        let mut state = common::test_state(&config).await;
+        state.exec_ctx = Arc::new(
+            TestContext::new(config.llm_api_base)
+                .handlers(
+                    ConversationHandler::new(ConversationStore::new(Arc::clone(&pool))),
+                    ResponseHandler::new(ResponseStore::new(Arc::clone(&pool))),
+                )
+                .client(Arc::new(client.clone()))
+                .build()
+                .await,
+        );
         let (url, gateway) = common::spawn_gateway(state).await;
         Self {
             url,
@@ -656,12 +661,7 @@ async fn composed_upstream_request_cannot_bypass_file_validation() {
         checkpoint: None,
         continuation: None,
     };
-    let exec_ctx = ExecutionContext::new(
-        ConversationHandler::new(ConversationStore::disabled()),
-        ResponseHandler::new(ResponseStore::disabled()),
-        Arc::new(reqwest::Client::new()),
-        "http://localhost:8000".to_owned(),
-    );
+    let exec_ctx = TestContext::new("http://localhost:8000").build().await;
     for stream in [false, true] {
         let error = upstream_request(&exec_ctx, &ctx, stream, None, None)
             .await

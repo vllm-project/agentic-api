@@ -34,6 +34,11 @@
 #                  with filters and ranking) and the Responses file_search tool
 #                  (results include, streaming, tool_choice, continuation,
 #                  missing or empty stores, detached and deleted files)
+#   files-search-history
+#                  omitted search results, retrieval with include, and recall
+#                  of unquoted passages through both continuation modes
+#   files-search-deletion
+#                  poll vector-store membership after deleting the upload
 #   files-compact  client-facing /v1/responses/compact over a file referenced
 #                  by file_id, inline file_data, previous_response_id, and a
 #                  conversation item, continuing from each window, then again
@@ -351,6 +356,8 @@ expected_words = {
     "api": [],
     "input": [],
     "search": [],
+    "search-history": [],
+    "search-deletion": [],
     "compact": [],
 }[scenario]
 
@@ -397,6 +404,13 @@ if scenario != "errors" and uploads == 0:
     raise SystemExit(f"ERROR: {path} has no successful Files API upload")
 if scenario in {"input", "search", "compact"} and not any(marker in text for text in answers):
     raise SystemExit(f"ERROR: no {scenario} answer contains {marker}; no file content reached the model")
+if scenario == "search-history":
+    if len(turns) != 24 or any(turn["response"]["status_code"] != 200 for turn in turns):
+        raise SystemExit("ERROR: search-history must complete all 24 HTTP exchanges")
+    if len(answers) != 4 or any(text.strip() != "READY" for text in answers[::2]):
+        raise SystemExit("ERROR: search-history must withhold the facts in both initial answers")
+    if any(marker not in text or "platform team" not in text.lower() for text in answers[1::2]):
+        raise SystemExit("ERROR: search-history must recall both unquoted facts in both continuations")
 if expected_words and provider == "gateway" and len(answers) < 2:
     raise SystemExit(
         f"ERROR: the gateway recording must answer both the file reference and its continuation; "
@@ -481,7 +495,7 @@ record_provider_suite() {
         record_files_scenario errors "$provider" "$conversation_flag" "$conversation_endpoint" "$model" \
           "$BASE_DIR/files-api-errors-${provider}-${model_slug}.yaml"
         ;;
-      files-api|files-input|files-search|files-compact)
+      files-api|files-input|files-search|files-search-history|files-search-deletion|files-compact)
         local kind="${scenario#files-}"
         local name="$kind"
         [[ "$kind" == "api" ]] && name=endpoints

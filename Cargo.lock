@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "agentic-cli-docs"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "clap",
  "url",
@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "agentic-llm-d"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server-core",
  "axum",
@@ -47,6 +47,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "subtle",
  "thiserror 2.0.20",
  "tokio",
  "tokio-util",
@@ -57,17 +58,18 @@ dependencies = [
 
 [[package]]
 name = "agentic-praxis"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server-core",
 ]
 
 [[package]]
 name = "agentic-server"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server-core",
  "anyhow",
+ "async-stream",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -91,6 +93,7 @@ dependencies = [
  "rsa",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "serde_yaml",
  "serde_yml",
  "sha2 0.10.9",
@@ -116,8 +119,9 @@ dependencies = [
 
 [[package]]
 name = "agentic-server-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
+ "agentic-server-core",
  "async-stream",
  "async-trait",
  "axum",
@@ -166,29 +170,40 @@ dependencies = [
 
 [[package]]
 name = "agentic-server-native"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server",
  "agentic-server-core",
  "agentic-vllm",
+ "async-stream",
+ "async-trait",
+ "axum",
  "futures",
  "nix",
+ "reqwest 0.12.28",
+ "serde_json",
+ "serde_yaml",
  "tempfile",
  "tokio",
  "tokio-util",
  "tracing",
+ "vllm-chat",
+ "vllm-llm",
  "vllm-managed-engine",
+ "vllm-text",
 ]
 
 [[package]]
 name = "agentic-vllm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "agentic-server-core",
  "async-stream",
  "futures",
  "http",
+ "jsonschema",
  "num-traits",
+ "referencing",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
