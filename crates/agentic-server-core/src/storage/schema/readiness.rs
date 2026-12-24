@@ -119,6 +119,7 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
                 "SELECT id, tenant_id, agent_id, agent_settings, created_at, last_active_at, revision, deleted, status, metadata, required_actions, error, usage, execution_owner, lease_expires_at FROM agent_sessions LIMIT 0",
                 "SELECT id, session_id, agent_id, created_at, started_at, completed_at, status, error, usage, execution_metadata FROM agent_session_turns LIMIT 0",
                 "SELECT id, session_id, request_key, payload, held, cancel_turn_id FROM agent_session_requests LIMIT 0",
+                "SELECT id, tenant_id, created_at, name, metadata FROM agent_memory_stores LIMIT 0",
                 "SELECT message_id, owner_hash, checkpoint, state, lease_token, lease_until, expires_at FROM message_threads LIMIT 0",
                 "SELECT id FROM conversations LIMIT 0",
                 "SELECT id, session_id, turn_id, agent_id, session_visibility FROM items LIMIT 0",
@@ -154,6 +155,9 @@ const REQUIRED_PRIVILEGES_QUERY: &str = "WITH required(table_name, privilege) AS
                          ('agent_session_requests', 'INSERT'), \
                          ('agent_session_requests', 'UPDATE'), \
                          ('agent_session_requests', 'DELETE'), \
+                         ('agent_memory_stores', 'SELECT'), \
+                         ('agent_memory_stores', 'INSERT'), \
+                         ('agent_memory_stores', 'UPDATE'), \
                          ('message_threads', 'SELECT'), \
                          ('message_threads', 'INSERT'), \
                          ('message_threads', 'UPDATE'), \
@@ -189,7 +193,7 @@ const REQUIRED_PRIVILEGES_QUERY: &str = "WITH required(table_name, privilege) AS
                          ('file_search_vec_map', 'DELETE') \
                  ) \
                  SELECT current_setting('transaction_read_only') = 'off' \
-                    AND COUNT(table_relation.oid) = 45 \
+                    AND COUNT(table_relation.oid) = 48 \
                     AND COALESCE(BOOL_AND( \
                         has_table_privilege(current_user, table_relation.oid, required.privilege) \
                     ), false) \

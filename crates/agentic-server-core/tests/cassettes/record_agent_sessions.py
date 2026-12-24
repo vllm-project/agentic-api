@@ -3,6 +3,8 @@
 Reference: https://developers.openai.com/api/docs/guides/agents-api/sessions
 Use --provider openai first, then the same scenarios with --provider gateway.
 Only sessions created by this invocation are modified or deleted.
+The memory-stores group calls no model. OpenAI documents no way to delete a memory store, so its seven stores stay in
+the project: record it with the key of an empty one, because the list pages show every store.
 """
 
 import argparse
@@ -19,12 +21,16 @@ import record_cassette as recorder
 
 
 PATH = "/v1/agents/sessions"
+MEMORY_STORES = "/v1/agents/memory_stores"
+HISTORY_STORES = "/v1/agents/history_stores"
+SUITE = {"suite": "agentic-api-memory"}
 GROUPS = {
     "lifecycle": ("lifecycle", "history", "initial-input", "controls", "cross-api-history", "compaction"),
     "streaming": ("stream", "disconnect", "stream-options", "reasoning"),
     "tools": ("tools", "tools-stream", "tool-error", "tools-cancel", "tools-validation", "tools-reconnect", "responses-tools", "web-search", "mcp"),
     "validation": ("validation",),
     "requires-action": ("tools-message",),
+    "memory-stores": ("store-lifecycle", "store-pages", "store-validation"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -51,11 +57,11 @@ def request_headers(client, step):
     return {"x-run-id": step, recorder.RECORDING_TURN_HEADER: str(client.recording_turn)}
 
 
-def send(client, step, method, path=PATH, **kwargs):
+def send(client, step, method, path=PATH, *, beta=True, **kwargs):
     headers = request_headers(client, step)
     headers.update(kwargs.pop("headers", {}))
     request = client.build_request(method, path, headers=headers, **kwargs)
-    if not path.startswith("/v1/agents/"):
+    if not beta or not path.startswith("/v1/agents/"):
         request.headers.pop("OpenAI-Beta", None)
     response = client.send(request)
     print(f"{step}: HTTP {response.status_code}", flush=True)
@@ -672,6 +678,91 @@ def responses_tools(client, direct, model, _stream):
             send(client, name + "-delete", "DELETE", path).raise_for_status()
 
 
+def create_store(client, step, body, path=MEMORY_STORES):
+    response = send(client, step, "POST", path, json=body)
+    response.raise_for_status()
+    return response.json()["id"]
+
+
+def walk_stores(client, step):
+    """Follow the memory-store list one store at a time."""
+    params = {"limit": 1}
+    for page in range(1, 13):
+        body = send(client, f"{step}-{page}", "GET", MEMORY_STORES, params=params).raise_for_status().json()
+        if not body["has_more"]:
+            return
+        params["page"] = body["next"]
+
+
+def store_lifecycle(client, _direct, _model, _stream):
+    """Defaults, partial updates, metadata replacement, clearing, and what DELETE answers."""
+    step = "store-lifecycle"
+    create_store(client, f"{step}/create-empty", {})
+    store = create_store(client, f"{step}/create", {"name": "Style notes", "metadata": {**SUITE, "team": "support"}})
+    path = f"{MEMORY_STORES}/{store}"
+    send(client, f"{step}/retrieve", "GET", path)
+    for name, body in {
+        "rename": {"name": "House style"},
+        "replace-metadata": {"metadata": {**SUITE, "region": "eu"}},
+        "update-nothing": {},
+        "unknown-field": {"unexpected": True},
+        "null-name": {"name": None},
+        "empty-name": {"name": ""},
+        "null-metadata": {"metadata": None},
+        "empty-metadata": {"metadata": {}},
+    }.items():
+        send(client, f"{step}/{name}", "POST", path, json=body)
+    send(client, f"{step}/retrieve-updated", "GET", path)
+    send(client, f"{step}/delete", "DELETE", path)
+    send(client, f"{step}/retrieve-after-delete", "GET", path)
+
+
+def store_pages(client, _direct, _model, _stream):
+    """Walk the list one store at a time, with history stores created between two memory stores.
+
+    The reference allows an empty page while candidates remain; history stores could be such candidates.
+    """
+    step = "store-pages"
+    create_store(client, f"{step}/create-first", {"name": "First", "metadata": SUITE})
+    history = []
+    for number in range(1, 4):
+        response = send(client, f"{step}/create-history-{number}", "POST", HISTORY_STORES, json={"metadata": SUITE})
+        if response.status_code == 404:
+            break  # The gateway has no history stores yet.
+        history.append(response.raise_for_status().json()["id"])
+    create_store(client, f"{step}/create-second", {"name": "Second", "metadata": SUITE})
+    walk_stores(client, f"{step}/one-by-one")
+    send(client, f"{step}/two-by-two", "GET", MEMORY_STORES, params={"limit": 2})
+    for number, store in enumerate(history, 1):
+        send(client, f"{step}/delete-history-{number}", "DELETE", f"{HISTORY_STORES}/{store}")
+    walk_stores(client, f"{step}/history-deleted")
+
+
+def store_validation(client, _direct, _model, _stream):
+    step = "store-validation"
+    for name, body in {
+        "unknown-field": {"unexpected": True},
+        "number-name": {"name": 7, "metadata": SUITE},
+        "list-metadata": {"metadata": ["support"]},
+        "number-metadata-value": {"metadata": {**SUITE, "count": 3}},
+        "seventeen-metadata-keys": {"metadata": {**SUITE, **{f"key{number}": "value" for number in range(16)}}},
+        "long-metadata-key": {"metadata": {**SUITE, "k" * 65: "value"}},
+        "long-metadata-value": {"metadata": {**SUITE, "key": "v" * 513}},
+    }.items():
+        send(client, f"{step}/{name}", "POST", MEMORY_STORES, json=body)
+    for name, params in {
+        "limit-zero": {"limit": 0},
+        "limit-large": {"limit": 101},
+        "unknown-page": {"page": "not-a-cursor"},
+        "after": {"limit": 1, "after": "memstore_missing"},
+        "order": {"limit": 1, "order": "asc"},
+    }.items():
+        send(client, f"{step}/list-{name}", "GET", MEMORY_STORES, params=params)
+    send(client, f"{step}/missing-retrieve", "GET", f"{MEMORY_STORES}/memstore_missing")
+    send(client, f"{step}/missing-update", "POST", f"{MEMORY_STORES}/memstore_missing", json={"name": "Missing"})
+    send(client, f"{step}/no-beta-header", "GET", MEMORY_STORES, params={"limit": 1}, beta=False)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", choices=["openai", "gateway"], default="openai")
@@ -700,7 +791,7 @@ def main():
         server = recorder._start_proxy(output, base.rstrip("/"), args.proxy_port, capture=capture)
         try:
             with httpx.Client(base_url=f"http://127.0.0.1:{args.proxy_port}", headers=headers, timeout=300) as client, httpx.Client(base_url=base, headers=headers, timeout=300) as direct:
-                scenario = {"validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
+                scenario = {"validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools, "store-lifecycle": store_lifecycle, "store-pages": store_pages, "store-validation": store_validation}.get(name, lifecycle)
                 if name == "tools-cancel":
                     tools(client, direct, model, cancel=True)
                 elif name == "tools-validation":

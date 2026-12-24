@@ -14,6 +14,8 @@ All notable changes to Agentic API are documented here.
 
 ### Added
 
+- Agents API memory stores: `/v1/agents/memory_stores` creates, lists, retrieves and updates them, with OpenAI's
+  pagination and errors (#689). Migration 0016 adds their table. Notes and the `memory` tool are not supported yet.
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
 - Responses accepts the client-executed `computer` tool (#676). The model receives a `computer` function, its call is
   returned as a `computer_call`, and the client answers with a `computer_call_output` screenshot. `tool_choice` and

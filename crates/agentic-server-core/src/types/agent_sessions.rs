@@ -8,6 +8,7 @@ pub mod message;
 #[cfg(feature = "openapi")]
 mod openapi;
 pub mod requests;
+pub mod stores;
 pub mod tools;
 mod validation;
 

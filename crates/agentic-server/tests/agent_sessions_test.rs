@@ -1,5 +1,7 @@
 //! Managed Sessions use the same execution and canonical history as Responses.
 mod common;
+#[path = "agent_sessions_test/memory_stores.rs"]
+mod memory_stores;
 #[path = "../../agentic-server-core/tests/support/mod.rs"]
 mod support;
 
@@ -417,6 +419,8 @@ async fn sessions_routes_require_configured_authentication() {
         format!("{PATH}/sess_missing/events"),
         format!("{PATH}/sess_missing/turns"),
         format!("{PATH}/sess_missing/items"),
+        memory_stores::STORES.to_owned(),
+        format!("{}/memstore_missing", memory_stores::STORES),
     ] {
         assert_eq!(
             anonymous.get(format!("{url}{path}")).send().await.unwrap().status(),

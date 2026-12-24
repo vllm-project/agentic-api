@@ -652,7 +652,10 @@ turn, and request keys remain available for idempotent retries. Deletion removes
 input and session history while retaining the resource tombstone needed for idempotent
 deletion and the provider's deleted-resource error.
 
-Memory and history stores are future independent resources. History-store membership must
+Memory stores are resources of the project, not of a session: `AgentStore` keeps them in
+`agent_memory_stores` (migration `0016_agent_memory_stores.sql`), and the types in
+`types/agent_sessions/stores.rs` do not depend on the kind of store. Notes and history stores are
+still to come. History-store membership must
 not own the session or its items: deleting a history store leaves source sessions intact.
 Memory notes have their own identity, path, content, and optimistic revision. The
 [extension plan](docs/api/agent-sessions.md#memory-and-history-extension-plan) records the

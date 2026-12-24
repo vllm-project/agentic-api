@@ -122,7 +122,7 @@ pub(crate) async fn pin_postgres_persistence_schema(connection: &mut sqlx::AnyCo
          AND table_relation.relname IN ('_sqlx_migrations', 'conversations', 'items', 'responses', \
               'file_search_files', 'file_search_blob_cleanup', 'file_search_stores', \
               'file_search_attachments', 'file_search_chunks', 'file_search_vec_map', 'message_threads', \
-              'agent_sessions', 'agent_session_turns', 'agent_session_requests') \
+              'agent_sessions', 'agent_session_turns', 'agent_session_requests', 'agent_memory_stores') \
          ORDER BY table_namespace.nspname::text",
     )
     .fetch_all(&mut *connection)
@@ -440,6 +440,10 @@ mod tests {
             .execute(pool.as_ref())
             .await
             .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0016_agent_memory_stores.sql"))
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
         verify_persistence_ready(pool.as_ref()).await.unwrap();
         wrapper.ensure_schema_ready_with_marker(true).await.unwrap();
     }
@@ -550,6 +554,7 @@ mod tests {
             include_str!("../../migrations/0013_file_search_purpose.sql"),
             include_str!("../../migrations/0014_background_responses.sql"),
             include_str!("../../migrations/0015_agent_sessions.sql"),
+            include_str!("../../migrations/0016_agent_memory_stores.sql"),
         ] {
             sqlx::raw_sql(migration).execute(&mut *connection).await.unwrap();
         }
@@ -604,6 +609,7 @@ mod tests {
             include_str!("../../migrations/0013_file_search_purpose.sql"),
             include_str!("../../migrations/0014_background_responses.sql"),
             include_str!("../../migrations/0015_agent_sessions.sql"),
+            include_str!("../../migrations/0016_agent_memory_stores.sql"),
         ] {
             sqlx::raw_sql(migration)
                 .execute(&mut *connection)

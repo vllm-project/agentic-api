@@ -1617,7 +1617,7 @@ memory until it completes, without creating temporary files. Successful captures
 preserving the group's other scenarios. Each turn carries a `scenario` label alongside its
 captured request and response; `filename: tN` numbers requests within the combined file.
 
-There are five groups, each with an OpenAI and gateway YAML:
+There are six groups, each with an OpenAI and gateway YAML:
 
 | Group | Scenarios |
 | --- | --- |
@@ -1626,6 +1626,7 @@ There are five groups, each with an OpenAI and gateway YAML:
 | `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
 | `validation` | validation |
 | `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
+| `memory-stores` | store-lifecycle, store-pages, store-validation: the memory-store routes, without a model call |
 
 ```bash
 # OPENAI_API_KEY must be set in the environment.
@@ -1634,13 +1635,15 @@ python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
   --provider gateway --base-url http://localhost:9026 --model Qwen/Qwen2.5-7B-Instruct --scenario all
 ```
 
-`--scenario all` records all twenty-one scenarios. Use `--group tools` to refresh all tool
+`--scenario all` records all twenty-four scenarios. Use `--group tools` to refresh all tool
 cases or `--scenario mcp` to refresh only MCP within `sessions-tools-PROVIDER.yaml`.
 Web search requires the gateway's configured search
 provider credentials; MCP uses the public OpenAI developer documentation server and the tiktoken server from the
 Responses mixed-tool fixture. Start the test gateway with `AGENTIC_MCP_ALLOWED_HOSTS=developers.openai.com,gitmcp.io`. The
 recorder polls asynchronous status directly without adding polling noise to fixtures.
-Every created session is deleted in a `finally` block. Use one writer per provider and
+Every created session is deleted in a `finally` block. OpenAI documents no way to delete a memory store, so the
+`memory-stores` group leaves seven of them behind; record it with the key of an empty project. A new store shows up in
+OpenAI's list about a second late, so a walk right after a create can miss it. Use one writer per provider and
 output directory; use `--proxy-port` to record different providers concurrently. These fixtures are real captures, not
 hand-authored expectations. The HTTP regression tests consume OpenAI validation and
 client-tool/history fixtures while executing against a mock Responses upstream.

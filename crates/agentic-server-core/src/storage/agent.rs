@@ -1,6 +1,7 @@
 //! Typed persistence for managed sessions. Only the session mode calls this store.
 
 mod history;
+mod memory_stores;
 
 use super::models::agent_session_request::{self, RequestAdmission, TurnCompletion};
 use super::models::background::Claim;
