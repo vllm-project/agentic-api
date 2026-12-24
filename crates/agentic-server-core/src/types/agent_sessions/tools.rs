@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
+use super::history::tool::HistoryOperation;
 use super::requests::SessionRequestError;
 use crate::types::tools::{
     DomainFilters, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpResultFormat, McpToolParam, ResponsesTool,
@@ -18,6 +19,15 @@ pub enum AgentTool {
     WebSearch(AgentWebSearch),
     Mcp(AgentMcp),
     ToolSearch,
+    History(AgentHistory),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentHistory {
+    /// Attach an existing store in this project. Omit to create a store when the session is saved.
+    pub store_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -144,9 +154,45 @@ impl AgentTool {
         self
     }
 
-    #[must_use]
-    pub(super) fn responses(&self) -> ResponsesTool {
-        match self {
+    pub(crate) fn validate_all(tools: &[Self]) -> Result<(), SessionRequestError> {
+        let history = tools.iter().any(|tool| matches!(tool, Self::History(_)));
+        for (index, tool) in tools.iter().enumerate() {
+            tool.validate(index)?;
+            if history
+                && let Self::Function(function) = tool
+                && HistoryOperation::ALL
+                    .iter()
+                    .any(|op| op.name() == function.name.as_str())
+            {
+                return Err(SessionRequestError::invalid(
+                    "Function name conflicts with history.",
+                    Some(&format!("agent.tools[{index}].name")),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn responses(tools: &[Self]) -> Result<Vec<ResponsesTool>, SessionRequestError> {
+        let mut declarations = Vec::with_capacity(tools.len());
+        let mut history = false;
+        for tool in tools {
+            if let Some(declaration) = tool.single_declaration() {
+                declarations.push(declaration);
+            } else if !history {
+                for operation in HistoryOperation::ALL {
+                    declarations.push(ResponsesTool::Function(operation.declaration()?));
+                }
+                history = true;
+            }
+        }
+        Ok(declarations)
+    }
+
+    /// History expands into several functions once per request, even when stores overlap.
+    fn single_declaration(&self) -> Option<ResponsesTool> {
+        Some(match self {
+            Self::History(_) => return None,
             Self::Function(function) => ResponsesTool::Function(function.clone()),
             Self::ToolSearch => ResponsesTool::ToolSearch(ToolSearchToolParam {
                 execution: ToolSearchExecution::Server,
@@ -186,6 +232,6 @@ impl AgentTool {
                     ..McpToolParam::default()
                 })
             }
-        }
+        })
     }
 }

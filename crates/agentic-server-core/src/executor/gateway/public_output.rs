@@ -4,16 +4,30 @@ use super::{GatewayCallResult, GatewayEventPlan};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::tool::mcp::handler::started_list_tools_output_item;
 use crate::tool::{ComputerHandler, CustomHandler, ShellHandler, ToolRegistry};
-use crate::types::io::OutputItem;
+use crate::types::io::{FunctionToolResultMessage, InputItem, OutputItem};
 
 /// Supplies the public output that completes a gateway event plan.
 pub(in crate::executor) trait GatewayPublicOutputSource {
     fn public_output(&self) -> Option<&OutputItem>;
+    fn function_output(&self) -> Option<&FunctionToolResultMessage> {
+        None
+    }
 }
 
 impl GatewayPublicOutputSource for GatewayCallResult {
     fn public_output(&self) -> Option<&OutputItem> {
         self.public_output.as_ref()
+    }
+
+    fn function_output(&self) -> Option<&FunctionToolResultMessage> {
+        match (&self.public_output, self.input.as_slice()) {
+            (Some(OutputItem::FunctionCall(call)), [InputItem::FunctionCallOutput(output)])
+                if call.call_id == output.call_id =>
+            {
+                Some(output)
+            }
+            _ => None,
+        }
     }
 }
 

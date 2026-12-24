@@ -9,7 +9,7 @@ use crate::storage::types::agent_session::encode_required_actions;
 use crate::storage::types::item::{encode, encode_session};
 use crate::storage::{ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult};
 use crate::types::agent_sessions::{RequiredAction, SessionItem, SessionTurn};
-use crate::types::io::InOutItem;
+use crate::types::io::{InOutItem, InputItem};
 
 impl AgentStore {
     /// Load session-owned rows through the same item codec and checkpoint used by Responses.
@@ -51,7 +51,12 @@ impl AgentStore {
                 if let Some(public) = SessionItem::from_canonical(item.clone(), &turn.id)
                     .map_err(|_| StorageError::Validation("unsupported session item".into()))?
                 {
-                    return encode_session(&public);
+                    let mut row = encode_session(&public)?;
+                    // A hosted answer arrives with the call. Publish both when the turn finishes.
+                    if matches!(item, InOutItem::Input(InputItem::FunctionCallOutput(_))) {
+                        row.session_visibility = Some("pending".into());
+                    }
+                    return Ok(row);
                 }
                 encode(item)
             })

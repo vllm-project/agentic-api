@@ -22,6 +22,7 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::Message as TungsteniteMessage;
 
+use agentic_core::executor::ExecutionContext;
 use agentic_server::app::{ServerConfig, build_router_with_auth};
 use agentic_server::auth::{AuthenticatedPrincipal, OidcAuthError, OidcAuthenticator, OidcConfig, require_oidc};
 
@@ -1124,6 +1125,82 @@ async fn authenticated_principal_is_inserted_and_identity_header_is_removed() {
 }
 
 #[tokio::test]
+async fn history_stores_are_scoped_to_the_authenticated_principal() {
+    let (issuer, key, _, _, _provider) = spawn_oidc_provider().await;
+    let authenticator = discover_test_authenticator(&issuer).await;
+    let mut config = test_config("http://127.0.0.1:9");
+    config.db_url = Some("sqlite://?mode=memory".into());
+    let mut state = test_state(&config).await;
+    state.exec_ctx = std::sync::Arc::new(ExecutionContext::from_config(&config).await.unwrap());
+    let gateway = spawn_router(build_router_with_auth(
+        state,
+        &ServerConfig::from_env(),
+        Some(authenticator),
+    ))
+    .await;
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some("test-key".to_owned());
+    let expires = jsonwebtoken::get_current_timestamp() + 300;
+    let [owner, other] = ["owner", "other"].map(|subject| {
+        custom_identity_token(
+            &header,
+            &json!({"iss": issuer, "sub": subject, "aud": TEST_AUDIENCE, "exp": expires}),
+            &key,
+        )
+    });
+    let client = reqwest::Client::new();
+    let stores = format!("http://{}/v1/agents/history_stores", gateway.address);
+    let created: Value = client
+        .post(&stores)
+        .bearer_auth(&owner)
+        .json(&json!({"name": "private"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let path = format!("{stores}/{}", created["id"].as_str().unwrap());
+    let list: Value = client
+        .get(&stores)
+        .bearer_auth(&other)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["data"], json!([]));
+    for request in [
+        client.get(&path),
+        client.get(format!("{path}/sessions")),
+        client.post(&path).json(&json!({"name": "changed"})),
+        client.delete(&path),
+        client
+            .post(format!("http://{}/v1/agents/sessions", gateway.address))
+            .json(&json!({
+                "agent":{"model":"test-model","tools":[{"type":"history","store_id":created["id"]}]},
+                "input":"Read history."
+            })),
+    ] {
+        let response = request.bearer_auth(&other).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{}", response.url());
+    }
+    let after: Value = client
+        .get(&path)
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(after, created);
+}
+
+#[tokio::test]
 async fn every_v1_route_rejects_missing_credentials() {
     let (issuer, _private_key, _public_jwk, _jwks_requests, _provider) = spawn_oidc_provider().await;
     let authenticator = discover_test_authenticator(&issuer).await;
@@ -1131,6 +1208,7 @@ async fn every_v1_route_rejects_missing_credentials() {
     let client = reqwest::Client::new();
 
     for path in [
+        "/v1/agents/history_stores",
         "/v1/audio/transcriptions",
         "/v1/audio/translations",
         "/v1/chat/completions",

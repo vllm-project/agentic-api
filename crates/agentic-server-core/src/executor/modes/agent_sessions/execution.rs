@@ -14,6 +14,7 @@ use crate::executor::ExecuteRequest;
 use crate::executor::ExecutionContext;
 use crate::executor::engine::MAX_GATEWAY_TOOL_ROUNDS;
 use crate::executor::relay::{RelayLimits, StreamRelay};
+use crate::types::agent_sessions::history::HistoryAccess;
 use crate::types::agent_sessions::{
     AgentsRequestPayload, SessionEventData, SessionItem, SessionResource, SessionStatus, SessionTurn,
     SessionTurnIdentity, TurnStatus,
@@ -256,7 +257,10 @@ impl AgentSessionHandler {
 impl AgentRequestContext {
     async fn execute(&self, handler: &AgentSessionHandler, offset: usize) -> SessionResult<ResponsePayload> {
         handler.execution_turn(&self.identity).await?;
-        let request = RequestPayload::try_from(self.request.clone())?;
+        let mut request = RequestPayload::try_from(self.request.clone())?;
+        if let Some(tools) = self.request.agent.as_ref().and_then(|agent| agent.tools.as_deref()) {
+            request.history_access = HistoryAccess::for_turn(&self.identity, tools).map(Arc::new);
+        }
         let relay = StreamRelay::session(
             self.identity.clone(),
             Arc::clone(&self.channel),

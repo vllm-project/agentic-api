@@ -1,6 +1,10 @@
 //! Typed persistence for managed sessions. Only the session mode calls this store.
 
 mod history;
+mod stores;
+
+use super::models::history_store;
+use crate::types::agent_sessions::history::Enrollment;
 
 use super::models::agent_session_request::{self, RequestAdmission, TurnCompletion};
 use super::models::background::Claim;
@@ -63,12 +67,14 @@ impl AgentStore {
         session: &SessionResource,
         turn: &SessionTurn,
         context: &[InOutItem],
+        enrollment: &Enrollment,
     ) -> StoreResult<()> {
         let row = AgentSession::try_from((session, tenant, 0))?;
         let turn = AgentSessionTurn::try_from(turn)?;
         let items = context.iter().map(encode).collect::<StoreResult<Vec<_>>>()?;
         let mut tx = self.pool()?.begin().await?;
         agent_session::create_in_tx(&mut tx, &row).await?;
+        stores::enroll(&mut tx, tenant, &session.id, enrollment).await?;
         agent_session::write_turn_in_tx(&mut tx, &turn).await?;
         agent_session::claim_in_tx(&mut tx, &turn.session_id, self.claim()).await?;
         for mut row in item::create_in_tx(&mut tx, items, None).await? {
@@ -83,8 +89,14 @@ impl AgentStore {
         Ok(())
     }
 
-    pub(crate) async fn discard(&self, tenant: &str, id: &str) -> StoreResult<()> {
-        Ok(agent_session::discard(self.pool()?, id, tenant).await?)
+    pub(crate) async fn discard(&self, tenant: &str, id: &str, enrollment: &Enrollment) -> StoreResult<()> {
+        let mut tx = self.pool()?.begin().await?;
+        agent_session::discard_in_tx(&mut tx, id, tenant).await?;
+        for store in &enrollment.created {
+            history_store::discard_unused(&mut tx, tenant, &store.id).await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     pub(crate) async fn get(&self, tenant: &str, id: &str) -> StoreResult<Option<(SessionResource, i64, bool)>> {
@@ -106,10 +118,20 @@ impl AgentStore {
             .collect()
     }
 
-    pub(crate) async fn update(&self, tenant: &str, revision: i64, session: &SessionResource) -> StoreResult<bool> {
+    pub(crate) async fn update(
+        &self,
+        tenant: &str,
+        revision: i64,
+        session: &SessionResource,
+        enrollment: Option<&Enrollment>,
+    ) -> StoreResult<bool> {
         let row = AgentSession::try_from((session, tenant, revision))?;
         let mut tx = self.pool()?.begin().await?;
         let updated = agent_session::update_in_tx(&mut tx, &row).await?;
+        if updated && let Some(enrollment) = enrollment {
+            history_store::detach(&mut tx, tenant, &session.id).await?;
+            stores::enroll(&mut tx, tenant, &session.id, enrollment).await?;
+        }
         tx.commit().await?;
         Ok(updated)
     }
@@ -358,7 +380,7 @@ impl AgentStore {
             .iter()
             .map(SessionItem::try_from)
             .collect::<StoreResult<Vec<_>>>()?;
-        let answered = SessionItem::answered_calls(&items);
+        let answered = SessionItem::answered_calls(items.iter().map(|item| &item.data));
         for (row, item) in rows.iter().zip(&items) {
             if !item.failed && item.is_unanswered_call(&answered) {
                 let mut metadata = SessionItemMetadata::try_from(row.metadata.as_str())?;

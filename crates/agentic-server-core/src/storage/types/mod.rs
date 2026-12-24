@@ -4,6 +4,7 @@ pub mod agent_session;
 pub mod background;
 pub mod conversation;
 pub mod errors;
+pub(crate) mod history_store;
 pub mod item;
 pub mod message_thread;
 pub mod response;

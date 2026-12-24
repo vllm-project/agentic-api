@@ -178,6 +178,12 @@ async fn openapi_json_returns_valid_spec() {
 }
 
 const PUBLIC_API_OPERATIONS: &[(&str, &str)] = &[
+    ("get", "/v1/agents/history_stores"),
+    ("post", "/v1/agents/history_stores"),
+    ("get", "/v1/agents/history_stores/{store_id}"),
+    ("post", "/v1/agents/history_stores/{store_id}"),
+    ("delete", "/v1/agents/history_stores/{store_id}"),
+    ("get", "/v1/agents/history_stores/{store_id}/sessions"),
     ("get", "/v1/agents/sessions"),
     ("post", "/v1/agents/sessions"),
     ("get", "/v1/agents/sessions/{id}"),

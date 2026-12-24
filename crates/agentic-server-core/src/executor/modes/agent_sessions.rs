@@ -1,8 +1,11 @@
 //! Managed-session orchestration over the shared Responses execution path.
 
 mod execution;
+mod history;
 mod input;
 mod runtime;
+mod stores;
+use crate::types::agent_sessions::history::Enrollment;
 #[cfg(test)]
 mod tests;
 
@@ -108,11 +111,12 @@ impl AgentSessionHandler {
         headers: HeaderMap,
     ) -> SessionResult<(SessionResource, Option<SessionSubscription>)> {
         request.validate()?;
-        let agent = request
+        let mut agent = request
             .agent
             .into_option()
             .ok_or_else(|| SessionRequestError::invalid("agent or agent_id must be provided", None))?
             .into_configuration()?;
+        let enrollment = Enrollment::resolve(&mut agent.tools);
         let now = utcnow_str();
         let session = SessionResource {
             id: uuid7_str("sess_"),
@@ -144,7 +148,10 @@ impl AgentSessionHandler {
         channel.emit(SessionEventData::Created {
             session: session.clone(),
         })?;
-        self.store.create(&tenant, &session, &turn, &context).await?;
+        self.store
+            .create(&tenant, &session, &turn, &context, &enrollment)
+            .await
+            .map_err(stores::enrollment_error)?;
         if let Err(error) = self
             .start_turn(TurnTask {
                 permit: Some(permit),
@@ -158,7 +165,7 @@ impl AgentSessionHandler {
             })
             .await
         {
-            self.store.discard(&tenant, &session.id).await?;
+            self.store.discard(&tenant, &session.id, &enrollment).await?;
             return Err(error);
         }
         Ok((session, subscription))
@@ -174,9 +181,7 @@ impl AgentSessionHandler {
         if let Some(agent) = request.agent.as_ref() {
             SessionRequestError::reject_unknown(&agent.extra, "agent.")?;
             if let Some(tools) = agent.tools.as_ref() {
-                for (index, tool) in tools.iter().enumerate() {
-                    tool.validate(index)?;
-                }
+                AgentTool::validate_all(tools)?;
             }
             if agent.reasoning.is_null() {
                 return Err(SessionRequestError::null_object("agent.reasoning").into());
@@ -224,7 +229,17 @@ impl AgentSessionHandler {
                     RequestField::Missing => {}
                 }
             }
-            if self.store.update(tenant, revision, &session).await? {
+            let enrollment = request
+                .agent
+                .as_ref()
+                .filter(|agent| !agent.tools.is_missing())
+                .map(|_| Enrollment::resolve(&mut session.agent.tools));
+            if self
+                .store
+                .update(tenant, revision, &session, enrollment.as_ref())
+                .await
+                .map_err(stores::enrollment_error)?
+            {
                 return Ok(session);
             }
         }
@@ -298,7 +313,7 @@ impl AgentSessionHandler {
             .as_deref()
             .ok_or_else(|| ExecutorError::InvalidRequest("session_id is required for agent rehydration".into()))?;
         let (mut checkpoint, items) = self.store.rehydrate(session_id).await?;
-        let answered = SessionItem::answered_calls(&items);
+        let answered = SessionItem::answered_calls(items.iter().map(|item| &item.data));
         let mut history = Vec::with_capacity(items.len());
         for mut item in items {
             let result = match &mut item.data {

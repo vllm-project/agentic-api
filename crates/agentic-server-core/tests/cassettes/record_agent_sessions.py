@@ -2,7 +2,7 @@
 
 Reference: https://developers.openai.com/api/docs/guides/agents-api/sessions
 Use --provider openai first, then the same scenarios with --provider gateway.
-Only sessions created by this invocation are modified or deleted.
+Use an isolated test project. Only sessions and stores created by this run are modified or deleted.
 """
 
 import argparse
@@ -10,6 +10,7 @@ import json
 import os
 import time
 import threading
+from contextlib import ExitStack
 from pathlib import Path
 
 import httpx
@@ -25,6 +26,7 @@ GROUPS = {
     "tools": ("tools", "tools-stream", "tool-error", "tools-cancel", "tools-validation", "tools-reconnect", "responses-tools", "web-search", "mcp"),
     "validation": ("validation",),
     "requires-action": ("tools-message",),
+    "history-stores": ("history-stores", "history-retrieval"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -616,6 +618,8 @@ def finish_session_tools(client, direct, path, step, outputs=None, after_turn=No
         if actions:
             send(client, step + "-required", "GET", path).raise_for_status()
         for action in actions:
+            if action.get("name", "").startswith("history."):
+                raise RuntimeError("Hosted history was routed to the client")
             output = "Paris is sunny, 20 C."
             if outputs is not None:
                 output = json.dumps(getattr(outputs, action["name"])(**action["arguments"]))
@@ -625,19 +629,29 @@ def finish_session_tools(client, direct, path, step, outputs=None, after_turn=No
     raise TimeoutError(f"{step} did not finish")
 
 
-def responses_tools(client, direct, model, _stream):
-    """Reuse Responses fixtures, capturing both accepted tools and provider rejections."""
+def mixed_fixtures():
     fixtures = Path(__file__).parent
     mixed = json.loads((fixtures / "parallel_tool_calls/tools-mixed.json").read_text())
     builtin = json.loads((fixtures / "parallel_tool_calls/tools-builtin-only.json").read_text())
-    deferred = json.loads((fixtures / "hosted_tool_search/inputs/tools-query.json").read_text())
-    file_history = yaml.safe_load((fixtures / "text_files/responses/files-api-search-history-openai-gpt-4o.yaml").read_text())
-    file_tools = next(turn["request"]["body"]["tools"] for turn in file_history["turns"] if turn["request"].get("body", {}).get("tools"))
+    return mixed, builtin
+
+
+def mixed_agent_tools(mixed, builtin):
     mcp = next(tool for tool in builtin if tool["type"] == "mcp")
     session_mcp = {"type": "mcp", "server_label": mcp["server_label"], "transport": {"type": "http", "server_url": mcp["server_url"]}, "allowed_tools": mcp["allowed_tools"]}
     function = next(tool for tool in mixed if tool["type"] == "function")
     # Function strictness is a Responses-only declaration field; use the documented agent fields.
     function = {key: value for key, value in function.items() if key != "strict"}
+    return [{"type": "web_search"}, function, session_mcp]
+
+
+def responses_tools(client, direct, model, _stream):
+    """Reuse Responses fixtures, capturing both accepted tools and provider rejections."""
+    fixtures = Path(__file__).parent
+    mixed, builtin = mixed_fixtures()
+    deferred = json.loads((fixtures / "hosted_tool_search/inputs/tools-query.json").read_text())
+    file_history = yaml.safe_load((fixtures / "text_files/responses/files-api-search-history-openai-gpt-4o.yaml").read_text())
+    file_tools = next(turn["request"]["body"]["tools"] for turn in file_history["turns"] if turn["request"].get("body", {}).get("tools"))
     search_function = {key: value for key, value in deferred[1].items() if key != "strict"}
     cases = {
         "file-search": (file_tools, "Use file search to find the release codeword."),
@@ -645,31 +659,164 @@ def responses_tools(client, direct, model, _stream):
         "custom": ([tool for tool in mixed if tool["type"] == "custom"], "Call set_temperature_unit with fahrenheit."),
         "responses-mixed": (mixed, "Search the web for Paris, get its weather, and set the unit to fahrenheit."),
         "tool-search": ([{"type": "tool_search"}, search_function], "Discover get_weather and call it for Paris. Report its result."),
-        "web-function-mcp": ([{"type": "web_search"}, function, session_mcp], "Use all three tools: get_weather for Paris; web search for serde_json documentation; and MCP search_tiktoken_documentation for tokenizer encoding. Summarize their results briefly."),
+        "web-function-mcp": (mixed_agent_tools(mixed, builtin), "Use all three tools: get_weather for Paris; web search for serde_json documentation; and MCP search_tiktoken_documentation for tokenizer encoding. Summarize their results briefly."),
     }
     for name, (declarations, prompt) in cases.items():
-        body = creation(model)
-        body["agent"]["tools"] = declarations
-        body["input"] = prompt
-        response = send(client, name + "-create", "POST", json=body)
-        if response.status_code == 400:
-            continue
+        run_mixed_tools(client, direct, model, name, declarations, prompt)
+
+
+def run_mixed_tools(client, direct, model, name, declarations, prompt):
+    body = creation(model)
+    body["agent"]["tools"] = declarations
+    body["input"] = prompt
+    response = send(client, name + "-create", "POST", json=body)
+    if response.status_code == 400:
+        return
+    response.raise_for_status()
+    session_id = response.json()["id"]
+    path = f"{PATH}/{session_id}"
+    try:
+        session = finish_session_tools(client, direct, path, name)
+        for suffix in ["", "/items", "/turns"]:
+            send(client, name + "-completed" + suffix, "GET", path + suffix).raise_for_status()
+        if session["status"] == "idle":
+            latest = direct.get(path + "/turns", params={"order": "desc", "limit": 1})
+            latest.raise_for_status()
+            previous_turn = latest.json()["data"][0]["id"]
+            send(client, name + "-followup", "POST", path + "/events", json={"events": [{"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Using the previous results, summarize what you found. Do not call tools again."}]}]}]}).raise_for_status()
+            finish_session_tools(client, direct, path, name + "-followup", after_turn=previous_turn)
+            send(client, name + "-followup-items", "GET", path + "/items").raise_for_status()
+    finally:
+        send(client, name + "-delete", "DELETE", path).raise_for_status()
+
+
+
+STORES = "/v1/agents/history_stores"
+
+
+def history_pages(client, step, path, owned_ids):
+    """Advance by next even if filtering removed every item on this page."""
+    params = {"limit": 1}
+    seen = set()
+    while True:
+        response = send(client, f"{step}-{len(seen) + 1}", "GET", path, params=params)
         response.raise_for_status()
-        session_id = response.json()["id"]
-        path = f"{PATH}/{session_id}"
-        try:
-            session = finish_session_tools(client, direct, path, name)
-            for suffix in ["", "/items", "/turns"]:
-                send(client, name + "-completed" + suffix, "GET", path + suffix).raise_for_status()
-            if session["status"] == "idle":
-                latest = direct.get(path + "/turns", params={"order": "desc", "limit": 1})
-                latest.raise_for_status()
-                previous_turn = latest.json()["data"][0]["id"]
-                send(client, name + "-followup", "POST", path + "/events", json={"events": [{"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Using the previous results, summarize what you found. Do not call tools again."}]}]}]}).raise_for_status()
-                finish_session_tools(client, direct, path, name + "-followup", after_turn=previous_turn)
-                send(client, name + "-followup-items", "GET", path + "/items").raise_for_status()
-        finally:
-            send(client, name + "-delete", "DELETE", path).raise_for_status()
+        page = response.json()
+        if any(item["id"] not in owned_ids for item in page["data"]):
+            raise RuntimeError("Unrelated resources in capture. Use an isolated project.")
+        if not page["has_more"]:
+            return
+        cursor = page["next"]
+        if not cursor or cursor in seen:
+            raise RuntimeError("Missing or repeated history page cursor")
+        seen.add(cursor)
+        params["page"] = cursor
+
+
+def history_stores(client, direct, model, _stream=False):
+    """Probe updates, attachment cardinality and deletion without assuming parity."""
+    with ExitStack() as cleanup:
+        first = send(client, "new-store", "POST", STORES, json={"name": "Trips", "metadata": {"old": "one"}})
+        first.raise_for_status()
+        store = first.json()["id"]
+        path = f"{STORES}/{store}"
+        delete_first = cleanup.enter_context(ExitStack())
+        delete_first.callback(lambda: send(client, "delete-store", "DELETE", path).raise_for_status())
+        second = send(client, "empty-store", "POST", STORES, json={})
+        second.raise_for_status()
+        other = second.json()["id"]
+        cleanup.callback(lambda: send(client, "delete-empty", "DELETE", f"{STORES}/{other}").raise_for_status())
+        history_pages(client, "stores", STORES, {store, other})
+        send(client, "rename", "POST", path, json={"name": "Travel"}).raise_for_status()
+        send(client, "replace-metadata", "POST", path, json={"metadata": {"new": "two"}}).raise_for_status()
+        send(client, "retrieve-store", "GET", path).raise_for_status()
+        for label, fields in (("clear", {"metadata": {}}), ("bad-metadata", {"metadata": {"n": 1}}),
+                              ("unknown", {"extra": True}), ("null-name", {"name": None})):
+            send(client, label, "POST", path, json=fields)
+        for label, params in (("zero", {"limit": 0}), ("large", {"limit": 101}),
+                              ("bad-page", {"page": "!"}), ("wrong-cursor", {"after": "sess_missing"})):
+            send(client, label, "GET", path + "/sessions", params=params)
+        tool = {"type": "history", "store_id": store}
+        body = creation(model)
+        body["agent"]["tools"] = [tool]
+        created = send(client, "attach", "POST", json=body)
+        created.raise_for_status()
+        session = created.json()["id"]
+        session_path = f"{PATH}/{session}"
+        cleanup.callback(lambda: send(client, "delete-member", "DELETE", session_path).raise_for_status())
+        wait_idle(direct, session)
+        send(client, "original-items", "GET", session_path + "/items").raise_for_status()
+        for step, tools in (("two-stores", [tool, {"type": "history", "store_id": other}]),
+                            ("detach", []), ("reattach", [tool])):
+            send(client, step, "POST", session_path, json={"agent": {"tools": tools}})
+            history_pages(client, step + "-members", path + "/sessions", {session})
+            history_pages(client, step + "-other", f"{STORES}/{other}/sessions", {session})
+        delete_first.close()
+        send(client, "deleted-store", "GET", path)
+        send(client, "retained-session", "GET", session_path).raise_for_status()
+        send(client, "retained-items", "GET", session_path + "/items").raise_for_status()
+        send(client, "retained-turns", "GET", session_path + "/turns").raise_for_status()
+
+
+def history_retrieval(client, direct, model, _stream=False):
+    """Capture public references before and after continuation and source deletion."""
+    with ExitStack() as cleanup:
+        source = creation(model)
+        source["agent"]["tools"] = [{"type": "history"}]
+        source["input"] = "My cobalt suitcase has tag ZX721. Remember it and reply OK."
+        created = send(client, "auto-store", "POST", json=source)
+        created.raise_for_status()
+        session = created.json()
+        source_id = session["id"]
+        delete_source = cleanup.enter_context(ExitStack())
+        delete_source.callback(lambda: send(client, "delete-source", "DELETE", f"{PATH}/{source_id}").raise_for_status())
+        store = next(tool["store_id"] for tool in session["agent"]["tools"] if tool["type"] == "history")
+        path = f"{STORES}/{store}"
+        cleanup.callback(lambda: send(client, "delete-auto-store", "DELETE", path).raise_for_status())
+        wait_idle(direct, source_id)
+        items = send(client, "source-items", "GET", f"{PATH}/{source_id}/items", params={"order": "asc"})
+        items.raise_for_status()
+        item = next(item for item in items.json()["data"] if item.get("role") == "user")
+        reader = creation(model)
+        reader["agent"]["tools"] = [{"type": "history", "store_id": store}]
+        reader["input"] = (f"Use history.search for cobalt in session {source_id}, then history.read on the "
+                           "returned reference. Report the suitcase tag. Do not guess.")
+        response = send(client, "search-read", "POST", json=reader)
+        response.raise_for_status()
+        reader_id = response.json()["id"]
+        reader_path = f"{PATH}/{reader_id}"
+        cleanup.callback(lambda: send(client, "delete-reader", "DELETE", reader_path).raise_for_status())
+        wait_idle(direct, reader_id)
+        send(client, "reader-items", "GET", reader_path + "/items", params={"order": "asc"}).raise_for_status()
+        history_pages(client, "members", path + "/sessions", {source_id, reader_id})
+
+        def followup(step, text):
+            turns = direct.get(reader_path + "/turns", params={"order": "desc", "limit": 1})
+            turns.raise_for_status()
+            message = {"role": "user", "content": [{"type": "input_text", "text": text}]}
+            event = {"type": "agent.session.input.message", "input": [message]}
+            send(client, step, "POST", reader_path + "/events", json={"events": [event]}).raise_for_status()
+            finish_session_tools(client, direct, reader_path, step, after_turn=turns.json()["data"][0]["id"])
+            send(client, step + "-items", "GET", reader_path + "/items", params={"order": "asc", "limit": 100}).raise_for_status()
+
+        followup("later", f"Use history.list for {source_id}. Read item {item['id']} from that session again.")
+        delete_source.close()
+        history_pages(client, "after-source-delete", path + "/sessions", {reader_id, source_id})
+        followup("deleted", f"Search history for cobalt only in session {source_id}. Is the original item available?")
+        mixed, builtin = mixed_fixtures()
+        tools = [*mixed_agent_tools(mixed, builtin), *reader["agent"]["tools"]]
+        run_mixed_tools(client, direct, model, "history-mixed", tools,
+                        "Use get_weather for Paris, web search for serde_json, MCP search_tiktoken_documentation "
+                        "for encoding, and history search for cobalt. Summarize each result.")
+        body = creation(model)
+        body["agent"].update(tools=reader["agent"]["tools"], multi_agent={"enabled": True})
+        body["input"] = "Ask a subagent to use history search for cobalt and return its result."
+        probe = send(client, "history-multi-agent", "POST", json=body)
+        if probe.is_success:
+            child = probe.json()["id"]
+            cleanup.callback(lambda: send(client, "delete-multi-agent", "DELETE", f"{PATH}/{child}").raise_for_status())
+            wait_idle(direct, child)
+            send(client, "multi-agent-items", "GET", f"{PATH}/{child}/items").raise_for_status()
 
 
 def main():
@@ -700,7 +847,7 @@ def main():
         server = recorder._start_proxy(output, base.rstrip("/"), args.proxy_port, capture=capture)
         try:
             with httpx.Client(base_url=f"http://127.0.0.1:{args.proxy_port}", headers=headers, timeout=300) as client, httpx.Client(base_url=base, headers=headers, timeout=300) as direct:
-                scenario = {"validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
+                scenario = {"history-stores": history_stores, "history-retrieval": history_retrieval, "validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
                 if name == "tools-cancel":
                     tools(client, direct, model, cancel=True)
                 elif name == "tools-validation":

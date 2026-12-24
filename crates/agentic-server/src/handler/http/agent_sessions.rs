@@ -1,6 +1,7 @@
 //! HTTP transport for managed agent sessions.
 
 pub(crate) mod pages;
+pub(crate) mod stores;
 
 use std::sync::Arc;
 
