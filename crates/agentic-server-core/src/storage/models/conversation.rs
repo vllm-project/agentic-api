@@ -48,15 +48,17 @@ pub struct LatestTurn {
     pub metadata: Option<String>,
 }
 
-/// Get what rehydration needs from a conversation in one statement.
+/// Get what rehydration needs from a tenant-owned conversation in one statement.
 ///
 /// Reading the header and the items in one statement keeps the latest turn consistent with the items. The header
 /// row carries the latest turn's `responses.metadata` in the `metadata` column that item
 /// rows use for their own. Items are ordered here rather than in SQL so the database does not sort item data.
+/// A conversation owned by another tenant is reported as missing, and only its own tenant's response can be its
+/// latest turn.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
-pub async fn get_with_items(pool: &DbPool, id: &str) -> DbResult<Option<ConversationHistory>> {
+pub async fn get_with_items(pool: &DbPool, tenant_id: &str, id: &str) -> DbResult<Option<ConversationHistory>> {
     let rows = sqlx::query(
         "SELECT conversations.id AS conversation, conversations.latest_response_id, responses.id AS turn_id, \
                 NULL AS id, NULL AS public_id, responses.metadata AS metadata, NULL AS data, \
@@ -64,14 +66,18 @@ pub async fn get_with_items(pool: &DbPool, id: &str) -> DbResult<Option<Conversa
          FROM conversations \
          LEFT JOIN responses ON responses.id = conversations.latest_response_id \
              AND responses.conversation_id = conversations.id \
-         WHERE conversations.id = $1 \
+             AND responses.tenant_id = conversations.tenant_id \
+         WHERE conversations.id = $1 AND conversations.tenant_id = $2 \
          UNION ALL \
          SELECT NULL, NULL, NULL, \
                 items.id, items.public_id, items.metadata, items.data, \
                 items.created_at, items.conversation_id, items.seq, items.tenant_id \
-         FROM items WHERE items.conversation_id = $1",
+         FROM items \
+         JOIN conversations ON conversations.id = items.conversation_id \
+         WHERE items.conversation_id = $1 AND conversations.tenant_id = $2",
     )
     .bind(id)
+    .bind(tenant_id)
     .fetch_all(pool)
     .await?;
     let mut header = None;
@@ -211,6 +217,57 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, conversation_id: &str) -> 
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+const RECOVERY_BATCH: usize = 900;
+
+/// Select conversations by ID regardless of tenant, for operator recovery.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database query fails.
+pub async fn select_any_tenant_by_ids_in_tx(tx: &mut DbTransaction<'_>, ids: &[String]) -> DbResult<Vec<Conversation>> {
+    let mut rows = Vec::new();
+    for batch in ids.chunks(RECOVERY_BATCH) {
+        let placeholders = (1..=batch.len())
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!("SELECT * FROM conversations WHERE id IN ({placeholders})");
+        let mut query = sqlx::query_as::<_, Conversation>(&sql);
+        for id in batch {
+            query = query.bind(id);
+        }
+        rows.extend(query.fetch_all(&mut **tx).await?);
+    }
+    Ok(rows)
+}
+
+/// Reassign legacy conversations (`tenant_id` equal to `from` or NULL) to `to`, returning the updated row count.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database update fails.
+pub async fn reassign_legacy_tenant_in_tx(
+    tx: &mut DbTransaction<'_>,
+    ids: &[String],
+    from: &str,
+    to: &str,
+) -> DbResult<u64> {
+    let mut updated = 0;
+    for batch in ids.chunks(RECOVERY_BATCH - 2) {
+        let placeholders = (3..=batch.len() + 2)
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "UPDATE conversations SET tenant_id = $1 WHERE (tenant_id = $2 OR tenant_id IS NULL) AND id IN ({placeholders})"
+        );
+        let mut query = sqlx::query(&sql).bind(to).bind(from);
+        for id in batch {
+            query = query.bind(id);
+        }
+        updated += query.execute(&mut **tx).await?.rows_affected();
+    }
+    Ok(updated)
 }
 
 #[cfg(test)]

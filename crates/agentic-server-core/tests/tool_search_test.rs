@@ -861,7 +861,7 @@ async fn withheld_function_streams_fail_without_public_call_or_persistence() {
             }));
             let response_id = failed["response"]["id"].as_str().expect("failed response ID");
             let error = ResponseStore::new(pool)
-                .get(response_id)
+                .get(agentic_core::types::tenant::DEFAULT_TENANT_ID, response_id)
                 .await
                 .expect_err("invalid streamed response must not persist");
             assert!(error.is_not_found());
@@ -938,7 +938,7 @@ async fn malformed_streaming_search_is_not_dispatched_or_persisted_after_start()
     assert_eq!(calls.load(Ordering::SeqCst), 0, "gateway call must not dispatch");
     let response_id = failed["response"]["id"].as_str().expect("failed response ID");
     let error = ResponseStore::new(pool)
-        .get(response_id)
+        .get(agentic_core::types::tenant::DEFAULT_TENANT_ID, response_id)
         .await
         .expect_err("malformed streamed response must not persist");
     assert!(error.is_not_found());

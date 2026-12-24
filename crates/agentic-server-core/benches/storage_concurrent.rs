@@ -40,6 +40,7 @@ use agentic_core::storage::{ConversationStore, ResponseMetadata, ResponseStore, 
 use agentic_core::types::event::MessageStatus;
 use agentic_core::types::io::InOutItem;
 use agentic_core::types::io::{InputItem, InputMessage, InputMessageContent, OutputItem, OutputMessage};
+use agentic_core::types::tenant::DEFAULT_TENANT_ID;
 
 /// Persist a turn at the conversation's current version, as the executor does after rehydrating.
 async fn persist_turn(
@@ -49,9 +50,17 @@ async fn persist_turn(
     items: Vec<InOutItem>,
     metadata: &ResponseMetadata,
 ) -> StoreResult<()> {
-    let checkpoint = store.rehydrate(conversation_id).await?.checkpoint;
+    let checkpoint = store.rehydrate(DEFAULT_TENANT_ID, conversation_id).await?.checkpoint;
     store
-        .persist(conversation_id, &checkpoint, response_id, items, None, metadata)
+        .persist(
+            DEFAULT_TENANT_ID,
+            conversation_id,
+            &checkpoint,
+            response_id,
+            items,
+            None,
+            metadata,
+        )
         .await
 }
 
@@ -189,7 +198,7 @@ fn bench_concurrent_conversation_rehydrate(c: &mut Criterion, store: &Conversati
                                     let id = cid.clone();
                                     tokio::spawn(async move {
                                         store
-                                            .rehydrate(&black_box(id))
+                                            .rehydrate(DEFAULT_TENANT_ID, &black_box(id))
                                             .await
                                             .expect("concurrent rehydrate failed")
                                     })
@@ -316,7 +325,7 @@ fn bench_concurrent_conversation_rehydrate_independent(c: &mut Criterion, store:
                                     let store = store.clone();
                                     tokio::spawn(async move {
                                         store
-                                            .rehydrate(&black_box(id))
+                                            .rehydrate(DEFAULT_TENANT_ID, &black_box(id))
                                             .await
                                             .expect("independent rehydrate failed")
                                     })
@@ -394,7 +403,7 @@ fn bench_concurrent_conversation_mixed_read_write(c: &mut Criterion) {
                                 let reader_id = conversation_id.clone();
                                 tokio::spawn(async move {
                                     reader_store
-                                        .rehydrate(&black_box(reader_id))
+                                        .rehydrate(DEFAULT_TENANT_ID, &black_box(reader_id))
                                         .await
                                         .expect("mixed reader failed")
                                 })
@@ -437,6 +446,7 @@ fn bench_concurrent_response_persist(c: &mut Criterion, store: &ResponseStore) {
                                     tokio::spawn(async move {
                                         store
                                             .persist(
+                                                DEFAULT_TENANT_ID,
                                                 &response_id,
                                                 None,
                                                 black_box(make_items()),
@@ -469,7 +479,7 @@ fn bench_concurrent_response_rehydrate(c: &mut Criterion, store: &ResponseStore)
     let response_id = rt.block_on(async {
         let id = next_id();
         store
-            .persist(&id, None, make_items(), None, &make_metadata())
+            .persist(DEFAULT_TENANT_ID, &id, None, make_items(), None, &make_metadata())
             .await
             .expect("setup persist");
         id
@@ -494,7 +504,7 @@ fn bench_concurrent_response_rehydrate(c: &mut Criterion, store: &ResponseStore)
                                     let id = rid.clone();
                                     tokio::spawn(async move {
                                         store
-                                            .rehydrate(&black_box(id))
+                                            .rehydrate(DEFAULT_TENANT_ID, &black_box(id))
                                             .await
                                             .expect("concurrent rehydrate failed")
                                     })

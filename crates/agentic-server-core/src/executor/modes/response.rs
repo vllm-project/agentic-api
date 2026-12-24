@@ -37,10 +37,10 @@ impl ResponseHandler {
     /// # Errors
     /// Returns `ResponseNotFound` for missing IDs, a storage error for unavailable storage, and a conflict
     /// for records stored without a snapshot, such as `store: false` session checkpoints.
-    pub async fn get_snapshot(&self, response_id: &str) -> ExecutorResult<ResponsePayload> {
+    pub async fn get_snapshot(&self, tenant_id: &str, response_id: &str) -> ExecutorResult<ResponsePayload> {
         let snapshot = self
             .store
-            .get_snapshot(response_id)
+            .get_snapshot(tenant_id, response_id)
             .await?
             .ok_or_else(|| ExecutorError::Conflict(NOT_RETRIEVABLE.into()))?;
         // A background response whose owner stopped renewing its lease is failed when it is read.
@@ -53,14 +53,19 @@ impl ResponseHandler {
     ///
     /// # Errors
     /// Returns an error if the response is missing or storage is unavailable.
-    pub async fn delete(&self, response_id: &str) -> ExecutorResult<()> {
-        self.store.delete(response_id).await.map_err(ExecutorError::Storage)
+    pub async fn delete(&self, tenant_id: &str, response_id: &str) -> ExecutorResult<()> {
+        self.store
+            .delete(tenant_id, response_id)
+            .await
+            .map_err(ExecutorError::Storage)
     }
 
     /// Resolve client references without overwriting the stored item with supplied content. An item ID may occur once
-    /// in the input and the `history` it continues together.
+    /// in the input and the `history` it continues together. Only items stored by `tenant_id` resolve, so another
+    /// tenant's item ID cannot be substituted into this turn.
     pub(crate) async fn resolve_input_items<'a>(
         &self,
+        tenant_id: &str,
         items: &mut [InOutItem],
         history: impl Iterator<Item = &'a InputItem>,
     ) -> ExecutorResult<()> {
@@ -82,7 +87,7 @@ impl ResponseHandler {
         }
         let mut stored = self
             .store
-            .get_input_items_by_id(&seen.into_iter().collect::<Vec<_>>())
+            .get_input_items_by_id(tenant_id, &seen.into_iter().collect::<Vec<_>>())
             .await?;
         for item in items {
             if let Some(stored) = item.id().and_then(|id| stored.remove(id)) {
@@ -99,10 +104,15 @@ impl ResponseHandler {
     /// # Errors
     /// Returns an error for invalid pagination, missing history, or a response
     /// without a retrievable snapshot.
-    pub async fn list_input_items(&self, response_id: &str, page: ItemPage<'_>) -> ExecutorResult<ListItemsResponse> {
+    pub async fn list_input_items(
+        &self,
+        tenant_id: &str,
+        response_id: &str,
+        page: ItemPage<'_>,
+    ) -> ExecutorResult<ListItemsResponse> {
         let mut items = self
             .store
-            .get_input_items(response_id)
+            .get_input_items(tenant_id, response_id)
             .await?
             .ok_or_else(|| ExecutorError::Conflict(NOT_RETRIEVABLE.into()))?;
         if page.order == ItemOrder::Desc {
@@ -140,7 +150,7 @@ impl ResponseHandler {
             .previous_response_id
             .as_deref()
             .ok_or_else(|| ExecutorError::InvalidRequest("previous_response_id is required for get".into()))?;
-        self.store.get(prev_id).await.map_err(|error| {
+        self.store.get(&ctx.tenant_id, prev_id).await.map_err(|error| {
             if error.is_not_found() {
                 StorageError::PreviousResponseNotFound { id: prev_id.to_owned() }.into()
             } else {
@@ -183,13 +193,14 @@ impl ResponseHandler {
                 return Err(StorageError::PreviousResponseNotFound { id: prev_id.to_owned() }.into());
             }
             (None, Some(prev_id), session) => {
-                let (mut checkpoint, history) = self.store.rehydrate(prev_id).await.map_err(|error| {
-                    if error.is_not_found() {
-                        StorageError::PreviousResponseNotFound { id: prev_id.to_owned() }.into()
-                    } else {
-                        ExecutorError::Storage(error)
-                    }
-                })?;
+                let (mut checkpoint, history) =
+                    self.store.rehydrate(&ctx.tenant_id, prev_id).await.map_err(|error| {
+                        if error.is_not_found() {
+                            StorageError::PreviousResponseNotFound { id: prev_id.to_owned() }.into()
+                        } else {
+                            ExecutorError::Storage(error)
+                        }
+                    })?;
                 checkpoint.continue_from_compaction(&history, &ctx.enriched_request);
                 let history = InOutItem::into_input_items(history);
                 checkpoint.history = if session.is_some() {
@@ -205,7 +216,8 @@ impl ResponseHandler {
             .iter()
             .filter(|_| store)
             .flat_map(|checkpoint| &checkpoint.history);
-        self.resolve_input_items(&mut ctx.new_input_items, history).await?;
+        self.resolve_input_items(&ctx.tenant_id, &mut ctx.new_input_items, history)
+            .await?;
         Ok(checkpoint)
     }
 
@@ -226,6 +238,7 @@ impl ResponseHandler {
             .store
             // A transient session parent has no stored history to extend.
             .persist(
+                &ctx.tenant_id,
                 &ctx.response_id,
                 ctx.checkpoint.as_ref().filter(|checkpoint| checkpoint.durable),
                 items,
@@ -234,7 +247,7 @@ impl ResponseHandler {
             )
             .await;
         match result {
-            Err(error) if error.is_unique_violation() => match self.store.get(&ctx.response_id).await {
+            Err(error) if error.is_unique_violation() => match self.store.get(&ctx.tenant_id, &ctx.response_id).await {
                 Ok(_) => Err(ExecutorError::Conflict(format!(
                     "a turn is already stored under '{}'",
                     ctx.response_id
@@ -253,6 +266,7 @@ mod tests {
     use crate::test_support::TestContext;
     use crate::types::io::ResponsesInput;
     use crate::types::request_response::RequestPayload;
+    use crate::types::tenant::DEFAULT_TENANT_ID;
 
     fn disabled_handler() -> ResponseHandler {
         ResponseHandler::new(ResponseStore::disabled())
@@ -272,6 +286,7 @@ mod tests {
             original_request: req,
             new_input_items: vec![],
             response_id: "resp_test".into(),
+            tenant_id: DEFAULT_TENANT_ID.to_owned(),
             conversation_id: None,
             checkpoint: None,
             continuation: None,
@@ -322,7 +337,14 @@ mod tests {
         ]))
         .unwrap();
         store
-            .persist("resp_seed", None, stored, None, &ResponseMetadata::default())
+            .persist(
+                DEFAULT_TENANT_ID,
+                "resp_seed",
+                None,
+                stored,
+                None,
+                &ResponseMetadata::default(),
+            )
             .await
             .unwrap();
         let mut references: Vec<InOutItem> = serde_json::from_value(json!([
@@ -332,7 +354,7 @@ mod tests {
         ]))
         .unwrap();
         ResponseHandler::new(store)
-            .resolve_input_items(&mut references, std::iter::empty())
+            .resolve_input_items(DEFAULT_TENANT_ID, &mut references, std::iter::empty())
             .await
             .unwrap();
         let resolved: Vec<_> = serde_json::to_value(&references)
@@ -375,7 +397,55 @@ mod tests {
             .await
             .unwrap();
 
-        let stored = store.get("resp_test").await.unwrap();
+        let stored = store.get(DEFAULT_TENANT_ID, "resp_test").await.unwrap();
         assert_eq!(stored.metadata.effective_tool_choice, ToolChoice::Required);
+    }
+
+    /// Another principal replaying an item ID it knows must not substitute the owner's stored item into its input.
+    #[tokio::test]
+    async fn cross_principal_item_reference_is_not_replayed_from_another_tenants_store() {
+        use crate::storage::create_pool_with_schema;
+        use serde_json::json;
+
+        let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await.unwrap();
+        let store = ResponseStore::new(pool);
+        let owner = "tenant_a";
+        let other = "tenant_b";
+        let stored: Vec<InOutItem> = serde_json::from_value(json!([{
+            "type": "function_call", "id": "fc_owner", "call_id": "call_owner", "name": "lookup", "arguments": "{}"
+        }]))
+        .unwrap();
+        store
+            .persist(owner, "resp_owner", None, stored, None, &ResponseMetadata::default())
+            .await
+            .unwrap();
+        let handler = ResponseHandler::new(store);
+
+        let supplied: Vec<InOutItem> = serde_json::from_value(json!([{
+            "type": "function_call", "id": "fc_owner", "call_id": "call_other", "name": "other", "arguments": "{}"
+        }]))
+        .unwrap();
+        let mut ctx = make_ctx(None);
+        ctx.tenant_id = other.to_owned();
+        ctx.new_input_items = supplied;
+        handler.rehydrate(&mut ctx, None).await.unwrap();
+        let replayed = serde_json::to_value(&ctx.new_input_items[0]).unwrap();
+        assert_eq!(replayed["id"], "fc_owner");
+        assert_eq!(
+            replayed["call_id"], "call_other",
+            "the other principal's supplied item stays as sent"
+        );
+        assert_eq!(replayed["name"], "other");
+
+        let mut ctx = make_ctx(None);
+        ctx.tenant_id = owner.to_owned();
+        ctx.new_input_items = serde_json::from_value(json!([{
+            "type": "function_call", "id": "fc_owner", "call_id": "call_other", "name": "other", "arguments": "{}"
+        }]))
+        .unwrap();
+        handler.rehydrate(&mut ctx, None).await.unwrap();
+        let replayed = serde_json::to_value(&ctx.new_input_items[0]).unwrap();
+        assert_eq!(replayed["call_id"], "call_owner", "the owner replays its stored item");
+        assert_eq!(replayed["name"], "lookup");
     }
 }

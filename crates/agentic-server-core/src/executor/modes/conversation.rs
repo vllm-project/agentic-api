@@ -121,7 +121,10 @@ impl ConversationHandler {
             .conversation
             .as_deref()
             .ok_or_else(|| ExecutorError::InvalidRequest("conversation is required for rehydrate".into()))?;
-        self.store.rehydrate(conv_id).await.map_err(ExecutorError::Storage)
+        self.store
+            .rehydrate(&ctx.tenant_id, conv_id)
+            .await
+            .map_err(ExecutorError::Storage)
     }
 
     /// Creates items in a conversation, returning typed responses.
@@ -219,7 +222,15 @@ impl ConversationHandler {
     ) -> ExecutorResult<()> {
         let (conversation_id, checkpoint) = turn_target(ctx)?;
         self.store
-            .persist(conversation_id, checkpoint, &ctx.response_id, items, snapshot, metadata)
+            .persist(
+                &ctx.tenant_id,
+                conversation_id,
+                checkpoint,
+                &ctx.response_id,
+                items,
+                snapshot,
+                metadata,
+            )
             .await
             .map_err(turn_error)
     }
@@ -231,7 +242,7 @@ impl ConversationHandler {
     pub(crate) async fn enqueue_background(&self, ctx: &RequestContext, turn: QueuedTurn<'_>) -> ExecutorResult<()> {
         let (conversation_id, checkpoint) = turn_target(ctx)?;
         self.store
-            .enqueue_background(conversation_id, checkpoint, turn)
+            .enqueue_background(&ctx.tenant_id, conversation_id, checkpoint, turn)
             .await
             .map_err(turn_error)
     }
@@ -288,6 +299,7 @@ mod tests {
             original_request: req,
             new_input_items: vec![],
             response_id: "resp_test".into(),
+            tenant_id: "default_tenant".to_owned(),
             conversation_id: conversation_id.map(str::to_string),
             checkpoint: None,
             continuation: None,
@@ -338,7 +350,7 @@ mod tests {
         let input_only = crate::executor::persist::TurnOutput::Empty;
         crate::executor::persist::persist(ctx, input_only, None, &exec).await?;
 
-        let snapshot = store.rehydrate(&conversation.conversation_id).await?;
+        let snapshot = store.rehydrate("default_tenant", &conversation.conversation_id).await?;
         let metadata = snapshot.checkpoint.metadata.clone();
         assert_eq!(metadata.effective_tool_choice, ToolChoice::Required);
         assert_eq!(snapshot.items.len(), 1);
@@ -362,6 +374,7 @@ mod tests {
             .collect();
         store
             .persist(
+                "default_tenant",
                 &conversation.conversation_id,
                 &ResponseCheckpoint::default(),
                 "resp_competing",
@@ -376,7 +389,7 @@ mod tests {
             .persist(&ctx, ctx.new_input_items.clone(), None, &ResponseMetadata::default())
             .await?;
 
-        let snapshot = store.rehydrate(&conversation.conversation_id).await?;
+        let snapshot = store.rehydrate("default_tenant", &conversation.conversation_id).await?;
         assert_eq!(snapshot.items.len(), 2);
         assert!(matches!(
             &snapshot.items[0],

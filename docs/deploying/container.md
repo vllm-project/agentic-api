@@ -175,6 +175,13 @@ The canonical file-search history fix does not change the schema or minimum supp
 history containing model-facing call/output pairs is unsupported. Deployments with that history must configure a
 fresh database before upgrading; no automatic reset or history migration is performed for this change.
 
+Migration `0016_response_tenant_scoping.sql` assigns responses written before tenant scoping to `default_tenant`,
+because those rows record no owner. Shared-API-key and unauthenticated deployments keep access; an OIDC principal
+receives not-found for its pre-upgrade responses and conversations until an operator reassigns them with
+`agentic-server reassign-tenant --database-url "$DATABASE_URL" --issuer <issuer> --subject <subject> --response-id <id>`
+or `--conversation-id <id>`
+(see the [Kubernetes migration policy](kubernetes.md#choose-a-migration-policy) for the command's safety rules).
+
 The separate legacy-history cutoff is migration **9**. Before migrating, startup checks whether a database's latest
 successful migration is below 9 and it holds conversations, items, or responses. A database without such rows
 migrates normally; one below that cutoff with rows is handled as follows:
@@ -210,7 +217,7 @@ columns still need widening. Every startup requires `message_threads` from migra
 including its state/checkpoint/lease CHECK constraints and SELECT/INSERT/UPDATE/DELETE privileges, even when clients
 send no thread requests. It also requires the `file_search_files.purpose` column from migration 0013 and the
 background-response columns from migration 0014. Apply the repository migrations through
-`0011_file_search_vec_map.sql` to an empty schema with a DDL-capable migration role, then apply migrations 0012–0014
+`0011_file_search_vec_map.sql` to an empty schema with a DDL-capable migration role, then apply migrations 0012–0016
 in order and widen the integer columns in one transaction before starting the DML-only gateway role. For an existing
 compatible schema, apply only the migrations not already installed. Run the example below from the repository root with
 `psql -v ON_ERROR_STOP=1` so any statement failure stops the script:
@@ -220,6 +227,8 @@ BEGIN;
 \i crates/agentic-server-core/migrations/0012_message_threads.sql
 \i crates/agentic-server-core/migrations/0013_file_search_purpose.sql
 \i crates/agentic-server-core/migrations/0014_background_responses.sql
+\i crates/agentic-server-core/migrations/0015_agent_sessions.sql
+\i crates/agentic-server-core/migrations/0016_response_tenant_scoping.sql
 ALTER TABLE conversations
     ALTER COLUMN created_at TYPE BIGINT USING created_at::BIGINT;
 ALTER TABLE items
@@ -232,7 +241,9 @@ COMMIT;
 
 Migration 0013 adds and backfills `file_search_files.purpose` as `TEXT NOT NULL`. Migration 0014 adds the nullable
 `responses.background_status`, `background_owner`, and `background_lease_expires_at` columns and a partial index.
-The compatibility check requires both migrations before rollout, even when background jobs are unused.
+Migration 0015 adds the agent session and turn tables. Migration 0016 backfills `responses.tenant_id =
+'default_tenant'` for pre-existing rows. The compatibility check requires migrations 0013 and 0014 before rollout, even
+when background jobs are unused; supervisor-managed deployments must also apply migrations 0015 and 0016.
 
 Enable automated backups and point-in-time recovery in the managed database service according to the deployment's recovery-point and recovery-time requirements. Test restores separately; gateway replicas do not create database backups.
 

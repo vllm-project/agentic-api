@@ -480,9 +480,14 @@ async fn expanded_mcp_permissions_keep_the_snapshot_until_compaction() {
             history.extend(second["output"].as_array().unwrap().iter().cloned());
             json!({"model": "test-model", "input": history})
         };
-        let compacted = compact_response(serde_json::from_value(compact).unwrap(), &fixture.exec_ctx, None)
-            .await
-            .unwrap();
+        let compacted = compact_response(
+            serde_json::from_value(compact).unwrap(),
+            &fixture.exec_ctx,
+            None,
+            "default_tenant",
+        )
+        .await
+        .unwrap();
         body.as_object_mut().unwrap().remove("previous_response_id");
         let mut history = serde_json::to_value(compacted.output)
             .unwrap()
@@ -676,7 +681,7 @@ async fn mcp_approval_filters_run_ungated_tools_and_reject_gated_ones() {
         let stored = fixture
             .exec_ctx
             .resp_handler
-            .get_snapshot(response["id"].as_str().unwrap())
+            .get_snapshot("default_tenant", response["id"].as_str().unwrap())
             .await
             .expect("stored response");
         assert_eq!(
@@ -891,7 +896,7 @@ async fn mcp_declarations_stay_public_in_json_and_stored_responses() {
     let stored = fixture
         .exec_ctx
         .resp_handler
-        .get_snapshot(&response.id)
+        .get_snapshot("default_tenant", &response.id)
         .await
         .expect("stored response");
     assert_public_forecast_metadata(
@@ -1025,7 +1030,7 @@ async fn assert_mcp_tool_choice_after_execution(stream: bool, city: &str, inheri
     let stored = fixture
         .exec_ctx
         .resp_handler
-        .get_snapshot(response["id"].as_str().unwrap())
+        .get_snapshot("default_tenant", response["id"].as_str().unwrap())
         .await
         .unwrap();
     let stored = serde_json::to_value(stored).unwrap();
@@ -1580,7 +1585,7 @@ async fn mcp_input_items_hold_only_the_public_request_input() {
     let page = fixture
         .exec_ctx
         .resp_handler
-        .list_input_items(&response.id, ItemPage::default())
+        .list_input_items("default_tenant", &response.id, ItemPage::default())
         .await
         .unwrap();
     let page = serde_json::to_value(page).unwrap();

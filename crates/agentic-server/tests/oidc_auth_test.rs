@@ -406,6 +406,22 @@ fn custom_identity_token(header: &Header, claims: &Value, private_key_der: &[u8]
     encode(header, claims, &EncodingKey::from_rsa_der(private_key_der)).expect("encode custom identity token")
 }
 
+/// A verified principal that differs from the default test identity only by subject.
+fn other_principal_token(issuer: &str, private_key_der: &[u8]) -> String {
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some("test-key".to_owned());
+    custom_identity_token(
+        &header,
+        &json!({
+            "iss": issuer,
+            "sub": "github-user-456",
+            "aud": TEST_AUDIENCE,
+            "exp": jsonwebtoken::get_current_timestamp() + 300
+        }),
+        private_key_der,
+    )
+}
+
 fn hmac_identity_token(issuer: &str, audience: &str, secret: &[u8]) -> String {
     #[derive(Serialize)]
     struct Claims<'a> {
@@ -1374,8 +1390,26 @@ async fn anthropic_authentication_errors_include_matching_request_id() {
     assert_eq!(body["error"]["type"], "authentication_error");
 }
 
-#[tokio::test]
-async fn retrieval_uses_oidc_instead_of_the_configured_upstream_key() {
+/// An OIDC gateway whose storage holds one response owned by the default test principal.
+struct StoredOidcGateway {
+    gateway: TestGateway,
+    issuer: String,
+    private_key: Vec<u8>,
+    exec: std::sync::Arc<agentic_core::executor::ExecutionContext>,
+    expected: Value,
+}
+
+#[derive(Clone, Copy)]
+enum StoredResponseOwner {
+    Principal,
+    DefaultTenant,
+}
+
+async fn gateway_with_a_stored_response() -> StoredOidcGateway {
+    gateway_with_stored_response(StoredResponseOwner::Principal).await
+}
+
+async fn gateway_with_stored_response(owner: StoredResponseOwner) -> StoredOidcGateway {
     let (issuer, private_key, _public_jwk, _jwks_requests, _provider) = spawn_oidc_provider().await;
     let authenticator = discover_test_authenticator(&issuer).await;
     let mut config = test_config("http://127.0.0.1:9");
@@ -1392,8 +1426,13 @@ async fn retrieval_uses_oidc_instead_of_the_configured_upstream_key() {
     let payload: agentic_core::types::request_response::ResponsePayload = serde_json::from_value(snapshot).unwrap();
     let expected = serde_json::to_value(&payload).unwrap();
     let store = agentic_core::storage::ResponseStore::new(std::sync::Arc::new(exec.storage_pool().unwrap().clone()));
+    let tenant = match owner {
+        StoredResponseOwner::Principal => agentic_core::types::tenant::principal_tenant_id(&issuer, "github-user-123"),
+        StoredResponseOwner::DefaultTenant => agentic_core::types::tenant::DEFAULT_TENANT_ID.to_owned(),
+    };
     store
         .persist(
+            &tenant,
             "resp_private",
             None,
             Vec::new(),
@@ -1410,22 +1449,505 @@ async fn retrieval_uses_oidc_instead_of_the_configured_upstream_key() {
         Some(authenticator),
     ))
     .await;
+    StoredOidcGateway {
+        gateway,
+        issuer,
+        private_key,
+        exec,
+        expected,
+    }
+}
+
+impl StoredOidcGateway {
+    fn owner_token(&self) -> String {
+        identity_token(
+            &self.issuer,
+            TEST_AUDIENCE,
+            jsonwebtoken::get_current_timestamp() + 300,
+            "test-key",
+            &self.private_key,
+        )
+    }
+
+    async fn close(self) {
+        let Self { gateway, exec, .. } = self;
+        drop(gateway);
+        exec.storage_pool().unwrap().close().await;
+    }
+}
+
+/// An OIDC gateway whose storage starts empty and whose upstream returns a completed response.
+struct ConversationOidcGateway {
+    gateway: TestGateway,
+    issuer: String,
+    private_key: Vec<u8>,
+    exec: std::sync::Arc<agentic_core::executor::ExecutionContext>,
+    upstream_calls: std::sync::Arc<AtomicUsize>,
+}
+
+async fn gateway_with_responses_upstream() -> ConversationOidcGateway {
+    let upstream_calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let captured_calls = std::sync::Arc::clone(&upstream_calls);
+    let upstream = Router::new().route(
+        "/v1/responses",
+        post(move |Json(_request): Json<Value>| {
+            let captured_calls = std::sync::Arc::clone(&captured_calls);
+            async move {
+                captured_calls.fetch_add(1, Ordering::SeqCst);
+                Json(json!({
+                    "id": "resp_upstream",
+                    "object": "response",
+                    "created_at": 123,
+                    "model": "test-model",
+                    "status": "completed",
+                    "output": [{
+                        "id": "msg_answer",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": "hello"}]
+                    }],
+                    "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+                }))
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind upstream");
+    let address = listener.local_addr().expect("upstream address");
+    tokio::spawn(async move { axum::serve(listener, upstream).await.expect("serve upstream") });
+
+    let (issuer, private_key, _public_jwk, _jwks_requests, _provider) = spawn_oidc_provider().await;
+    let authenticator = discover_test_authenticator(&issuer).await;
+    let mut config = test_config(&format!("http://{address}"));
+    config.db_url = Some("sqlite://?mode=memory".into());
+    let exec = std::sync::Arc::new(
+        agentic_core::executor::ExecutionContext::from_config(&config)
+            .await
+            .unwrap(),
+    );
+    let mut state = test_state(&config).await;
+    state.exec_ctx = std::sync::Arc::clone(&exec);
+    let gateway = spawn_router(build_router_with_auth(
+        state,
+        &ServerConfig::from_env(),
+        Some(authenticator),
+    ))
+    .await;
+    ConversationOidcGateway {
+        gateway,
+        issuer,
+        private_key,
+        exec,
+        upstream_calls,
+    }
+}
+
+impl ConversationOidcGateway {
+    fn owner_token(&self) -> String {
+        identity_token(
+            &self.issuer,
+            TEST_AUDIENCE,
+            jsonwebtoken::get_current_timestamp() + 300,
+            "test-key",
+            &self.private_key,
+        )
+    }
+
+    async fn close(self) {
+        let Self { gateway, exec, .. } = self;
+        drop(gateway);
+        exec.storage_pool().unwrap().close().await;
+    }
+}
+
+#[tokio::test]
+async fn conversation_backed_response_is_owned_by_its_oidc_creator() {
+    let fixture = gateway_with_responses_upstream().await;
     let client = reqwest::Client::new();
-    let url = format!("http://{}/v1/responses/resp_private", gateway.address);
+    let base = format!("http://{}", fixture.gateway.address);
+    let owner = fixture.owner_token();
+    let other = other_principal_token(&fixture.issuer, &fixture.private_key);
+
+    let response = client
+        .post(format!("{base}/v1/conversations"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let conversation: Value = response.json().await.unwrap();
+    let conversation_id = conversation["id"].as_str().expect("conversation id").to_owned();
+
+    let response = client
+        .post(format!("{base}/v1/responses"))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "model": "test-model",
+            "input": "hello",
+            "conversation": conversation_id,
+            "store": true,
+            "stream": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let created: Value = response.json().await.unwrap();
+    let response_id = created["id"].as_str().expect("response id").to_owned();
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 1);
+
+    let response = client
+        .get(format!("{base}/v1/responses/{response_id}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let stored: Value = response.json().await.unwrap();
+    assert_eq!(stored["id"], response_id);
+
+    let response = client
+        .get(format!("{base}/v1/conversations/{conversation_id}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = client
+        .get(format!("{base}/v1/conversations/{conversation_id}/items"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let items: Value = response.json().await.unwrap();
+    assert!(!items["data"].as_array().expect("item data").is_empty());
+
+    for (method, path) in [
+        (reqwest::Method::GET, format!("/v1/conversations/{conversation_id}")),
+        (
+            reqwest::Method::GET,
+            format!("/v1/conversations/{conversation_id}/items"),
+        ),
+        (reqwest::Method::DELETE, format!("/v1/conversations/{conversation_id}")),
+        (reqwest::Method::GET, format!("/v1/responses/{response_id}")),
+    ] {
+        let response = client
+            .request(method.clone(), format!("{base}{path}"))
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    let response = client
+        .post(format!("{base}/v1/conversations/{conversation_id}"))
+        .bearer_auth(&other)
+        .json(&json!({"metadata": {}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = client
+        .post(format!("{base}/v1/responses"))
+        .bearer_auth(&other)
+        .json(&json!({
+            "model": "test-model",
+            "input": "cross tenant",
+            "conversation": conversation_id,
+            "store": true,
+            "stream": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 1);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn retrieval_uses_oidc_instead_of_the_configured_upstream_key() {
+    let fixture = gateway_with_a_stored_response().await;
+    let client = reqwest::Client::new();
+    let url = format!("http://{}/v1/responses/resp_private", fixture.gateway.address);
     for token in ["test-key", "invalid-oidc-token"] {
         let response = client.get(&url).bearer_auth(token).send().await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
-    let token = identity_token(
-        &issuer,
-        TEST_AUDIENCE,
-        jsonwebtoken::get_current_timestamp() + 300,
-        "test-key",
-        &private_key,
-    );
-    let response = client.get(&url).bearer_auth(token).send().await.unwrap();
+    let response = client
+        .get(&url)
+        .bearer_auth(fixture.owner_token())
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.json::<Value>().await.unwrap(), expected);
-    drop(gateway);
-    exec.storage_pool().unwrap().close().await;
+    assert_eq!(response.json::<Value>().await.unwrap(), fixture.expected);
+    // Another authenticated principal does not own the stored response and cannot see it exists.
+    let response = client
+        .get(&url)
+        .bearer_auth(other_principal_token(&fixture.issuer, &fixture.private_key))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn pre_upgrade_response_is_recovered_by_operator_reassignment() {
+    let fixture = gateway_with_stored_response(StoredResponseOwner::DefaultTenant).await;
+    let client = reqwest::Client::new();
+    let url = format!("http://{}/v1/responses/resp_private", fixture.gateway.address);
+    let owner = fixture.owner_token();
+    let continuation = |id: &str| {
+        client
+            .post(format!("http://{}/v1/responses", fixture.gateway.address))
+            .bearer_auth(&owner)
+            .json(&json!({"model": "test-model", "input": "continue", "previous_response_id": id}))
+    };
+
+    // Migration 0015 assigns rows written before tenant scoping to the default tenant, so the OIDC principal
+    // receives not-found and cannot continue its own pre-upgrade response.
+    let response = client.get(&url).bearer_auth(&owner).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = continuation("resp_private").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let tenant = agentic_core::types::tenant::principal_tenant_id(&fixture.issuer, "github-user-123");
+    let store =
+        agentic_core::storage::ResponseStore::new(std::sync::Arc::new(fixture.exec.storage_pool().unwrap().clone()));
+    let moved = store
+        .reassign_legacy_responses(&tenant, &["resp_private".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(moved, vec!["resp_private".to_owned()]);
+
+    let response = client.get(&url).bearer_auth(&owner).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Value>().await.unwrap(), fixture.expected);
+    // Continuation now reaches the (unreachable) upstream instead of failing storage lookup.
+    let response = continuation("resp_private").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    // Reassignment does not expose the response to another principal.
+    let response = client
+        .get(&url)
+        .bearer_auth(other_principal_token(&fixture.issuer, &fixture.private_key))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    fixture.close().await;
+}
+
+#[allow(clippy::too_many_lines)]
+#[tokio::test]
+async fn pre_upgrade_conversation_is_recovered_by_operator_reassignment() {
+    let fixture = gateway_with_responses_upstream().await;
+    let pool = std::sync::Arc::new(fixture.exec.storage_pool().unwrap().clone());
+    let conversations = agentic_core::storage::ConversationStore::new(std::sync::Arc::clone(&pool));
+    let conversation = conversations
+        .create(
+            "default_tenant",
+            &agentic_core::types::conversations::ConversationMetadata::new(),
+            &[],
+        )
+        .await
+        .unwrap();
+    let conversation_id = conversation.conversation_id.clone();
+    let checkpoint = conversations
+        .rehydrate("default_tenant", &conversation_id)
+        .await
+        .unwrap()
+        .checkpoint;
+    let snapshot: agentic_core::types::request_response::ResponsePayload = serde_json::from_value(json!({
+        "id": "resp_legacy_turn", "object": "response", "created_at": 123,
+        "model": "test-model", "status": "completed", "output": []
+    }))
+    .unwrap();
+    let legacy_item: agentic_core::types::io::InOutItem = serde_json::from_value(json!({
+        "type": "message", "role": "user", "content": "written before scoping"
+    }))
+    .unwrap();
+    conversations
+        .persist(
+            "default_tenant",
+            &conversation_id,
+            &checkpoint,
+            "resp_legacy_turn",
+            vec![legacy_item],
+            Some(&snapshot),
+            &agentic_core::storage::ResponseMetadata::default(),
+        )
+        .await
+        .unwrap();
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{}", fixture.gateway.address);
+    let owner = fixture.owner_token();
+    let other = other_principal_token(&fixture.issuer, &fixture.private_key);
+    let continuation = |token: &str| {
+        client
+            .post(format!("{base}/v1/responses"))
+            .bearer_auth(token)
+            .json(&json!({
+                "model": "test-model",
+                "input": "continue",
+                "conversation": conversation_id,
+                "store": true,
+                "stream": false
+            }))
+    };
+    let paths = [
+        format!("/v1/conversations/{conversation_id}"),
+        format!("/v1/conversations/{conversation_id}/items"),
+        "/v1/responses/resp_legacy_turn".to_owned(),
+    ];
+
+    // The pre-upgrade conversation sits under default_tenant, so the owner sees not-found and cannot continue it.
+    for path in &paths {
+        let response = client
+            .get(format!("{base}{path}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let response = continuation(&owner).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 0);
+
+    let tenant = agentic_core::types::tenant::principal_tenant_id(&fixture.issuer, "github-user-123");
+    let moved = conversations
+        .reassign_legacy_conversations(&tenant, std::slice::from_ref(&conversation_id))
+        .await
+        .unwrap();
+    assert_eq!(moved.conversations, vec![conversation_id.clone()]);
+    assert_eq!(moved.responses, vec!["resp_legacy_turn".to_owned()]);
+
+    for path in &paths {
+        let response = client
+            .get(format!("{base}{path}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+    let response = continuation(&owner).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 1);
+
+    // Recovery does not expose the conversation, its items, or its turns to another principal.
+    for path in &paths {
+        let response = client
+            .get(format!("{base}{path}"))
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let response = continuation(&other).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 1);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn cross_principal_requests_fail_before_inference_and_mutation() {
+    let fixture = gateway_with_a_stored_response().await;
+    let client = reqwest::Client::new();
+    let base = format!("http://{}", fixture.gateway.address);
+    let other = other_principal_token(&fixture.issuer, &fixture.private_key);
+
+    // Continuation is refused before the unreachable upstream is contacted (a reached upstream would answer 502),
+    // and another tenant's ID is indistinguishable from an unknown one.
+    let continue_from = |id: &str| {
+        client
+            .post(format!("{base}/v1/responses"))
+            .bearer_auth(&other)
+            .json(&json!({"model": "test-model", "input": "continue", "previous_response_id": id}))
+    };
+    let cross = continue_from("resp_private").send().await.unwrap();
+    let unknown = continue_from("resp_unknown").send().await.unwrap();
+    assert_eq!(cross.status(), unknown.status());
+    assert_eq!(cross.status(), StatusCode::BAD_REQUEST);
+
+    // Item listing and deletion answer as they do for an unknown ID.
+    for (method, path) in [
+        (reqwest::Method::GET, "/v1/responses/resp_private?stream=true"),
+        (reqwest::Method::GET, "/v1/responses/resp_private/input_items"),
+        (reqwest::Method::DELETE, "/v1/responses/resp_private"),
+    ] {
+        let response = client
+            .request(method.clone(), format!("{base}{path}"))
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    // Cancel does not disclose another tenant's response either.
+    let cancel = |id: &str| {
+        client
+            .post(format!("{base}/v1/responses/{id}/cancel"))
+            .bearer_auth(&other)
+    };
+    let cross = cancel("resp_private").send().await.unwrap();
+    let unknown = cancel("resp_unknown").send().await.unwrap();
+    assert_eq!(cross.status(), unknown.status());
+
+    // The refused delete left the owner's response in place.
+    let response = client
+        .get(format!("{base}/v1/responses/resp_private"))
+        .bearer_auth(fixture.owner_token())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn websocket_continuation_does_not_reach_another_principals_response() {
+    use std::time::Duration;
+
+    let fixture = gateway_with_a_stored_response().await;
+    let other = other_principal_token(&fixture.issuer, &fixture.private_key);
+    let mut request = format!("ws://{}/v1/responses", fixture.gateway.address)
+        .into_client_request()
+        .expect("WebSocket request");
+    request.headers_mut().insert(
+        reqwest::header::AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {other}")).expect("identity header"),
+    );
+    let (mut websocket, _response) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("authenticated WebSocket upgrade");
+    websocket
+        .send(TungsteniteMessage::Text(
+            json!({
+                "type": "response.create", "stream_id": "cross-tenant", "model": "test-model",
+                "input": "continue", "previous_response_id": "resp_private"
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .expect("send cross-tenant continuation");
+    let event = tokio::time::timeout(Duration::from_secs(2), websocket.next())
+        .await
+        .expect("refusal must arrive promptly")
+        .expect("refusal frame")
+        .expect("valid refusal frame")
+        .into_text()
+        .expect("text refusal frame");
+    let event: Value = serde_json::from_str(&event).expect("refusal JSON");
+    assert_eq!(event["type"], "error");
+    assert_eq!(event["error"]["code"], "previous_response_not_found");
+    assert_eq!(event["stream_id"], "cross-tenant");
+    fixture.close().await;
 }

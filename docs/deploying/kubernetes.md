@@ -300,6 +300,32 @@ the older pods reject `background: true`, answer `POST /v1/responses/{response_i
 continue from a running background response as if it had no history; finish the rollout before clients rely on
 background mode.
 
+The response tenant-scoping migration (`0016_response_tenant_scoping.sql`) is a data-only update: it assigns every
+existing `responses` row to `default_tenant` because pre-upgrade rows record no owner. Shared-API-key and
+unauthenticated deployments keep access to those rows. An OIDC principal reads under its issuer/subject-derived tenant,
+so after the upgrade it gets not-found for its own pre-upgrade responses and conversations and cannot continue them
+until an operator reassigns them:
+
+```bash
+agentic-server reassign-tenant \
+  --database-url "$DATABASE_URL" \
+  --issuer https://issuer.example \
+  --subject github-user-123 \
+  --response-id resp_legacy_1 \
+  --conversation-id conv_legacy_1
+```
+
+The command moves the selected standalone responses (with their full `previous_response_id` chain and the history
+items they own) and the selected conversations (with all of their responses, items, and the history items those
+responses reference) to the derived tenant in one transaction, and prints every moved row. It refuses rows owned by
+another tenant, active background responses, conversation turns selected by `--response-id`, and cross-conversation
+references, so stop the gateway or avoid active jobs before running it. Conversation turns stay with their
+conversation's tenant; conversations created through the gateway are owned by the caller's tenant. Conversations
+created through the HTTP routes before tenant scoping was enforced were stored under `default_tenant`; recover one by
+passing its ID with `--conversation-id`. Run the
+command from a host with the `agentic-server` binary and database access, or from a job using an image that contains it;
+the runtime image ships `agentic-server`, so the same command works as a Kubernetes Job override.
+
 Background jobs run in the pod that admitted them. Stopping a pod stops its jobs: the bounded drain records each
 running or queued background response `failed`, so a rolling update or scale-down fails in-flight background
 responses and clients must retry them. A pod that exits without draining leaves rows that another pod fails once their
@@ -308,8 +334,9 @@ must agree to within a few seconds. See [background mode](../api/index.md#backgr
 
 For a supervisor-managed schema:
 
-1. apply all missing repository migrations in order through `0014_background_responses.sql`, including
-   `0013_file_search_purpose.sql`, in a release job before updating the Deployment;
+1. apply all missing repository migrations in order through `0016_response_tenant_scoping.sql`, including
+   `0013_file_search_purpose.sql`, `0014_background_responses.sql`, and `0015_agent_sessions.sql`, in a release job before
+   updating the Deployment;
 2. verify the target schema and any required compatibility upgrades;
 3. set `AGENTIC_API_SCHEMA_READY=1` in the gateway ConfigMap; and
 4. roll out the gateway only after the release job succeeds.

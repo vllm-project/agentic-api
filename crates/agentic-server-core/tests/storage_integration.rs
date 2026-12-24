@@ -32,6 +32,8 @@ fn create_output_item(id: &str) -> InOutItem {
     InOutItem::Output(OutputItem::Message(OutputMessage::new(id, MessageStatus::Completed)))
 }
 
+const TENANT: &str = agentic_core::types::tenant::DEFAULT_TENANT_ID;
+
 #[tokio::test]
 async fn test_conversation_store_create_and_get() {
     let pool = setup_pool().await;
@@ -60,11 +62,11 @@ async fn test_conversation_store_persist_and_rehydrate() {
 
     let metadata = ResponseMetadata::default();
 
-    persist_turn(&store, conv_id, "resp_1", items, &metadata)
+    persist_turn(&store, TENANT, conv_id, "resp_1", items, &metadata)
         .await
         .expect("persist failed");
 
-    let rehydrated = store.rehydrate(conv_id).await.expect("rehydrate failed");
+    let rehydrated = store.rehydrate(TENANT, conv_id).await.expect("rehydrate failed");
 
     assert_eq!(rehydrated.items.len(), 2);
 }
@@ -75,12 +77,13 @@ async fn conversation_snapshot_reports_empty_and_last_response() -> Result<(), B
     let store = ConversationStore::new(pool);
     let conversation = create_conversation(&store).await?;
 
-    let snapshot = store.rehydrate(&conversation.conversation_id).await?;
+    let snapshot = store.rehydrate(TENANT, &conversation.conversation_id).await?;
     assert!(snapshot.items.is_empty());
     assert!(snapshot.checkpoint.response_id.is_none());
 
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_1",
         vec![create_input_item("hello"), create_output_item("msg_1")],
@@ -88,11 +91,11 @@ async fn conversation_snapshot_reports_empty_and_last_response() -> Result<(), B
     )
     .await?;
 
-    let snapshot = store.rehydrate(&conversation.conversation_id).await?;
+    let snapshot = store.rehydrate(TENANT, &conversation.conversation_id).await?;
     assert_eq!(snapshot.items.len(), 2);
     assert!(snapshot.checkpoint.response_id.is_some());
     assert_eq!(
-        store.rehydrate(&conversation.conversation_id).await?.items,
+        store.rehydrate(TENANT, &conversation.conversation_id).await?.items,
         snapshot.items
     );
 
@@ -108,6 +111,7 @@ async fn conversation_snapshot_rejects_an_undecodable_final_row() -> Result<(), 
 
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_1",
         vec![stored_item.clone()],
@@ -127,7 +131,10 @@ async fn conversation_snapshot_rejects_an_undecodable_final_row() -> Result<(), 
     .execute(pool.as_ref())
     .await?;
 
-    let error = store.rehydrate(&conversation.conversation_id).await.unwrap_err();
+    let error = store
+        .rehydrate(TENANT, &conversation.conversation_id)
+        .await
+        .unwrap_err();
     assert!(matches!(error, StorageError::InvalidHistoryItem { ref item_id } if item_id == "item_undecodable"));
     assert!(!error.to_string().contains("not valid JSON"));
 
@@ -142,6 +149,7 @@ async fn conversation_snapshot_rejects_items_without_a_sequence() -> Result<(), 
 
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_1",
         vec![create_input_item("hello")],
@@ -159,7 +167,7 @@ async fn conversation_snapshot_rejects_items_without_a_sequence() -> Result<(), 
         .await?;
 
     let error = store
-        .rehydrate(&conversation.conversation_id)
+        .rehydrate(TENANT, &conversation.conversation_id)
         .await
         .expect_err("snapshot must reject an item without a sequence");
     assert!(matches!(
@@ -183,20 +191,21 @@ async fn items_added_before_a_turn_precede_it() -> Result<(), Box<dyn std::error
         .create_items("default_tenant", &conversation.conversation_id, vec![added.clone()])
         .await?;
 
-    let item_only = store.rehydrate(&conversation.conversation_id).await?;
+    let item_only = store.rehydrate(TENANT, &conversation.conversation_id).await?;
     // Adding items records no turn.
     assert!(item_only.checkpoint.response_id.is_none());
 
     let turn = create_input_item("turn");
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_after_items",
         vec![turn.clone()],
         &ResponseMetadata::default(),
     )
     .await?;
-    let recorded = store.rehydrate(&conversation.conversation_id).await?;
+    let recorded = store.rehydrate(TENANT, &conversation.conversation_id).await?;
     assert_eq!(recorded.items, vec![added, turn]);
     assert!(recorded.checkpoint.response_id.is_some());
 
@@ -212,6 +221,7 @@ async fn first_turn_stores_its_items() -> Result<(), Box<dyn std::error::Error>>
 
     store
         .persist(
+            TENANT,
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_first",
@@ -221,7 +231,7 @@ async fn first_turn_stores_its_items() -> Result<(), Box<dyn std::error::Error>>
         )
         .await?;
 
-    let snapshot = store.rehydrate(&conversation.conversation_id).await?;
+    let snapshot = store.rehydrate(TENANT, &conversation.conversation_id).await?;
     assert_eq!(snapshot.items, items);
 
     Ok(())
@@ -241,6 +251,7 @@ async fn zero_item_turns_record_their_exact_metadata() -> Result<(), Box<dyn std
         };
         persist_turn(
             &store,
+            TENANT,
             &conversation.conversation_id,
             &format!("resp_{model}"),
             Vec::new(),
@@ -248,7 +259,7 @@ async fn zero_item_turns_record_their_exact_metadata() -> Result<(), Box<dyn std
         )
         .await?;
 
-        let snapshot = store.rehydrate(&conversation.conversation_id).await?;
+        let snapshot = store.rehydrate(TENANT, &conversation.conversation_id).await?;
         assert!(snapshot.items.is_empty());
         assert_eq!(Some(snapshot.checkpoint.metadata.model.as_str()), Some(model));
     }
@@ -269,6 +280,7 @@ async fn turn_appends_after_a_turn_stored_while_it_ran() -> Result<(), Box<dyn s
     ];
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_competing",
         competing_items.clone(),
@@ -279,6 +291,7 @@ async fn turn_appends_after_a_turn_stored_while_it_ran() -> Result<(), Box<dyn s
 
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_later",
         later_items.clone(),
@@ -287,10 +300,10 @@ async fn turn_appends_after_a_turn_stored_while_it_ran() -> Result<(), Box<dyn s
     .await?;
 
     assert_eq!(
-        store.rehydrate(&conversation.conversation_id).await?.items,
+        store.rehydrate(TENANT, &conversation.conversation_id).await?.items,
         [competing_items, later_items].concat()
     );
-    response_store.get("resp_later").await?;
+    response_store.get(TENANT, "resp_later").await?;
 
     Ok(())
 }
@@ -304,6 +317,7 @@ async fn a_turn_changes_only_its_own_conversation() -> Result<(), Box<dyn std::e
     let first_items = vec![create_input_item("first conversation")];
     persist_turn(
         &store,
+        TENANT,
         &first.conversation_id,
         "resp_first_conversation",
         first_items.clone(),
@@ -312,6 +326,7 @@ async fn a_turn_changes_only_its_own_conversation() -> Result<(), Box<dyn std::e
     .await?;
     store
         .persist(
+            TENANT,
             &second.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_second_conversation",
@@ -321,7 +336,7 @@ async fn a_turn_changes_only_its_own_conversation() -> Result<(), Box<dyn std::e
         )
         .await?;
 
-    let first_after = store.rehydrate(&first.conversation_id).await?;
+    let first_after = store.rehydrate(TENANT, &first.conversation_id).await?;
     assert_eq!(first_after.items, first_items);
 
     Ok(())
@@ -338,16 +353,30 @@ async fn test_conversation_store_multiple_turns() {
     let metadata = ResponseMetadata::default();
 
     // First turn
-    persist_turn(&store, conv_id, "resp_1", vec![create_input_item("turn 1")], &metadata)
-        .await
-        .expect("first persist failed");
+    persist_turn(
+        &store,
+        TENANT,
+        conv_id,
+        "resp_1",
+        vec![create_input_item("turn 1")],
+        &metadata,
+    )
+    .await
+    .expect("first persist failed");
 
     // Second turn
-    persist_turn(&store, conv_id, "resp_2", vec![create_input_item("turn 2")], &metadata)
-        .await
-        .expect("second persist failed");
+    persist_turn(
+        &store,
+        TENANT,
+        conv_id,
+        "resp_2",
+        vec![create_input_item("turn 2")],
+        &metadata,
+    )
+    .await
+    .expect("second persist failed");
 
-    let rehydrated = store.rehydrate(conv_id).await.expect("rehydrate failed");
+    let rehydrated = store.rehydrate(TENANT, conv_id).await.expect("rehydrate failed");
 
     assert_eq!(rehydrated.items.len(), 2);
 }
@@ -362,11 +391,11 @@ async fn test_response_store_persist_and_rehydrate() {
     let metadata = ResponseMetadata::default();
 
     store
-        .persist("resp_1", None, items, None, &metadata)
+        .persist(TENANT, "resp_1", None, items, None, &metadata)
         .await
         .expect("persist failed");
 
-    let rehydrated = store.rehydrate("resp_1").await.expect("rehydrate failed");
+    let rehydrated = store.rehydrate(TENANT, "resp_1").await.expect("rehydrate failed");
 
     assert_eq!(rehydrated.1.len(), 2);
 }
@@ -380,11 +409,11 @@ async fn test_response_store_get() {
     let metadata = ResponseMetadata::default();
 
     store
-        .persist("resp_get_test", None, items, None, &metadata)
+        .persist(TENANT, "resp_get_test", None, items, None, &metadata)
         .await
         .expect("persist failed");
 
-    let response = store.get("resp_get_test").await.expect("get failed");
+    let response = store.get(TENANT, "resp_get_test").await.expect("get failed");
 
     assert_eq!(response.response_id, "resp_get_test");
     assert_eq!(response.history_item_ids.len(), 1);
@@ -396,6 +425,7 @@ async fn response_rehydration_rejects_invalid_or_missing_history() -> Result<(),
     let store = ResponseStore::new(Arc::clone(&pool));
     store
         .persist(
+            TENANT,
             "resp_corrupt",
             None,
             vec![create_input_item("query")],
@@ -403,7 +433,7 @@ async fn response_rehydration_rejects_invalid_or_missing_history() -> Result<(),
             &ResponseMetadata::default(),
         )
         .await?;
-    let item_id = store.get("resp_corrupt").await?.history_item_ids.remove(0);
+    let item_id = store.get(TENANT, "resp_corrupt").await?.history_item_ids.remove(0);
 
     // Reasoning that even the legacy projection cannot read fails closed, not silently.
     let malformed = serde_json::json!({
@@ -416,7 +446,7 @@ async fn response_rehydration_rejects_invalid_or_missing_history() -> Result<(),
         .bind(&item_id)
         .execute(pool.as_ref())
         .await?;
-    let error = store.rehydrate("resp_corrupt").await.unwrap_err();
+    let error = store.rehydrate(TENANT, "resp_corrupt").await.unwrap_err();
     assert!(matches!(error, StorageError::InvalidHistoryItem { item_id: ref invalid } if invalid == &item_id));
     assert!(!error.to_string().contains("sensitive-state"));
 
@@ -424,7 +454,7 @@ async fn response_rehydration_rejects_invalid_or_missing_history() -> Result<(),
         .bind(&item_id)
         .execute(pool.as_ref())
         .await?;
-    let error = store.rehydrate("resp_corrupt").await.unwrap_err();
+    let error = store.rehydrate(TENANT, "resp_corrupt").await.unwrap_err();
     assert!(matches!(error, StorageError::InvalidHistoryItem { item_id: missing } if missing == item_id));
     Ok(())
 }
@@ -436,6 +466,7 @@ async fn conversation_rehydration_rejects_invalid_reasoning() -> Result<(), Box<
     let conversation = create_conversation(&store).await?;
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_corrupt",
         vec![create_input_item("query")],
@@ -451,7 +482,10 @@ async fn conversation_rehydration_rejects_invalid_reasoning() -> Result<(), Box<
         .bind(&conversation.conversation_id)
         .execute(pool.as_ref())
         .await?;
-    let error = store.rehydrate(&conversation.conversation_id).await.unwrap_err();
+    let error = store
+        .rehydrate(TENANT, &conversation.conversation_id)
+        .await
+        .unwrap_err();
     assert!(matches!(error, StorageError::InvalidHistoryItem { .. }));
     assert!(!error.to_string().contains("sensitive-state"));
     Ok(())
@@ -465,14 +499,22 @@ async fn test_response_store_with_previous_response() {
     let metadata = ResponseMetadata::default();
 
     store
-        .persist("resp_1", None, vec![create_input_item("first")], None, &metadata)
+        .persist(
+            TENANT,
+            "resp_1",
+            None,
+            vec![create_input_item("first")],
+            None,
+            &metadata,
+        )
         .await
         .expect("persist first failed");
 
     store
         .persist(
+            TENANT,
             "resp_2",
-            Some(&store.get("resp_1").await.expect("parent").into()),
+            Some(&store.get(TENANT, "resp_1").await.expect("parent").into()),
             vec![create_output_item("out_2")],
             None,
             &metadata,
@@ -480,12 +522,12 @@ async fn test_response_store_with_previous_response() {
         .await
         .expect("persist second failed");
 
-    let response = store.get("resp_2").await.expect("get failed");
+    let response = store.get(TENANT, "resp_2").await.expect("get failed");
 
     assert_eq!(response.previous_response_id, Some("resp_1".to_string()));
     assert_eq!(response.history_item_ids.len(), 2);
 
-    let rehydrated = store.rehydrate("resp_2").await.expect("rehydrate failed");
+    let rehydrated = store.rehydrate(TENANT, "resp_2").await.expect("rehydrate failed");
     assert_eq!(rehydrated.1.len(), 2);
 }
 
@@ -502,11 +544,11 @@ async fn test_conversation_persist_empty_items() {
     let metadata = ResponseMetadata::default();
 
     // Persist with empty item list
-    persist_turn(&store, conv_id, "resp_empty", vec![], &metadata)
+    persist_turn(&store, TENANT, conv_id, "resp_empty", vec![], &metadata)
         .await
         .expect("persist empty items failed");
 
-    let rehydrated = store.rehydrate(conv_id).await.expect("rehydrate failed");
+    let rehydrated = store.rehydrate(TENANT, conv_id).await.expect("rehydrate failed");
 
     assert!(rehydrated.items.is_empty());
 }
@@ -522,13 +564,21 @@ async fn test_conversation_rehydrate_after_multiple_varying_turns() {
     let metadata = ResponseMetadata::default();
 
     // Turn 1: 1 item
-    persist_turn(&store, conv_id, "resp_1", vec![create_input_item("turn1")], &metadata)
-        .await
-        .expect("turn 1 failed");
+    persist_turn(
+        &store,
+        TENANT,
+        conv_id,
+        "resp_1",
+        vec![create_input_item("turn1")],
+        &metadata,
+    )
+    .await
+    .expect("turn 1 failed");
 
     // Turn 2: 3 items
     persist_turn(
         &store,
+        TENANT,
         conv_id,
         "resp_2",
         vec![
@@ -544,6 +594,7 @@ async fn test_conversation_rehydrate_after_multiple_varying_turns() {
     // Turn 3: 2 items
     persist_turn(
         &store,
+        TENANT,
         conv_id,
         "resp_3",
         vec![create_input_item("turn3"), create_output_item("out3")],
@@ -552,7 +603,7 @@ async fn test_conversation_rehydrate_after_multiple_varying_turns() {
     .await
     .expect("turn 3 failed");
 
-    let rehydrated = store.rehydrate(conv_id).await.expect("rehydrate failed");
+    let rehydrated = store.rehydrate(TENANT, conv_id).await.expect("rehydrate failed");
 
     assert_eq!(rehydrated.items.len(), 6);
 }
@@ -566,7 +617,14 @@ async fn test_response_store_chaining_respects_foreign_key() {
 
     // Create resp_1
     store
-        .persist("resp_1", None, vec![create_input_item("first")], None, &metadata)
+        .persist(
+            TENANT,
+            "resp_1",
+            None,
+            vec![create_input_item("first")],
+            None,
+            &metadata,
+        )
         .await
         .expect("resp_1 persist failed");
 
@@ -574,6 +632,7 @@ async fn test_response_store_chaining_respects_foreign_key() {
     // This should fail due to foreign key constraint
     let result = store
         .persist(
+            TENANT,
             "resp_3",
             Some(&ResponseCheckpoint {
                 response_id: Some("resp_2".to_owned()),
@@ -606,6 +665,7 @@ async fn test_conversation_concurrent_turns() {
         tokio::spawn(async move {
             store
                 .persist(
+                    TENANT,
                     &conv_id,
                     &ResponseCheckpoint::default(),
                     response_id,
@@ -624,7 +684,7 @@ async fn test_conversation_concurrent_turns() {
 
     // As on OpenAI, both turns commit, each appended after the other's items in commit order.
     assert!(results.iter().all(Result::is_ok));
-    let rehydrated = store.rehydrate(&conv_id).await.expect("rehydrate failed");
+    let rehydrated = store.rehydrate(TENANT, &conv_id).await.expect("rehydrate failed");
     assert_eq!(rehydrated.items.len(), 2);
 }
 
@@ -682,7 +742,7 @@ async fn test_sqlite_multi_pool_mixed_read_write_concurrency() {
             reader_barrier.wait().await;
             for iter in 0..100 {
                 reader_store
-                    .rehydrate(&reader_conv_id)
+                    .rehydrate(TENANT, &reader_conv_id)
                     .await
                     .map_err(|err| format!("reader {reader_idx} iteration {iter} failed: {err:?}"))?;
                 tokio::task::yield_now().await;
@@ -699,7 +759,7 @@ async fn test_sqlite_multi_pool_mixed_read_write_concurrency() {
     }
 
     let final_items = ConversationStore::new(Arc::clone(&writer_pool_a))
-        .rehydrate(&conv_id)
+        .rehydrate(TENANT, &conv_id)
         .await
         .expect("final rehydrate failed");
     assert_eq!(final_items.items.len(), 100);
@@ -761,7 +821,7 @@ async fn test_sqlite_same_pool_mixed_read_write_concurrency() {
             reader_barrier.wait().await;
             for iter in 0..100 {
                 reader_store
-                    .rehydrate(&reader_conv_id)
+                    .rehydrate(TENANT, &reader_conv_id)
                     .await
                     .map_err(|err| format!("reader {reader_idx} iteration {iter} failed: {err:?}"))?;
                 tokio::task::yield_now().await;
@@ -777,7 +837,7 @@ async fn test_sqlite_same_pool_mixed_read_write_concurrency() {
         reader.await.expect("reader task panicked").expect("reader task failed");
     }
 
-    let final_items = store.rehydrate(&conv_id).await.expect("final rehydrate failed");
+    let final_items = store.rehydrate(TENANT, &conv_id).await.expect("final rehydrate failed");
     assert_eq!(final_items.items.len(), 100);
 
     let seqs: Vec<i64> = sqlx::query_scalar("SELECT seq FROM items WHERE conversation_id = ? ORDER BY seq ASC")
@@ -795,7 +855,7 @@ async fn test_conversation_store_rehydrate_nonexistent() {
     let pool = setup_pool().await;
     let store = ConversationStore::new(pool);
 
-    let result = store.rehydrate("nonexistent_conv").await;
+    let result = store.rehydrate(TENANT, "nonexistent_conv").await;
     assert!(result.is_err(), "expected error for non-existent conversation");
 
     // Verify it's a not found error
@@ -813,6 +873,7 @@ async fn test_conversation_store_persist_nonexistent_conversation() {
     // Try to persist to a non-existent conversation
     let result = persist_turn(
         &store,
+        TENANT,
         "nonexistent_conv",
         "resp_1",
         vec![create_input_item("test")],
@@ -829,7 +890,7 @@ async fn test_response_store_rehydrate_nonexistent() {
     let pool = setup_pool().await;
     let store = ResponseStore::new(pool);
 
-    let result = store.rehydrate("nonexistent_resp").await;
+    let result = store.rehydrate("default_tenant", "nonexistent_resp").await;
     assert!(result.is_err(), "expected error for non-existent response");
 }
 
@@ -850,7 +911,7 @@ async fn test_response_store_disabled() {
 
     let metadata = ResponseMetadata::default();
     let result = store
-        .persist("resp_1", None, vec![create_input_item("test")], None, &metadata)
+        .persist(TENANT, "resp_1", None, vec![create_input_item("test")], None, &metadata)
         .await;
 
     assert!(result.is_err(), "expected error from disabled store");
@@ -868,11 +929,14 @@ async fn test_response_store_get_after_persist() {
     let metadata = ResponseMetadata::default();
 
     store
-        .persist("resp_stored", None, items.clone(), None, &metadata)
+        .persist(TENANT, "resp_stored", None, items.clone(), None, &metadata)
         .await
         .expect("persist failed");
 
-    let retrieved = store.get("resp_stored").await.expect("response should be found");
+    let retrieved = store
+        .get(TENANT, "resp_stored")
+        .await
+        .expect("response should be found");
 
     assert_eq!(retrieved.response_id, "resp_stored");
     assert_eq!(retrieved.history_item_ids.len(), 2);
@@ -885,6 +949,7 @@ async fn test_tool_search_conversation_metadata_matches_snapshot_version() {
     let conversation = create_conversation(&store).await.expect("create conversation");
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_tool_search_initial",
         vec![create_input_item("initial")],
@@ -912,6 +977,7 @@ async fn test_tool_search_conversation_metadata_matches_snapshot_version() {
     };
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_tool_search_latest",
         vec![create_input_item("latest")],
@@ -958,11 +1024,12 @@ async fn test_tool_search_conversation_metadata_matches_snapshot_version() {
     .expect("seed a newer response branched from the latest turn");
 
     let snapshot = store
-        .rehydrate(&conversation.conversation_id)
+        .rehydrate(TENANT, &conversation.conversation_id)
         .await
         .expect("rehydrate typed snapshot");
     persist_turn(
         &store,
+        TENANT,
         &conversation.conversation_id,
         "resp_after_snapshot",
         vec![create_input_item("after snapshot")],

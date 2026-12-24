@@ -1098,7 +1098,10 @@ async fn existing_conversation_item_error_matches_openai_recording() {
         .create("default_tenant", &ConversationMetadata::new(), &[original])
         .await
         .unwrap();
-    let before = store.rehydrate(&conversation.conversation_id).await.unwrap();
+    let before = store
+        .rehydrate("default_tenant", &conversation.conversation_id)
+        .await
+        .unwrap();
     let request: CreateItemRequest = serde_json::from_value(reference.turns[17].request.body.clone()).unwrap();
     let error: ExecutorError = store
         .create_items("default_tenant", &conversation.conversation_id, request.items)
@@ -1108,7 +1111,10 @@ async fn existing_conversation_item_error_matches_openai_recording() {
     assert_eq!(error.http_status().as_u16(), reference.turns[17].response.status_code);
     let body: Value = serde_json::from_slice(&error.into_response_body()).unwrap();
     assert_eq!(&body, reference.turns[17].response.body.as_ref().unwrap());
-    let after = store.rehydrate(&conversation.conversation_id).await.unwrap();
+    let after = store
+        .rehydrate("default_tenant", &conversation.conversation_id)
+        .await
+        .unwrap();
     assert_eq!(after.items, before.items);
 }
 

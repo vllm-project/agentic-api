@@ -17,6 +17,7 @@ use agentic_core::storage::{
 use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::event::MessageStatus;
 use agentic_core::types::io::{InOutItem, InputItem, InputMessage, InputMessageContent, OutputItem, OutputMessage};
+use agentic_core::types::tenant::DEFAULT_TENANT_ID;
 use criterion::{BatchSize, BenchmarkId, Criterion, black_box, criterion_group};
 use tokio::runtime::Runtime;
 
@@ -54,7 +55,14 @@ fn history(items: usize) -> Vec<InOutItem> {
 async fn seed_response(store: &ResponseStore, items: usize) -> String {
     let id = next_id("resp_");
     store
-        .persist(&id, None, history(items), None, &ResponseMetadata::default())
+        .persist(
+            DEFAULT_TENANT_ID,
+            &id,
+            None,
+            history(items),
+            None,
+            &ResponseMetadata::default(),
+        )
         .await
         .expect("seed response");
     id
@@ -67,6 +75,7 @@ async fn seed_conversation(store: &ConversationStore, items: usize) -> String {
         .expect("create conversation");
     store
         .persist(
+            TENANT,
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             &next_id("resp_"),
@@ -84,8 +93,12 @@ fn bench_response_rehydrate(c: &mut Criterion, rt: &Runtime, store: &ResponseSto
     for items in HISTORY_ITEMS {
         let id = rt.block_on(seed_response(store, items));
         group.bench_with_input(BenchmarkId::from_parameter(items), &id, |b, id| {
-            b.to_async(rt)
-                .iter(|| async { store.rehydrate(black_box(id)).await.expect("rehydrate") });
+            b.to_async(rt).iter(|| async {
+                store
+                    .rehydrate(DEFAULT_TENANT_ID, black_box(id))
+                    .await
+                    .expect("rehydrate")
+            });
         });
     }
     group.finish();
@@ -97,7 +110,7 @@ fn bench_conversation_rehydrate(c: &mut Criterion, rt: &Runtime, store: &Convers
         let id = rt.block_on(seed_conversation(store, items));
         group.bench_with_input(BenchmarkId::from_parameter(items), &id, |b, id| {
             b.to_async(rt)
-                .iter(|| async { store.rehydrate(black_box(id)).await.expect("rehydrate") });
+                .iter(|| async { store.rehydrate(TENANT, black_box(id)).await.expect("rehydrate") });
         });
     }
     group.finish();
@@ -109,7 +122,7 @@ fn bench_response_persist(c: &mut Criterion, rt: &Runtime, store: &ResponseStore
     for items in HISTORY_ITEMS {
         let parent: ResponseCheckpoint = rt.block_on(async {
             let id = seed_response(store, items).await;
-            store.get(&id).await.expect("parent").into()
+            store.get(DEFAULT_TENANT_ID, &id).await.expect("parent").into()
         });
         group.bench_with_input(BenchmarkId::from_parameter(items), &parent, |b, parent| {
             b.to_async(rt).iter_batched(
@@ -117,6 +130,7 @@ fn bench_response_persist(c: &mut Criterion, rt: &Runtime, store: &ResponseStore
                 |(id, new_items)| async move {
                     store
                         .persist(
+                            DEFAULT_TENANT_ID,
                             &id,
                             Some(parent),
                             black_box(new_items),
@@ -144,10 +158,11 @@ fn bench_conversation_persist(c: &mut Criterion, rt: &Runtime, store: &Conversat
                 for _ in 0..iters {
                     let id = seed_conversation(store, items).await;
                     let (response_id, new_items) = (next_id("resp_"), turn());
-                    let checkpoint = store.rehydrate(&id).await.expect("rehydrate").checkpoint;
+                    let checkpoint = store.rehydrate(TENANT, &id).await.expect("rehydrate").checkpoint;
                     let start = Instant::now();
                     store
                         .persist(
+                            TENANT,
                             &id,
                             &checkpoint,
                             &response_id,

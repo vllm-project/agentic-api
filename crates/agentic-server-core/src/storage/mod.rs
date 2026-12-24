@@ -34,6 +34,9 @@ pub mod response;
 // Conversation storage operations
 pub mod conversation;
 
+// Operator-controlled recovery for legacy rows
+mod recovery;
+
 // Re-export commonly used types for convenience
 pub use agent::AgentStore;
 pub use backend::DatabaseBackend;
@@ -41,6 +44,9 @@ pub use conversation::ConversationStore;
 pub use pool::{
     DbPool, DbResult, DbTransaction, create_pool, create_pool_with_configs, create_pool_with_schema,
     create_pool_with_schema_and_configs,
+};
+pub use recovery::{
+    TenantReassignment, reassign_legacy_conversations, reassign_legacy_responses, reassign_legacy_tenant,
 };
 pub use response::ResponseStore;
 pub use schema::{PoolWithSchema, SchemaManager};
@@ -64,3 +70,6 @@ mod postgres_storage_integration;
 #[cfg(test)]
 #[path = "tests/response_deletion_storage_test.rs"]
 mod response_deletion_storage_test;
+#[cfg(test)]
+#[path = "tests/response_tenant_isolation_storage_test.rs"]
+mod response_tenant_isolation_storage_test;

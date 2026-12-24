@@ -1,3 +1,4 @@
+use axum::Extension;
 use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 
@@ -6,10 +7,12 @@ use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::request_response::{RejectedValue, UnsupportedParameterError};
 #[cfg(feature = "openapi")]
 use agentic_core::types::{ConversationResponse, CreateConversationRequest};
-use agentic_core::types::{DEFAULT_TENANT_ID, DeletedResponse, InOutItem, RequestField, UpdateConversationRequest};
+use agentic_core::types::{DeletedResponse, InOutItem, RequestField, UpdateConversationRequest};
 
 use super::super::common::{executor_error_response, extract_json, read_bytes, read_json};
+use super::super::tenant::tenant_for;
 use crate::app::AppState;
+use crate::auth::AuthenticatedPrincipal;
 
 /// Decodes `POST /v1/conversations` in a single pass so an explicit
 /// `"store": false` can be rejected without re-parsing the body or adding
@@ -40,7 +43,8 @@ struct CreateConversationPayload {
     tag = "conversations",
 ))]
 pub async fn create_conversation(State(state): State<AppState>, req: Request) -> Response {
-    let (_, body) = req.into_parts();
+    let (parts, body) = req.into_parts();
+    let tenant = tenant_for(parts.extensions.get());
     let bytes = match read_bytes(body, state.max_request_body_size).await {
         Ok(b) => b,
         Err(e) => return e,
@@ -66,7 +70,7 @@ pub async fn create_conversation(State(state): State<AppState>, req: Request) ->
         .exec_ctx
         .conv_handler
         .create(
-            DEFAULT_TENANT_ID,
+            &tenant,
             &payload.metadata.unwrap_or_default(),
             &payload.items.unwrap_or_default(),
         )
@@ -91,13 +95,13 @@ pub async fn create_conversation(State(state): State<AppState>, req: Request) ->
     security(("bearer_auth" = [])),
     tag = "conversations",
 ))]
-pub async fn retrieve_conversation(State(state): State<AppState>, Path(conversation_id): Path<String>) -> Response {
-    match state
-        .exec_ctx
-        .conv_handler
-        .retrieve(DEFAULT_TENANT_ID, &conversation_id)
-        .await
-    {
+pub async fn retrieve_conversation(
+    State(state): State<AppState>,
+    Path(conversation_id): Path<String>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
+) -> Response {
+    let tenant = tenant_for(principal.as_deref());
+    match state.exec_ctx.conv_handler.retrieve(&tenant, &conversation_id).await {
         Ok(conversation) => axum::Json(conversation).into_response(),
         Err(error) => executor_error_response(error),
     }
@@ -121,8 +125,10 @@ pub async fn retrieve_conversation(State(state): State<AppState>, Path(conversat
 pub async fn update_conversation(
     State(state): State<AppState>,
     Path(conversation_id): Path<String>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
     req: Request,
 ) -> Response {
+    let tenant = tenant_for(principal.as_deref());
     let request: UpdateConversationRequest = match read_json(req.into_body(), state.max_request_body_size).await {
         Ok(r) => r,
         Err(e) => return e,
@@ -131,7 +137,7 @@ pub async fn update_conversation(
     match state
         .exec_ctx
         .conv_handler
-        .update_metadata(DEFAULT_TENANT_ID, &conversation_id, request.metadata)
+        .update_metadata(&tenant, &conversation_id, request.metadata)
         .await
     {
         Ok(conversation) => axum::Json(conversation).into_response(),
@@ -153,13 +159,13 @@ pub async fn update_conversation(
     security(("bearer_auth" = [])),
     tag = "conversations",
 ))]
-pub async fn delete_conversation(State(state): State<AppState>, Path(conversation_id): Path<String>) -> Response {
-    match state
-        .exec_ctx
-        .conv_handler
-        .delete(DEFAULT_TENANT_ID, &conversation_id)
-        .await
-    {
+pub async fn delete_conversation(
+    State(state): State<AppState>,
+    Path(conversation_id): Path<String>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
+) -> Response {
+    let tenant = tenant_for(principal.as_deref());
+    match state.exec_ctx.conv_handler.delete(&tenant, &conversation_id).await {
         Ok(()) => {
             let response = DeletedResponse::conversation(conversation_id);
             axum::Json(response).into_response()

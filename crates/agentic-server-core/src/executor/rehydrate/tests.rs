@@ -261,11 +261,12 @@ async fn inherited_multi_agent_preserves_checkpoint_and_validates_limits() {
     ]))
     .unwrap();
     response_store
-        .persist("resp_tree", None, items.clone(), None, &metadata)
+        .persist("default_tenant", "resp_tree", None, items.clone(), None, &metadata)
         .await
         .unwrap();
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_conversation_tree",
@@ -390,6 +391,7 @@ async fn existing_conversation_rehydration_continues_the_latest_turn() -> Result
         .collect();
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_prior",
@@ -420,6 +422,7 @@ async fn conversation_rehydration_remembers_listed_mcp_servers() -> Result<(), B
         .await?;
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_prior",
@@ -522,6 +525,7 @@ async fn rehydration_rejects_orphan_tool_search_outputs() {
     .expect("valid public output item");
     response_store
         .persist(
+            "default_tenant",
             "resp_search",
             None,
             vec![InOutItem::Input(orphan)],
@@ -580,6 +584,7 @@ async fn stored_public_search_call_pairs_with_new_output_after_rehydration() {
     };
     response_store
         .persist(
+            "default_tenant",
             "resp_stored_search",
             None,
             vec![InOutItem::Output(stored_call)],
@@ -640,6 +645,7 @@ async fn stored_code_interpreter_call_reaches_the_model_as_its_function_call() -
     let conversation_store = ConversationStore::new(conversation_pool);
     response_store
         .persist(
+            "default_tenant",
             "resp_projection",
             None,
             vec![InOutItem::Output(projection.clone())],
@@ -652,6 +658,7 @@ async fn stored_code_interpreter_call_reaches_the_model_as_its_function_call() -
         .await?;
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_conversation_projection",
@@ -688,7 +695,14 @@ async fn previous_response_rehydration_checkpoints_the_parent() -> Result<(), Bo
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
     let response_store = ResponseStore::new(pool);
     response_store
-        .persist("resp_prior", None, Vec::new(), None, &ResponseMetadata::default())
+        .persist(
+            "default_tenant",
+            "resp_prior",
+            None,
+            Vec::new(),
+            None,
+            &ResponseMetadata::default(),
+        )
         .await?;
     let exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
 
@@ -707,6 +721,7 @@ async fn previous_response_rehydration_remembers_listed_mcp_servers() -> Result<
     let response_store = ResponseStore::new(pool);
     response_store
         .persist(
+            "default_tenant",
             "resp_prior",
             None,
             vec![InOutItem::Output(OutputItem::McpListTools(McpListTools::new(
@@ -756,6 +771,7 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
     }))?;
     conversation_store
         .persist(
+            "default_tenant",
             id,
             &ResponseCheckpoint::default(),
             "resp_call",
@@ -814,7 +830,7 @@ async fn competing_outputs_for_one_pending_call_keep_the_conversation_usable() -
     }
 
     let answers = conversation_store
-        .rehydrate(id)
+        .rehydrate("default_tenant", id)
         .await?
         .items
         .iter()
@@ -900,6 +916,7 @@ async fn conversation_turn_resending_a_stored_item_is_refused_only_when_stored()
         .await?;
     conversation_store
         .persist(
+            "default_tenant",
             &conversation.conversation_id,
             &ResponseCheckpoint::default(),
             "resp_weather",
@@ -920,7 +937,14 @@ async fn previous_response_turn_resending_a_stored_item_is_refused_only_when_sto
     let pool = create_pool_with_schema(Some("sqlite://?mode=memory")).await?;
     let response_store = ResponseStore::new(pool);
     response_store
-        .persist("resp_weather", None, weather_turn(), None, &ResponseMetadata::default())
+        .persist(
+            "default_tenant",
+            "resp_weather",
+            None,
+            weather_turn(),
+            None,
+            &ResponseMetadata::default(),
+        )
         .await?;
     let exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
 
@@ -996,6 +1020,7 @@ async fn overlapping_multi_agent_turns_keep_the_first_turns_pending_call() -> Re
     let id = conversation.conversation_id.as_str();
     conversation_store
         .persist(
+            "default_tenant",
             id,
             &ResponseCheckpoint::default(),
             "resp_tree",
@@ -1153,7 +1178,14 @@ async fn continuation_hydrates_file_references_from_stored_history() -> Result<(
     }))?;
     let response_store = ResponseStore::new(pool);
     response_store
-        .persist("resp_prior", None, vec![stored], None, &ResponseMetadata::default())
+        .persist(
+            "default_tenant",
+            "resp_prior",
+            None,
+            vec![stored],
+            None,
+            &ResponseMetadata::default(),
+        )
         .await?;
     let mut exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
     exec_ctx.file_handler = FileHandler::new(service);
@@ -1192,7 +1224,14 @@ async fn continuation_reports_a_deleted_file_reference() -> Result<(), Box<dyn s
     let text_id = text.id;
     let response_store = ResponseStore::new(pool);
     response_store
-        .persist("resp_prior", None, vec![stored], None, &ResponseMetadata::default())
+        .persist(
+            "default_tenant",
+            "resp_prior",
+            None,
+            vec![stored],
+            None,
+            &ResponseMetadata::default(),
+        )
         .await?;
     service.delete_file(&text_id).await?;
     let mut exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
@@ -1265,7 +1304,7 @@ async fn restored_agent_history_resolves_its_file_references_per_round() -> Resu
     };
     let response_store = ResponseStore::new(pool);
     response_store
-        .persist("resp_tree", None, Vec::new(), None, &metadata)
+        .persist("default_tenant", "resp_tree", None, Vec::new(), None, &metadata)
         .await?;
     let mut exec_ctx = execution_context(ConversationStore::disabled(), response_store).await;
     exec_ctx.file_handler = FileHandler::new(service);

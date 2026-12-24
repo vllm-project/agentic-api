@@ -79,7 +79,14 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     assert_eq!(stored_future_timestamp, future_timestamp);
 
     ResponseStore::new(first_pool.clone())
-        .persist(&response_id, None, vec![input_item("first turn")], None, &metadata)
+        .persist(
+            "default_tenant",
+            &response_id,
+            None,
+            vec![input_item("first turn")],
+            None,
+            &metadata,
+        )
         .await
         .expect("persist first response");
     let first_conversation_store = ConversationStore::new(first_pool.clone());
@@ -89,6 +96,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
         .expect("create conversation");
     persist_turn(
         &first_conversation_store,
+        "default_tenant",
         &conversation.conversation_id,
         &conversation_response_id,
         vec![
@@ -108,7 +116,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     let second_store = ResponseStore::new(second_pool.clone());
     assert_eq!(
         second_store
-            .rehydrate(&response_id)
+            .rehydrate("default_tenant", &response_id)
             .await
             .expect("rehydrate first response after restart")
             .1
@@ -117,8 +125,15 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     );
     second_store
         .persist(
+            "default_tenant",
             &continuation_id,
-            Some(&second_store.get(&response_id).await.expect("parent").into()),
+            Some(
+                &second_store
+                    .get("default_tenant", &response_id)
+                    .await
+                    .expect("parent")
+                    .into(),
+            ),
             vec![input_item("second turn")],
             None,
             &metadata,
@@ -128,7 +143,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     let second_conversation_store = ConversationStore::new(second_pool.clone());
     assert_eq!(
         second_conversation_store
-            .rehydrate(&conversation.conversation_id)
+            .rehydrate("default_tenant", &conversation.conversation_id)
             .await
             .expect("rehydrate conversation after restart")
             .items
@@ -137,6 +152,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     );
     persist_turn(
         &second_conversation_store,
+        "default_tenant",
         &conversation.conversation_id,
         &conversation_continuation_id,
         vec![input_item("conversation turn two")],
@@ -151,7 +167,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
         .expect("repeat migrations after second restart");
     assert_eq!(
         ResponseStore::new(third_pool.clone())
-            .rehydrate(&continuation_id)
+            .rehydrate("default_tenant", &continuation_id)
             .await
             .expect("rehydrate continuation after restart")
             .1
@@ -160,7 +176,7 @@ async fn postgres_migrations_and_state_survive_pool_restarts() {
     );
     assert_eq!(
         ConversationStore::new(third_pool)
-            .rehydrate(&conversation.conversation_id)
+            .rehydrate("default_tenant", &conversation.conversation_id)
             .await
             .expect("rehydrate full conversation after restart")
             .items
@@ -228,11 +244,15 @@ async fn postgres_concurrent_conversation_writes_have_contiguous_sequences() {
             .expect("persist concurrent turn");
     }
 
-    let rows = crate::storage::models::conversation::get_with_items(&first_pool, &conversation.conversation_id)
-        .await
-        .expect("load concurrent conversation items")
-        .expect("conversation exists")
-        .items;
+    let rows = crate::storage::models::conversation::get_with_items(
+        &first_pool,
+        "default_tenant",
+        &conversation.conversation_id,
+    )
+    .await
+    .expect("load concurrent conversation items")
+    .expect("conversation exists")
+    .items;
     let sequences = rows
         .iter()
         .map(|row| row.seq.expect("conversation item sequence"))
@@ -287,6 +307,7 @@ async fn postgres_racing_conversation_turns_both_append() {
             barrier.wait().await;
             store
                 .persist(
+                    "default_tenant",
                     &conversation_id,
                     &ResponseCheckpoint::default(),
                     &response_id,
@@ -309,25 +330,32 @@ async fn postgres_racing_conversation_turns_both_append() {
         .expect("second turn persists");
 
     // As on OpenAI, both turns commit; the row lock gives each a contiguous run of sequence numbers.
-    let rows = crate::storage::models::conversation::get_with_items(&first_pool, &conversation.conversation_id)
-        .await
-        .expect("load conversation items")
-        .expect("conversation exists")
-        .items;
+    let rows = crate::storage::models::conversation::get_with_items(
+        &first_pool,
+        "default_tenant",
+        &conversation.conversation_id,
+    )
+    .await
+    .expect("load conversation items")
+    .expect("conversation exists")
+    .items;
     let sequences = rows
         .iter()
         .map(|row| row.seq.expect("conversation item sequence"))
         .collect::<Vec<_>>();
     assert_eq!(sequences, vec![0, 1, 2, 3]);
     let items = store
-        .rehydrate(&conversation.conversation_id)
+        .rehydrate("default_tenant", &conversation.conversation_id)
         .await
         .expect("rehydrate conversation items")
         .items;
     assert!(items == [one_items.clone(), two_items.clone()].concat() || items == [two_items, one_items].concat());
     let responses = ResponseStore::new(first_pool.clone());
     for response_id in [one_response_id, two_response_id] {
-        responses.get(&response_id).await.expect("both turns are stored");
+        responses
+            .get("default_tenant", &response_id)
+            .await
+            .expect("both turns are stored");
     }
 
     first_pool.close().await;
@@ -372,6 +400,7 @@ async fn postgres_lock_wait_is_bounded_without_blocking_other_conversations() {
     let mut blocked_write = tokio::spawn(async move {
         persist_turn(
             &blocked_store,
+            "default_tenant",
             &blocked_conversation_id,
             &format!("resp_postgres_{}", uuid::Uuid::now_v7()),
             vec![input_item("blocked turn")],
@@ -384,6 +413,7 @@ async fn postgres_lock_wait_is_bounded_without_blocking_other_conversations() {
     let unrelated_metadata = ResponseMetadata::default();
     let unrelated_write = persist_turn(
         &unrelated_store,
+        "default_tenant",
         &unrelated_conversation.conversation_id,
         &unrelated_response_id,
         vec![input_item("unrelated turn")],
@@ -421,9 +451,20 @@ async fn enqueue_background_row(pool: &DbPool, owner: &str, lease_expires_at: i6
 
     let id = format!("resp_background_{}", uuid::Uuid::now_v7());
     let mut tx = pool.begin().await.expect("begin");
-    response::create_in_tx(&mut tx, &id, None, None, Some("[]"), Some("{}"), Some("{}"))
-        .await
-        .expect("insert the response");
+    response::create_in_tx(
+        &mut tx,
+        response::NewResponse {
+            id: &id,
+            tenant_id: crate::types::tenant::DEFAULT_TENANT_ID,
+            conversation_id: None,
+            previous_response_id: None,
+            history_item_ids: Some("[]"),
+            snapshot: Some("{}"),
+            metadata: Some("{}"),
+        },
+    )
+    .await
+    .expect("insert the response");
     claim_in_tx(
         &mut tx,
         &id,
@@ -469,8 +510,9 @@ async fn postgres_background_rows_change_only_through_their_allowed_writer() {
     assert_eq!(active_lease(pool, &id).await.unwrap(), Some(2_000));
 
     // Recovery may fail the row only after its lease expires.
-    assert!(!expired(pool, 2_000, 100).await.unwrap().contains(&id));
-    assert!(expired(pool, 2_001, 100).await.unwrap().contains(&id));
+    let expired_ids = |rows: Vec<(String, Option<String>)>| rows.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    assert!(!expired_ids(expired(pool, 2_000, 100).await.unwrap()).contains(&id));
+    assert!(expired_ids(expired(pool, 2_001, 100).await.unwrap()).contains(&id));
     let recovery = |now| Writer::Recovery { now };
     assert!(
         !transition(pool, &id, &active, recovery(2_000), Failed, "{}")

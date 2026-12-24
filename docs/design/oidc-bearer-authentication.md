@@ -58,6 +58,24 @@ principal. Tenant and persisted-state authorization remain follow-up work under
 For WebSockets, authentication occurs during the HTTP upgrade. The validated expiration is retained with the
 principal, and the gateway rejects new `response.create` messages after the token expires (including clock skew).
 
+## Stored response ownership
+
+Stored responses are owned by the tenant derived from the verified principal as an opaque issuer/subject digest;
+requests authenticated with the shared API key, or with authentication disabled, use `default_tenant`. Conversations and
+their items use the same ownership: the `/v1/conversations` routes derive the tenant from the verified principal, and a
+conversation-backed response and its turn items are written under that tenant. Another tenant receives not-found for the
+conversation, its items, and its turns. Rows written before migration `0016_response_tenant_scoping.sql` record no owner
+and are assigned to `default_tenant`. An OIDC principal therefore receives not-found for its pre-upgrade responses and
+conversations until an operator reassigns them with `agentic-server reassign-tenant --issuer <issuer> --subject
+<subject> --response-id <id>...` or `--conversation-id <id>...`, which moves the selected responses, their
+`previous_response_id` chain, and their history items, or the selected conversations with all of their responses,
+items, and referenced history items, in one transaction and refuses conversation turns selected by response ID,
+active background responses, cross-conversation references, and rows owned by another tenant. Conversations created
+through the HTTP routes before this scoping was enforced were stored under `default_tenant` and are recovered with
+`--conversation-id`. See
+the [Kubernetes migration policy](../deploying/kubernetes.md#choose-a-migration-policy) and
+[ARCHITECTURE.md](https://github.com/vllm-project/agentic-api/blob/main/ARCHITECTURE.md#enforcing-storage-ownership).
+
 ## Credential separation
 
 The verified identity token is consumed at the gateway and is never forwarded to the inference service. OpenAI-style

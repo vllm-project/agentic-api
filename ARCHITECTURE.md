@@ -2207,6 +2207,27 @@ lists the history without the snapshot's output. Only the retrieval reads decode
 carries the parent's full response. A response stored without a snapshot, such as a `store: false` session checkpoint, remains
 usable for continuation, but GET retrieval reports a conflict rather than fabricating status, usage, or output.
 
+Stored responses are tenant-scoped. Every `ResponseStore` read and write takes the caller's tenant, and
+`responses.tenant_id` records the owner; `get`, `delete`, child extension, rehydration, input-item listing, background
+cancel, and background recovery all filter on it, so another tenant sees the same not-found as for a missing response.
+`types/tenant.rs` derives the tenant from the verified OIDC principal as an opaque digest; requests authenticated with the
+shared API key, or with authentication disabled, belong to `default_tenant`, and a client never chooses its tenant.
+Conversations and their items are tenant-scoped too: the `/v1/conversations` handlers derive the caller's tenant, and
+`ConversationStore` create, retrieve, update, delete, rehydration, item operations, and turn persistence take the
+tenant. Rehydration and turn persistence treat another tenant's conversation as missing, a conversation turn's response
+and items are written under the conversation's tenant, and background turn completion verifies the conversation belongs
+to the response's tenant. Split execution carries the tenant in the signed `SplitContext`. Public item-ID lookups and
+response history items are tenant-scoped to the response's owner.
+Migration `0016_response_tenant_scoping.sql` assigns rows written before scoping to `default_tenant` because those rows
+record no owner: API-key deployments keep access, while an OIDC principal receives not-found for its pre-upgrade
+responses and conversations until an operator runs `agentic-server reassign-tenant --issuer <issuer> --subject <subject>
+--response-id <id>...` or `--conversation-id <id>...`. That command reassigns the selected responses, their full
+`previous_response_id` chain, and their history items, or the selected conversations with all of their responses, items,
+and referenced history items, in one transaction; it refuses conversation turns selected by response ID, active
+background responses, cross-conversation references, and rows owned by another tenant. Conversations created through
+the HTTP routes before this scoping was enforced were stored under `default_tenant` and are recovered with
+`--conversation-id`.
+
 #### Enforcing storage ownership
 
 Raw row models are not part of the public crate API; store pool accessors are private; `ResponseStore::get` returns `ResponseData`, so HTTP handlers and
