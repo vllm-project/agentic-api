@@ -68,6 +68,7 @@ name = "agentic-server"
 version = "0.11.0"
 dependencies = [
  "agentic-server-core",
+ "anyhow",
  "async-stream",
  "axum",
  "base64 0.22.1",
@@ -95,6 +96,7 @@ dependencies = [
  "serde_path_to_error",
  "serde_yaml",
  "serde_yml",
+ "sha2 0.10.9",
  "sqlx",
  "subtle",
  "tempfile",
