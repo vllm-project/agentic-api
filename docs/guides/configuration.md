@@ -159,6 +159,10 @@ max_upstream_sse_line_bytes = 16777216
 # Defaults to 16 MiB (16777216).
 max_stream_event_bytes = 16777216
 
+# Time limit in seconds for one non-streaming upstream round: send, headers, and body.
+# Defaults to 0, which leaves the round unbounded.
+upstream_json_timeout_seconds = 0
+
 # HTTP background responses: per-instance running and waiting job limits.
 background_max_concurrent = 16
 background_max_queued = 64
@@ -278,6 +282,8 @@ operator configuration.
   event delivered to the client, including full `response.output_item.done` snapshots and terminal `response.completed`.
   The WebSocket transport applies the same limit to each routed event (its `stream_id` member counts toward it), and
   the executor validates the terminal event against that transport limit before persisting the response.
+- `upstream_json_timeout_seconds` (`AGENTIC_UPSTREAM_JSON_TIMEOUT_SECONDS`, default 0 = off): bounds one non-streaming
+  upstream round. See [Typed upstream timeouts](#typed-upstream-timeouts).
 
 Validation enforces that `max_stream_event_bytes`, `max_upstream_sse_line_bytes`, and `max_upstream_json_bytes` each
 exceed `max_retained_bytes` by proportional wire headroom (`max(64 KiB, max_retained_bytes / 4)`) to account for JSON
@@ -300,6 +306,8 @@ The `[responses]` background settings above bound HTTP `background: true` reques
 Concurrency and timeout must be at least one; a zero queue admits only running jobs.
 A full instance returns `503 background_capacity_exceeded`. The timeout starts when
 the job enters `in_progress`, and expired jobs become `failed`.
+A non-zero `upstream_json_timeout_seconds` also bounds each upstream round inside a background job, so set it at
+least as long as the slowest background generation you expect.
 
 Jobs require storage and currently support non-streaming, single-agent HTTP requests.
 Replicas sharing a database coordinate through renewable job leases; keep their
@@ -357,17 +365,30 @@ for a body chunk, including HTTP error bodies. It measures **wire progress**, no
 token progress: partial lines, SSE comments, or other bytes reset the body wait. Waiting
 on downstream delivery is outside a pending upstream chunk read.
 
-Typed JSON inference passes `Duration::ZERO` for both headers and body reads because
-non-streaming upstreams may generate the whole response before sending headers. Connection
-setup is still bounded for the configured shared client, but JSON header and body waits
-can remain unbounded after connection. JSON and SSE line byte ceilings still apply, as does
-the 1 MiB error-body ceiling; unreadable error bodies retain the upstream status and headers.
+Typed JSON inference has no header or body idle timeout by default because non-streaming
+upstreams may generate the whole response before sending headers. Connection setup is still
+bounded for the configured shared client, but JSON header and body waits can remain unbounded
+after connection. JSON and SSE line byte ceilings still apply, as does the 1 MiB error-body
+ceiling; unreadable error bodies retain the upstream status and headers.
 
-There is no total inference-round deadline. This avoids aborting legitimate long generations
-and agent sessions while upstream data continues arriving. It is deliberately narrower than
+`[responses] upstream_json_timeout_seconds` (`AGENTIC_UPSTREAM_JSON_TIMEOUT_SECONDS`, default 0)
+opts into a limit on one non-streaming upstream round. For a successful response, the send, the
+response headers, and the whole body share one deadline. When it expires the gateway drops the
+upstream connection and the round fails the same way an upstream header timeout does
+(`504 LLM timeout`, an Anthropic `api_error` on `/v1/messages`). A non-success upstream status
+keeps its status; its error body (at most 1 MiB) is read with the limit as a per-chunk wait, as
+on the streaming path. The limit applies to non-streaming Responses rounds, background job
+rounds, compaction summaries, and `/v1/messages` gateway tool rounds. It does not apply to
+streaming inference, transparent proxy routes, or direct inference. The limit is per round, so
+a turn with several gateway tool rounds can take up to that many times the limit plus tool time. Set it above your longest expected
+non-streaming generation; zero, including from the environment, turns it off.
+
+Apart from that opt-in limit there is no total inference-round deadline, and there is no
+deadline across rounds. This avoids aborting legitimate long generations and agent sessions
+while upstream data continues arriving. It is deliberately narrower than
 the original finite connect/header/total deadline proposal in PR #540 and is **not security-equivalent**:
 a continuous byte trickle may keep a stream alive indefinitely without producing tokens
 (for example, bounded SSE comment lines evade a cumulative semantic-output budget). A single
 unterminated line still hits the line-size limit. Zero also disables streaming header/progress
-bounds. Operators requiring a hard lifetime bound must enforce a separate request policy;
-these progress and size limits do not provide one.
+bounds. Operators requiring a hard lifetime bound for streaming or for a whole multi-round
+request must enforce a separate request policy; these progress and size limits do not provide one.

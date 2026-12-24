@@ -153,6 +153,7 @@ async fn run_messages_loop_traced(
             &exec_ctx.client,
             Some(&UpstreamHeaders::Forwarded(upstream.headers.clone())),
             exec_ctx.responses_config.max_upstream_json_bytes,
+            exec_ctx.responses_config.upstream_json_timeout,
         )
         .instrument(super::telemetry::stages::inference_round(round))
         .await;

@@ -204,16 +204,28 @@ async fn send_request_traced(
 
 /// Fetch a size-bounded JSON body and filtered response headers.
 /// Generation may finish before headers arrive, so JSON has no header or body idle timeout.
+/// A non-zero `round_timeout` bounds the send, header, and success-body wait together; an error body
+/// gets it as `send_request`'s per-chunk wait. Zero disables it.
 pub(in crate::executor) async fn fetch_response_json(
     upstream_json: String,
     url: &str,
     client: &reqwest::Client,
     headers: Option<&UpstreamHeaders>,
     max_upstream_json_bytes: usize,
+    round_timeout: Duration,
 ) -> ExecutorResult<(String, http::HeaderMap)> {
-    let resp = send_request(client, url, upstream_json, headers, Duration::ZERO).await?;
+    let deadline = (!round_timeout.is_zero())
+        .then(|| tokio::time::Instant::now().checked_add(round_timeout))
+        .flatten();
+    let resp = send_request(client, url, upstream_json, headers, round_timeout).await?;
     let response_headers = processed_response_headers(resp.headers());
-    let body = response_text_limited(resp, Duration::ZERO, max_upstream_json_bytes).await?;
+    let body = response_text_limited(resp, Duration::ZERO, max_upstream_json_bytes);
+    let body = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, body)
+            .await
+            .map_err(|_| llm_transport_error(true))??,
+        None => body.await?,
+    };
     Ok((body, response_headers))
 }
 

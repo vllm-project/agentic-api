@@ -208,6 +208,7 @@ async fn blocking_response_reader_rejects_a_cumulative_oversized_body() {
         &reqwest::Client::new(),
         None,
         DEFAULT_MAX_UPSTREAM_JSON_BYTES,
+        Duration::ZERO,
     )
     .await
     .expect_err("oversized successful response must fail");
@@ -285,16 +286,67 @@ async fn zero_timeout_json_allows_delayed_headers_and_body() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1/responses", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let (body, headers) = tokio::time::timeout(
-        Duration::from_secs(3),
-        fetch_response_json("{}".to_owned(), &url, &reqwest::Client::new(), None, 32),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(body, r#"{"ok":true}"#);
-    assert_eq!(headers["x-request-id"], "delayed-json");
+    for round_timeout in [Duration::ZERO, Duration::MAX] {
+        let (body, headers) = tokio::time::timeout(
+            Duration::from_secs(3),
+            fetch_response_json("{}".to_owned(), &url, &reqwest::Client::new(), None, 32, round_timeout),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(body, r#"{"ok":true}"#);
+        assert_eq!(headers["x-request-id"], "delayed-json");
+    }
     server.abort();
+}
+
+#[tokio::test]
+async fn json_round_timeout_bounds_stalled_headers_and_slow_body() {
+    for slow_body in [false, true] {
+        let app = axum::Router::new().route(
+            "/v1/responses",
+            post(move || async move {
+                if !slow_body {
+                    std::future::pending::<()>().await;
+                }
+                let chunks = async_stream::stream! {
+                    loop {
+                        yield Ok::<_, Infallible>(Bytes::from_static(b" "));
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                    }
+                };
+                Response::builder().body(Body::from_stream(chunks)).unwrap()
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let error = tokio::time::timeout(
+            Duration::from_secs(3),
+            fetch_response_json(
+                "{}".to_owned(),
+                &url,
+                &reqwest::Client::new(),
+                None,
+                32,
+                Duration::from_millis(100),
+            ),
+        )
+        .await
+        .expect("the round timeout must end the request")
+        .expect_err("a stalled round must fail");
+        assert!(
+            matches!(
+                error,
+                ExecutorError::LLMTransport {
+                    status: StatusCode::GATEWAY_TIMEOUT,
+                    ..
+                }
+            ),
+            "slow_body={slow_body}: {error}"
+        );
+        server.abort();
+    }
 }
 
 #[tokio::test]

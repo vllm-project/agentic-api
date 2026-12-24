@@ -1004,7 +1004,8 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   Transport splits `data: ...` lines and stops at `[DONE]`; events own semantic parsing.
   The shared client built by `ExecutionContext::from_config` has a 10-second connect
   timeout. Streaming header waits and body reads use the existing progress window;
-  JSON uses zero (no timeout), and there is no total inference deadline. Progress means
+  JSON uses zero (no timeout) unless `upstream_json_timeout_seconds` sets a per-round bound, and
+  there is no total deadline across rounds. Progress means
   wire bytes, not semantic tokens. Body byte ceilings remain enforced. See the
   [configuration guide](docs/guides/configuration.md#typed-upstream-timeouts) for the security tradeoff.
 - **`inference/direct/`** — the injected runtime boundary, attempt identity,
