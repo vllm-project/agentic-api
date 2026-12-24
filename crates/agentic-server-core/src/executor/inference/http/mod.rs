@@ -15,6 +15,7 @@ use tracing::Instrument as _;
 use crate::executor::error::{ExecutorError, ExecutorResult, ResourceLimit};
 use crate::executor::telemetry::stages;
 use crate::proxy::processed_response_headers;
+use crate::upstream_breaker::{UpstreamBreaker, UpstreamPermit};
 
 /// Request-scoped upstream headers. The HTTP handler supplies the proxy's filtered
 /// end-to-end headers; existing embedded and WebSocket callers can supply a bearer token.
@@ -124,24 +125,29 @@ pub(in crate::executor) const MAX_ERROR_RESPONSE_BYTES: usize = 1024 * 1024;
 
 /// Build, send, and validate an HTTP POST to the LLM backend.
 ///
-/// Connection failures map to 502 and connect/header timeouts to 504. Non-success
-/// responses retain their status and filtered headers. `chunk_timeout` bounds the
-/// entire send/header wait and each error-body read; zero disables these bounds.
-/// There is no total deadline. Unreadable error bodies are discarded.
+/// `breaker` admits the call before anything is sent and settles it when the
+/// headers arrive. Connection failures map to 502 and connect/header timeouts to
+/// 504. Non-success responses retain their status and filtered headers.
+/// `chunk_timeout` bounds the entire send/header wait and each error-body read;
+/// zero disables these bounds. There is no total deadline. Unreadable error
+/// bodies are discarded.
 pub(in crate::executor) async fn send_request(
     client: &reqwest::Client,
+    breaker: &UpstreamBreaker,
     url: &str,
     body: String,
     upstream_headers: Option<&UpstreamHeaders>,
     chunk_timeout: Duration,
 ) -> ExecutorResult<reqwest::Response> {
-    send_request_traced(client, url, body, upstream_headers, chunk_timeout)
+    let permit = breaker.admit()?;
+    send_request_traced(client, permit, url, body, upstream_headers, chunk_timeout)
         .instrument(stages::http_client(url))
         .await
 }
 
 async fn send_request_traced(
     client: &reqwest::Client,
+    permit: UpstreamPermit,
     url: &str,
     body: String,
     upstream_headers: Option<&UpstreamHeaders>,
@@ -166,14 +172,19 @@ async fn send_request_traced(
         tokio::time::timeout(chunk_timeout, req.send()).await
     };
     let resp = match sent {
-        Ok(Ok(resp)) => resp,
+        Ok(Ok(resp)) => {
+            permit.settle_status(resp.status());
+            resp
+        }
         Ok(Err(error)) => {
+            permit.settle_error(&error);
             let is_timeout = error.is_timeout();
             tracing::Span::current().record("error.type", if is_timeout { "timeout" } else { "transport" });
             tracing::Span::current().record("otel.status_code", "ERROR");
             return Err(llm_transport_error(is_timeout));
         }
         Err(_) => {
+            permit.settle_timeout();
             tracing::Span::current().record("error.type", "timeout");
             tracing::Span::current().record("otel.status_code", "ERROR");
             return Err(llm_transport_error(true));
@@ -208,10 +219,11 @@ pub(in crate::executor) async fn fetch_response_json(
     upstream_json: String,
     url: &str,
     client: &reqwest::Client,
+    breaker: &UpstreamBreaker,
     headers: Option<&UpstreamHeaders>,
     max_upstream_json_bytes: usize,
 ) -> ExecutorResult<(String, http::HeaderMap)> {
-    let resp = send_request(client, url, upstream_json, headers, Duration::ZERO).await?;
+    let resp = send_request(client, breaker, url, upstream_json, headers, Duration::ZERO).await?;
     let response_headers = processed_response_headers(resp.headers());
     let body = response_text_limited(resp, Duration::ZERO, max_upstream_json_bytes).await?;
     Ok((body, response_headers))

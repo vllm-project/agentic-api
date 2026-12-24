@@ -342,3 +342,61 @@ async fn passthrough_routes_preserve_route_specific_api_identity() {
     gateway.stop().await;
     upstream.stop().await;
 }
+
+#[tokio::test]
+async fn proxy_records_a_breaker_rejection_apart_from_upstream_statuses() {
+    let _guard = trace_test().await;
+    let (upstream, seen) = upstream().await;
+    let mut config = super::common::test_config(&upstream.url);
+    config.responses.upstream_breaker.failure_threshold = std::num::NonZeroU32::new(1);
+    let mut state = super::common::test_state(&config).await;
+    state.proxy_state = state
+        .proxy_state
+        .with_upstream_breaker(state.exec_ctx.upstream_breaker().clone());
+    let gateway = Server::start(agentic_server::app::build_router_with_auth(
+        state,
+        &agentic_server::app::ServerConfig::from_env(),
+        None,
+    ))
+    .await;
+    let client = reqwest::Client::new();
+    for _ in 0..2 {
+        let response = client
+            .post(format!("{}/v1/chat/completions?mode=error", gateway.url))
+            .header("content-type", "application/json")
+            .body(request(false))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 503);
+    }
+    assert_eq!(seen.lock().await.len(), 1, "the open circuit sends nothing upstream");
+    let spans = finished("agentic.execute", 2).await;
+    let mut error_types: Vec<_> = spans
+        .iter()
+        .filter(|span| span.name == "agentic.execute")
+        .map(|span| attr(span, "error.type").map(ToString::to_string))
+        .collect();
+    error_types.sort();
+    assert_eq!(
+        error_types,
+        [
+            Some("upstream_circuit_open".to_owned()),
+            Some("upstream_status".to_owned())
+        ]
+    );
+    let rejected = spans
+        .iter()
+        .find(|span| attr(span, "error.type") == Some(&Value::from("upstream_circuit_open")))
+        .unwrap();
+    assert_eq!(
+        attr(rejected, "agentic.execution.outcome"),
+        Some(&Value::from("failed"))
+    );
+    assert_eq!(
+        attr(rejected, "agentic.delivery.outcome"),
+        Some(&Value::from("delivered"))
+    );
+    gateway.stop().await;
+    upstream.stop().await;
+}

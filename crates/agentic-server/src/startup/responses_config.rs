@@ -6,11 +6,13 @@ use crate::startup::{environment_value, parse_env_nonzero_usize};
 use agentic_core::config::{
     BACKGROUND_MAX_CONCURRENT_ENV, BACKGROUND_MAX_QUEUED_ENV, BACKGROUND_TIMEOUT_SECONDS_ENV, BackgroundConfig,
     DEFAULT_MAX_RETAINED_RESPONSE_BYTES, DEFAULT_MAX_STREAM_EVENT_BYTES, DEFAULT_MAX_UPSTREAM_JSON_BYTES,
-    DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, MAX_RETAINED_RESPONSE_BYTES_ENV, MAX_STREAM_EVENT_BYTES_ENV,
+    DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, FailureStatuses, MAX_RETAINED_RESPONSE_BYTES_ENV, MAX_STREAM_EVENT_BYTES_ENV,
     MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, ResponsesConfig,
+    UPSTREAM_BREAKER_FAILURE_STATUSES_ENV, UPSTREAM_BREAKER_FAILURE_THRESHOLD_ENV, UPSTREAM_BREAKER_OPEN_SECONDS_ENV,
+    UPSTREAM_BREAKER_WINDOW_SECONDS_ENV, UpstreamBreakerConfig,
 };
 use agentic_core::error::Error;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
 /// Resolves the background limits as environment variable > configuration file > default.
@@ -29,6 +31,47 @@ fn resolve_background_config(
         timeout: env_parsed::<NonZeroU64>(&env, BACKGROUND_TIMEOUT_SECONDS_ENV)?
             .or(file.background_timeout_seconds)
             .map_or(defaults.timeout, |seconds| Duration::from_secs(seconds.get())),
+    };
+    config.validate()?;
+    Ok(config)
+}
+
+/// Resolves the upstream breaker as environment variable > configuration file > default.
+fn resolve_upstream_breaker_config(
+    file: &ResponsesFileConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<UpstreamBreakerConfig, Error> {
+    let defaults = UpstreamBreakerConfig::default();
+    let seconds = |name: &str, file: Option<NonZeroU64>, default: Duration| -> Result<Duration, Error> {
+        Ok(env_parsed::<NonZeroU64>(&env, name)?
+            .or(file)
+            .map_or(default, |seconds| Duration::from_secs(seconds.get())))
+    };
+    let failure_statuses = match env(UPSTREAM_BREAKER_FAILURE_STATUSES_ENV) {
+        Some(list) => FailureStatuses::parse(&list)
+            .map_err(|error| Error::Config(format!("{UPSTREAM_BREAKER_FAILURE_STATUSES_ENV}: {error}")))?,
+        None => file
+            .upstream_breaker_failure_statuses
+            .as_deref()
+            .map(FailureStatuses::new)
+            .transpose()
+            .map_err(|error| Error::Config(format!("upstream_breaker_failure_statuses: {error}")))?
+            .unwrap_or(defaults.failure_statuses),
+    };
+    let config = UpstreamBreakerConfig {
+        failure_threshold: env_parsed::<NonZeroU32>(&env, UPSTREAM_BREAKER_FAILURE_THRESHOLD_ENV)?
+            .or(file.upstream_breaker_failure_threshold),
+        window: seconds(
+            UPSTREAM_BREAKER_WINDOW_SECONDS_ENV,
+            file.upstream_breaker_window_seconds,
+            defaults.window,
+        )?,
+        open_duration: seconds(
+            UPSTREAM_BREAKER_OPEN_SECONDS_ENV,
+            file.upstream_breaker_open_seconds,
+            defaults.open_duration,
+        )?,
+        failure_statuses,
     };
     config.validate()?;
     Ok(config)
@@ -62,6 +105,7 @@ pub(crate) fn resolve_responses_config(file: &ResponsesFileConfig) -> Result<Res
         max_upstream_sse_line_bytes,
         max_stream_event_bytes,
         background: resolve_background_config(file, environment_value)?,
+        upstream_breaker: resolve_upstream_breaker_config(file, environment_value)?,
     };
     responses_config.validate()?;
     Ok(responses_config)
@@ -84,6 +128,15 @@ pub(crate) fn generated_responses_file_config() -> ResponsesFileConfig {
             .and_then(|value| value.parse::<usize>().ok()),
         background_timeout_seconds: environment_value(BACKGROUND_TIMEOUT_SECONDS_ENV)
             .and_then(|value| value.parse::<NonZeroU64>().ok()),
+        upstream_breaker_failure_threshold: environment_value(UPSTREAM_BREAKER_FAILURE_THRESHOLD_ENV)
+            .and_then(|value| value.parse::<NonZeroU32>().ok()),
+        upstream_breaker_window_seconds: environment_value(UPSTREAM_BREAKER_WINDOW_SECONDS_ENV)
+            .and_then(|value| value.parse::<NonZeroU64>().ok()),
+        upstream_breaker_open_seconds: environment_value(UPSTREAM_BREAKER_OPEN_SECONDS_ENV)
+            .and_then(|value| value.parse::<NonZeroU64>().ok()),
+        upstream_breaker_failure_statuses: environment_value(UPSTREAM_BREAKER_FAILURE_STATUSES_ENV)
+            .and_then(|value| FailureStatuses::parse(&value).ok())
+            .map(FailureStatuses::to_vec),
     }
 }
 
@@ -209,6 +262,73 @@ mod tests {
             "background_max_queued = -1",
             "background_timeout_seconds = 0",
             "background_unknown = 1",
+        ] {
+            assert!(toml::from_str::<ResponsesFileConfig>(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn upstream_breaker_is_off_by_default_then_file_then_environment() {
+        let defaults = resolve_upstream_breaker_config(&ResponsesFileConfig::default(), no_env).unwrap();
+        assert_eq!(defaults, UpstreamBreakerConfig::default());
+        assert!(defaults.failure_threshold.is_none(), "disabled unless configured");
+
+        let file: ResponsesFileConfig = toml::from_str(
+            "upstream_breaker_failure_threshold = 5\nupstream_breaker_window_seconds = 20\n\
+             upstream_breaker_open_seconds = 15\nupstream_breaker_failure_statuses = [429, 503]",
+        )
+        .unwrap();
+        let from_file = resolve_upstream_breaker_config(&file, no_env).unwrap();
+        assert_eq!(from_file.failure_threshold.map(NonZeroU32::get), Some(5));
+        assert_eq!(from_file.window, Duration::from_secs(20));
+        assert_eq!(from_file.open_duration, Duration::from_secs(15));
+        assert_eq!(from_file.failure_statuses.to_vec(), [429, 503]);
+        let rendered = toml::to_string(&file).unwrap();
+        assert!(
+            rendered.contains("upstream_breaker_failure_statuses = [429, 503]"),
+            "{rendered}"
+        );
+
+        let env = |name: &str| match name {
+            UPSTREAM_BREAKER_FAILURE_THRESHOLD_ENV => Some("3".to_owned()),
+            UPSTREAM_BREAKER_WINDOW_SECONDS_ENV => Some("7".to_owned()),
+            UPSTREAM_BREAKER_OPEN_SECONDS_ENV => Some("9".to_owned()),
+            UPSTREAM_BREAKER_FAILURE_STATUSES_ENV => Some("500, 502".to_owned()),
+            _ => None,
+        };
+        let from_env = resolve_upstream_breaker_config(&file, env).unwrap();
+        assert_eq!(from_env.failure_threshold.map(NonZeroU32::get), Some(3));
+        assert_eq!(from_env.window, Duration::from_secs(7));
+        assert_eq!(from_env.open_duration, Duration::from_secs(9));
+        assert_eq!(from_env.failure_statuses.to_vec(), [500, 502]);
+    }
+
+    #[test]
+    fn upstream_breaker_rejects_invalid_settings_by_name() {
+        for (name, invalid) in [
+            (UPSTREAM_BREAKER_FAILURE_THRESHOLD_ENV, "0"),
+            (UPSTREAM_BREAKER_WINDOW_SECONDS_ENV, "0"),
+            (UPSTREAM_BREAKER_OPEN_SECONDS_ENV, "-1"),
+            (UPSTREAM_BREAKER_FAILURE_STATUSES_ENV, "404"),
+        ] {
+            let env = move |key: &str| (key == name).then(|| invalid.to_owned());
+            let error = resolve_upstream_breaker_config(&ResponsesFileConfig::default(), env).unwrap_err();
+            assert!(error.to_string().contains(name), "{name}={invalid}: {error}");
+        }
+        let file: ResponsesFileConfig = toml::from_str("upstream_breaker_failure_statuses = [400]").unwrap();
+        let error = resolve_upstream_breaker_config(&file, no_env).unwrap_err();
+        assert!(
+            error.to_string().contains("upstream_breaker_failure_statuses"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("must be 429 or 500-599"), "{error}");
+        let env = |key: &str| (key == UPSTREAM_BREAKER_OPEN_SECONDS_ENV).then(|| "86401".to_owned());
+        let error = resolve_upstream_breaker_config(&ResponsesFileConfig::default(), env).unwrap_err();
+        assert!(error.to_string().contains(UPSTREAM_BREAKER_OPEN_SECONDS_ENV), "{error}");
+        for invalid in [
+            "upstream_breaker_failure_threshold = 0",
+            "upstream_breaker_open_seconds = 0",
+            "upstream_breaker_failure_statuses = \"502\"",
         ] {
             assert!(toml::from_str::<ResponsesFileConfig>(invalid).is_err(), "{invalid}");
         }

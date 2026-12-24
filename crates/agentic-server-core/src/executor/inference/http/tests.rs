@@ -1,4 +1,5 @@
 use std::convert::Infallible;
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::StatusCode;
@@ -40,6 +41,7 @@ async fn read_sse_body(body: String, keep_open: bool) -> Vec<ExecutorResult<Stri
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let resp = send_request(
         &reqwest::Client::new(),
+        &UpstreamBreaker::default(),
         &url,
         "{}".to_owned(),
         None,
@@ -206,6 +208,7 @@ async fn blocking_response_reader_rejects_a_cumulative_oversized_body() {
         "{}".to_owned(),
         &url,
         &reqwest::Client::new(),
+        &UpstreamBreaker::default(),
         None,
         DEFAULT_MAX_UPSTREAM_JSON_BYTES,
     )
@@ -219,9 +222,16 @@ async fn blocking_response_reader_rejects_a_cumulative_oversized_body() {
 #[tokio::test]
 async fn non_success_response_discards_a_cumulative_oversized_body() {
     let (url, server) = oversized_body_server(StatusCode::BAD_GATEWAY).await;
-    let error = send_request(&reqwest::Client::new(), &url, "{}".to_owned(), None, Duration::ZERO)
-        .await
-        .expect_err("non-success response must fail");
+    let error = send_request(
+        &reqwest::Client::new(),
+        &UpstreamBreaker::default(),
+        &url,
+        "{}".to_owned(),
+        None,
+        Duration::ZERO,
+    )
+    .await
+    .expect_err("non-success response must fail");
 
     let ExecutorError::LLMRequest { status, body, .. } = error else {
         panic!("expected upstream request error");
@@ -246,6 +256,7 @@ async fn response_header_wait_has_a_deadline() {
 
     let error = send_request(
         &reqwest::Client::new(),
+        &UpstreamBreaker::default(),
         &url,
         "{}".to_owned(),
         None,
@@ -287,7 +298,14 @@ async fn zero_timeout_json_allows_delayed_headers_and_body() {
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let (body, headers) = tokio::time::timeout(
         Duration::from_secs(3),
-        fetch_response_json("{}".to_owned(), &url, &reqwest::Client::new(), None, 32),
+        fetch_response_json(
+            "{}".to_owned(),
+            &url,
+            &reqwest::Client::new(),
+            &UpstreamBreaker::default(),
+            None,
+            32,
+        ),
     )
     .await
     .unwrap()
@@ -319,9 +337,16 @@ async fn streaming_progress_has_no_total_or_semantic_token_deadline() {
         let url = format!("http://{}/v1/responses", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let timeout = Duration::from_millis(200);
-        let resp = send_request(&reqwest::Client::new(), &url, "{}".to_owned(), None, timeout)
-            .await
-            .unwrap();
+        let resp = send_request(
+            &reqwest::Client::new(),
+            &UpstreamBreaker::default(),
+            &url,
+            "{}".to_owned(),
+            None,
+            timeout,
+        )
+        .await
+        .unwrap();
         let lines = tokio::time::timeout(
             Duration::from_secs(5),
             response_lines(resp, timeout, 128).collect::<Vec<_>>(),
@@ -343,6 +368,7 @@ async fn connection_failure_maps_to_bad_gateway() {
     drop(listener);
     let error = send_request(
         &reqwest::Client::new(),
+        &UpstreamBreaker::default(),
         &url,
         "{}".to_owned(),
         None,
@@ -357,4 +383,78 @@ async fn connection_failure_maps_to_bad_gateway() {
             ..
         }
     ));
+}
+
+/// An upstream that signals each request's arrival and answers it after `delay`.
+async fn slow_upstream(delay: Duration) -> (String, Arc<tokio::sync::Notify>, tokio::task::JoinHandle<()>) {
+    let arrived = Arc::new(tokio::sync::Notify::new());
+    let signal = Arc::clone(&arrived);
+    let app = axum::Router::new().route(
+        "/v1/responses",
+        post(move || {
+            signal.notify_one();
+            async move {
+                tokio::time::sleep(delay).await;
+                "{}"
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, arrived, server)
+}
+
+fn breaker_opening_after_one_failure() -> UpstreamBreaker {
+    UpstreamBreaker::new(crate::config::UpstreamBreakerConfig {
+        failure_threshold: std::num::NonZeroU32::new(1),
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+async fn a_header_timeout_opens_the_breaker_and_later_calls_are_not_sent() {
+    let (url, _arrived, server) = slow_upstream(Duration::from_secs(60)).await;
+    let breaker = breaker_opening_after_one_failure();
+    let client = reqwest::Client::new();
+    let send = || {
+        send_request(
+            &client,
+            &breaker,
+            &url,
+            "{}".to_owned(),
+            None,
+            Duration::from_millis(20),
+        )
+    };
+
+    let timed_out = send().await.expect_err("the header wait times out");
+    assert!(matches!(timed_out, ExecutorError::LLMTransport { .. }), "{timed_out:?}");
+    let rejected = send().await.expect_err("the open breaker refuses the call");
+    assert!(
+        matches!(rejected, ExecutorError::UpstreamCircuitOpen(_)),
+        "{rejected:?}"
+    );
+    assert_eq!(rejected.http_status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(rejected.error_code(), "upstream_circuit_open");
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_call_cancelled_while_waiting_for_headers_is_not_a_failure() {
+    let (url, arrived, server) = slow_upstream(Duration::from_secs(60)).await;
+    let breaker = breaker_opening_after_one_failure();
+    let call = tokio::spawn({
+        let breaker = breaker.clone();
+        async move {
+            let client = reqwest::Client::new();
+            send_request(&client, &breaker, &url, "{}".to_owned(), None, Duration::ZERO).await
+        }
+    });
+    arrived.notified().await;
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
+
+    assert!(breaker.admit().is_ok(), "the dropped call left the circuit closed");
+    server.abort();
 }

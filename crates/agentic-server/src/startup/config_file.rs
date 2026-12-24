@@ -222,6 +222,14 @@ pub(crate) struct ResponsesFileConfig {
     pub background_max_queued: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_timeout_seconds: Option<NonZeroU64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_breaker_failure_threshold: Option<NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_breaker_window_seconds: Option<NonZeroU64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_breaker_open_seconds: Option<NonZeroU64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_breaker_failure_statuses: Option<Vec<u16>>,
 }
 
 impl ResponsesFileConfig {
@@ -234,6 +242,10 @@ impl ResponsesFileConfig {
             && self.background_max_concurrent.is_none()
             && self.background_max_queued.is_none()
             && self.background_timeout_seconds.is_none()
+            && self.upstream_breaker_failure_threshold.is_none()
+            && self.upstream_breaker_window_seconds.is_none()
+            && self.upstream_breaker_open_seconds.is_none()
+            && self.upstream_breaker_failure_statuses.is_none()
     }
 }
 

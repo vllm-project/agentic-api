@@ -13,6 +13,7 @@ pub mod storage;
 pub mod test_support;
 pub mod tool;
 pub mod types;
+pub mod upstream_breaker;
 pub mod utils;
 
 pub use storage::{

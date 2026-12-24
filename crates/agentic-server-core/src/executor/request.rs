@@ -31,6 +31,7 @@ use crate::tool::{
 use crate::types::io::{AllowedToolsMode, InOutItem, ToolChoice};
 use crate::types::model_capabilities::ModelCapabilities;
 use crate::types::request_response::RequestPayload;
+use crate::upstream_breaker::UpstreamBreaker;
 
 mod identity;
 
@@ -186,6 +187,8 @@ pub struct ExecutionContext {
     pub metrics: ExecutorMetrics,
     storage_pool: Option<Arc<crate::storage::DbPool>>,
     background: BackgroundJobs,
+    /// Admits upstream inference calls; disabled unless configured.
+    upstream_breaker: UpstreamBreaker,
 }
 
 impl ExecutionContext {
@@ -209,6 +212,13 @@ impl ExecutionContext {
         self.background =
             BackgroundJobs::with_timing(self.resp_handler.clone(), self.responses_config.background, timing);
         self
+    }
+
+    /// The breaker every upstream inference call passes; share it with the
+    /// proxy so forwarded requests count toward the same circuit.
+    #[must_use]
+    pub fn upstream_breaker(&self) -> &UpstreamBreaker {
+        &self.upstream_breaker
     }
 
     /// The background jobs this context admits, cancels, and shuts down.
@@ -293,6 +303,7 @@ impl ExecutionContext {
     /// Builds the context from `cfg` and `settings` already resolved, reading none of those settings from the
     /// environment.
     pub(crate) async fn from_config_and_settings(cfg: &Config, settings: EnvironmentSettings) -> Result<Self, Error> {
+        cfg.responses.upstream_breaker.validate()?;
         let default_db_url = cfg.db_url.is_none().then(default_database_url).transpose()?;
         let db_url = cfg
             .db_url
@@ -375,6 +386,7 @@ impl ExecutionContext {
             metrics: ExecutorMetrics::from_global(),
             storage_pool: Some(pool),
             background,
+            upstream_breaker: UpstreamBreaker::new(cfg.responses.upstream_breaker),
         })
     }
 }
