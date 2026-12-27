@@ -3,11 +3,21 @@
 use super::{IdPairs, Turn, Value, cassette, compare_value, remap_error_message};
 use agentic_core::executor::{ConversationHandler, ExecutorError};
 use agentic_core::storage::{ConversationStore, create_pool_with_schema};
-use agentic_core::types::conversations::{CreateConversationRequest, CreateItemRequest};
+use agentic_core::types::conversations::{
+    CreateConversationRequest, CreateItemRequest, RequestMetadata, UpdateConversationRequest,
+};
 use agentic_core::types::io::{ItemLimit, ItemOrder, ItemPage};
+use agentic_core::types::request_response::RequestPayload;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 pub(super) use crate::support::replay::remap_ids;
+
+/// Decodes a request that carries metadata, with the error the HTTP layer reports.
+fn decode_with_metadata<T: DeserializeOwned>(body: Value) -> Result<T, Box<ExecutorError>> {
+    let violation = RequestMetadata::violation(body.to_string().as_bytes());
+    serde_json::from_value(body).map_err(|error| Box::new(violation.map_or_else(|| error.into(), ExecutorError::from)))
+}
 
 pub(super) async fn execute_step(
     handler: &ConversationHandler,
@@ -21,8 +31,12 @@ pub(super) async fn execute_step(
         .get(2)
         .map(|id| ids.forward.get(*id).expect("known conversation").as_str());
     match (turn.request.method.as_str(), segments.len()) {
+        ("POST", 2) if segments[1] == "responses" => {
+            let request: RequestPayload = decode_with_metadata(body)?;
+            panic!("only refused Responses requests are replayed here: {request:?}")
+        }
         ("POST", 2) => {
-            let request: CreateConversationRequest = serde_json::from_value(body).unwrap();
+            let request: CreateConversationRequest = decode_with_metadata(body)?;
             let conversation = handler
                 .create(
                     "default_tenant",
@@ -30,6 +44,17 @@ pub(super) async fn execute_step(
                     &request.items.unwrap_or_default(),
                 )
                 .await?;
+            Ok(serde_json::to_value(conversation).unwrap())
+        }
+        ("POST", 3) => {
+            let request: UpdateConversationRequest = decode_with_metadata(body)?;
+            let updated = handler
+                .update_metadata("default_tenant", conversation.unwrap(), request.metadata.into())
+                .await?;
+            Ok(serde_json::to_value(updated).unwrap())
+        }
+        ("GET", 3) => {
+            let conversation = handler.retrieve("default_tenant", conversation.unwrap()).await?;
             Ok(serde_json::to_value(conversation).unwrap())
         }
         ("POST", 4) => {
@@ -72,7 +97,7 @@ pub(super) async fn execute_step(
 async fn gateway_matches_openai_item_status_codes_and_bodies() {
     // `OpenAI` stores tool items with fields the gateway omits (an `in_progress` status, null shell limits), so the
     // prefix scenario compares the stored items' identity and kind rather than their full bodies.
-    for (scenario, turns, full_bodies) in [("edge-cases", 24, true), ("item-id-prefixes", 18, false)] {
+    for (scenario, turns, full_bodies) in [("edge-cases", 42, true), ("item-id-prefixes", 18, false)] {
         replay_openai_recording(scenario, turns, full_bodies).await;
     }
 }

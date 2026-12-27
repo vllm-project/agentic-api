@@ -113,7 +113,7 @@ impl StandardResponseFields {
             effort: reasoning.effort.map(|effort| effort.as_str().to_owned()),
             summary: reasoning.summary.clone(),
         });
-        self.metadata = request.metadata.clone().unwrap_or_default();
+        self.metadata = request.metadata.as_deref().cloned().unwrap_or_default();
         self.safety_identifier.clone_from(&request.safety_identifier);
         self.prompt_cache_key.clone_from(&request.prompt_cache_key);
         self.prompt_cache_options = request.prompt_cache_options;

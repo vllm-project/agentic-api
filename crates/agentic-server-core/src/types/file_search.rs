@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Error;
+use crate::{error::Error, types::conversations::RequestMetadata};
 
 /// Upload purposes the Files API accepts, in the order `OpenAI` reports them.
 pub const FILE_PURPOSES: [&str; 6] = ["fine-tune", "assistants", "batch", "user_data", "vision", "evals"];
@@ -310,7 +310,7 @@ pub struct CreateVectorStoreRequest {
     #[serde(default)]
     pub file_ids: Vec<String>,
     #[serde(default)]
-    pub metadata: BTreeMap<String, String>,
+    pub metadata: RequestMetadata,
     pub chunking_strategy: Option<ChunkingStrategy>,
 }
 

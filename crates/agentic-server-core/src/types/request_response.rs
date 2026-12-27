@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::conversations::ConversationMetadata;
+use super::conversations::{ConversationMetadata, RequestMetadata};
 use super::io::input::file_references;
 use super::io::{FunctionTool, MultiAgentConfig, OutputItem, ResponseUsage, ResponsesInput, ToolChoice};
 use super::tools::ResponsesTool;
@@ -105,7 +105,7 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_eos: Option<bool>,
     pub truncation: Option<String>,
-    pub metadata: Option<ConversationMetadata>,
+    pub metadata: Option<RequestMetadata>,
     pub parallel_tool_calls: Option<bool>,
     /// Hosted collaboration configuration, interpreted by the gateway coordinator.
     /// Independent of the model's `parallel_tool_calls` generation preference.

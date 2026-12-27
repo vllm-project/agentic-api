@@ -574,3 +574,27 @@ async fn files_api_rows_follow_the_recorded_upload_lookup_and_delete_rules() {
     assert_eq!(error(&body)["param"], "after");
     assert_eq!(error(&body)["message"], format!("No such File object: {missing}"));
 }
+
+#[tokio::test]
+async fn vector_store_metadata_limits_count_characters() {
+    let server = gateway().await;
+    let client = reqwest::Client::new();
+    let create = |metadata: Value| {
+        let body = json!({ "metadata": metadata });
+        client.post(format!("{}/v1/vector_stores", server.url)).json(&body)
+    };
+
+    // 64 and 512 characters of three bytes each.
+    let (key, value) = ("\u{5024}".repeat(64), "\u{5024}".repeat(512));
+    let created = api_json(create(json!({ key.clone(): value.clone() }))).await;
+    assert_eq!(created["metadata"][&key], json!(value));
+
+    let refused = create(json!({ key.clone(): format!("{value}a") }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let error = refused.json::<Value>().await.unwrap()["error"].take();
+    assert_eq!(error["code"], "string_above_max_length");
+    assert_eq!(error["param"], format!("metadata.{key}"));
+}

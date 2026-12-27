@@ -81,6 +81,13 @@ mod tests {
     }
 
     #[test]
+    fn metadata_saved_over_the_request_limits_still_loads() {
+        let saved: ConversationMetadata = (0..17).map(|index| (format!("k{index}"), "v".repeat(513))).collect();
+        let row = row(Some(&encode_metadata(&saved).unwrap()));
+        assert_eq!(ConversationData::try_from(row).unwrap().metadata, saved);
+    }
+
+    #[test]
     fn missing_metadata_is_empty() {
         assert!(ConversationData::try_from(row(None)).unwrap().metadata.is_empty());
     }

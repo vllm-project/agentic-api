@@ -96,6 +96,7 @@ pub enum JsonKind {
     Decimal,
     Object,
     Array,
+    Null,
 }
 
 impl fmt::Display for JsonKind {
@@ -107,6 +108,7 @@ impl fmt::Display for JsonKind {
             Self::Decimal => "a decimal number",
             Self::Object => "an object",
             Self::Array => "an array",
+            Self::Null => "null",
         })
     }
 }

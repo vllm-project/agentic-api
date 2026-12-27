@@ -33,7 +33,7 @@ record() {
     local turns=5
     if [[ "$mode" == branch ]]; then turns=6; fi
     if [[ "$mode" == pagination ]]; then turns=10; fi
-    if [[ "$mode" == edge-cases ]]; then turns=24; fi
+    if [[ "$mode" == edge-cases ]]; then turns=42; fi
     if [[ "$mode" == item-id-prefixes ]]; then turns=18; fi
     if [[ "$mode" == concurrent-writes ]]; then turns=22; fi
     if [[ "$mode" == competing-tool-outputs ]]; then turns=9; fi
@@ -58,7 +58,7 @@ from yaml import safe_load
 cassette = safe_load(Path(sys.argv[1]).read_text())
 mode, scenario = sys.argv[2:]
 turns = cassette["turns"]
-expected = {"pagination": 10, "branch": 6, "edge-cases": 24, "item-id-prefixes": 18, "concurrent-writes": 22,
+expected = {"pagination": 10, "branch": 6, "edge-cases": 42, "item-id-prefixes": 18, "concurrent-writes": 22,
             "competing-tool-outputs": 9, "overlapping-multi-agent": 7}.get(mode, 5)
 assert list(cassette) == ["turns"], "cassette must be one flat turns list"
 assert len(turns) == expected
@@ -189,6 +189,16 @@ if mode == "edge-cases":
     first_copy = turns[20]["response"]["body"]["data"][0]["id"]
     assert (requests[22]["method"], requests[22]["path"]) == ("DELETE", f"{unseen_path}/{first_copy}")
     assert (requests[23]["method"], requests[23]["path"]) == ("GET", unseen_path)
+    # Metadata over each limit on create, update, and /v1/responses; t30 and t37 are at every limit.
+    updated_path = f"/v1/conversations/{turns[29]['response']['body']['id']}"
+    routes = [(request["method"], request["path"]) for request in requests[24:]]
+    assert routes == [("POST", "/v1/conversations")] * 6 + [("POST", updated_path)] * 5 + [
+        ("GET", updated_path), ("POST", updated_path)] + [("POST", "/v1/responses")] * 5, routes
+    assert [turn["response"]["status_code"] for turn in turns[24:]] == (
+        [400] * 5 + [200] + [400] * 5 + [200] * 2 + [400] * 5)
+    refused = [request["body"]["metadata"] for request in requests[24:29]]
+    assert [request["body"]["metadata"] for request in requests[30:35]] == refused
+    assert [request["body"]["metadata"] for request in requests[37:42]] == refused
     sys.exit(0)
 assert (requests[1]["method"], requests[1]["path"]) == ("POST", "/v1/responses")
 assert "conversation" in requests[1]["body"] and "previous_response_id" not in requests[1]["body"]

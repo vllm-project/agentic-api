@@ -565,6 +565,33 @@ def _record_duplicate_items(
     _item_request(client, proxy_url, "GET", items_path, params={"order": "asc"})
 
 
+def _record_metadata_limits(client: httpx.Client, proxy_url: str, model: str) -> None:
+    """Send metadata over each limit, and at all of them, on conversation create and update; then the refused forms on
+    /v1/responses, where a refused request never reaches the model.
+    """
+    refused: list[dict[str, Any]] = [
+        {f"k{index}": "v" for index in range(17)},
+        {"": "v"},
+        {"k" * 65: "v"},
+        {"k": "v" * 513},
+        {"k": 1},
+    ]
+    # 16 pairs, one with a key of 64 and a value of 512 characters that take three bytes each.
+    accepted = {"\u5024" * 64: "\u5024" * 512, **{f"k{index}": "v" for index in range(15)}}
+    for metadata in refused:
+        _item_request(client, proxy_url, "POST", "/v1/conversations", body={"metadata": metadata}, expected_status=None)
+    conversation = _item_request(client, proxy_url, "POST", "/v1/conversations", body={"metadata": accepted})["id"]
+    path = f"/v1/conversations/{conversation}"
+    for metadata in refused:
+        _item_request(client, proxy_url, "POST", path, body={"metadata": metadata}, expected_status=None)
+    _item_request(client, proxy_url, "GET", path)
+    _item_request(client, proxy_url, "POST", path, body={"metadata": {**accepted, "k0": "\u5024" * 512}})
+    for metadata in refused:
+        _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=None, body={
+            "model": model, "conversation": conversation, "input": "Reply with only OK.", "metadata": metadata,
+            "stream": False})
+
+
 def _record_concurrent_writes(client: httpx.Client, proxy_url: str, model: str) -> None:
     """Change a conversation while its streamed turn B runs, once per case on a fresh conversation.
 
@@ -2034,6 +2061,7 @@ def run_items(
         )
         # The first item on the page survived deletion; reuse its real public ID.
         _record_duplicate_items(client, proxy_url, cursor_items_path, page["data"][0]["id"])
+        _record_metadata_limits(client, proxy_url, model)
         return
 
     conv_id = _create_conversation(client, proxy_url)
@@ -4322,7 +4350,7 @@ def main(
                           11 if items_scenario == "response-background-stream" else
                           10 if items_scenario == "pagination" else
                           6 if items_scenario == "branch" else
-                          24 if items_scenario == "edge-cases" else
+                          42 if items_scenario == "edge-cases" else
                           18 if items_scenario == "item-id-prefixes" else
                           11 if items_scenario == "response-item-id-prefixes" else
                           22 if items_scenario == "concurrent-writes" else

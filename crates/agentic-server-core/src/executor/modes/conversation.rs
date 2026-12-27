@@ -4,13 +4,23 @@ use crate::storage::{
     ConversationData, ConversationSnapshot, ConversationStore, QueuedTurn, ResponseCheckpoint, ResponseMetadata,
     StorageError,
 };
-use crate::types::conversations::{ConversationMetadata, ConversationResponse};
+use crate::types::conversations::{ConversationMetadata, ConversationResponse, InvalidMetadata};
 use crate::types::io::{InOutItem, InputItem};
 use crate::types::io::{ItemPage, ListItemsResponse};
 use crate::types::request_response::ResponsePayload;
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::request::RequestContext;
+
+impl From<InvalidMetadata> for ExecutorError {
+    fn from(error: InvalidMetadata) -> Self {
+        Self::UnsupportedValue {
+            param: Some(error.param().to_owned()),
+            code: Some(error.code()),
+            message: error.to_string(),
+        }
+    }
+}
 
 /// Handles all conversation store operations: creation, rehydration, and persistence.
 #[derive(Clone, Debug)]
