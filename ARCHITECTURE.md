@@ -1148,7 +1148,7 @@ all persisted data comes from the enriched copy. Use the field-specific rules be
 | Build the model request | `enriched_request.to_upstream_request(stream)` | The model needs resolved history, tools, and the current round's selector. Converting the original copy would omit inherited history and tool results. |
 | Decide storage policy and route persistence | `original_request.store` and `original_request.conversation`, together with `ctx.continuation` | `should_persist` allows connection-local checkpoints for response-scoped sessions; explicit conversations honor `store: false`. Use that helper rather than checking either request's `store` field alone. |
 | Identify the parent response publicly or in stored metadata | `original_request.previous_response_id` | Rehydration clears the enriched copy's parent ID after inlining its history. The public response still identifies its parent. Generated response/conversation IDs come from `RequestContext`. |
-| Populate ordinary request-derived response fields | `original_request` through `StandardResponseFields::apply_request` and `RequestContext::inject_ids` | This covers fields such as `store`, `metadata`, `text`, and `max_output_tokens`; use the existing field-specific defaulting. Upstream-derived fields such as usage and the delivered `service_tier` come from execution results. |
+| Populate ordinary request-derived response fields | `original_request` through `StandardResponseFields::apply_request` and `RequestContext::inject_ids` | This covers fields such as `store`, `metadata`, `text`, and `max_output_tokens`; use the existing field-specific defaulting. Upstream-derived fields such as usage and the delivered `service_tier` come from execution results. So do the sampling values in `ResponseSampling`: the request only fills the ones the upstream did not report. |
 | Populate public response `tools` | Active `ToolSearchState::public_response_tools()`, otherwise `enriched_request.tools`, through response metadata sanitization | Use effective public declarations, including inherited tools. Remove private MCP discovery/auth fields. The original list can be absent; the upstream list contains lowered function schemas. |
 | Populate public response `tool_choice` | `RequestContext::public_tool_choice()`: `original_request.tool_choice`, falling back to `enriched_request.tool_choice` when absent | Preserve the submitted or inherited selector across the public lifecycle. Retain an inherited value on the original copy before relaxing the enriched selector; see below. |
 | Store items/history | `new_input_items`, finalized output items, and the existing session/conversation persistence helpers | Neither request's entire `input` is a generic list of new rows to insert. Persisting enriched history wholesale would repeat prior items. |
@@ -1567,6 +1567,8 @@ for item completion and final reconciliation. `slot.rs` charges supplied identit
 index insertion or late binding; IDs shared by a typed item and its indexes count once
 logically, including pending kinds with no typed snapshot yet. `accumulator/details.rs`
 charges retained terminal errors and incomplete reasons under the same JSON/SSE measurement.
+It also merges the sampling values each response lifecycle event reports, so a stream that
+steering cuts before its terminal event, or whose terminal event omits them, still reports them.
 Charges are cumulative without refunds.
 A rejected completion may temporarily allocate its single bounded wire payload before
 ingestion drops the failed round.
@@ -1721,7 +1723,9 @@ and only `ResponseRunOwner::join()` marks the producer joined. The adapter uses
 both facts to resolve a successor's accepted input exactly once.
 
 `GatewayStreamAccumulator` carries only cross-round presentation state: monotonic
-`sequence_number`s and deduplication of response start events. It holds no `OutputItem` assembly state and no sink. Sending is awaited before
+`sequence_number`s, deduplication of response start events, and the sampling values that
+start reported, which a failure the gateway raises later repeats. It holds no `OutputItem`
+assembly state and no sink. Sending is awaited before
 ingestion continues, so sender closure or delivery failure propagates through the live
 pipeline. After the producer finishes, `engine/streaming.rs` takes the state back from
 the relay and renders the terminal event on a clone, which it discards if persistence

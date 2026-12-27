@@ -27,7 +27,7 @@ pub use max_tool_calls::{JsonKind, MAX_TOOL_CALLS_PARAM, MaxToolCalls, MaxToolCa
 use serde_helpers::{
     default_true, deserialize_conversation, is_absent_or_default_tool_choice, serialize_conversation_object,
 };
-pub use standard_response::{ResponseReasoning, StandardResponseFields};
+pub use standard_response::{ResponseReasoning, ResponseSampling, StandardResponseFields};
 pub use text_config::{ResponseTextConfig, ResponseTextFormat};
 pub use unsupported::{BACKGROUND_PARAM, Background, PROMPT_PARAM, RejectedValue, UnsupportedParameterError};
 #[cfg(feature = "openapi")]

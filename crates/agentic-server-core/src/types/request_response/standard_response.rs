@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Map;
+use serde_json::{Map, Value};
 
 use super::{PromptCacheOptions, RequestPayload, ResponseTextConfig, ResponseTextFormat};
 use crate::types::conversations::ConversationMetadata;
@@ -39,11 +39,8 @@ pub struct StandardResponseFields {
     pub truncation: String,
     pub parallel_tool_calls: bool,
     pub text: ResponseTextConfig,
-    pub top_p: f64,
-    pub presence_penalty: f64,
-    pub frequency_penalty: f64,
-    pub top_logprobs: u32,
-    pub temperature: f64,
+    #[serde(flatten, serialize_with = "ResponseSampling::serialize_with_defaults")]
+    pub sampling: ResponseSampling,
     pub reasoning: Option<ResponseReasoning>,
     pub max_output_tokens: Option<u32>,
     #[serde(default = "default_stored_response")]
@@ -54,6 +51,64 @@ pub struct StandardResponseFields {
     pub prompt_cache_key: Option<String>,
     /// Current request settings, echoed consistently across response lifecycle and storage.
     pub prompt_cache_options: Option<PromptCacheOptions>,
+}
+
+/// The sampling values of a response. Only the upstream knows the served model's own defaults, so a value it reports
+/// comes first, then the request's. `None` means neither has one; a response then shows the API default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct ResponseSampling {
+    pub top_p: Option<f64>,
+    pub presence_penalty: Option<f64>,
+    pub frequency_penalty: Option<f64>,
+    pub top_logprobs: Option<i64>,
+    pub temperature: Option<f64>,
+}
+
+impl ResponseSampling {
+    const API_DEFAULTS: Self = Self {
+        top_p: Some(1.0),
+        presence_penalty: Some(0.0),
+        frequency_penalty: Some(0.0),
+        top_logprobs: Some(0),
+        temperature: Some(1.0),
+    };
+
+    /// The values an upstream response object reports, in a complete body or a lifecycle event.
+    pub(crate) fn reported(response: &Map<String, Value>) -> Self {
+        Self::deserialize(response).unwrap_or_default()
+    }
+
+    /// Fills the values missing here from `other`.
+    #[must_use]
+    pub(crate) fn or(self, other: Self) -> Self {
+        Self {
+            top_p: self.top_p.or(other.top_p),
+            presence_penalty: self.presence_penalty.or(other.presence_penalty),
+            frequency_penalty: self.frequency_penalty.or(other.frequency_penalty),
+            top_logprobs: self.top_logprobs.or(other.top_logprobs),
+            temperature: self.temperature.or(other.temperature),
+        }
+    }
+
+    fn serialize_with_defaults<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.or(Self::API_DEFAULTS).serialize(serializer)
+    }
+}
+
+impl From<&RequestPayload> for ResponseSampling {
+    fn from(request: &RequestPayload) -> Self {
+        // The penalties are not modeled on the request; they reach the upstream as provider extensions.
+        let extension = |name| request.extra.get(name).and_then(Value::as_f64);
+        Self {
+            top_p: request.top_p,
+            presence_penalty: extension("presence_penalty"),
+            frequency_penalty: extension("frequency_penalty"),
+            top_logprobs: request.top_logprobs.as_ref().copied(),
+            temperature: request.temperature,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,11 +129,7 @@ impl Default for StandardResponseFields {
                 verbosity: None,
                 extra: Map::new(),
             },
-            top_p: 1.0,
-            presence_penalty: 0.0,
-            frequency_penalty: 0.0,
-            top_logprobs: 0,
-            temperature: 1.0,
+            sampling: ResponseSampling::default(),
             reasoning: None,
             max_output_tokens: None,
             store: false,
@@ -106,8 +157,7 @@ impl StandardResponseFields {
                 self.text.format = Some(ResponseTextFormat::Text { extra: Map::new() });
             }
         }
-        self.top_p = request.top_p.unwrap_or(1.0);
-        self.temperature = request.temperature.unwrap_or(1.0);
+        self.sampling = self.sampling.or(request.into());
         self.max_output_tokens = request.max_output_tokens;
         self.reasoning = request.reasoning.as_deref().map(|reasoning| ResponseReasoning {
             effort: reasoning.effort.map(|effort| effort.as_str().to_owned()),
@@ -122,7 +172,38 @@ impl StandardResponseFields {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn sampling_prefers_the_upstream_value_then_the_request_then_the_api_default() {
+        let reported = json!({"temperature": 0.6, "presence_penalty": null, "top_logprobs": -1});
+        let mut fields = StandardResponseFields {
+            sampling: ResponseSampling::reported(reported.as_object().unwrap()),
+            ..StandardResponseFields::default()
+        };
+        let request: RequestPayload = serde_json::from_value(json!({
+            "model": "test", "input": "hi", "temperature": 0.3, "presence_penalty": 0.5, "top_logprobs": 2
+        }))
+        .unwrap();
+        // A response's identity is stamped more than once.
+        for _ in 0..2 {
+            fields.apply_request(&request);
+        }
+        let serialized = serde_json::to_value(&fields).unwrap();
+        for (field, expected) in [
+            ("temperature", json!(0.6)),
+            ("top_logprobs", json!(-1)),
+            ("presence_penalty", json!(0.5)),
+            ("top_p", json!(1.0)),
+            ("frequency_penalty", json!(0.0)),
+        ] {
+            assert_eq!(serialized[field], expected, "{field}");
+        }
+        let stored: StandardResponseFields = serde_json::from_value(serialized.clone()).unwrap();
+        assert_eq!(serde_json::to_value(stored).unwrap(), serialized);
+    }
 
     #[test]
     fn safety_identifier_is_echoed_from_the_request_and_cleared_when_absent() {
@@ -144,6 +225,7 @@ mod tests {
     fn legacy_snapshot_defaults_and_current_request_options_round_trip() {
         let mut fields: StandardResponseFields = serde_json::from_str("{}").unwrap();
         assert!(fields.prompt_cache_options.is_none());
+        assert_eq!(serde_json::to_value(&fields).unwrap()["temperature"], 1.0);
         let request = RequestPayload {
             prompt_cache_options: Some(PromptCacheOptions::default()),
             ..Default::default()

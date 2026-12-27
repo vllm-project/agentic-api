@@ -22,7 +22,7 @@ use crate::executor::telemetry::{ExecutionSpan, InstrumentedStream};
 use crate::tool::{ToolError, ToolSearchMetadata, ToolSearchState};
 use crate::types::io::OutputItem;
 use crate::types::io::output::McpListTools;
-use crate::types::request_response::ResponsePayload;
+use crate::types::request_response::{ResponsePayload, ResponseSampling};
 use crate::utils::common::serialize_to_value;
 use crate::utils::common::utcnow_str;
 use async_stream::stream;
@@ -168,8 +168,9 @@ fn failed_stream_chunk(
             .unwrap_or_else(|error| GatewayStreamAccumulator::executor_error_chunk_at(&error, next_sequence_number));
     }
     if error.is_invalid_upstream_tool_search() {
+        let failed = context.failed_payload(error, accumulator.opening_sampling());
         accumulator
-            .terminal_response_chunk(&context.failed_payload(error))
+            .terminal_response_chunk(&failed)
             .unwrap_or_else(|error| GatewayStreamAccumulator::executor_error_chunk_at(&error, next_sequence_number))
     } else {
         GatewayStreamAccumulator::executor_error_chunk_at(error, next_sequence_number)
@@ -186,11 +187,11 @@ fn mcp_list_tools_failed_chunk(
     accumulator: &mut GatewayStreamAccumulator,
 ) -> Result<String, ExecutorError> {
     let item = OutputItem::McpListTools(listing.clone());
-    let mut started = context.failed_payload(error);
+    let mut started = context.failed_payload(error, accumulator.opening_sampling());
     "in_progress".clone_into(&mut started.status);
     started.error = None;
     let started = serialize_to_value(&started).map_err(ExecutorError::JsonError)?;
-    let mut failed = context.failed_payload(error);
+    let mut failed = context.failed_payload(error, accumulator.opening_sampling());
     failed.output = vec![item.clone()];
     let frames = vec![
         synthetic_event(
@@ -279,9 +280,11 @@ impl From<&RequestContext> for ResponseShell {
 }
 
 impl ResponseShell {
-    pub(super) fn failed_payload(&self, error: &ExecutorError) -> ResponsePayload {
+    /// A failure the gateway raises itself. `opening` holds the sampling values its stream already reported.
+    pub(super) fn failed_payload(&self, error: &ExecutorError, opening: ResponseSampling) -> ResponsePayload {
         let mut payload = self.payload("failed");
         payload.error = Some(error.failed_response_error());
+        payload.standard_fields.sampling = opening.or(payload.standard_fields.sampling);
         payload
     }
 

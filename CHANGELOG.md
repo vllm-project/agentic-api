@@ -11,6 +11,8 @@ All notable changes to Agentic API are documented here.
 - Responses stored by earlier versions with `allowed_tools` entries still continue. A response stored by this version
   may hold an entry such as `{"type":"shell"}`, which an earlier version cannot read, so roll back only with fresh
   response storage or after those responses expire.
+- A response to a request with `top_logprobs: -1`, which vLLM accepts, is stored with `-1`, where it used to hold `0`
+  (#434). An earlier version cannot read that value, so the same rollback condition applies to those responses.
 
 ### Added
 
@@ -45,9 +47,20 @@ All notable changes to Agentic API are documented here.
   `DirectInferenceBackend` receives it lowered; serializing it no longer lowers it, and
   `ToolChoice::normalized_for_upstream` is removed. `tool::declares_async(&ResponsesTool)` becomes
   `ResponsesTool::declares_async(&self)`.
+- `agentic_core`: `temperature`, `top_p`, `presence_penalty`, `frequency_penalty` and `top_logprobs` move from
+  `StandardResponseFields` into its `sampling: ResponseSampling`, as options that are `None` until the upstream or the
+  request supplies a value (#434). The JSON fields are the same. A `DirectInferenceBackend` reports the values it used
+  in the `response` of its lifecycle events; a value it does not know should be absent or `null` there. A serialized
+  `ResponsePayload` shows the API default for such a value, so remove that field.
 
 ### Fixed
 
+- Responses report the sampling values the model server used (#434). An omitted `temperature` or `top_p` shows the
+  served model's default, where it used to show `1.0`, and `presence_penalty`, `frequency_penalty` and `top_logprobs`
+  show the values in effect, where they used to show `0`. JSON, SSE, WebSocket and stored responses agree, over HTTP
+  and native inference. A value the model server does not report falls back to the request's, then the API default.
+- A `service_tier` the model server reports as `null`, as SGLang does, shows as `default` in every stream event, not
+  only in the final response, and a failed background response keeps the tier its model server reported (#434).
 - An `allowed_tools` `tool_choice` keeps limiting the model after a gateway tool runs: later rounds of the response
   send the same tools in `auto` mode, where they used to send `auto` and offer every declared tool. The Responses API
   keeps the restriction for the whole response.

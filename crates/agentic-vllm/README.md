@@ -73,7 +73,8 @@ attempt token on admission cancellation, timeout, stream error, or drop.
   Existing namespace resolution and gateway tool orchestration remain in core.
 - Temperature, top-p, output-token limit, ignore-EOS, reasoning effort, parallel
   tool choice, and cache salt. Omitted sampling values remain omitted for vLLM's
-  own defaults. Metadata and prompt-cache hints remain orchestration hints.
+  own defaults, and the response reports the values vLLM uses. Metadata and
+  prompt-cache hints remain orchestration hints.
 - Per-request vLLM stop controls. The shared text decoder matches `stop` strings across tokens,
   and EngineCore receives `stop_token_ids`. Set `include_stop_str_in_output` to retain a matched delimiter.
 - Responses `text.format` supports `text`, `json_object`, and `json_schema`.

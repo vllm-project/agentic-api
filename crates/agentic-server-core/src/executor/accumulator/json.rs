@@ -7,7 +7,7 @@ use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_budget::{RetainedAccount, retained_response_parts_bytes};
 use crate::types::event::ResponseStatus;
 use crate::types::io::{OutputItem, ResponseUsage};
-use crate::types::request_response::IncompleteDetails;
+use crate::types::request_response::{IncompleteDetails, ResponseSampling};
 use crate::utils::common::{deserialize_from_str, deserialize_from_value_opt};
 use serde::Deserialize;
 use serde_json::Value;
@@ -103,6 +103,7 @@ impl ResponseAccumulator {
         let service_tier = json["service_tier"].as_str().map(str::to_owned);
         let incomplete_details = deserialize_from_value_opt::<IncompleteDetails>(json["incomplete_details"].take());
         let error = (!json["error"].is_null()).then(|| json["error"].take());
+        let sampling = json.as_object().map(ResponseSampling::reported).unwrap_or_default();
 
         Ok(Self {
             validation,
@@ -111,6 +112,7 @@ impl ResponseAccumulator {
             usage,
             service_tier,
             service_tier_account: RetainedAccount::default(),
+            sampling,
             status,
             incomplete_details,
             error,

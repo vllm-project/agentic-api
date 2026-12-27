@@ -11,6 +11,7 @@ use crate::executor::{
 use crate::types::{
     agent_tree::StoredTreeSnapshot,
     io::{CompactionItem, InOutItem, InputItem, ResponseUsage},
+    request_response::ResponseSampling,
 };
 impl MultiAgentRun {
     // No agent tasks are running during this operation: the restored snapshot is
@@ -18,7 +19,7 @@ impl MultiAgentRun {
     pub(crate) async fn compact_root(
         pipeline: &mut AgentPipeline,
         exec: &ExecutionContext,
-    ) -> ExecutorResult<(CompactionItem, ResponseUsage, Option<String>)> {
+    ) -> ExecutorResult<(CompactionItem, ResponseUsage, Option<String>, ResponseSampling)> {
         let auth = pipeline.upstream_headers().cloned();
         let ctx = &mut pipeline.request;
         let budget = ExecutorResponseBudget::with_limit(exec.responses_config.max_retained_bytes);
@@ -45,6 +46,7 @@ impl MultiAgentRun {
         let mut result = plan.execute(exec, auth).await?;
         let usage = result.usage();
         let service_tier = result.window.service_tier.take();
+        let sampling = result.window.sampling;
         result.window.compaction.agent = Some(attribution(&root.identity));
         let compaction = result
             .commit(0, &mut root.history)
@@ -66,6 +68,6 @@ impl MultiAgentRun {
             },
             &CheckpointLimits::for_response(exec.responses_config.max_retained_bytes),
         )?);
-        Ok((compaction, usage, service_tier))
+        Ok((compaction, usage, service_tier, sampling))
     }
 }

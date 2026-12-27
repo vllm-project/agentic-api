@@ -132,6 +132,8 @@ impl CompactionResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::request_response::ResponseSampling;
+
     #[test]
     fn stale_summary_preserves_history_and_applied_summary_preserves_suffix() {
         let result = || CompactionResult {
@@ -147,6 +149,7 @@ mod tests {
                 },
                 usage: ResponseUsage::default(),
                 service_tier: None,
+                sampling: ResponseSampling::default(),
             }),
             carried: Vec::new(),
         };

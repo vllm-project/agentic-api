@@ -134,17 +134,42 @@ def record_stopping(client: httpx.Client, proxy_url: str, model: str) -> None:
     create("alpha beta gamma", input=[prompt, *parent["output"], prompt], store=False)
 
 
+def record_sampling(client: httpx.Client, proxy_url: str, model: str) -> None:
+    """Record the sampling values each backend reports. Qwen2.5-0.5B-Instruct's generation config sets 0.7 and 0.8."""
+    def check(response: dict, temperature: float, top_p: float) -> dict:
+        reported = response["temperature"], response["top_p"]
+        if response["status"] != "completed" or reported != (temperature, top_p):
+            raise RuntimeError(f"expected {temperature} and {top_p}, got {response}")
+        return response
+
+    def create(**settings: Any) -> dict:
+        return _observed_turn(client, proxy_url, {
+            "model": model, "input": "Reply with the single word hello.", "max_output_tokens": 64, "store": True,
+            **settings,
+        })
+
+    omitted = check(create(), 0.7, 0.8)
+    check(_item_request(client, proxy_url, "GET", f"/v1/responses/{omitted['id']}"), 0.7, 0.8)
+    check(create(stream=True), 0.7, 0.8)
+    check(create(temperature=0.3), 0.3, 0.8)
+    # Greedy decoding does not use top_p, and vLLM reports it as 1.
+    check(create(temperature=0), 0, 1)
+
+
+SCENARIO_TURNS = {"tools": 10, "stopping": 20, "sampling": 5}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gateway", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--proxy-port", type=int, default=7070)
     parser.add_argument("--stream", action="store_true")
-    parser.add_argument("--scenario", choices=["tools", "stopping"], default="tools")
+    parser.add_argument("--scenario", choices=SCENARIO_TURNS, default="tools")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.scenario == "stopping" and args.stream:
-        parser.error("the stopping scenario already exercises both JSON and SSE")
+    if args.scenario != "tools" and args.stream:
+        parser.error(f"the {args.scenario} scenario already exercises both JSON and SSE")
     temporary = args.output.with_suffix(".yaml.tmp")
     proxy = _start_proxy(temporary, args.gateway, args.proxy_port)
     try:
@@ -152,12 +177,14 @@ def main() -> None:
             proxy_url = f"http://127.0.0.1:{args.proxy_port}"
             if args.scenario == "stopping":
                 record_stopping(client, proxy_url, args.model)
+            elif args.scenario == "sampling":
+                record_sampling(client, proxy_url, args.model)
             else:
                 record(client, proxy_url, args.model, args.stream)
     finally:
         _stop_proxy(proxy)
     document = yaml.safe_load(temporary.read_text())
-    expected_turns = 20 if args.scenario == "stopping" else 10
+    expected_turns = SCENARIO_TURNS[args.scenario]
     if len(document["turns"]) != expected_turns:
         raise RuntimeError(f"expected {expected_turns} captured requests")
     temporary.replace(args.output)

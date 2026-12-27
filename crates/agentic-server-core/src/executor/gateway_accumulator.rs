@@ -4,17 +4,19 @@ use crate::config::DEFAULT_MAX_STREAM_EVENT_BYTES;
 use crate::events::{EventFrame, EventPayload, SSEEventType, WireEvent};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::types::io::OutputItem;
-use crate::types::request_response::ResponsePayload;
+use crate::types::request_response::{ResponsePayload, ResponseSampling};
 use crate::utils::common::{serialize_to_string, serialize_to_value};
 use serde_json::Value;
 
-/// Cross-round presentation state: sequence numbers and response-start
-/// deduplication. `StreamRelay` owns the instance for a response.
+/// Cross-round presentation state: sequence numbers, response-start
+/// deduplication, and what that start reported. `StreamRelay` owns the
+/// instance for a response.
 #[derive(Clone)]
 pub struct GatewayStreamAccumulator {
     next_sequence_number: u64,
     emitted_created: bool,
     emitted_in_progress: bool,
+    opening_sampling: ResponseSampling,
     max_stream_event_bytes: usize,
 }
 
@@ -52,6 +54,7 @@ impl GatewayStreamAccumulator {
             next_sequence_number: 0,
             emitted_created: false,
             emitted_in_progress: false,
+            opening_sampling: ResponseSampling::default(),
             max_stream_event_bytes,
         }
     }
@@ -64,12 +67,18 @@ impl GatewayStreamAccumulator {
         self.next_sequence_number
     }
 
+    /// The sampling values this stream's opening events reported. A failure the
+    /// gateway raises later repeats them.
+    pub(super) const fn opening_sampling(&self) -> ResponseSampling {
+        self.opening_sampling
+    }
+
     /// Stamps `frame` and commits the state at once, skipping a response start
     /// event already presented. Executor sinks use [`Self::present`] instead,
     /// which checks the event size and commits only after delivery.
     #[must_use]
     pub fn process_event(&mut self, frame: &mut EventFrame) -> bool {
-        if !self.should_emit_lifecycle(frame.event_type) {
+        if !self.should_emit_lifecycle(frame) {
             return false;
         }
         self.stamp_event(frame);
@@ -87,7 +96,7 @@ impl GatewayStreamAccumulator {
     /// delivered consumes no sequence number or response start.
     pub(super) fn present(&self, frame: &mut EventFrame) -> ExecutorResult<Option<(StreamFrame, Self)>> {
         let mut next = self.clone();
-        if !next.should_emit_lifecycle(frame.event_type) {
+        if !next.should_emit_lifecycle(frame) {
             return Ok(None);
         }
         let sequence_number = next.take_sequence_number();
@@ -130,12 +139,16 @@ impl GatewayStreamAccumulator {
         })
     }
 
-    fn should_emit_lifecycle(&mut self, event_type: SSEEventType) -> bool {
-        match event_type {
+    fn should_emit_lifecycle(&mut self, frame: &EventFrame) -> bool {
+        let first = match frame.event_type {
             SSEEventType::ResponseCreated => take_once(&mut self.emitted_created),
             SSEEventType::ResponseInProgress => take_once(&mut self.emitted_in_progress),
-            _ => true,
+            _ => return true,
+        };
+        if first && let Some(response) = frame.wire.rest.get("response").and_then(Value::as_object) {
+            self.opening_sampling = ResponseSampling::reported(response);
         }
+        first
     }
 
     fn take_sequence_number(&mut self) -> u64 {

@@ -254,6 +254,7 @@ impl MultiAgentRun {
         accumulate_usage(&mut self.payload.usage, payload.usage.take());
         if turn.agent.is_root() {
             self.payload.service_tier = payload.service_tier.take();
+            self.payload.standard_fields.sampling = payload.standard_fields.sampling;
         }
         self.registry
             .set_phase(turn, AgentPhase::Runnable)

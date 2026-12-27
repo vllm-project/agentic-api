@@ -493,8 +493,10 @@ mod steering {
             events.push(json!({"type":"response.output_item.added", "output_index":index, "item":opening}));
             events.push(json!({"type":"response.output_item.done", "output_index":index, "item":item}));
         }
-        events.push(json!({"type":"response.completed",
-            "response":{"id":"upstream_search", "status":"completed"}}));
+        events.push(
+            json!({"type":"response.completed", "response":{"id":"upstream_search", "status":"completed",
+            "service_tier":"priority", "temperature":0.6}}),
+        );
         let mut body = String::new();
         for event in &events {
             write!(body, "data: {event}\n\n").unwrap();
@@ -547,6 +549,11 @@ mod steering {
         assert_eq!(completed_calls, 2);
         assert_eq!(terminal["response"]["id"], parent);
         assert_eq!(terminal["response"]["incomplete_details"]["reason"], "steered");
+        assert_eq!(
+            terminal["response"]["service_tier"], "priority",
+            "the inference had ended"
+        );
+        assert_eq!(terminal["response"]["temperature"], 0.6);
         let output = terminal["response"]["output"].as_array().unwrap();
         assert_eq!(output.len(), 2);
         assert!(
@@ -1932,14 +1939,14 @@ fn sse_tool_search_call_response() -> String {
     let created = json!({
         "type": "response.created",
         "response": {
-            "id": "resp_search", "status": "in_progress",
+            "id": "resp_search", "status": "in_progress", "temperature": 0.7,
             "tools": [{"type": "function", "name": "tool_search", "parameters": {"type": "object"}}]
         }
     });
     let in_progress = json!({
         "type": "response.in_progress",
         "response": {
-            "id": "resp_search", "status": "in_progress",
+            "id": "resp_search", "status": "in_progress", "temperature": 0.7,
             "tools": [{"type": "function", "name": "tool_search", "parameters": {"type": "object"}}]
         }
     });
@@ -5613,6 +5620,7 @@ async fn websocket_invalid_upstream_search_emits_failed_and_retains_injection_ro
     };
     assert_eq!(failed["response"]["status"], "failed");
     assert_eq!(failed["response"]["error"]["code"], "tool_error");
+    assert_eq!(failed["response"]["temperature"], 0.7, "as its opening events said");
     let input = json!([{"type":"function_call_output","call_id":"unknown","output":"unused"}]);
     send_json(
         &mut ws,

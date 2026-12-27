@@ -15,7 +15,7 @@ use super::{array, client, events, output, streamed, text, value_str};
 const STOP_HTTP: &str = include_str!("../cassettes/stopping/http.yaml");
 const STOP_NATIVE: &str = include_str!("../cassettes/stopping/native.yaml");
 
-fn response(turn: &Value) -> Value {
+pub(super) fn response(turn: &Value) -> Value {
     assert_eq!(turn["response"]["status_code"], 200);
     if turn["request"]["body"]["stream"] != true {
         return turn["response"]["body"].clone();

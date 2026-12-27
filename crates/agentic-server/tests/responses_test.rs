@@ -9,6 +9,8 @@ mod multi_agent_stateless;
 mod prompt_cache_breakpoints;
 #[path = "responses/prompt_cache_options.rs"]
 mod prompt_cache_options;
+#[path = "responses/sampling.rs"]
+mod sampling;
 #[path = "responses/stateless.rs"]
 mod stateless;
 #[path = "responses/stateless_cassettes.rs"]

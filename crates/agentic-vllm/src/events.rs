@@ -15,23 +15,29 @@ use agentic_core::types::io::{
     FunctionToolCall, InputTokenDetails, OutputItem, OutputMessage, OutputMessageContent, OutputTextContent,
     OutputTokenDetails, ReasoningOutput, ReasoningStatus, ReasoningTextContent, ResponseUsage,
 };
-use agentic_core::types::request_response::{IncompleteDetails, ResponsePayload, StandardResponseFields};
+use agentic_core::types::request_response::{
+    IncompleteDetails, ResponsePayload, ResponseSampling, StandardResponseFields,
+};
 use agentic_core::utils::common::{serialize_to_value, utcnow_str};
 use async_stream::stream;
-use futures::{Stream, StreamExt};
+use futures::StreamExt;
 use serde_json::{Value, json};
-use vllm_chat::{AssistantBlockKind, AssistantContentBlock, ChatEvent, ChatLlm, ChatTokenUsage, FinishReason};
+use vllm_chat::{
+    AssistantBlockKind, AssistantContentBlock, ChatEvent, ChatEventStream, ChatLlm, ChatTokenUsage, FinishReason,
+};
+use vllm_text::EffectiveSampling;
 
 use crate::runtime::backend_error;
 
-pub(crate) fn convert(
-    events: impl Stream<Item = vllm_chat::Result<ChatEvent>> + Send + 'static,
-    control: GenerationControl,
-    runtime: Arc<ChatLlm>,
-) -> EventStream {
+pub(crate) fn convert(events: ChatEventStream, control: GenerationControl, runtime: Arc<ChatLlm>) -> EventStream {
     Box::pin(stream! {
         // Hold the runtime until this generation has closed its engine stream.
-        let mut adapter = EventAdapter::new(&control.response_id, &control.request_id, runtime.served_model_name());
+        let mut adapter = EventAdapter::new(
+            &control.response_id,
+            &control.request_id,
+            runtime.served_model_name(),
+            events.sampling(),
+        );
         let _runtime = runtime;
         futures::pin_mut!(events);
         loop {
@@ -68,7 +74,7 @@ struct EventAdapter {
 }
 
 impl EventAdapter {
-    fn new(response_id: &str, request_id: &str, model: &str) -> Self {
+    fn new(response_id: &str, request_id: &str, model: &str, sampling: EffectiveSampling) -> Self {
         Self {
             request_id: request_id.to_owned(),
             indexes: HashMap::new(),
@@ -86,7 +92,10 @@ impl EventAdapter {
                 conversation: None,
                 max_tool_calls: None,
                 service_tier: None,
-                standard_fields: StandardResponseFields::default(),
+                standard_fields: StandardResponseFields {
+                    sampling: response_sampling(sampling),
+                    ..StandardResponseFields::default()
+                },
                 instructions: None,
                 tools: None,
                 tool_choice: None,
@@ -392,6 +401,27 @@ fn response_usage(usage: ChatTokenUsage) -> Result<ResponseUsage> {
             reasoning_tokens: count(usage.reasoning_tokens)?,
         },
     })
+}
+
+/// vLLM resolves omitted values from the model's generation config, so only its values are the ones used. The adapter
+/// rejects `top_logprobs`, which leaves the API default.
+fn response_sampling(sampling: EffectiveSampling) -> ResponseSampling {
+    // Shortest decimal, as vLLM's own frontend prints it: widening the f32 0.95 gives 0.949999988079071.
+    let reported = |value: f32| value.to_string().parse().ok();
+    // The engine adjusts what the frontend resolved, and vLLM's Python server reports the result: a positive
+    // temperature is at least 0.01, and greedy decoding does not use `top_p`.
+    let (temperature, top_p) = if sampling.temperature > 0.0 {
+        (sampling.temperature.max(0.01), sampling.top_p)
+    } else {
+        (0.0, 1.0)
+    };
+    ResponseSampling {
+        top_p: reported(top_p),
+        presence_penalty: reported(sampling.presence_penalty),
+        frequency_penalty: reported(sampling.frequency_penalty),
+        top_logprobs: None,
+        temperature: reported(temperature),
+    }
 }
 
 fn protocol_error(message: &str) -> ExecutorError {
