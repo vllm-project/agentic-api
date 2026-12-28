@@ -1,10 +1,8 @@
 //! `OpenAPI` union for the client-facing output item types.
 
 use std::borrow::Cow;
-use utoipa::ToSchema;
 
 use super::OutputItem;
-use crate::types::io::{AgentSessionCall, CreateSubagent, InterruptSubagent, SendSubagentInput, WaitForSubagents};
 
 impl utoipa::PartialSchema for OutputItem {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
@@ -46,22 +44,10 @@ impl utoipa::PartialSchema for OutputItem {
             .item(tagged("multi_agent_call", "MultiAgentCall"))
             .item(tagged("multi_agent_call_output", "MultiAgentCallOutput"))
             .item(tagged("agent_message", "AgentMessage"))
-            .item(tagged(
-                "create_subagent_call",
-                &AgentSessionCall::<CreateSubagent>::name(),
-            ))
-            .item(tagged(
-                "send_subagent_input_call",
-                &AgentSessionCall::<SendSubagentInput>::name(),
-            ))
-            .item(tagged(
-                "wait_for_subagents_call",
-                &AgentSessionCall::<WaitForSubagents>::name(),
-            ))
-            .item(tagged(
-                "interrupt_subagent_call",
-                &AgentSessionCall::<InterruptSubagent>::name(),
-            ))
+            .item(tagged("create_subagent_call", "AgentSessionCall_CreateSubagent"))
+            .item(tagged("send_subagent_input_call", "AgentSessionCall_SendSubagentInput"))
+            .item(tagged("wait_for_subagents_call", "AgentSessionCall_WaitForSubagents"))
+            .item(tagged("interrupt_subagent_call", "AgentSessionCall_InterruptSubagent"))
             .into()
     }
 }
