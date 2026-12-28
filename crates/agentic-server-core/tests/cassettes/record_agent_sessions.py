@@ -188,6 +188,9 @@ def multi_agent(client, direct, model, scenario):
             {"type": "function", "name": "delayed_weather", "description": "Get deferred weather for a city.", "defer_loading": True, "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}},
             {"type": "tool_search"},
         ]
+        body["input"] = ("Discover delayed_weather and call it for Paris yourself. Then create exactly one subagent and ask it to call "
+                         "delayed_weather for Rome if that tool is available to it, or to say that it is unavailable. "
+                         "Wait for its answer and report both results.")
     if tools:
         body["agent"]["tools"] = [
             {"type": "function", "name": "get_weather", "description": "Get weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}},
@@ -258,6 +261,8 @@ def multi_agent(client, direct, model, scenario):
             raise RuntimeError("Root history did not contain the delegation")
         if tools and not ({"web_search_call", "mcp_call"} <= child_types and {"function_call", "function_call_output"} <= item_types):
             raise RuntimeError(f"Mixed tool scenario was not exercised: root={item_types}, children={child_types}")
+        if scenario == "multi-agent-deferred-tools" and not any(item.get("name") == "delayed_weather" for item in items.json()["data"]):
+            raise RuntimeError("Root did not load and call the deferred function")
         if scenario == "multi-agent-interrupt" and "interrupt_subagent_call" not in item_types:
             raise RuntimeError("Model did not exercise interruption")
         turns = send(client, "multi-turns", "GET", path + "/turns", params={"order": "asc", "limit": 100})

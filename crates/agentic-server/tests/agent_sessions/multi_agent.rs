@@ -6,15 +6,24 @@ mod recovery;
 use super::*;
 use agentic_core::types::agent_sessions::{SessionItem, SessionResource, SessionTurn};
 use axum::{Json, Router, response::IntoResponse, routing::post};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::task::JoinHandle;
 
+const OPENAI: &str =
+    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-openai.yaml");
+const GATEWAY: &str =
+    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-gateway.yaml");
+const COORDINATION: [&str; 4] = [
+    "create_subagent_call",
+    "send_subagent_input_call",
+    "wait_for_subagents_call",
+    "interrupt_subagent_call",
+];
+
 #[test]
 fn recorded_multi_agent_resources_use_the_shared_session_types() {
-    for fixture in [
-        include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-openai.yaml"),
-        include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-gateway.yaml"),
-    ] {
+    for fixture in [OPENAI, GATEWAY] {
         let capture: Value = serde_yaml::from_str(fixture).unwrap();
         let mut items = 0;
         for turn in capture["turns"].as_array().unwrap() {
@@ -45,7 +54,7 @@ fn recorded_multi_agent_resources_use_the_shared_session_types() {
 }
 
 #[tokio::test]
-async fn recorded_multi_agent_configuration_errors_match_gateway() {
+async fn recorded_multi_agent_configuration_errors_match_openai() {
     let model = MockServer::start_deque(vec![]).await;
     let (url, server) = spawn_gateway(test_state(&test_config(model.url())).await).await;
     let client = client();
@@ -99,6 +108,136 @@ fn recorded_multi_agent_defaults_reach_the_shared_coordinator() {
             canonical.multi_agent.and_then(|config| config.max_concurrent_subagents),
             expected["max_concurrent_subagents"].as_u64()
         );
+    }
+}
+
+/// The model-independent parts of one recorded scenario.
+#[derive(Default)]
+struct RecordedContract {
+    events: BTreeSet<String>,
+    statuses: BTreeMap<String, BTreeSet<u64>>,
+    coordination: BTreeSet<(String, String)>,
+    finished: BTreeSet<(String, String)>,
+    unfinished: BTreeSet<String>,
+    root_turns: BTreeSet<String>,
+    child_turns: BTreeSet<String>,
+    search_turns: BTreeSet<String>,
+    root_calls: BTreeSet<String>,
+}
+
+fn recorded_contract(capture: &Value, scenario: &str) -> RecordedContract {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let mut contract = RecordedContract::default();
+    for turn in capture["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|turn| turn["scenario"] == scenario)
+    {
+        let label = text(&turn["request"]["headers"]["x-run-id"]);
+        let status = turn["response"]["status_code"].as_u64().unwrap();
+        contract.statuses.entry(label).or_default().insert(status);
+        let mut added = BTreeMap::new();
+        for line in turn["response"]["sse"].as_array().into_iter().flatten() {
+            let Some(event) = text(line)
+                .strip_prefix("data: ")
+                .map(|data| serde_json::from_str::<Value>(data).unwrap())
+            else {
+                continue;
+            };
+            contract.events.insert(text(&event["type"]));
+            let item = &event["item"];
+            let kind = text(&item["type"]);
+            if !COORDINATION.contains(&kind.as_str()) && kind != "function_call" {
+                continue;
+            }
+            match event["type"].as_str() {
+                Some("agent.session.turn.item.added") => drop(added.insert(text(&item["id"]), kind)),
+                Some("agent.session.turn.item.done") => {
+                    added.remove(&text(&item["id"]));
+                    contract.finished.insert((kind, text(&item["status"])));
+                }
+                _ => {}
+            }
+        }
+        contract.unfinished.extend(added.into_values());
+        let path = text(&turn["request"]["path"]);
+        let Some(items) = turn["response"]["body"]["data"]
+            .as_array()
+            .filter(|_| path.ends_with("/items"))
+        else {
+            continue;
+        };
+        let child = path.contains("/subagents/");
+        for item in items {
+            if child {
+                contract.child_turns.insert(text(&item["turn_id"]));
+                continue;
+            }
+            contract.root_turns.insert(text(&item["turn_id"]));
+            let kind = text(&item["type"]);
+            if COORDINATION.contains(&kind.as_str()) {
+                contract.coordination.insert((kind, text(&item["status"])));
+            } else if kind == "function_call" {
+                contract.root_calls.insert(text(&item["name"]));
+            } else if let Some(output) = item["output"][0]["text"].as_str()
+                && let Ok(answer) = serde_json::from_str::<Value>(output)
+            {
+                let hits = answer["hits"].as_array().into_iter().flatten();
+                contract
+                    .search_turns
+                    .extend(hits.map(|hit| text(&hit["ref"]["turn_id"])));
+            }
+        }
+    }
+    contract
+}
+
+#[test]
+fn recorded_gateway_multi_agent_sessions_keep_the_openai_contract() {
+    let [openai, gateway] = [OPENAI, GATEWAY].map(|fixture| serde_yaml::from_str::<Value>(fixture).unwrap());
+    let scenarios = |capture: &Value| {
+        let mut names = Vec::new();
+        for turn in capture["turns"].as_array().unwrap() {
+            assert!(turn.get("scenario_failure").is_none(), "{}", turn["scenario"]);
+            let name = turn["scenario"].as_str().unwrap().to_owned();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    };
+    let names = scenarios(&openai);
+    assert_eq!(names, scenarios(&gateway));
+    for scenario in &names {
+        let [expected, actual] = [&openai, &gateway].map(|capture| recorded_contract(capture, scenario));
+        assert_eq!(actual.events, expected.events, "{scenario}");
+        assert_eq!(actual.coordination, expected.coordination, "{scenario}");
+        // Child-turn lookups depend on whether a child produced items, so only shared steps are compared.
+        for (label, statuses) in &actual.statuses {
+            if let Some(recorded) = expected.statuses.get(label) {
+                assert_eq!(statuses, recorded, "{scenario}: {label}");
+            }
+        }
+        for contract in [&expected, &actual] {
+            // Root history and history search never expose a child transcript.
+            assert!(contract.root_turns.is_disjoint(&contract.child_turns), "{scenario}");
+            assert!(contract.search_turns.is_disjoint(&contract.child_turns), "{scenario}");
+            match scenario.as_str() {
+                "multi-agent-cancel-tool" => {
+                    assert!(contract.finished.contains(&("function_call".into(), "failed".into())));
+                }
+                "multi-agent-cancel-wait" => {
+                    assert_eq!(
+                        contract.unfinished,
+                        BTreeSet::from(["wait_for_subagents_call".to_owned()])
+                    );
+                }
+                "multi-agent-deferred-tools" => assert!(contract.root_calls.contains("delayed_weather")),
+                "multi-agent-history-store" => assert!(contract.root_calls.contains("history.search")),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -402,13 +541,6 @@ async fn cancelling_a_client_tool_wait_does_not_restart_parked_children() {
     let statuses: Vec<String> = sqlx::query_scalar("SELECT status FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NOT NULL ORDER BY created_at, id")
         .bind(id).fetch_all(pool.as_ref()).await.unwrap();
     assert_eq!(statuses, ["cancelled"]);
-    let recorded_turns = capture["turns"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|turn| turn["request"]["headers"]["x-run-id"] == "multi-cancel-turns")
-        .unwrap();
-    assert_eq!(statuses[0], recorded_turns["response"]["body"]["data"][0]["status"]);
     let child: String = sqlx::query_scalar(
         "SELECT subagent_id FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NOT NULL",
     )
@@ -428,8 +560,34 @@ async fn cancelling_a_client_tool_wait_does_not_restart_parked_children() {
 
 #[tokio::test]
 async fn multi_agent_client_tool_success_and_failure_match_openai() {
-    for scenario in ["tools", "tool-error"] {
+    let items = |capture: &Value, step: &str| {
+        capture["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|turn| turn["request"]["headers"]["x-run-id"] == step)
+            .unwrap()["response"]["body"]["data"]
+            .clone()
+    };
+    for (scenario, recorded) in [("tools", "multi-agent-tools"), ("tool-error", "multi-agent-tool-error")] {
         let mut capture = reference(scenario);
+        // OpenAI records the same client-tool items with multi-agent execution enabled.
+        let (single, multi) = (
+            items(&capture, "completed-items"),
+            items(&reference(recorded), "multi-items"),
+        );
+        for kind in ["function_call", "function_call_output"] {
+            let [single, multi] = [&single, &multi].map(|data| {
+                data.as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["type"] == kind)
+                    .unwrap()
+            });
+            for field in ["status", "output", "error", "name", "arguments"] {
+                assert_eq!(single[field], multi[field], "{recorded}: {kind}.{field}");
+            }
+        }
         capture["turns"][0]["request"]["body"]["agent"]["multi_agent"] = json!({"enabled":true});
         client_tool_case(capture).await;
     }
