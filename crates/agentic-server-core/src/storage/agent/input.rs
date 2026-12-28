@@ -211,7 +211,7 @@ async fn enqueue(
 ) -> StoreResult<()> {
     let items = accepted_items(events, &turn.id)?;
     let rows = items.iter().map(encode_session).collect::<StoreResult<Vec<_>>>()?;
-    for (mut row, public) in item::create_in_tx(tx, rows, None).await?.into_iter().zip(items) {
+    for (mut row, public) in item::create_in_tx(tx, rows, None, tenant).await?.into_iter().zip(items) {
         row.session_id = Some(turn.session_id.clone());
         row.turn_id = Some(public.turn_id);
         row.agent_id = Some(turn.agent_id.clone());

@@ -61,18 +61,11 @@ async fn ownership_contract(pool: Arc<DbPool>) {
             .bind(&id).bind(conv).bind(session).execute(pool.as_ref()).await.unwrap();
         let ids = slice::from_ref(&id);
         assert_eq!(
-            item::get_tenant_items_by_public_id(&pool, "owner", ids)
-                .await
-                .unwrap()
-                .len(),
-            usize::from(session.is_none())
-        );
-        assert_eq!(
-            item::get_items_by_public_id(&pool, ids).await.unwrap().len(),
+            item::get_items_by_public_id(&pool, "owner", ids).await.unwrap().len(),
             usize::from(session.is_none())
         );
         assert!(
-            item::get_tenant_items_by_public_id(&pool, "other", ids)
+            item::get_items_by_public_id(&pool, "other", ids)
                 .await
                 .unwrap()
                 .is_empty()

@@ -45,9 +45,7 @@ pub use pool::{
     DbPool, DbResult, DbTransaction, create_pool, create_pool_with_configs, create_pool_with_schema,
     create_pool_with_schema_and_configs,
 };
-pub use recovery::{
-    TenantReassignment, reassign_legacy_conversations, reassign_legacy_responses, reassign_legacy_tenant,
-};
+pub use recovery::{TenantReassignment, reassign_legacy_tenant};
 pub use response::ResponseStore;
 pub use schema::{PoolWithSchema, SchemaManager};
 pub use types::{

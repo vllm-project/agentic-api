@@ -59,25 +59,6 @@ impl ResponseStore {
         self.pool.as_deref().ok_or(StorageError::NotConfigured)
     }
 
-    /// Reassigns legacy responses from `default_tenant` (or an unowned pre-migration row) to `tenant_id`.
-    ///
-    /// The selected responses and every response connected to them by `previous_response_id` move together,
-    /// along with the history items they own, in one transaction. Rows already owned by another tenant,
-    /// conversation turns, and active background responses are refused so an operator cannot split a
-    /// response from its conversation, job, or history. Returns every moved response ID in sorted order.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Validation`] for an empty target, a missing or ineligible response, or a
-    /// history item owned by another tenant; returns [`StorageError::InvalidResponseHistory`] when a selected
-    /// response has malformed history references; returns a database error when a query or update fails.
-    pub async fn reassign_legacy_responses(
-        &self,
-        tenant_id: &str,
-        response_ids: &[String],
-    ) -> StoreResult<Vec<String>> {
-        super::recovery::reassign_legacy_responses(self.pool()?, tenant_id, response_ids).await
-    }
-
     /// Loads a stored response row owned by `tenant_id` or maps absence to [`StorageError::ResponseNotFound`].
     async fn fetch_row(&self, tenant_id: &str, response_id: &str) -> StoreResult<response::Response> {
         response::get(self.pool()?, tenant_id, response_id)
@@ -143,7 +124,7 @@ impl ResponseStore {
             return Ok(HashMap::new());
         };
         let mut items = HashMap::new();
-        for row in item::get_tenant_items_by_public_id(pool, tenant_id, ids).await? {
+        for row in item::get_items_by_public_id(pool, tenant_id, ids).await? {
             items.insert(row.public_id.clone(), decode_public(&row)?);
         }
         Ok(items)

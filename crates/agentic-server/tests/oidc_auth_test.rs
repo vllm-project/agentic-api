@@ -1801,13 +1801,11 @@ async fn pre_upgrade_response_is_recovered_by_operator_reassignment() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
     let tenant = agentic_core::types::tenant::principal_tenant_id(&fixture.issuer, "github-user-123");
-    let store =
-        agentic_core::storage::ResponseStore::new(std::sync::Arc::new(fixture.exec.storage_pool().unwrap().clone()));
-    let moved = store
-        .reassign_legacy_responses(&tenant, &["resp_private".to_owned()])
+    let pool = fixture.exec.storage_pool().unwrap();
+    let moved = agentic_core::storage::reassign_legacy_tenant(pool, &tenant, &["resp_private".to_owned()], &[])
         .await
         .unwrap();
-    assert_eq!(moved, vec!["resp_private".to_owned()]);
+    assert_eq!(moved.responses, vec!["resp_private".to_owned()]);
 
     let response = client.get(&url).bearer_auth(&owner).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -1905,10 +1903,14 @@ async fn pre_upgrade_conversation_is_recovered_by_operator_reassignment() {
     assert_eq!(fixture.upstream_calls.load(Ordering::SeqCst), 0);
 
     let tenant = agentic_core::types::tenant::principal_tenant_id(&fixture.issuer, "github-user-123");
-    let moved = conversations
-        .reassign_legacy_conversations(&tenant, std::slice::from_ref(&conversation_id))
-        .await
-        .unwrap();
+    let moved = agentic_core::storage::reassign_legacy_tenant(
+        pool.as_ref(),
+        &tenant,
+        &[],
+        std::slice::from_ref(&conversation_id),
+    )
+    .await
+    .unwrap();
     assert_eq!(moved.conversations, vec![conversation_id.clone()]);
     assert_eq!(moved.responses, vec!["resp_legacy_turn".to_owned()]);
 

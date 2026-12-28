@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::models::{conversation, item, response};
+use super::models::{background, conversation, item, response};
 use super::pool::{DbPool, DbTransaction};
 use super::types::{StorageError, StoreResult};
 use crate::types::tenant::DEFAULT_TENANT_ID;
@@ -14,32 +14,6 @@ pub struct TenantReassignment {
     pub responses: Vec<String>,
     /// Moved conversation IDs in sorted order.
     pub conversations: Vec<String>,
-}
-
-/// Reassigns legacy stored responses in `pool`; see [`super::response::ResponseStore::reassign_legacy_responses`].
-///
-/// # Errors
-/// As [`super::response::ResponseStore::reassign_legacy_responses`].
-pub async fn reassign_legacy_responses(
-    pool: &DbPool,
-    tenant_id: &str,
-    response_ids: &[String],
-) -> StoreResult<Vec<String>> {
-    Ok(reassign_legacy_tenant(pool, tenant_id, response_ids, &[])
-        .await?
-        .responses)
-}
-
-/// Reassigns legacy conversations and their related responses and items in `pool`.
-///
-/// # Errors
-/// As [`super::conversation::ConversationStore::reassign_legacy_conversations`].
-pub async fn reassign_legacy_conversations(
-    pool: &DbPool,
-    tenant_id: &str,
-    conversation_ids: &[String],
-) -> StoreResult<TenantReassignment> {
-    reassign_legacy_tenant(pool, tenant_id, &[], conversation_ids).await
 }
 
 /// Reassigns legacy responses and conversations in one transaction.
@@ -150,10 +124,12 @@ fn requested_ids(kind: &str, ids: &[String]) -> StoreResult<BTreeSet<String>> {
 }
 
 async fn ensure_no_active_background(tx: &mut DbTransaction<'_>, response_ids: &[String]) -> StoreResult<()> {
-    if let Some(active) = response::active_background_in_tx(tx, response_ids).await? {
-        return Err(StorageError::Validation(format!(
-            "response '{active}' is an active background response; stop its gateway job first"
-        )));
+    for id in response_ids {
+        if background::active_lease(&mut **tx, id).await?.is_some() {
+            return Err(StorageError::Validation(format!(
+                "response '{id}' is an active background response; stop its gateway job first"
+            )));
+        }
     }
     Ok(())
 }
@@ -162,11 +138,14 @@ async fn load_legacy_conversation(
     tx: &mut DbTransaction<'_>,
     conversation_id: &str,
 ) -> StoreResult<conversation::Conversation> {
-    let rows = conversation::select_any_tenant_by_ids_in_tx(tx, &[conversation_id.to_owned()]).await?;
-    let Some(conversation) = rows.into_iter().next() else {
-        return Err(StorageError::Validation(format!(
-            "conversation '{conversation_id}' was not found"
-        )));
+    let conversation = match conversation::lock_in_tx(tx, conversation_id).await {
+        Ok(conversation) => conversation,
+        Err(sqlx::Error::RowNotFound) => {
+            return Err(StorageError::Validation(format!(
+                "conversation '{conversation_id}' was not found"
+            )));
+        }
+        Err(error) => return Err(error.into()),
     };
     if !is_legacy_tenant(conversation.tenant_id.as_deref()) {
         return Err(StorageError::Validation(format!(
@@ -183,15 +162,9 @@ async fn collect_conversation_rows(
     moved_items: &mut BTreeSet<String>,
 ) -> StoreResult<()> {
     let conversation_id = conversation.id.as_str();
-    let responses = response::select_any_tenant_by_conversation_ids_in_tx(tx, &[conversation_id.to_owned()]).await?;
+    let responses = response::list_by_conversation_in_tx(tx, DEFAULT_TENANT_ID, conversation_id).await?;
     let response_ids: BTreeSet<String> = responses.iter().map(|row| row.id.clone()).collect();
     for row in &responses {
-        if !is_legacy_tenant(row.tenant_id.as_deref()) {
-            return Err(StorageError::Validation(format!(
-                "response '{}' belongs to conversation '{conversation_id}' and is owned by another tenant",
-                row.id
-            )));
-        }
         if let Some(parent) = row.previous_response_id.as_deref()
             && !response_ids.contains(parent)
         {
@@ -211,7 +184,12 @@ async fn collect_conversation_rows(
     let active_ids: Vec<String> = response_ids.iter().cloned().collect();
     ensure_no_active_background(tx, &active_ids).await?;
 
-    let items = item::select_any_tenant_by_conversation_ids_in_tx(tx, &[conversation_id.to_owned()]).await?;
+    let Some(history) = conversation::get_with_items(&mut **tx, DEFAULT_TENANT_ID, conversation_id).await? else {
+        return Err(StorageError::Validation(format!(
+            "conversation '{conversation_id}' was not found"
+        )));
+    };
+    let items = history.items;
     for row in &items {
         if !is_legacy_tenant(row.tenant_id.as_deref()) {
             return Err(StorageError::Validation(format!(
@@ -221,7 +199,7 @@ async fn collect_conversation_rows(
         }
     }
     let history_ids = history_item_ids(responses.iter())?;
-    let history_items = item::select_any_tenant_by_ids_in_tx(tx, &history_ids).await?;
+    let history_items = item::get_items_in_tx(tx, &history_ids).await?;
     let mut found = BTreeSet::new();
     for row in &history_items {
         if !is_legacy_tenant(row.tenant_id.as_deref()) {
@@ -275,7 +253,7 @@ async fn expand_chain(
             responses.extend(loaded);
         }
         let mut added_child = false;
-        for child in response::select_any_tenant_children_in_tx(tx, &known).await? {
+        for child in response::children_in_tx(tx, DEFAULT_TENANT_ID, &known).await? {
             if !responses.contains_key(&child.id) && expanded.insert(child.id.clone()) {
                 responses.insert(child.id.clone(), child);
                 added_child = true;
@@ -291,12 +269,13 @@ async fn load_responses(
     tx: &mut DbTransaction<'_>,
     ids: &BTreeSet<String>,
 ) -> StoreResult<BTreeMap<String, response::Response>> {
-    let ids: Vec<String> = ids.iter().cloned().collect();
-    Ok(response::select_any_tenant_by_ids_in_tx(tx, &ids)
-        .await?
-        .into_iter()
-        .map(|row| (row.id.clone(), row))
-        .collect())
+    let mut responses = BTreeMap::new();
+    for id in ids {
+        if let Some(row) = response::get(&mut **tx, DEFAULT_TENANT_ID, id).await? {
+            responses.insert(row.id.clone(), row);
+        }
+    }
+    Ok(responses)
 }
 
 fn history_item_ids<'a>(responses: impl IntoIterator<Item = &'a response::Response>) -> StoreResult<Vec<String>> {
@@ -316,7 +295,7 @@ async fn validate_standalone_history_items(tx: &mut DbTransaction<'_>, history_i
     if history_item_ids.is_empty() {
         return Ok(());
     }
-    let stored = item::select_any_tenant_by_ids_in_tx(tx, history_item_ids).await?;
+    let stored = item::get_items_in_tx(tx, history_item_ids).await?;
     let mut found = BTreeSet::new();
     for row in &stored {
         if row.conversation_id.is_some() {

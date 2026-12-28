@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use super::super::pool::{DbResult, DbTransaction};
+use super::item::MAX_BIND_PARAMETERS;
 use crate::storage::types::response::encode_history;
 use crate::utils::common::utcnow_str;
 
@@ -89,6 +90,52 @@ where
         .await
 }
 
+/// Select the responses that continue one of `parent_ids` for `tenant_id`, ordered by ID.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database query fails.
+pub async fn children_in_tx(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: &str,
+    parent_ids: &[String],
+) -> DbResult<Vec<Response>> {
+    if parent_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut rows = Vec::new();
+    for batch in parent_ids.chunks(MAX_BIND_PARAMETERS - 1) {
+        let placeholders = (2..=batch.len() + 1)
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT * FROM responses WHERE tenant_id = $1 AND previous_response_id IN ({placeholders}) ORDER BY id"
+        );
+        let mut query = sqlx::query_as::<_, Response>(&sql).bind(tenant_id);
+        for id in batch {
+            query = query.bind(id);
+        }
+        rows.extend(query.fetch_all(&mut **tx).await?);
+    }
+    Ok(rows)
+}
+
+/// Select every response belonging to `conversation_id` for `tenant_id`, ordered by ID.
+///
+/// # Errors
+/// Returns `DbResult::Err` if the database query fails.
+pub async fn list_by_conversation_in_tx(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: &str,
+    conversation_id: &str,
+) -> DbResult<Vec<Response>> {
+    sqlx::query_as::<_, Response>("SELECT * FROM responses WHERE conversation_id = $1 AND tenant_id = $2 ORDER BY id")
+        .bind(conversation_id)
+        .bind(tenant_id)
+        .fetch_all(&mut **tx)
+        .await
+}
+
 /// Delete a response and remove its inherited context from response-chain descendants.
 /// Conversation snapshots and shared item rows are retained.
 /// The caller owns the transaction and commits or rolls back all changes together.
@@ -106,13 +153,7 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, tenant_id: &str, id: &str)
         .collect();
     let mut parents = vec![root.id];
     while let Some(parent) = parents.pop() {
-        let children = sqlx::query_as::<_, Response>(
-            "SELECT * FROM responses WHERE previous_response_id = $1 AND tenant_id = $2 ORDER BY id",
-        )
-        .bind(parent)
-        .bind(tenant_id)
-        .fetch_all(&mut **tx)
-        .await?;
+        let children = children_in_tx(tx, tenant_id, std::slice::from_ref(&parent)).await?;
         // Children continue by `previous_response_id`, so none is a conversation turn.
         for child in children {
             let mut ids = child
@@ -137,102 +178,6 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, tenant_id: &str, id: &str)
     Ok(true)
 }
 
-const RECOVERY_BATCH: usize = 900;
-
-/// Select responses by ID regardless of tenant, for operator recovery.
-///
-/// # Errors
-/// Returns `DbResult::Err` if the database query fails.
-pub async fn select_any_tenant_by_ids_in_tx(tx: &mut DbTransaction<'_>, ids: &[String]) -> DbResult<Vec<Response>> {
-    let mut rows = Vec::new();
-    for batch in ids.chunks(RECOVERY_BATCH) {
-        let placeholders = (1..=batch.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!("SELECT * FROM responses WHERE id IN ({placeholders})");
-        let mut query = sqlx::query_as::<_, Response>(&sql);
-        for id in batch {
-            query = query.bind(id);
-        }
-        rows.extend(query.fetch_all(&mut **tx).await?);
-    }
-    Ok(rows)
-}
-
-/// Select every response that continues one of `parent_ids`, regardless of tenant.
-///
-/// # Errors
-/// Returns `DbResult::Err` if the database query fails.
-pub async fn select_any_tenant_children_in_tx(
-    tx: &mut DbTransaction<'_>,
-    parent_ids: &[String],
-) -> DbResult<Vec<Response>> {
-    let mut rows = Vec::new();
-    for batch in parent_ids.chunks(RECOVERY_BATCH) {
-        let placeholders = (1..=batch.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!("SELECT * FROM responses WHERE previous_response_id IN ({placeholders})");
-        let mut query = sqlx::query_as::<_, Response>(&sql);
-        for id in batch {
-            query = query.bind(id);
-        }
-        rows.extend(query.fetch_all(&mut **tx).await?);
-    }
-    Ok(rows)
-}
-
-/// Select every response belonging to one of `conversation_ids`, regardless of tenant.
-///
-/// # Errors
-/// Returns `DbResult::Err` if the database query fails.
-pub async fn select_any_tenant_by_conversation_ids_in_tx(
-    tx: &mut DbTransaction<'_>,
-    conversation_ids: &[String],
-) -> DbResult<Vec<Response>> {
-    let mut rows = Vec::new();
-    for batch in conversation_ids.chunks(RECOVERY_BATCH) {
-        let placeholders = (1..=batch.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!("SELECT * FROM responses WHERE conversation_id IN ({placeholders})");
-        let mut query = sqlx::query_as::<_, Response>(&sql);
-        for id in batch {
-            query = query.bind(id);
-        }
-        rows.extend(query.fetch_all(&mut **tx).await?);
-    }
-    Ok(rows)
-}
-
-/// The first active background response among `ids`, if any.
-///
-/// # Errors
-/// Returns `DbResult::Err` if the database query fails.
-pub async fn active_background_in_tx(tx: &mut DbTransaction<'_>, ids: &[String]) -> DbResult<Option<String>> {
-    for batch in ids.chunks(RECOVERY_BATCH) {
-        let placeholders = (1..=batch.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "SELECT id FROM responses WHERE id IN ({placeholders}) \
-             AND background_status IN ('queued', 'in_progress') LIMIT 1"
-        );
-        let mut query = sqlx::query_scalar::<_, String>(&sql);
-        for id in batch {
-            query = query.bind(id);
-        }
-        if let Some(id) = query.fetch_optional(&mut **tx).await? {
-            return Ok(Some(id));
-        }
-    }
-    Ok(None)
-}
-
 /// Reassign legacy responses (`tenant_id` equal to `from` or NULL) to `to`, returning the updated row count.
 ///
 /// # Errors
@@ -244,7 +189,7 @@ pub async fn reassign_legacy_tenant_in_tx(
     to: &str,
 ) -> DbResult<u64> {
     let mut updated = 0;
-    for batch in ids.chunks(RECOVERY_BATCH - 2) {
+    for batch in ids.chunks(MAX_BIND_PARAMETERS - 2) {
         let placeholders = (3..=batch.len() + 2)
             .map(|index| format!("${index}"))
             .collect::<Vec<_>>()

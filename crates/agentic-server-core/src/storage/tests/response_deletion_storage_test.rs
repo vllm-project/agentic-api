@@ -178,7 +178,7 @@ async fn deleting_a_conversation_latest_response_clears_its_pointer_and_keeps_it
         .unwrap();
     }
     let latest = |pool: Arc<DbPool>| async move {
-        conversation_model::get_with_items(&pool, DEFAULT_TENANT_ID, id)
+        conversation_model::get_with_items(pool.as_ref(), DEFAULT_TENANT_ID, id)
             .await
             .unwrap()
             .unwrap()

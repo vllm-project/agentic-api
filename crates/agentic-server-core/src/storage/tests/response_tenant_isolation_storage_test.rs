@@ -280,6 +280,7 @@ async fn legacy_database_before_tenant_scoping() -> Arc<DbPool> {
         include_str!("../../../migrations/0013_file_search_purpose.sql"),
         include_str!("../../../migrations/0014_background_responses.sql"),
         include_str!("../../../migrations/0015_agent_sessions.sql"),
+        include_str!("../../../migrations/0016_agent_history_stores.sql"),
     ] {
         sqlx::raw_sql(migration).execute(pool.as_ref()).await.unwrap();
     }
@@ -319,7 +320,7 @@ async fn pre_upgrade_oidc_response_is_recovered_by_operator_reassignment() {
         .execute(pool.as_ref())
         .await
         .unwrap();
-    sqlx::raw_sql(include_str!("../../../migrations/0016_response_tenant_scoping.sql"))
+    sqlx::raw_sql(include_str!("../../../migrations/0017_response_tenant_scoping.sql"))
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -328,10 +329,10 @@ async fn pre_upgrade_oidc_response_is_recovered_by_operator_reassignment() {
     assert!(store.get("default_tenant", "resp_legacy").await.is_ok());
     assert!(store.get(&tenant, "resp_legacy").await.unwrap_err().is_not_found());
 
-    let moved = store
-        .reassign_legacy_responses(&tenant, &["resp_legacy".to_owned()])
+    let moved = reassign_legacy_tenant(&pool, &tenant, &["resp_legacy".to_owned()], &[])
         .await
-        .unwrap();
+        .unwrap()
+        .responses;
     assert_eq!(moved, vec!["resp_legacy".to_owned()]);
     assert!(
         store
@@ -401,7 +402,7 @@ async fn pre_upgrade_oidc_conversation_is_recovered_by_operator_reassignment() {
         )
         .await
         .unwrap();
-    sqlx::raw_sql(include_str!("../../../migrations/0016_response_tenant_scoping.sql"))
+    sqlx::raw_sql(include_str!("../../../migrations/0017_response_tenant_scoping.sql"))
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -439,8 +440,7 @@ async fn pre_upgrade_oidc_conversation_is_recovered_by_operator_reassignment() {
             .is_not_found()
     );
 
-    let moved = conversations
-        .reassign_legacy_conversations(&tenant, std::slice::from_ref(&conversation_id))
+    let moved = reassign_legacy_tenant(&pool, &tenant, &[], std::slice::from_ref(&conversation_id))
         .await
         .unwrap();
     assert_eq!(moved.conversations, vec![conversation_id.clone()]);
@@ -529,23 +529,19 @@ async fn pre_upgrade_oidc_conversation_is_recovered_by_operator_reassignment() {
 async fn reassigning_legacy_conversations_refuses_ineligible_rows() {
     let pool = pool().await;
     let conversations = ConversationStore::new(Arc::clone(&pool));
-    let responses = ResponseStore::new(Arc::clone(&pool));
     assert!(
-        conversations
-            .reassign_legacy_conversations("tenant_a", &[])
+        reassign_legacy_tenant(&pool, "tenant_a", &[], &[])
             .await
             .unwrap_err()
             .is_validation()
     );
     assert!(
-        conversations
-            .reassign_legacy_conversations("default_tenant", &["conv_any".to_owned()])
+        reassign_legacy_tenant(&pool, "default_tenant", &[], &["conv_any".to_owned()])
             .await
             .unwrap_err()
             .is_validation()
     );
-    let error = conversations
-        .reassign_legacy_conversations("tenant_a", &["conv_missing".to_owned()])
+    let error = reassign_legacy_tenant(&pool, "tenant_a", &[], &["conv_missing".to_owned()])
         .await
         .unwrap_err();
     assert!(error.to_string().contains("was not found"));
@@ -554,8 +550,7 @@ async fn reassigning_legacy_conversations_refuses_ineligible_rows() {
         .create("tenant_a", &ConversationMetadata::new(), &[])
         .await
         .unwrap();
-    let error = conversations
-        .reassign_legacy_conversations("tenant_b", std::slice::from_ref(&owned.conversation_id))
+    let error = reassign_legacy_tenant(&pool, "tenant_b", &[], std::slice::from_ref(&owned.conversation_id))
         .await
         .unwrap_err();
     assert!(error.to_string().contains("owned by another tenant"));
@@ -575,35 +570,34 @@ async fn reassigning_legacy_conversations_refuses_ineligible_rows() {
     )
     .await
     .unwrap();
-    let error = responses
-        .reassign_legacy_responses("tenant_a", &["resp_turn".to_owned()])
+    let error = reassign_legacy_tenant(&pool, "tenant_a", &["resp_turn".to_owned()], &[])
         .await
         .unwrap_err();
     assert!(error.to_string().contains("belongs to a conversation"));
 
-    sqlx::query("UPDATE responses SET background_status = 'in_progress' WHERE id = 'resp_turn'")
+    sqlx::query("UPDATE responses SET background_status = 'in_progress', background_lease_expires_at = 0 WHERE id = 'resp_turn'")
         .execute(pool.as_ref())
         .await
         .unwrap();
-    let error = conversations
-        .reassign_legacy_conversations("tenant_a", std::slice::from_ref(&legacy_id))
+    let error = reassign_legacy_tenant(&pool, "tenant_a", &[], std::slice::from_ref(&legacy_id))
         .await
         .unwrap_err();
     assert!(error.to_string().contains("active background response"));
-    sqlx::query("UPDATE responses SET background_status = NULL WHERE id = 'resp_turn'")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE responses SET background_status = NULL, background_lease_expires_at = NULL WHERE id = 'resp_turn'",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
 
     sqlx::query("UPDATE responses SET tenant_id = 'tenant_b' WHERE id = 'resp_turn'")
         .execute(pool.as_ref())
         .await
         .unwrap();
-    let error = conversations
-        .reassign_legacy_conversations("tenant_a", std::slice::from_ref(&legacy_id))
+    let error = reassign_legacy_tenant(&pool, "tenant_a", &[], std::slice::from_ref(&legacy_id))
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("owned by another tenant"));
+    assert!(error.to_string().contains("outside the conversation"));
     sqlx::query("UPDATE responses SET tenant_id = 'default_tenant' WHERE id = 'resp_turn'")
         .execute(pool.as_ref())
         .await
@@ -614,8 +608,7 @@ async fn reassigning_legacy_conversations_refuses_ineligible_rows() {
         .execute(pool.as_ref())
         .await
         .unwrap();
-    let error = conversations
-        .reassign_legacy_conversations("tenant_a", std::slice::from_ref(&legacy_id))
+    let error = reassign_legacy_tenant(&pool, "tenant_a", &[], std::slice::from_ref(&legacy_id))
         .await
         .unwrap_err();
     assert!(error.to_string().contains("owned by another tenant"));
@@ -644,10 +637,10 @@ async fn reassigning_legacy_responses_moves_the_whole_continuation_chain() {
         .await
         .unwrap();
 
-    let moved = store
-        .reassign_legacy_responses("tenant_a", &["resp_child".to_owned()])
+    let moved = reassign_legacy_tenant(&pool, "tenant_a", &["resp_child".to_owned()], &[])
         .await
-        .unwrap();
+        .unwrap()
+        .responses;
     assert_eq!(moved, vec!["resp_child".to_owned(), "resp_parent".to_owned()]);
     assert!(store.get("tenant_a", "resp_parent").await.is_ok());
     assert!(store.get("tenant_a", "resp_child").await.is_ok());
@@ -709,26 +702,23 @@ async fn reassigning_legacy_responses_refuses_ineligible_rows() {
     let pool = pool().await;
     let store = ResponseStore::new(Arc::clone(&pool));
     assert!(
-        store
-            .reassign_legacy_responses("tenant_a", &[])
+        reassign_legacy_tenant(&pool, "tenant_a", &[], &[])
             .await
             .unwrap_err()
             .is_validation()
     );
     assert!(
-        store
-            .reassign_legacy_responses("default_tenant", &["resp_any".to_owned()])
+        reassign_legacy_tenant(&pool, "default_tenant", &["resp_any".to_owned()], &[])
             .await
             .unwrap_err()
             .is_validation()
     );
 
     stored(&store, "tenant_a", "resp_owned").await;
-    let error = store
-        .reassign_legacy_responses("tenant_b", &["resp_owned".to_owned()])
+    let error = reassign_legacy_tenant(&pool, "tenant_b", &["resp_owned".to_owned()], &[])
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("owned by another tenant"));
+    assert!(error.to_string().contains("was not found"));
 
     let conversations = ConversationStore::new(Arc::clone(&pool));
     let conversation = conversations
@@ -745,19 +735,17 @@ async fn reassigning_legacy_responses_refuses_ineligible_rows() {
     )
     .await
     .unwrap();
-    let error = store
-        .reassign_legacy_responses("tenant_a", &["resp_turn".to_owned()])
+    let error = reassign_legacy_tenant(&pool, "tenant_a", &["resp_turn".to_owned()], &[])
         .await
         .unwrap_err();
     assert!(error.to_string().contains("belongs to a conversation"));
 
     stored(&store, "default_tenant", "resp_active").await;
-    sqlx::query("UPDATE responses SET background_status = 'in_progress' WHERE id = 'resp_active'")
+    sqlx::query("UPDATE responses SET background_status = 'in_progress', background_lease_expires_at = 0 WHERE id = 'resp_active'")
         .execute(pool.as_ref())
         .await
         .unwrap();
-    let error = store
-        .reassign_legacy_responses("tenant_a", &["resp_active".to_owned()])
+    let error = reassign_legacy_tenant(&pool, "tenant_a", &["resp_active".to_owned()], &[])
         .await
         .unwrap_err();
     assert!(error.to_string().contains("active background response"));

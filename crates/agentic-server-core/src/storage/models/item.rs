@@ -9,14 +9,12 @@ use crate::types::io::ItemOrder;
 
 const ITEM_COLUMN_COUNT: usize = 6;
 const SEQUENCE_COLUMN_INDEX: usize = 5;
-const MAX_BIND_PARAMETERS: usize = 999;
+pub(super) const MAX_BIND_PARAMETERS: usize = 999;
 const MAX_ITEMS_PER_INSERT: usize = (MAX_BIND_PARAMETERS - 3) / (ITEM_COLUMN_COUNT + 1);
 
 mod recovery;
 
-pub use recovery::{
-    reassign_legacy_tenant_in_tx, select_any_tenant_by_conversation_ids_in_tx, select_any_tenant_by_ids_in_tx,
-};
+pub use recovery::reassign_legacy_tenant_in_tx;
 
 /// Canonical history item stored in the database.
 ///
@@ -271,59 +269,46 @@ async fn create_in_tx_with_next_conversation_seq(
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
 pub async fn get_items(pool: &DbPool, ids: &[String]) -> DbResult<Vec<Item>> {
-    if ids.is_empty() {
-        return Ok(vec![]);
-    }
     let mut rows = Vec::with_capacity(ids.len());
     for batch in ids.chunks(MAX_BIND_PARAMETERS) {
-        let placeholders = (1..=batch.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!("SELECT * FROM items WHERE id IN ({placeholders})");
-        let mut query = sqlx::query_as::<_, Item>(&sql);
-        for id in batch {
-            query = query.bind(id);
-        }
-        rows.extend(query.fetch_all(pool).await?);
+        rows.extend(get_items_batch(pool, batch).await?);
     }
     Ok(rows)
 }
 
-/// Resolve each Responses or Conversations public ID to its original row, ordered by creation time and row ID.
-///
-/// Only tests need the unscoped lookup; production reads resolve public IDs within the caller's tenant.
+/// Get items by IDs inside the caller's transaction.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
-#[cfg(test)]
-pub async fn get_items_by_public_id(pool: &DbPool, ids: &[String]) -> DbResult<Vec<Item>> {
+pub async fn get_items_in_tx(tx: &mut DbTransaction<'_>, ids: &[String]) -> DbResult<Vec<Item>> {
     let mut rows = Vec::with_capacity(ids.len());
     for batch in ids.chunks(MAX_BIND_PARAMETERS) {
-        let placeholders = (1..=batch.len())
-            .map(|index| format!("(${index})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "WITH requested (public_id) AS (VALUES {placeholders}) \
-             SELECT items.* FROM requested JOIN items ON items.id = \
-             (SELECT id FROM items WHERE public_id = requested.public_id AND session_id IS NULL \
-              ORDER BY created_at, id LIMIT 1)"
-        );
-        let mut query = sqlx::query_as::<_, Item>(&sql);
-        for id in batch {
-            query = query.bind(id);
-        }
-        rows.extend(query.fetch_all(pool).await?);
+        rows.extend(get_items_batch(&mut **tx, batch).await?);
     }
     Ok(rows)
+}
+
+async fn get_items_batch<'e, E>(executor: E, ids: &[String]) -> DbResult<Vec<Item>>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Any>,
+{
+    let placeholders = (1..=ids.len())
+        .map(|index| format!("${index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!("SELECT * FROM items WHERE id IN ({placeholders})");
+    let mut query = sqlx::query_as::<_, Item>(&sql);
+    for id in ids {
+        query = query.bind(id);
+    }
+    query.fetch_all(executor).await
 }
 
 /// Resolve each public ID to the tenant's original Conversations or Responses row, ordered by creation time and row ID.
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
-pub async fn get_tenant_items_by_public_id(pool: &DbPool, tenant_id: &str, ids: &[String]) -> DbResult<Vec<Item>> {
+pub async fn get_items_by_public_id(pool: &DbPool, tenant_id: &str, ids: &[String]) -> DbResult<Vec<Item>> {
     let mut rows = Vec::with_capacity(ids.len());
     for batch in ids.chunks(MAX_BIND_PARAMETERS - 1) {
         let placeholders = (2..=batch.len() + 1)
@@ -614,25 +599,20 @@ mod tests {
         transaction.commit().await.unwrap();
         ids.push(format!("{prefix}_missing"));
 
-        let found = get_items_by_public_id(&pool, &ids).await.unwrap();
+        let found = get_items_by_public_id(&pool, DEFAULT_TENANT_ID, &ids).await.unwrap();
         assert_eq!(found.len(), MAX_BIND_PARAMETERS + 1, "one row per found public ID");
         let original = found.iter().find(|item| item.public_id == public_id).unwrap();
         assert_eq!(original.id, format!("{prefix}_a"));
         assert_eq!(original.data, r#"{"original":"a"}"#);
-        let tenant_found = get_tenant_items_by_public_id(&pool, DEFAULT_TENANT_ID, &ids)
-            .await
-            .unwrap();
-        assert_eq!(tenant_found.len(), MAX_BIND_PARAMETERS + 1);
         assert!(
-            get_tenant_items_by_public_id(&pool, "tenant_b", &ids)
+            get_items_by_public_id(&pool, "tenant_b", &ids)
                 .await
                 .unwrap()
                 .is_empty(),
             "public IDs resolve only within the tenant that stored them"
         );
-        assert!(get_items_by_public_id(&pool, &[]).await.unwrap().is_empty());
         assert!(
-            get_tenant_items_by_public_id(&pool, DEFAULT_TENANT_ID, &[])
+            get_items_by_public_id(&pool, DEFAULT_TENANT_ID, &[])
                 .await
                 .unwrap()
                 .is_empty()
@@ -664,7 +644,7 @@ mod tests {
         let refused = create_in_tx(&mut transaction, repeated, Some("conv_target"), DEFAULT_TENANT_ID).await;
         assert!(matches!(refused, Err(StorageError::ItemConflict)));
         transaction.commit().await.unwrap();
-        let stored = conversation::get_with_items(&pool, DEFAULT_TENANT_ID, "conv_target")
+        let stored = conversation::get_with_items(pool.as_ref(), DEFAULT_TENANT_ID, "conv_target")
             .await
             .unwrap()
             .unwrap()
@@ -690,7 +670,7 @@ mod tests {
             .await
             .expect("insert conversation item batches");
         transaction.commit().await.expect("commit item batches");
-        let stored = conversation::get_with_items(&pool, DEFAULT_TENANT_ID, conversation_id)
+        let stored = conversation::get_with_items(pool.as_ref(), DEFAULT_TENANT_ID, conversation_id)
             .await
             .expect("load conversation item batches")
             .expect("conversation exists")

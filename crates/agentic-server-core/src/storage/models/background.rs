@@ -156,13 +156,16 @@ pub async fn renew(pool: &DbPool, id: &str, owner: &str, lease_expires_at: i64) 
 ///
 /// # Errors
 /// Returns an error if the query fails.
-pub async fn active_lease(pool: &DbPool, id: &str) -> DbResult<Option<i64>> {
+pub async fn active_lease<'e, E>(executor: E, id: &str) -> DbResult<Option<i64>>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Any>,
+{
     sqlx::query_scalar(
         "SELECT background_lease_expires_at FROM responses \
          WHERE id = $1 AND background_status IN ('queued', 'in_progress')",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
 }
 

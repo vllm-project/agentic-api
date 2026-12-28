@@ -245,7 +245,7 @@ async fn postgres_concurrent_conversation_writes_have_contiguous_sequences() {
     }
 
     let rows = crate::storage::models::conversation::get_with_items(
-        &first_pool,
+        first_pool.as_ref(),
         "default_tenant",
         &conversation.conversation_id,
     )
@@ -331,7 +331,7 @@ async fn postgres_racing_conversation_turns_both_append() {
 
     // As on OpenAI, both turns commit; the row lock gives each a contiguous run of sequence numbers.
     let rows = crate::storage::models::conversation::get_with_items(
-        &first_pool,
+        first_pool.as_ref(),
         "default_tenant",
         &conversation.conversation_id,
     )

@@ -3,7 +3,7 @@
 use sqlx::{FromRow, Row};
 
 use super::super::pool::{DbPool, DbResult, DbTransaction};
-use super::item::Item;
+use super::item::{Item, MAX_BIND_PARAMETERS};
 use crate::storage::backend::DatabaseBackend;
 use crate::utils::common::utcnow_str;
 
@@ -58,7 +58,10 @@ pub struct LatestTurn {
 ///
 /// # Errors
 /// Returns `DbResult::Err` if the database query fails.
-pub async fn get_with_items(pool: &DbPool, tenant_id: &str, id: &str) -> DbResult<Option<ConversationHistory>> {
+pub async fn get_with_items<'e, E>(executor: E, tenant_id: &str, id: &str) -> DbResult<Option<ConversationHistory>>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Any>,
+{
     let rows = sqlx::query(
         "SELECT conversations.id AS conversation, conversations.latest_response_id, responses.id AS turn_id, \
                 NULL AS id, NULL AS public_id, responses.metadata AS metadata, NULL AS data, \
@@ -78,7 +81,7 @@ pub async fn get_with_items(pool: &DbPool, tenant_id: &str, id: &str) -> DbResul
     )
     .bind(id)
     .bind(tenant_id)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
     let mut header = None;
     let mut items = Vec::new();
@@ -219,29 +222,6 @@ pub async fn delete_in_tx(tx: &mut DbTransaction<'_>, conversation_id: &str) -> 
     Ok(())
 }
 
-const RECOVERY_BATCH: usize = 900;
-
-/// Select conversations by ID regardless of tenant, for operator recovery.
-///
-/// # Errors
-/// Returns `DbResult::Err` if the database query fails.
-pub async fn select_any_tenant_by_ids_in_tx(tx: &mut DbTransaction<'_>, ids: &[String]) -> DbResult<Vec<Conversation>> {
-    let mut rows = Vec::new();
-    for batch in ids.chunks(RECOVERY_BATCH) {
-        let placeholders = (1..=batch.len())
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!("SELECT * FROM conversations WHERE id IN ({placeholders})");
-        let mut query = sqlx::query_as::<_, Conversation>(&sql);
-        for id in batch {
-            query = query.bind(id);
-        }
-        rows.extend(query.fetch_all(&mut **tx).await?);
-    }
-    Ok(rows)
-}
-
 /// Reassign legacy conversations (`tenant_id` equal to `from` or NULL) to `to`, returning the updated row count.
 ///
 /// # Errors
@@ -253,7 +233,7 @@ pub async fn reassign_legacy_tenant_in_tx(
     to: &str,
 ) -> DbResult<u64> {
     let mut updated = 0;
-    for batch in ids.chunks(RECOVERY_BATCH - 2) {
+    for batch in ids.chunks(MAX_BIND_PARAMETERS - 2) {
         let placeholders = (3..=batch.len() + 2)
             .map(|index| format!("${index}"))
             .collect::<Vec<_>>()
