@@ -199,7 +199,11 @@ impl ResponseAccumulator {
             }
             Validation::Lenient => None,
         };
-        self.capture_response_details(frame)?;
+        // Every lifecycle event reports these, so a stream cut before its terminal event keeps them.
+        if let EventPayload::Response { sampling, .. } = &frame.payload {
+            self.sampling = sampling.or(self.sampling);
+        }
+        self.capture_terminal_details_if_needed(frame)?;
         self.process_event_checked(frame, validated.as_ref())
     }
 

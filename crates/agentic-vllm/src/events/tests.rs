@@ -209,17 +209,6 @@ fn invalid_native_usage_and_engine_failures_cannot_become_successful_responses()
 }
 
 #[test]
-fn reported_sampling_includes_the_adjustments_the_engine_makes() {
-    for (temperature, used) in [(0.6, (0.6, 0.95)), (0.001, (0.01, 0.95)), (0.0, (0.0, 1.0))] {
-        let reported = response_sampling(EffectiveSampling {
-            temperature,
-            ..sampling()
-        });
-        assert_eq!(reported.temperature.zip(reported.top_p), Some(used));
-    }
-}
-
-#[test]
 fn native_event_stream_contains_complete_part_and_call_lifecycles() {
     let mut adapter = EventAdapter::new("resp", "attempt", "test", sampling());
     let frames: Vec<_> = sample_events(FinishReason::Stop(None))

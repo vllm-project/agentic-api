@@ -17,6 +17,7 @@ All notable changes to Agentic API are documented here.
 ### Added
 
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+- Native Responses inference supports `presence_penalty` and `frequency_penalty`, which it used to reject (#434).
 - Responses accepts the client-executed `computer` tool (#676). The model receives a `computer` function, its call is
   returned as a `computer_call`, and the client answers with a `computer_call_output` screenshot. `tool_choice` and
   `allowed_tools` accept `{"type":"computer"}`. `multi_agent` requests reject the tool. In `agentic_core`,
@@ -49,9 +50,12 @@ All notable changes to Agentic API are documented here.
   `ResponsesTool::declares_async(&self)`.
 - `agentic_core`: `temperature`, `top_p`, `presence_penalty`, `frequency_penalty` and `top_logprobs` move from
   `StandardResponseFields` into its `sampling: ResponseSampling`, as options that are `None` until the upstream or the
-  request supplies a value (#434). The JSON fields are the same. A `DirectInferenceBackend` reports the values it used
-  in the `response` of its lifecycle events; a value it does not know should be absent or `null` there. A serialized
-  `ResponsePayload` shows the API default for such a value, so remove that field.
+  request supplies a value (#434). The JSON fields are the same. `EventPayload::Response` carries the values the
+  upstream reported in a new `sampling` field. A `DirectInferenceBackend` reports its values in the `response` of its
+  lifecycle events; a value it does not know should be absent or `null` there. A serialized `ResponsePayload` shows the
+  API default for such a value, so remove that field.
+- `presence_penalty` and `frequency_penalty` are typed fields of `RequestPayload` and `UpstreamRequest`, no longer
+  entries in `extra` (#434). The gateway now rejects a value that is not a number or `null` with a `400`.
 
 ### Fixed
 

@@ -334,8 +334,7 @@ pub(super) fn start(
                 () = worker_cancel.cancelled() => {},
                 delivery = async {
                     if error.is_invalid_upstream_tool_search() {
-                        let failed = failure_context.failed_payload(error, worker_sink.opening_sampling());
-                        worker_sink.emit_terminal(&failed).await
+                        worker_sink.emit_terminal(&failure_context.failed_payload(error)).await
                     } else {
                         worker_sink.emit_error(error).await
                     }

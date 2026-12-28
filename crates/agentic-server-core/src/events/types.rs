@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::types::agent_sessions::SessionEventData;
 use crate::types::io::{AgentAttribution, AgentMessageContent, OutputItem, ResponseUsage};
+use crate::types::request_response::ResponseSampling;
 mod event;
 pub use event::SSEEventType;
 
@@ -73,6 +74,7 @@ pub enum EventPayload {
         status: String,
         usage: Option<ResponseUsage>,
         service_tier: Option<String>,
+        sampling: ResponseSampling,
     },
 
     /// `response.output_item.added`

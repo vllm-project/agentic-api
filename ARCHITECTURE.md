@@ -230,10 +230,10 @@ The native adapter supplies text-only input, disabled logprobs and cache control
 service tiers through this existing table; operator sampling and reasoning restrictions remain effective.
 The deployment cache-options default applies when the selected model has no override.
 WebSocket policy rejection precedes checkpoint acquisition, preserving the parent
-for retry. Unknown effort/tier values and malformed `top_logprobs` fail decoding
+for retry. Unknown effort/tier values and a malformed `top_logprobs` or penalty fail decoding
 instead and follow the existing parse-error checkpoint cleanup.
 
-`reasoning.effort`, `service_tier`, and `top_logprobs` are modeled request fields.
+`reasoning.effort`, `service_tier`, `top_logprobs`, and the presence and frequency penalties are modeled request fields.
 `top_logprobs` preserves omission, explicit null, and signed integers through the
 upstream conversion; its numerical limits remain upstream-owned. Direct Rust
 construction must not place it in `extra`, which would bypass typed validation or
@@ -1567,8 +1567,8 @@ for item completion and final reconciliation. `slot.rs` charges supplied identit
 index insertion or late binding; IDs shared by a typed item and its indexes count once
 logically, including pending kinds with no typed snapshot yet. `accumulator/details.rs`
 charges retained terminal errors and incomplete reasons under the same JSON/SSE measurement.
-It also merges the sampling values each response lifecycle event reports, so a stream that
-steering cuts before its terminal event, or whose terminal event omits them, still reports them.
+The accumulator also merges the sampling values in each `EventPayload::Response`, so a stream
+that steering cuts before its terminal event, or whose terminal event omits them, still reports them.
 Charges are cumulative without refunds.
 A rejected completion may temporarily allocate its single bounded wire payload before
 ingestion drops the failed round.
@@ -1723,9 +1723,7 @@ and only `ResponseRunOwner::join()` marks the producer joined. The adapter uses
 both facts to resolve a successor's accepted input exactly once.
 
 `GatewayStreamAccumulator` carries only cross-round presentation state: monotonic
-`sequence_number`s, deduplication of response start events, and the sampling values that
-start reported, which a failure the gateway raises later repeats. It holds no `OutputItem`
-assembly state and no sink. Sending is awaited before
+`sequence_number`s and deduplication of response start events. It holds no `OutputItem` assembly state and no sink. Sending is awaited before
 ingestion continues, so sender closure or delivery failure propagates through the live
 pipeline. After the producer finishes, `engine/streaming.rs` takes the state back from
 the relay and renders the terminal event on a clone, which it discards if persistence

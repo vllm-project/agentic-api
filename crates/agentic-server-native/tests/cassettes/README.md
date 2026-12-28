@@ -114,9 +114,8 @@ replay feeds the entire control text in two token batches so the real decoder ha
 ## Sampling values
 
 `sampling/http.yaml` and `sampling/native.yaml` record the `temperature` and `top_p` each backend reports: omitted over
-JSON, retrieved, omitted over SSE, with an explicit `temperature`, and with `temperature: 0`, where vLLM turns `top_p`
-off. The model, revision and engine versions are those of the stop recordings, with `generation_config = "auto"`, so
-omitted values are the model's 0.7 and 0.8.
+JSON, retrieved, omitted over SSE, and with an explicit `temperature`. The model, revision and engine versions are those
+of the stop recordings, with `generation_config = "auto"`, so omitted values are the model's 0.7 and 0.8.
 
 ```bash
 python crates/agentic-server-native/tests/cassettes/record_native.py \

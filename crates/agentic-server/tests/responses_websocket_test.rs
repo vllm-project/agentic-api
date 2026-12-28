@@ -1695,6 +1695,33 @@ async fn websocket_preserves_actual_service_tier_without_inheriting_request_tier
 }
 
 #[tokio::test]
+async fn websocket_reports_the_upstream_sampling_values_before_the_requested_ones() {
+    let upstream = sse_response("resp_upstream", "msg_upstream", "OK")
+        .replace("\"status\":", "\"temperature\":0.6,\"top_p\":null,\"status\":");
+    let mock = MockResponsesServer::start(vec![upstream]).await;
+    let fixture = storage_backed_state(&mock.url).await;
+    let (gateway_url, _gateway) = spawn_gateway(fixture.state.clone()).await;
+    let mut ws = connect_responses_ws(&gateway_url).await;
+    send_json(
+        &mut ws,
+        json!({"type":"response.create", "model":"test-model", "input":"hello", "temperature":0.3, "top_p":0.5}),
+    )
+    .await;
+    let events = recv_until_completed(&mut ws).await;
+    let mut responses: Vec<Value> = events
+        .iter()
+        .filter_map(|event| event.get("response").cloned())
+        .collect();
+    assert_eq!(responses.len(), 2, "{events:?}");
+    let stored = format!("{gateway_url}/v1/responses/{}", responses[0]["id"].as_str().unwrap());
+    responses.push(reqwest::get(stored).await.unwrap().json().await.unwrap());
+    for response in responses {
+        assert_eq!(response["temperature"], 0.6, "{response}");
+        assert_eq!(response["top_p"], 0.5, "{response}");
+    }
+}
+
+#[tokio::test]
 async fn websocket_echoes_max_tool_calls_without_inheriting_it_and_rejects_invalid_values() {
     let mock = MockResponsesServer::start(vec![
         sse_response("resp_upstream_1", "msg_upstream_1", "first"),
@@ -1939,14 +1966,14 @@ fn sse_tool_search_call_response() -> String {
     let created = json!({
         "type": "response.created",
         "response": {
-            "id": "resp_search", "status": "in_progress", "temperature": 0.7,
+            "id": "resp_search", "status": "in_progress",
             "tools": [{"type": "function", "name": "tool_search", "parameters": {"type": "object"}}]
         }
     });
     let in_progress = json!({
         "type": "response.in_progress",
         "response": {
-            "id": "resp_search", "status": "in_progress", "temperature": 0.7,
+            "id": "resp_search", "status": "in_progress",
             "tools": [{"type": "function", "name": "tool_search", "parameters": {"type": "object"}}]
         }
     });
@@ -5620,7 +5647,6 @@ async fn websocket_invalid_upstream_search_emits_failed_and_retains_injection_ro
     };
     assert_eq!(failed["response"]["status"], "failed");
     assert_eq!(failed["response"]["error"]["code"], "tool_error");
-    assert_eq!(failed["response"]["temperature"], 0.7, "as its opening events said");
     let input = json!([{"type":"function_call_output","call_id":"unknown","output":"unused"}]);
     send_json(
         &mut ws,

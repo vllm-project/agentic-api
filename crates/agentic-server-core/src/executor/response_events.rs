@@ -13,11 +13,7 @@ use crate::executor::gateway_accumulator::{
     terminal_response_frame,
 };
 use crate::executor::telemetry::metrics::ExecutionClock;
-use crate::types::{
-    injection::InjectionEvent,
-    request_response::{ResponsePayload, ResponseSampling},
-    websocket::SteeringEvent,
-};
+use crate::types::{injection::InjectionEvent, request_response::ResponsePayload, websocket::SteeringEvent};
 use crate::utils::common::{deserialize_from_value, serialize_to_value};
 
 /// Execution and persistence outcome, independent of event-delivery success.
@@ -350,14 +346,6 @@ impl ResponseEventSink {
         frame.wire.sequence_number = Some(u64::MAX);
         checked_stream_event(&frame, self.max_bytes)?;
         Ok(())
-    }
-
-    /// See [`GatewayStreamAccumulator::opening_sampling`].
-    pub(super) fn opening_sampling(&self) -> ResponseSampling {
-        self.state
-            .lock()
-            .map(|state| state.opening_sampling())
-            .unwrap_or_default()
     }
 
     pub(super) async fn emit_terminal(&self, payload: &ResponsePayload) -> ExecutorResult<()> {

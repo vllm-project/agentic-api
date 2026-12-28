@@ -403,24 +403,17 @@ fn response_usage(usage: ChatTokenUsage) -> Result<ResponseUsage> {
     })
 }
 
-/// vLLM resolves omitted values from the model's generation config, so only its values are the ones used. The adapter
-/// rejects `top_logprobs`, which leaves the API default.
+/// The values vLLM resolved from the request, the model's generation config and its own defaults. The adapter rejects
+/// `top_logprobs`, which leaves the API default.
 fn response_sampling(sampling: EffectiveSampling) -> ResponseSampling {
     // Shortest decimal, as vLLM's own frontend prints it: widening the f32 0.95 gives 0.949999988079071.
     let reported = |value: f32| value.to_string().parse().ok();
-    // The engine adjusts what the frontend resolved, and vLLM's Python server reports the result: a positive
-    // temperature is at least 0.01, and greedy decoding does not use `top_p`.
-    let (temperature, top_p) = if sampling.temperature > 0.0 {
-        (sampling.temperature.max(0.01), sampling.top_p)
-    } else {
-        (0.0, 1.0)
-    };
     ResponseSampling {
-        top_p: reported(top_p),
+        top_p: reported(sampling.top_p),
         presence_penalty: reported(sampling.presence_penalty),
         frequency_penalty: reported(sampling.frequency_penalty),
         top_logprobs: None,
-        temperature: reported(temperature),
+        temperature: reported(sampling.temperature),
     }
 }
 

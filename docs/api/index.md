@@ -456,8 +456,9 @@ A response's `temperature`, `top_p`, `presence_penalty`, `frequency_penalty`, an
 
 1. The value the upstream reports for the inference. For a field the request omits, vLLM
    reports the default it applied, from the served model's generation config or its own.
-   Its Python server and the native backend also report the engine's adjustments: `top_p`
-   is `1` at `temperature: 0`, and a positive `temperature` is at least `0.01`.
+   Its Python server also reports the engine's adjustments: `top_p` is `1` at
+   `temperature: 0`, and a positive `temperature` is at least `0.01`. The native backend
+   reports the values before these adjustments.
 2. The value in the request.
 3. The API default: `1` for `temperature` and `top_p`, `0` for the others.
 
@@ -472,9 +473,9 @@ inference, which runs without the request's sampling values, so step 2 does not 
 Automatic compaction does not change the values reported for the answer.
 
 A background response without an upstream result, the opening events of a multi-agent
-stream, and a failure the gateway raises itself start at step 2. Such a failure repeats
-the upstream's values when its stream's opening events reported them. A WebSocket
-response to `generate: false`, which runs no inference, has none of these fields.
+stream, and a failure the gateway raises itself start at step 2. Such a failure can
+therefore differ from its stream's opening events, which show the upstream's values.
+A WebSocket response to `generate: false`, which runs no inference, has none of these fields.
 
 `max_output_tokens` is the limit the request set, or `null`, as in the Responses API.
 When the request sets no limit, vLLM instead reports the one it resolved for each
@@ -499,8 +500,10 @@ follow the [Responses API](https://developers.openai.com/api/reference/resources
   explicit `null` remains `null` upstream. The gateway applies no universal `0..20`
   range: vLLM also accepts `-1` subject to its configured logprobs limit. See the
   [vLLM parameter validation](https://github.com/vllm-project/vllm/blob/5039f736e612ae637099eba3fa645031d416ef53/vllm/sampling_params.py#L925).
+- `presence_penalty` and `frequency_penalty`: a number or `null`, which is omitted upstream.
+  The gateway applies no range.
 
-Unknown effort/tier strings and malformed `top_logprobs` now fail request decoding,
+Unknown effort/tier strings and a malformed `top_logprobs` or penalty now fail request decoding,
 even without a model policy. This is stricter than the previous string/extension
 forwarding. Actual upstream response tiers and stored response metadata keep their
 existing string representation. Rust callers must set the typed `top_logprobs`
@@ -517,7 +520,7 @@ standalone compaction uses the model and fields in its own request.
 WebSocket typed admission rejections preserve the transient parent for retry, including
 model-policy limits and unsupported gateway parameters (`background` or `prompt`). Decode
 errors follow the existing checkpoint cleanup rules instead: an unknown effort or
-tier, or a malformed `top_logprobs`, can evict the matching parent. Correcting such
+tier, or a malformed `top_logprobs` or penalty, can evict the matching parent. Correcting such
 a request may therefore require resending history. An upstream rejection after
 local admission retains its ordinary transport error behavior, including account
 and regional tier restrictions; configured support does not establish live availability.
@@ -577,7 +580,7 @@ and [#330](https://github.com/vllm-project/agentic-api/issues/330).
 | `parallel_tool_calls` | Forwarded; an omitted value is sent as `false`, matching the gateway default. | Non-boolean values. |
 | `include` | Forwarded unchanged; `file_search_call.results` also decides whether retained passages are returned. | Non-string entries. |
 | `tool_choice` | String variants and object selectors are normalized and forwarded; an MCP selector is forwarded as the server's discovered functions. | Unknown variants, undeclared tool names and MCP servers; capability and WebSocket tests. |
-| Unmodeled provider extensions | `top_k`, `min_p`, `seed`, `stop`, `user`, `stream_options`, and other unknown members travel through `extra` and are forwarded unchanged. | The upstream decides whether to honor them; the response reports only [the penalties](#reported-sampling-values). |
+| Unmodeled provider extensions | `top_k`, `min_p`, `seed`, `stop`, `user`, `stream_options`, and other unknown members travel through `extra` and are forwarded unchanged. | The upstream decides whether to honor them; the response does not report them. |
 | Sampling, logprobs, reasoning effort | Known typed values forwarded subject to explicit model limits; top-logprobs omission/null preserved. The response reports [the sampling values used](#reported-sampling-values). | Type/enum errors and configured limits; capability and WebSocket retry tests. |
 | Cache-read/write usage | Upstream-reported reads and writes accumulate across inference rounds; missing writes remain omitted, explicit zero retained. | No inferred writes or billing; [#421](https://github.com/vllm-project/agentic-api/pull/421). |
 
@@ -732,8 +735,7 @@ transport instead. This matrix contributes to
 
 With the HTTP inference backend, members the gateway does not model, including `user`, `stream_options`, and vLLM sampling extensions such as
 `top_k`, `min_p`, `seed`, and `stop`, are forwarded upstream unchanged. The
-upstream decides whether it honors them. Of these, the response reports only
-`presence_penalty` and `frequency_penalty`; see [Reported sampling values](#reported-sampling-values).
+upstream decides whether it honors them, and the response does not report them.
 
 #### Prompt-cache usage compatibility
 

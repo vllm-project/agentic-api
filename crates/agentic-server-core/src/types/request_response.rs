@@ -94,6 +94,10 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     pub text: Option<Box<T>>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
     #[serde(default, skip_serializing_if = "RequestField::is_missing")]
     pub top_logprobs: RequestField<i64>,
     pub max_output_tokens: Option<u32>,
@@ -172,6 +176,10 @@ pub struct UpstreamRequest<'a> {
     pub temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
     #[serde(skip_serializing_if = "RequestField::is_missing")]
     pub top_logprobs: &'a RequestField<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -328,6 +336,8 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             text: self.text.map(map_text).transpose()?,
             temperature: self.temperature,
             top_p: self.top_p,
+            presence_penalty: self.presence_penalty,
+            frequency_penalty: self.frequency_penalty,
             top_logprobs: self.top_logprobs,
             max_output_tokens: self.max_output_tokens,
             max_tool_calls: self.max_tool_calls,

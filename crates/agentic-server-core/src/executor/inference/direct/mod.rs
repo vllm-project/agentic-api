@@ -41,7 +41,7 @@ pub type EventStream = BoxStream<'static, ExecutorResult<EventFrame>>;
 /// implementation must reject unsupported settings before engine submission,
 /// preserve event payload/wire consistency, and make both admission and the
 /// returned stream cancellation-safe. The `response` of its lifecycle events
-/// reports the sampling values the engine used, or leaves unknown ones out. A
+/// reports the resolved sampling values, or leaves unknown ones out. A
 /// serialized `ResponsePayload` shows the API default for a value it does not
 /// hold, so remove that field from the event. Runtime tasks remain owned by the
 /// backend.

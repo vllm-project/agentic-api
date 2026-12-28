@@ -19,18 +19,13 @@ async fn responses_report_the_sampling_values_the_engine_uses() {
     for capture in [HTTP, NATIVE] {
         let cassette: Value = serde_yaml::from_str(capture).unwrap();
         // The second exchange retrieves the first response.
-        let [omitted, retrieved, streamed, explicit, greedy] = array(&cassette["turns"]) else {
-            panic!("expected five recorded exchanges")
+        let [omitted, retrieved, streamed, explicit] = array(&cassette["turns"]) else {
+            panic!("expected four recorded exchanges")
         };
         assert_eq!(sampling(&response(retrieved)), sampling(&response(omitted)));
 
-        // The temperature and top-p the engine receives. It then turns top-p off for greedy decoding.
-        let turns = [
-            (omitted, [0.7, 0.8]),
-            (streamed, [0.7, 0.8]),
-            (explicit, [0.3, 0.8]),
-            (greedy, [0.0, 0.8]),
-        ];
+        // The temperature and top-p the engine receives.
+        let turns = [(omitted, [0.7, 0.8]), (streamed, [0.7, 0.8]), (explicit, [0.3, 0.8])];
         let steps = turns.iter().map(|_| Generation::text("hello")).collect();
         let model = value_str(&omitted["request"]["body"]["model"]);
         let (url, queue, observations, server) = gateway::start(steps, model, |_| {}).await;

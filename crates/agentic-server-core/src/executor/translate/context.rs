@@ -135,6 +135,11 @@ impl TranslationContext {
         self
     }
 
+    /// Public lifecycle events show the values the upstream reports before those of the request.
+    pub(super) fn report_sampling(&mut self, reported: ResponseSampling) {
+        self.response_fields.sampling = reported.or(self.response_fields.sampling);
+    }
+
     pub(super) fn restore_stream_event_wire(&self, wire: &mut WireEvent) -> ExecutorResult<()> {
         if let Some(citations) = &self.file_search_citations {
             citations.restore_wire(wire);
@@ -358,10 +363,6 @@ pub(super) fn mark_async_call(item: &mut OutputItem) -> ExecutorResult<()> {
 }
 
 fn complete_response_fields(response: &mut Map<String, Value>, fields: &StandardResponseFields) -> ExecutorResult<()> {
-    let fields = StandardResponseFields {
-        sampling: ResponseSampling::reported(response).or(fields.sampling),
-        ..fields.clone()
-    };
     let Value::Object(standard) = serde_json::to_value(fields)? else {
         unreachable!("standard response fields serialize as an object");
     };
@@ -458,13 +459,17 @@ mod tests {
                 "temperature": 0.9, "top_p": null, "service_tier": null
             }),
         );
-        TranslationContext::default()
-            .with_request_fields(&RequestPayload {
-                store: false,
-                temperature: Some(0.2),
-                top_p: Some(0.5),
-                ..RequestPayload::default()
-            })
+        let mut context = TranslationContext::default().with_request_fields(&RequestPayload {
+            store: false,
+            temperature: Some(0.2),
+            top_p: Some(0.5),
+            ..RequestPayload::default()
+        });
+        context.report_sampling(ResponseSampling {
+            temperature: Some(0.9),
+            ..ResponseSampling::default()
+        });
+        context
             .restore_stream_event_wire(&mut wire)
             .expect("normalize response event");
         let response = &wire.rest["response"];

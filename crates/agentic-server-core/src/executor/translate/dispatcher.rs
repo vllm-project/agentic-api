@@ -76,6 +76,9 @@ impl TranslationDispatcher {
             SSEEventType::ResponseFailed | SSEEventType::ResponseIncomplete => StreamTerminalState::Aborted,
             _ => self.terminal,
         };
+        if let EventPayload::Response { sampling, .. } = &frame.payload {
+            self.context.report_sampling(*sampling);
+        }
         let mut translated = match &frame.payload {
             EventPayload::OutputItemAdded {
                 item_id,

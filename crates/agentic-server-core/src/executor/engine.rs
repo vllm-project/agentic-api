@@ -194,7 +194,7 @@ async fn run_compaction_trigger(
 ) -> ExecutorResult<ResponsePayload> {
     let model = agent.request.enriched_request.model.clone();
     let instructions = agent.request.enriched_request.instructions.clone();
-    let (compaction, usage, service_tier, sampling) = if agent.request.enriched_request.multi_agent_enabled() {
+    let (compaction, inference) = if agent.request.enriched_request.multi_agent_enabled() {
         MultiAgentRun::compact_root(agent, exec_ctx).await?
     } else {
         let auth = agent.upstream_headers().cloned();
@@ -214,12 +214,12 @@ async fn run_compaction_trigger(
     let ctx = &mut agent.request;
     let mut payload = ctx.response_shell(model, "completed");
     payload.output = vec![OutputItem::Compaction(compaction)];
-    payload.usage = Some(usage);
+    payload.usage = Some(inference.usage);
     payload.instructions = instructions;
-    payload.service_tier = service_tier;
+    payload.service_tier = inference.service_tier;
     ctx.inject_ids(&mut payload);
     // The summary ran without this request's sampling values, so they do not stand in for unreported ones.
-    payload.standard_fields.sampling = sampling;
+    payload.standard_fields.sampling = inference.sampling;
     Ok(payload)
 }
 

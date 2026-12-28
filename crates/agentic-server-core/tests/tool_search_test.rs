@@ -158,7 +158,7 @@ fn streaming_search_response(arguments: &str) -> String {
         json!({
             "type": "response.created", "sequence_number": 0,
             "response": {
-                "id": "upstream_search", "status": "in_progress", "temperature": 0.7,
+                "id": "upstream_search", "status": "in_progress",
                 "tools": [{
                     "type": "function", "name": "tool_search",
                     "description": "private normalized catalog",
@@ -169,7 +169,7 @@ fn streaming_search_response(arguments: &str) -> String {
         json!({
             "type": "response.in_progress", "sequence_number": 1,
             "response": {
-                "id": "upstream_search", "status": "in_progress", "temperature": 0.7,
+                "id": "upstream_search", "status": "in_progress",
                 "tools": [{
                     "type": "function", "name": "tool_search",
                     "description": "private normalized catalog",
@@ -796,9 +796,6 @@ async fn malformed_streaming_search_finishes_with_response_failed_not_completed(
     assert_eq!(failed["response"]["status"], "failed");
     assert_eq!(failed["response"]["error"]["type"], "tool_error");
     assert_eq!(failed["response"]["error"]["code"], "tool_error");
-    for event in events.iter().filter(|event| event.get("response").is_some()) {
-        assert_eq!(event["response"]["temperature"], 0.7, "{}", event["type"]);
-    }
     assert_eq!(
         events
             .iter()

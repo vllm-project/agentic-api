@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Map;
 
 use super::{PromptCacheOptions, RequestPayload, ResponseTextConfig, ResponseTextFormat};
 use crate::types::conversations::ConversationMetadata;
@@ -75,11 +75,6 @@ impl ResponseSampling {
         temperature: Some(1.0),
     };
 
-    /// The values an upstream response object reports, in a complete body or a lifecycle event.
-    pub(crate) fn reported(response: &Map<String, Value>) -> Self {
-        Self::deserialize(response).unwrap_or_default()
-    }
-
     /// Fills the values missing here from `other`.
     #[must_use]
     pub(crate) fn or(self, other: Self) -> Self {
@@ -94,20 +89,6 @@ impl ResponseSampling {
 
     fn serialize_with_defaults<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.or(Self::API_DEFAULTS).serialize(serializer)
-    }
-}
-
-impl From<&RequestPayload> for ResponseSampling {
-    fn from(request: &RequestPayload) -> Self {
-        // The penalties are not modeled on the request; they reach the upstream as provider extensions.
-        let extension = |name| request.extra.get(name).and_then(Value::as_f64);
-        Self {
-            top_p: request.top_p,
-            presence_penalty: extension("presence_penalty"),
-            frequency_penalty: extension("frequency_penalty"),
-            top_logprobs: request.top_logprobs.as_ref().copied(),
-            temperature: request.temperature,
-        }
     }
 }
 
@@ -157,7 +138,13 @@ impl StandardResponseFields {
                 self.text.format = Some(ResponseTextFormat::Text { extra: Map::new() });
             }
         }
-        self.sampling = self.sampling.or(request.into());
+        self.sampling = self.sampling.or(ResponseSampling {
+            top_p: request.top_p,
+            presence_penalty: request.presence_penalty,
+            frequency_penalty: request.frequency_penalty,
+            top_logprobs: request.top_logprobs.as_ref().copied(),
+            temperature: request.temperature,
+        });
         self.max_output_tokens = request.max_output_tokens;
         self.reasoning = request.reasoning.as_deref().map(|reasoning| ResponseReasoning {
             effort: reasoning.effort.map(|effort| effort.as_str().to_owned()),
@@ -178,9 +165,12 @@ mod tests {
 
     #[test]
     fn sampling_prefers_the_upstream_value_then_the_request_then_the_api_default() {
-        let reported = json!({"temperature": 0.6, "presence_penalty": null, "top_logprobs": -1});
         let mut fields = StandardResponseFields {
-            sampling: ResponseSampling::reported(reported.as_object().unwrap()),
+            sampling: ResponseSampling {
+                temperature: Some(0.6),
+                top_logprobs: Some(-1),
+                ..ResponseSampling::default()
+            },
             ..StandardResponseFields::default()
         };
         let request: RequestPayload = serde_json::from_value(json!({

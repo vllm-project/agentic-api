@@ -152,11 +152,9 @@ def record_sampling(client: httpx.Client, proxy_url: str, model: str) -> None:
     check(_item_request(client, proxy_url, "GET", f"/v1/responses/{omitted['id']}"), 0.7, 0.8)
     check(create(stream=True), 0.7, 0.8)
     check(create(temperature=0.3), 0.3, 0.8)
-    # Greedy decoding does not use top_p, and vLLM reports it as 1.
-    check(create(temperature=0), 0, 1)
 
 
-SCENARIO_TURNS = {"tools": 10, "stopping": 20, "sampling": 5}
+SCENARIO_TURNS = {"tools": 10, "stopping": 20, "sampling": 4}
 
 
 def main() -> None:
