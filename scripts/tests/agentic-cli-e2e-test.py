@@ -335,6 +335,22 @@ def main() -> None:
             assert len(server.responses) == 4, server.responses
             assert len(server.messages) == 1, server.messages
             assert len(server.messages[0]["messages"]) == 3, server.messages[0]
+            # The second restart request must forward the rehydrated history to the
+            # upstream, not just resolve the stored response ID.
+            def message_text(message: dict) -> str:
+                content = message["content"]
+                if isinstance(content, str):
+                    return content
+                return "".join(
+                    part["text"] for part in content if part.get("type") in ("input_text", "output_text", "text")
+                )
+
+            rehydrated = [(message["role"], message_text(message)) for message in server.responses[-1]["input"]]
+            assert rehydrated == [
+                ("user", "Remember APPLE"),
+                ("assistant", "OK"),
+                ("user", "What word?"),
+            ], server.responses[-1]
             print("agentic CLI end-to-end tests passed")
         finally:
             server.shutdown()
