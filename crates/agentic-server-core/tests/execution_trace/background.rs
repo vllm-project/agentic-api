@@ -294,10 +294,15 @@ async fn background_cancel_mid_tool_closes_execute_as_cancelled_with_rehydrate_a
     timeout(Duration::from_secs(10), search_started.notified())
         .await
         .unwrap();
-    let cancelled = timeout(Duration::from_secs(10), exec_ctx.background_jobs().cancel(&queued.id))
-        .await
-        .unwrap()
-        .unwrap();
+    let cancelled = timeout(
+        Duration::from_secs(10),
+        exec_ctx
+            .background_jobs()
+            .cancel(agentic_core::types::DEFAULT_TENANT_ID, &queued.id),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(cancelled.status, "cancelled");
     wait_until_background_idle(&exec_ctx).await;
 
