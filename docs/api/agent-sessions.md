@@ -136,8 +136,11 @@ budgets, and scoped task owner. Child agents use the session model; per-child mo
 is not currently exposed by the gateway's coordination tools.
 
 Root functions remain client-owned. Children inherit hosted history, web search, and MCP tools but do
-not receive client function declarations or their deferred discovery catalog. Follow-up messages can reuse existing children,
-including across a gateway restart after a completed turn or a client-tool wait.
+not receive client function declarations or their deferred discovery catalog. A child call to a client
+function fails at once with the error `Dynamic tool call failed`, and the child continues. OpenAI
+documents that subagents do not support function tools; in its recording, a subagent's call to one
+ends with the same failure. Follow-up messages can reuse existing children, including
+across a gateway restart after a completed turn or a client-tool wait.
 
 `agent.session.subagent.created` announces a public child ID. Coordination uses
 `create_subagent_call`, `send_subagent_input_call`, `wait_for_subagents_call`, and

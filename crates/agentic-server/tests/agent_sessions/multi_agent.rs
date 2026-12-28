@@ -776,3 +776,100 @@ async fn hosted_history_results_keep_root_and_child_ownership() {
     server.abort();
     model_server.abort();
 }
+
+#[tokio::test]
+async fn an_undeclared_child_call_does_not_fail_the_root_resume() {
+    let rounds = Arc::new(AtomicUsize::new(0));
+    let model = Router::new().route(
+        "/v1/responses",
+        post(move |Json(request): Json<Value>| {
+            let rounds = Arc::clone(&rounds);
+            async move {
+                let input = request["input"].to_string();
+                let reply = if input.contains("You are a subagent") {
+                    if input.contains("call_child") {
+                        answer("Rome is unavailable", "child")
+                    } else {
+                        // Children are not offered client functions, but a model can still name one.
+                        named_function_response("fc_child", "call_child", "get_weather", r#"{"city":"Rome"}"#)
+                    }
+                } else if rounds.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let weather = json!({"type":"function_call", "id":"fc_weather", "call_id":"call_weather", "name":"get_weather", "arguments":r#"{"city":"Paris"}"#, "status":"completed"});
+                    let spawn = json!({"type":"function_call", "id":"fc_spawn", "call_id":"call_spawn", "name":"spawn_agent", "arguments":json!({"task_name":"worker", "message":"Get the weather for Rome", "fork_turns":"none"}).to_string(), "status":"completed"});
+                    let events = [
+                        json!({"type":"response.created", "response":{"id":"resp_mixed", "status":"in_progress"}}),
+                        json!({"type":"response.output_item.added", "output_index":0, "item":weather}),
+                        json!({"type":"response.output_item.done", "output_index":0, "item":weather}),
+                        json!({"type":"response.output_item.added", "output_index":1, "item":spawn}),
+                        json!({"type":"response.output_item.done", "output_index":1, "item":spawn}),
+                        json!({"type":"response.completed", "response":{"id":"resp_mixed", "status":"completed", "output":[weather, spawn]}}),
+                    ];
+                    MockResponse::Sse(events.iter().fold(String::new(), |mut body, event| {
+                        writeln!(body, "data: {event}\n").unwrap();
+                        body
+                    }))
+                } else {
+                    answer("Done", "root")
+                };
+                let MockResponse::Sse(body) = reply else {
+                    panic!("scripted SSE response")
+                };
+                ([("content-type", "text/event-stream")], body).into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_url = format!("http://{}", listener.local_addr().unwrap());
+    let model_server = tokio::spawn(async move {
+        axum::serve(listener, model).await.unwrap();
+    });
+    let (state, directory) = stored_state(&model_url).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let body = json!({
+        "agent":{"model":"test-model", "multi_agent":{"enabled":true}, "tools":[
+            {"type":"function", "name":"get_weather", "description":"Get weather", "parameters":{"type":"object", "properties":{"city":{"type":"string"}}}}
+        ]},
+        "input":"Get the weather for Paris and ask a subagent for Rome."
+    });
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&body)).await;
+    let path = format!("{url}{PATH}/{}", session["id"].as_str().unwrap());
+    let waiting = wait_action(&client, &path).await;
+    let action = &waiting["required_actions"][0];
+    assert_eq!(waiting["required_actions"].as_array().unwrap().len(), 1, "{waiting}");
+    let result = json!({"events":[{"type":"agent.session.input.tool_result", "turn_id":action["turn_id"], "call_id":action["call_id"], "success":true, "output":"Sunny"}]});
+    client
+        .post(format!("{path}/events"))
+        .json(&result)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    wait_idle(&client, &path).await;
+    let turns = read_json(client.get(format!("{path}/turns"))).await;
+    assert_eq!(turns["data"][0]["status"], "completed", "{turns}");
+    let db_url = format!("sqlite://{}", directory.path().join("sessions.db").display());
+    let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
+    let child: String = sqlx::query_scalar("SELECT subagent_id FROM agent_session_turns WHERE subagent_id IS NOT NULL")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    // As OpenAI records it, the call fails as a dynamic tool call and the subagent continues.
+    let history = read_json(client.get(format!("{path}/subagents/{child}/items?order=asc"))).await;
+    let items = history["data"].as_array().unwrap();
+    for kind in ["function_call", "function_call_output"] {
+        let item = items.iter().find(|item| item["type"] == kind).unwrap();
+        assert_eq!(item["status"], "failed", "{history}");
+    }
+    let output = items
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .unwrap();
+    assert_eq!(output["error"], "Dynamic tool call failed", "{history}");
+    assert!(history.to_string().contains("Rome is unavailable"), "{history}");
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    model_server.abort();
+}

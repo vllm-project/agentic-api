@@ -16,12 +16,16 @@ use crate::tool::ToolSearchHandler;
 use crate::types::{
     agent::{AgentCompletion, AgentTurnKey},
     client_calls::{ClientCallId, ClientCallKind, ClientCallOwner, ClientCallRegistration},
-    io::{MultiAgentAction, OutputItem, ResponsesInput},
+    io::{InOutItem, InputItem, MultiAgentAction, OutputItem, ResponsesInput, input::FunctionToolResultMessage},
     request_response::IncompleteDetails,
     tools::ToolSearchStatus,
 };
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::mem;
+
+/// The error `OpenAI` records when a subagent's client tool call cannot be answered.
+const DYNAMIC_TOOL_FAILURE: &str = "Dynamic tool call failed";
 
 use super::{
     CompletedRound, CompletedWork, MAX_RUN_ROUNDS, MultiAgentRun, call_error, invalid, mail_input, registry_error,
@@ -289,7 +293,7 @@ impl MultiAgentRun {
             context.stored.loaded_tools = state.into_public_metadata().loaded_tools;
         }
         context.stored.rounds += 1;
-        let client_calls = self.register_client_calls(turn, &payload.output)?;
+        let client_calls = self.register_client_calls(turn, &payload.output, &mut pipeline.tool_failures)?;
         let has_client_calls = client_calls.synchronous;
         let (collaboration, final_answer) = self
             .publish_round_output(
@@ -346,14 +350,18 @@ impl MultiAgentRun {
     }
 
     /// Registers this round's client calls for output routing. A synchronous call makes the agent
-    /// wait for client outputs; an async call does not.
+    /// wait for client outputs; an async call does not. A hidden session subagent has no client to
+    /// answer a function call, so the call fails at once, as `OpenAI` records a failed dynamic tool call.
     pub(super) fn register_client_calls(
         &mut self,
         turn: &AgentTurnKey,
         output: &[OutputItem],
+        tool_failures: &mut HashMap<String, String>,
     ) -> ExecutorResult<RegisteredClientCalls> {
+        let hidden = self.session.is_some() && !turn.agent.is_root();
         let context = &self.contexts[&turn.agent];
         let mut registrations = Vec::new();
+        let mut failed = Vec::new();
         for item in output {
             if !context.execution.requires_client_action(item) {
                 continue;
@@ -374,6 +382,16 @@ impl MultiAgentRun {
                 }
                 _ => continue,
             };
+            if hidden && kind == ClientCallKind::Function {
+                tool_failures.insert(call_id.to_owned(), DYNAMIC_TOOL_FAILURE.into());
+                failed.push(InputItem::FunctionCallOutput(FunctionToolResultMessage {
+                    id: None,
+                    status: None,
+                    call_id: call_id.to_owned(),
+                    output: String::from(DYNAMIC_TOOL_FAILURE).into(),
+                }));
+                continue;
+            }
             registrations.push(ClientCallRegistration {
                 call_id: ClientCallId::try_from(call_id.to_owned()).map_err(|error| invalid(&error.to_string()))?,
                 owner: ClientCallOwner {
@@ -382,6 +400,16 @@ impl MultiAgentRun {
                     async_execution,
                 },
             });
+        }
+        if let Some(session) = &mut self.session
+            && !failed.is_empty()
+        {
+            session.record_tool_outputs(turn.clone(), failed.iter().cloned().map(InOutItem::Input).collect());
+            let context = self
+                .contexts
+                .get_mut(&turn.agent)
+                .expect("completed work has a canonical context");
+            context.stored.history.extend(failed);
         }
         self.pending
             .register_calls(&self.registry, &registrations)
