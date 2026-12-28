@@ -147,13 +147,20 @@ pub(crate) async fn write_turn_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSess
         .bind(&row.usage)
         .bind(&row.subagent_id)
         .execute(&mut **tx).await?;
-    if row.subagent_id.is_none() && row.completed_at.is_some() && matches!(row.status.as_str(), "failed" | "cancelled")
-    {
-        sqlx::query("UPDATE items SET session_visibility = 'published' WHERE session_id = $1 AND session_visibility = 'pending' AND turn_id IN (SELECT id FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NOT NULL AND completed_at IS NULL)")
-            .bind(&row.session_id).execute(&mut **tx).await?;
-        sqlx::query("UPDATE agent_session_turns SET status = $1, completed_at = $2, error = $3 WHERE session_id = $4 AND subagent_id IS NOT NULL AND completed_at IS NULL")
-            .bind(&row.status).bind(row.completed_at).bind(&row.error).bind(&row.session_id).execute(&mut **tx).await?;
-    }
+    Ok(())
+}
+
+/// Closes a session's unfinished subagent turns with their root turn's terminal state. Their pending items
+/// take the visibility the caller chose for the root turn's items.
+pub(crate) async fn close_subagents_in_tx(
+    tx: &mut DbTransaction<'_>,
+    root: &AgentSessionTurn,
+    hide: bool,
+) -> DbResult<()> {
+    sqlx::query("UPDATE items SET session_visibility = $1 WHERE session_id = $2 AND session_visibility = 'pending' AND turn_id IN (SELECT id FROM agent_session_turns WHERE session_id = $2 AND subagent_id IS NOT NULL AND completed_at IS NULL)")
+        .bind(if hide { "context" } else { "published" }).bind(&root.session_id).execute(&mut **tx).await?;
+    sqlx::query("UPDATE agent_session_turns SET status = $1, completed_at = $2, error = $3 WHERE session_id = $4 AND subagent_id IS NOT NULL AND completed_at IS NULL")
+        .bind(&root.status).bind(root.completed_at).bind(&root.error).bind(&root.session_id).execute(&mut **tx).await?;
     Ok(())
 }
 

@@ -691,8 +691,8 @@ continuation state; they are not emitted or listed as public Session items.
 Cancellation reaches the tree owner between coordinator steps, so a pending storage write finishes;
 it joins child tasks and preserves completed items before the session mode settles the root turn.
 Interrupting a hidden child cancels its round at once; the presented root finishes its round first.
-Cancellation or recovery during a client-tool wait also closes parked child turns and publishes their
-completed items. Rehydration reconciles the saved tree with its owning turn's terminal status before
+A root turn that ends without completing, through cancellation, failure, or recovery, closes the child
+turns it left running; their pending items take the visibility chosen for the root turn's items. Rehydration reconciles the saved tree with its owning turn's terminal status before
 accepting new input.
 
 Execution and live delivery are process-local. Task ownership is independent of HTTP

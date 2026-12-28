@@ -311,7 +311,10 @@ impl AgentStore {
         if let Some(usage) = turn.usage {
             session.usage = Some(session.usage.unwrap_or_default().saturating_add(usage));
         }
-        agent_session::write_turn_in_tx(&mut tx, &AgentSessionTurn::try_from(&turn)?).await?;
+        let row = AgentSessionTurn::try_from(&turn)?;
+        agent_session::write_turn_in_tx(&mut tx, &row).await?;
+        // Interrupted root output is published below; its unfinished subagents' output matches it.
+        agent_session::close_subagents_in_tx(&mut tx, &row, false).await?;
         agent_session::update_in_tx(&mut tx, &AgentSession::try_from((&session, tenant, revision))?).await?;
         agent_session::finish_interrupted_in_tx(&mut tx, id, &turn.id).await?;
         tx.commit().await?;

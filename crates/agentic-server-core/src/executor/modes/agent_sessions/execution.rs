@@ -278,7 +278,11 @@ impl AgentSessionHandler {
         let mut completed = turn.clone();
         completed.status = TurnStatus::Completed;
         completed.completed_at = Some(utcnow_str());
-        if !self.store.finish(tenant, revision, &session, &completed, true).await? {
+        if !self
+            .store
+            .finish(tenant, revision, &session, &completed, true, false)
+            .await?
+        {
             return Ok(false);
         }
         *turn = completed;

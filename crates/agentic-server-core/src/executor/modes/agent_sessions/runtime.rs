@@ -343,7 +343,13 @@ impl AgentSessionHandler {
             if let Some(usage) = turn.usage {
                 session.usage = Some(session.usage.unwrap_or_default().saturating_add(usage));
             }
-            if self.store.finish(tenant, revision, &session, turn, false).await? {
+            // A turn that did not complete ends the subagent turns it left running.
+            let close_subagents = status != TurnStatus::Completed;
+            if self
+                .store
+                .finish(tenant, revision, &session, turn, false, close_subagents)
+                .await?
+            {
                 break session;
             }
         };

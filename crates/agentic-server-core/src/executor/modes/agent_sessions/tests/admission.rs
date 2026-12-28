@@ -97,7 +97,8 @@ async fn admission_preserves_input_keys_cancellation_and_item_identity() {
     let mut terminal = session.clone();
     terminal.status = SessionStatus::Idle;
     terminal.required_actions.clear();
-    assert!(!handler.store.finish("owner", 2, &terminal, &turn, true).await.unwrap());
+    let finished = handler.store.finish("owner", 2, &terminal, &turn, true, false).await;
+    assert!(!finished.unwrap());
     assert_eq!(handler.store.get("owner", &session.id).await.unwrap().unwrap().1, 2);
     let held = handler.store.held(&session.id).await.unwrap();
     assert_eq!(held.len(), 1);
