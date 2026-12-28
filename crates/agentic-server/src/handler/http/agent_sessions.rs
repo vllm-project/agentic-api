@@ -1,5 +1,6 @@
 //! HTTP transport for managed agent sessions.
 
+pub(crate) mod notes;
 pub(crate) mod pages;
 pub(crate) mod stores;
 
@@ -52,6 +53,9 @@ fn error_response(error: SessionError) -> Response {
                     SessionError::NotFound {
                         kind: "memory store", ..
                     } => "Memory store not found.".into(),
+                    SessionError::NotFound {
+                        kind: "memory note", ..
+                    } => "Memory note not found.".into(),
                     _ => error.to_string(),
                 },
                 param: None,
@@ -60,6 +64,15 @@ fn error_response(error: SessionError) -> Response {
         SessionError::Conflict => (
             StatusCode::CONFLICT,
             SessionRequestError::invalid(error.to_string(), None),
+        ),
+        SessionError::NoteChanged => (
+            StatusCode::CONFLICT,
+            SessionRequestError {
+                kind: "conflict_error".into(),
+                code: Some("conflict_error".into()),
+                message: error.to_string(),
+                param: None,
+            },
         ),
         SessionError::Failed => (
             StatusCode::CONFLICT,
@@ -167,6 +180,8 @@ fn wire_error(path: &str, message: &str) -> Option<SessionRequestError> {
         "an object with string keys and string values"
     } else if expected.starts_with("a string") {
         "a string"
+    } else if expected.starts_with("i64") {
+        "an integer"
     } else if path == "agent.tools" && expected.starts_with("a sequence") {
         "an array of objects"
     } else if expected.starts_with("an object") || expected.starts_with("a map") || expected.starts_with("struct ") {

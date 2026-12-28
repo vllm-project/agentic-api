@@ -20,3 +20,8 @@ UPDATE agent_sessions SET checked_store_name = store_name;
 ALTER TABLE agent_sessions DROP COLUMN store_name;
 ALTER TABLE agent_sessions RENAME COLUMN checked_store_name TO store_name;
 CREATE INDEX idx_agent_records_kind ON agent_sessions (tenant_id, record_type, id);
+
+-- A memory note is an item that its store owns. Its ID follows from the store and the path, so the primary key keeps
+-- a path unique in the store. A deleted note has no path; its row remains to continue the revisions.
+ALTER TABLE items ADD COLUMN note_path TEXT;
+ALTER TABLE items ADD COLUMN note_revision BIGINT;

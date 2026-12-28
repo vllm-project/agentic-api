@@ -253,11 +253,34 @@ It has no sessions of its own.
 The [reference](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/memory_stores/methods/retrieve)
 documents no way to delete a memory store. OpenAI answers `DELETE` with 405, and so does the gateway.
 
+### Notes
+
+A note is a short file with a path that is unique in its store.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| POST | `/v1/agents/memory_stores/{store_id}/notes` | Create a note from `path` and `content`. HTTP 409 if the path has one. |
+| GET | `/v1/agents/memory_stores/{store_id}/notes` | List notes without their content. |
+| GET | `/v1/agents/memory_stores/{store_id}/notes/{note_id}` | Return the note with its content. |
+| POST | `/v1/agents/memory_stores/{store_id}/notes/{note_id}` | Replace `content`. Requires `expected_revision`. |
+| DELETE | `/v1/agents/memory_stores/{store_id}/notes/{note_id}?expected_revision=…` | Delete the note. Repeating the request succeeds. |
+
+`revision` starts at 1 and rises with every write. A write whose `expected_revision` is not the current one gets
+HTTP 409 with code `conflict_error` and changes nothing. After a `503`, read the note before sending the edit again:
+it may have taken effect. An `Idempotency-Key` is not replayed, as with OpenAI.
+
+The list takes `limit` (1–100, default 20) and `after`, the `last_id` of the page before. It is in the order of the
+note IDs. An ID derives from the store and the path, so a note created again at a path has the ID, the creation time
+and the revisions of the deleted one.
+
+Notes are rows of the shared `items` table. Their store owns them, like a session its items, and they have a path and
+a revision instead of a turn. Deleting a note removes its path and content and keeps the row.
+
 ## Parity evidence
 
 The recorder in `crates/agentic-server-core/tests/cassettes/record_agent_sessions.py`
-records the same scenarios against OpenAI and the gateway. Run the `history-stores` and `memory-stores`
-groups separately in an isolated test project for each provider. The live test
+records the same scenarios against OpenAI and the gateway. Run the `history-stores`, `memory-stores`
+and `memory-notes` groups separately in an isolated test project for each provider. The live test
 `test_agent_history_live.py` executes fresh requests through a running gateway and compares
 them with the OpenAI recording. Its multi-agent probe is an expected failure: the gateway
 does not support multi-agent Sessions, and the OpenAI reference did not finish within the

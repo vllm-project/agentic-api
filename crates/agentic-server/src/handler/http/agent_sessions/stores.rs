@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::{decode, error_response, owner, read_bytes};
 use crate::app::AppState;
 
-fn response<T: Serialize>(result: SessionResult<T>) -> Response {
+pub(super) fn response<T: Serialize>(result: SessionResult<T>) -> Response {
     match result {
         Ok(value) => Json(value).into_response(),
         Err(error) => error_response(error),

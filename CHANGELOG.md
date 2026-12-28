@@ -14,8 +14,9 @@ All notable changes to Agentic API are documented here.
 
 ### Added
 
-- Agents API memory stores: `/v1/agents/memory_stores` creates, lists, retrieves and updates them (#689). Migration
-  0017 admits them to `agent_sessions` as a third record type.
+- Agents API memory stores and notes: `/v1/agents/memory_stores` creates, lists, retrieves and updates stores, and
+  `/v1/agents/memory_stores/{id}/notes` keeps their notes with revisions and conflict handling (#689). Migration 0017
+  admits the stores to `agent_sessions` as a third record type and the notes to `items`.
 - Added SearchApi as a selectable `web_search` provider with `AGENTIC_WEB_SEARCH_PROVIDER=searchapi` and
   `SEARCHAPI_API_KEY`. SearchApi returns Google results through its REST API. `language` maps to Google's `hl` plus
   the `lr=lang_xx` result-language restrict where Google supports one; recency-filtered responses can carry opaque

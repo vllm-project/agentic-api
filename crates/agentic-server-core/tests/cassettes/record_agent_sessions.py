@@ -11,6 +11,7 @@ import json
 import os
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -33,6 +34,7 @@ GROUPS = {
     "requires-action": ("tools-message",),
     "history-stores": ("history-stores", "history-validation", "history-api-boundary", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
     "memory-stores": ("store-lifecycle", "store-pages", "store-validation"),
+    "memory-notes": ("note-lifecycle", "note-paths", "note-pages", "note-conflicts", "note-retries", "note-validation"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -55,9 +57,13 @@ def save_scenario(output, name, capture, *, failure=None):
     output.write_text(yaml.safe_dump({"turns": turns}, allow_unicode=True, sort_keys=False))
 
 
+TURN_NUMBER = threading.Lock()
+
+
 def request_headers(client, step):
-    client.recording_turn = getattr(client, "recording_turn", 0) + 1
-    return {"x-run-id": step, recorder.RECORDING_TURN_HEADER: str(client.recording_turn)}
+    with TURN_NUMBER:
+        client.recording_turn = turn = getattr(client, "recording_turn", 0) + 1
+    return {"x-run-id": step, recorder.RECORDING_TURN_HEADER: str(turn)}
 
 
 def send(client, step, method, path=PATH, *, beta=True, **kwargs):
@@ -1169,14 +1175,15 @@ def create_store(client, step, body, path=MEMORY_STORES):
     return response.json()["id"]
 
 
-def walk_stores(client, step):
-    """Follow the memory-store list one store at a time."""
+def walk_list(client, step, path=MEMORY_STORES, cursor=("page", "next")):
+    """Follow a list one entry at a time. `cursor` names the query parameter and the response field it comes from."""
+    parameter, field = cursor
     params = {"limit": 1}
     for page in range(1, 13):
-        body = send(client, f"{step}-{page}", "GET", MEMORY_STORES, params=params).raise_for_status().json()
+        body = send(client, f"{step}-{page}", "GET", path, params=params).raise_for_status().json()
         if not body["has_more"]:
             return
-        params["page"] = body["next"]
+        params[parameter] = body[field]
 
 
 def store_lifecycle(client, _direct, _model, _stream):
@@ -1213,11 +1220,11 @@ def store_pages(client, _direct, _model, _stream):
     for number in range(1, 4):
         history.append(create_store(client, f"{step}/create-history-{number}", {"metadata": SUITE}, STORES))
     create_store(client, f"{step}/create-second", {"name": "Second", "metadata": SUITE})
-    walk_stores(client, f"{step}/one-by-one")
+    walk_list(client, f"{step}/one-by-one")
     send(client, f"{step}/two-by-two", "GET", MEMORY_STORES, params={"limit": 2})
     for number, store in enumerate(history, 1):
         send(client, f"{step}/delete-history-{number}", "DELETE", f"{STORES}/{store}")
-    walk_stores(client, f"{step}/history-deleted")
+    walk_list(client, f"{step}/history-deleted")
 
 
 def store_validation(client, _direct, _model, _stream):
@@ -1243,6 +1250,176 @@ def store_validation(client, _direct, _model, _stream):
     send(client, f"{step}/missing-retrieve", "GET", f"{MEMORY_STORES}/memstore_missing")
     send(client, f"{step}/missing-update", "POST", f"{MEMORY_STORES}/memstore_missing", json={"name": "Missing"})
     send(client, f"{step}/no-beta-header", "GET", MEMORY_STORES, params={"limit": 1}, beta=False)
+
+
+def create_note(client, step, notes, path, content="Use metric units."):
+    response = send(client, step, "POST", notes, json={"path": path, "content": content})
+    response.raise_for_status()
+    return response.json()
+
+
+def race(client, *requests):
+    """Send requests at the same time; each is the arguments of `send`, the last one its keyword arguments."""
+    with ThreadPoolExecutor(len(requests)) as pool:
+        futures = [pool.submit(send, client, *arguments, **options) for *arguments, options in requests]
+        return [future.result() for future in futures]
+
+
+def note_lifecycle(client, _direct, _model, _stream):
+    """Create, read, revise and delete one note, with stale and missing revisions on the way."""
+    step = "note-lifecycle"
+    notes = f"{MEMORY_STORES}/{create_store(client, f'{step}/create-store', {'name': 'Note lifecycle', 'metadata': SUITE})}/notes"
+    send(client, f"{step}/list-empty", "GET", notes)
+    note = create_note(client, f"{step}/create", notes, "style.md")
+    path, first = f"{notes}/{note['id']}", note["revision"]
+    send(client, f"{step}/retrieve", "GET", path)
+    send(client, f"{step}/list", "GET", notes)
+    content = "Use metric units and Celsius."
+    updated = send(client, f"{step}/update", "POST", path, json={"content": content, "expected_revision": first}).json()
+    same = send(client, f"{step}/update-same-content", "POST", path,
+                json={"content": content, "expected_revision": updated["revision"]})
+    latest = same.json()["revision"] if same.is_success else updated["revision"]
+    for name, body in {
+        "stale-update": {"content": "Use imperial units.", "expected_revision": first},
+        "future-update": {"content": "Use imperial units.", "expected_revision": latest + 5},
+        "update-without-revision": {"content": "Use imperial units."},
+        "update-without-content": {"expected_revision": latest},
+        "update-path": {"content": content, "path": "units.md", "expected_revision": latest},
+    }.items():
+        send(client, f"{step}/{name}", "POST", path, json=body)
+    latest = send(client, f"{step}/retrieve-updated", "GET", path).json()["revision"]
+    send(client, f"{step}/stale-delete", "DELETE", path, params={"expected_revision": first})
+    send(client, f"{step}/delete-without-revision", "DELETE", path)
+    send(client, f"{step}/delete", "DELETE", path, params={"expected_revision": latest})
+    send(client, f"{step}/delete-again", "DELETE", path, params={"expected_revision": latest})
+    send(client, f"{step}/retrieve-deleted", "GET", path)
+    send(client, f"{step}/update-deleted", "POST", path, json={"content": content, "expected_revision": latest})
+    send(client, f"{step}/recreate", "POST", notes, json={"path": "style.md", "content": content})
+    send(client, f"{step}/list-recreated", "GET", notes)
+
+
+def note_paths(client, _direct, _model, _stream):
+    """Which paths collide inside a store, and what a note answers through another store."""
+    step = "note-paths"
+    store, other = (create_store(client, f"{step}/create-{name}", {"name": name, "metadata": SUITE}) for name in ("store", "other-store"))
+    notes, other_notes = f"{MEMORY_STORES}/{store}/notes", f"{MEMORY_STORES}/{other}/notes"
+    note = create_note(client, f"{step}/first", notes, "style.md")
+    for name, path in {
+        "same": "style.md",
+        "case": "Style.md",
+        "nested": "notes/style.md",
+        "leading-slash": "/style.md",
+        "dot-segment": "./style.md",
+        "parent-segment": "notes/../style.md",
+        "trailing-slash": "style.md/",
+        "empty": "",
+        "blank": " ",
+    }.items():
+        send(client, f"{step}/{name}", "POST", notes, json={"path": path, "content": f"Path case {name}."})
+    send(client, f"{step}/list", "GET", notes)
+    send(client, f"{step}/same-in-other-store", "POST", other_notes, json={"path": "style.md", "content": "Other store."})
+    through_other = f"{other_notes}/{note['id']}"
+    revision = note["revision"]
+    send(client, f"{step}/retrieve-through-other-store", "GET", through_other)
+    send(client, f"{step}/update-through-other-store", "POST", through_other,
+         json={"content": "Wrong store.", "expected_revision": revision})
+    send(client, f"{step}/delete-through-other-store", "DELETE", through_other, params={"expected_revision": revision})
+
+
+def note_pages(client, _direct, _model, _stream):
+    """List order and cursors, including a cursor whose note was deleted."""
+    step = "note-pages"
+    notes = f"{MEMORY_STORES}/{create_store(client, f'{step}/create-store', {'name': 'Note pages', 'metadata': SUITE})}/notes"
+    # Creation order differs from path order, so the list shows which one it follows.
+    created = {path: create_note(client, f"{step}/create-{path[0]}", notes, path) for path in ("b.md", "c.md", "a.md")}
+    send(client, f"{step}/list", "GET", notes)
+    walk_list(client, f"{step}/one-by-one", notes, ("after", "last_id"))
+    for order in ("asc", "desc", "invalid"):
+        send(client, f"{step}/order-{order}", "GET", notes, params={"order": order})
+    cursor = created["c.md"]
+    send(client, f"{step}/after-live", "GET", notes, params={"after": cursor["id"]})
+    send(client, f"{step}/delete-cursor", "DELETE", f"{notes}/{cursor['id']}",
+         params={"expected_revision": cursor["revision"]})
+    send(client, f"{step}/after-deleted", "GET", notes, params={"after": cursor["id"]})
+    send(client, f"{step}/after-missing", "GET", notes, params={"after": "note_missing"})
+    for name, limit in {"limit-zero": 0, "limit-large": 101}.items():
+        send(client, f"{step}/{name}", "GET", notes, params={"limit": limit})
+
+
+def note_conflicts(client, _direct, _model, _stream):
+    """Writers that start from the same state at the same time."""
+    step = "note-conflicts"
+    notes = f"{MEMORY_STORES}/{create_store(client, f'{step}/create-store', {'name': 'Note conflicts', 'metadata': SUITE})}/notes"
+    race(client, *(
+        (f"{step}/create-{writer}", "POST", notes, {"json": {"path": "shared.md", "content": f"Created by {writer}."}})
+        for writer in ("one", "two")
+    ))
+    listed = send(client, f"{step}/list-created", "GET", notes).json()["data"]
+    if not listed:
+        raise RuntimeError("Neither concurrent create stored a note")
+    note = listed[0]
+    path = f"{notes}/{note['id']}"
+    race(client, *(
+        (f"{step}/update-{writer}", "POST", path,
+         {"json": {"content": f"Updated by {writer}.", "expected_revision": note["revision"]}})
+        for writer in ("one", "two")
+    ))
+    revision = send(client, f"{step}/retrieve-updated", "GET", path).json()["revision"]
+    race(
+        client,
+        (f"{step}/update-or-delete-one", "POST", path,
+         {"json": {"content": "Updated by one again.", "expected_revision": revision}}),
+        (f"{step}/update-or-delete-two", "DELETE", path, {"params": {"expected_revision": revision}}),
+    )
+    send(client, f"{step}/retrieve-last", "GET", path)
+
+
+def note_retries(client, _direct, _model, _stream):
+    """Repeat an edit with the same Idempotency-Key: a replay, or a conflict with the first attempt."""
+    step = "note-retries"
+    store = create_store(client, f"{step}/create-store", {"name": "Note retries", "metadata": SUITE})
+    notes = f"{MEMORY_STORES}/{store}/notes"
+
+    def keyed(action):
+        return {"Idempotency-Key": f"{store}-{action}"}
+
+    body = {"path": "retry.md", "content": "First attempt."}
+    note = send(client, f"{step}/create", "POST", notes, json=body, headers=keyed("create"))
+    note.raise_for_status()
+    send(client, f"{step}/create-retry", "POST", notes, json=body, headers=keyed("create"))
+    send(client, f"{step}/create-other-body", "POST", notes, json={**body, "content": "Changed."}, headers=keyed("create"))
+    path, revision = f"{notes}/{note.json()['id']}", note.json()["revision"]
+    body = {"content": "Second attempt.", "expected_revision": revision}
+    for name in ("update", "update-retry"):
+        send(client, f"{step}/{name}", "POST", path, json=body, headers=keyed("update"))
+    revision = send(client, f"{step}/retrieve-updated", "GET", path).json()["revision"]
+    for name in ("delete", "delete-retry"):
+        send(client, f"{step}/{name}", "DELETE", path, params={"expected_revision": revision}, headers=keyed("delete"))
+
+
+def note_validation(client, _direct, _model, _stream):
+    step = "note-validation"
+    notes = f"{MEMORY_STORES}/{create_store(client, f'{step}/create-store', {'name': 'Note validation', 'metadata': SUITE})}/notes"
+    for name, body in {
+        "missing-path": {"content": "No path."},
+        "missing-content": {"path": "missing-content.md"},
+        "null-content": {"path": "null-content.md", "content": None},
+        "number-content": {"path": "number-content.md", "content": 7},
+        "empty-content": {"path": "empty-content.md", "content": ""},
+        "unknown-field": {"path": "unknown-field.md", "content": "Text.", "unexpected": True},
+    }.items():
+        send(client, f"{step}/{name}", "POST", notes, json=body)
+    note = create_note(client, f"{step}/create", notes, "revision.md")
+    path = f"{notes}/{note['id']}"
+    for name, revision in {"string-revision": str(note["revision"]), "negative-revision": -1, "null-revision": None}.items():
+        send(client, f"{step}/{name}", "POST", path, json={"content": "Changed.", "expected_revision": revision})
+    send(client, f"{step}/missing-note-retrieve", "GET", f"{notes}/note_missing")
+    send(client, f"{step}/missing-note-update", "POST", f"{notes}/note_missing",
+         json={"content": "Changed.", "expected_revision": 1})
+    send(client, f"{step}/missing-note-delete", "DELETE", f"{notes}/note_missing", params={"expected_revision": 1})
+    missing = f"{MEMORY_STORES}/memstore_missing/notes"
+    send(client, f"{step}/missing-store-list", "GET", missing)
+    send(client, f"{step}/missing-store-create", "POST", missing, json={"path": "a.md", "content": "Text."})
 
 
 def main():
@@ -1274,7 +1451,7 @@ def main():
         server = recorder._start_proxy(output, base.rstrip("/"), args.proxy_port, capture=capture)
         try:
             with httpx.Client(base_url=f"http://127.0.0.1:{args.proxy_port}", headers=headers, timeout=300) as client, httpx.Client(base_url=base, headers=headers, timeout=300) as direct:
-                scenario = {"store-lifecycle": store_lifecycle, "store-pages": store_pages, "store-validation": store_validation, "history-stores": history_stores, "history-validation": history_validation, "history-membership": history_membership, "history-retrieval": history_retrieval, "history-multi-agent": history_multi_agent, "validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
+                scenario = {"store-lifecycle": store_lifecycle, "store-pages": store_pages, "store-validation": store_validation, "note-lifecycle": note_lifecycle, "note-paths": note_paths, "note-pages": note_pages, "note-conflicts": note_conflicts, "note-retries": note_retries, "note-validation": note_validation, "history-stores": history_stores, "history-validation": history_validation, "history-membership": history_membership, "history-retrieval": history_retrieval, "history-multi-agent": history_multi_agent, "validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
                 if name in GROUPS["history-stores"]:
                     run_history_scenario(name, client, direct, model)
                 elif name == "tools-cancel":

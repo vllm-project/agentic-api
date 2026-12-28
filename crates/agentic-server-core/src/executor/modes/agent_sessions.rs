@@ -2,6 +2,7 @@
 
 mod execution;
 mod input;
+mod notes;
 mod runtime;
 mod stores;
 pub use crate::storage::types::agent_session::AgentRecordType;
@@ -45,6 +46,8 @@ pub enum SessionError {
     NotFound { kind: &'static str, id: String },
     #[error("Session changed while the request was being processed")]
     Conflict,
+    #[error("Memory revision changed.")]
+    NoteChanged,
     #[error("This session has failed and cannot accept new events.")]
     Failed,
     #[error(transparent)]

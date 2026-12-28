@@ -1,6 +1,7 @@
 //! Portable SQL operations for managed session resources and public history.
 
 pub(crate) mod input;
+pub(crate) mod notes;
 pub(crate) mod stores;
 #[cfg(test)]
 mod tests;

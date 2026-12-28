@@ -2,6 +2,7 @@
 
 mod history;
 mod input;
+mod notes;
 mod stores;
 
 use crate::types::agent_sessions::history::Enrollment;

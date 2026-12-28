@@ -421,6 +421,8 @@ async fn sessions_routes_require_configured_authentication() {
         "/v1/agents/history_stores/histstore_missing/sessions".to_owned(),
         "/v1/agents/memory_stores".to_owned(),
         "/v1/agents/memory_stores/memstore_missing".to_owned(),
+        "/v1/agents/memory_stores/memstore_missing/notes".to_owned(),
+        "/v1/agents/memory_stores/memstore_missing/notes/note_missing".to_owned(),
         PATH.to_owned(),
         format!("{PATH}/sess_missing"),
         format!("{PATH}/sess_missing/events"),

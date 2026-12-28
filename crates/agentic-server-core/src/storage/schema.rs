@@ -440,11 +440,11 @@ mod tests {
             .execute(pool.as_ref())
             .await
             .unwrap();
-        assert!(verify_persistence_ready(pool.as_ref()).await.is_err());
         for migration in [
             include_str!("../../migrations/0016_agent_history_stores.sql"),
             include_str!("../../migrations/0017_agent_memory_stores.sql"),
         ] {
+            assert!(verify_persistence_ready(pool.as_ref()).await.is_err());
             sqlx::raw_sql(migration).execute(pool.as_ref()).await.unwrap();
         }
         verify_persistence_ready(pool.as_ref()).await.unwrap();

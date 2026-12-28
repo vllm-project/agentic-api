@@ -667,7 +667,10 @@ or storage implementation, and the mode remains the only caller of the session s
 
 [Memory stores](docs/api/agent-sessions.md#memory-stores) are the third record type in `agent_sessions`, without members.
 Handler, mode, `AgentStore` and SQL are those of history stores and take the `AgentRecordType` as a parameter; only the
-list order differs. Migration 0017 admits the type to the `agent_record_kind` constraint.
+list order differs. Migration 0017 admits the type to the `agent_record_kind` constraint. A memory note is a row in
+`items` whose `session_id` is its store. `note_path` and `note_revision` are its own columns: the primary key derives from
+store and path, and each write is one statement that compares the revision. Queries for session items and item references
+do not see notes, because they select by session or require `session_id IS NULL`.
 
 Execution and live delivery are process-local. Task ownership is independent of HTTP
 connections, bounded by an execution semaphore, and joined on shutdown. Each subscriber has
