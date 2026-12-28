@@ -343,6 +343,8 @@ pub enum WebSearchProviderKind {
     Serply,
     Keenable,
     Sofya,
+    #[serde(rename = "searchapi")]
+    SearchApi,
 }
 
 impl WebSearchProviderKind {
@@ -355,6 +357,7 @@ impl WebSearchProviderKind {
         Self::Serply,
         Self::Keenable,
         Self::Sofya,
+        Self::SearchApi,
     ];
 
     /// Environment variable that conventionally carries this provider's API key.
@@ -368,6 +371,7 @@ impl WebSearchProviderKind {
             Self::Serply => "SERPLY_API_KEY",
             Self::Keenable => "KEENABLE_API_KEY",
             Self::Sofya => "SOFYA_API_KEY",
+            Self::SearchApi => "SEARCHAPI_API_KEY",
         }
     }
 
@@ -384,18 +388,25 @@ impl WebSearchProviderKind {
             Self::Serply => Some("https://api.serply.io"),
             Self::Keenable => Some("https://api.keenable.ai"),
             Self::Sofya => Some("https://sofya.co"),
+            Self::SearchApi => Some("https://www.searchapi.io"),
         }
     }
 
     /// Provider-imposed default ceiling on concurrent search requests. `None`
     /// inherits the gateway-wide limit. Brave's free plan allows roughly one
     /// request per second, so it defaults to serial queries; Tavily's plans
-    /// are metered per minute, Serply's, Keenable's and Sofya's per request, and
-    /// SearXNG is operator-hosted, so all five inherit the gateway limit.
+    /// are metered per minute, Serply's, Keenable's, Sofya's and SearchApi's per
+    /// request, and SearXNG is operator-hosted, so all six inherit the gateway limit.
     #[must_use]
     pub const fn default_max_concurrent_queries(self) -> Option<NonZeroUsize> {
         match self {
-            Self::You | Self::Tavily | Self::Searxng | Self::Serply | Self::Keenable | Self::Sofya => None,
+            Self::You
+            | Self::Tavily
+            | Self::Searxng
+            | Self::Serply
+            | Self::Keenable
+            | Self::Sofya
+            | Self::SearchApi => None,
             Self::Brave => Some(DEFAULT_BRAVE_MAX_CONCURRENT_QUERIES),
         }
     }
@@ -411,11 +422,12 @@ impl WebSearchProviderKind {
             Self::Serply => "Serply",
             Self::Keenable => "Keenable",
             Self::Sofya => "Sofya",
+            Self::SearchApi => "SearchApi",
         }
     }
 
-    /// Configuration label (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`) matching the
-    /// serialized form.
+    /// Configuration label (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`, `searchapi`)
+    /// matching the serialized form.
     #[must_use]
     pub const fn config_name(self) -> &'static str {
         match self {
@@ -426,6 +438,7 @@ impl WebSearchProviderKind {
             Self::Serply => "serply",
             Self::Keenable => "keenable",
             Self::Sofya => "sofya",
+            Self::SearchApi => "searchapi",
         }
     }
 
@@ -791,6 +804,18 @@ mod tests {
         );
         assert_eq!(WebSearchProviderKind::Sofya.default_max_concurrent_queries(), None);
         assert!(!WebSearchProviderKind::Sofya.is_you());
+
+        assert_eq!(WebSearchProviderKind::SearchApi.to_string(), "SearchApi");
+        assert_eq!(
+            WebSearchProviderKind::SearchApi.default_api_key_env(),
+            "SEARCHAPI_API_KEY"
+        );
+        assert_eq!(
+            WebSearchProviderKind::SearchApi.default_base_url(),
+            Some("https://www.searchapi.io")
+        );
+        assert_eq!(WebSearchProviderKind::SearchApi.default_max_concurrent_queries(), None);
+        assert!(!WebSearchProviderKind::SearchApi.is_you());
     }
 
     #[test]
@@ -816,7 +841,7 @@ mod tests {
         let error = "bing".parse::<WebSearchProviderKind>().unwrap_err();
         assert_eq!(
             error.to_string(),
-            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable, sofya"
+            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable, sofya, searchapi"
         );
 
         assert_eq!(
@@ -833,6 +858,15 @@ mod tests {
         );
         for kind in WebSearchProviderKind::ALL.iter().copied() {
             assert_eq!(kind.config_name().parse::<WebSearchProviderKind>().unwrap(), kind);
+            assert_eq!(
+                serde_json::to_value(kind).unwrap(),
+                kind.config_name(),
+                "the serialized name must match the documented one"
+            );
+            assert_eq!(
+                serde_json::from_value::<WebSearchProviderKind>(kind.config_name().into()).unwrap(),
+                kind
+            );
         }
     }
 

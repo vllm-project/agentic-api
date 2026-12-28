@@ -18,6 +18,10 @@
     "crates/agentic-server-core/src/tool/tool_search.rs": {
       "limit": 1020,
       "reason": "Its exhaustive ResponsesTool matches name the client-executed computer declaration, which tool search neither searches nor defers, as they name shell."
+    },
+    "crates/agentic-server-core/src/tool/web_search/mod.rs": {
+      "limit": 502,
+      "reason": "The web_search handler builds every selectable provider in one match, so each provider adds its module declaration and one constructor arm; SearchApi is the eighth."
     }
   },
   "generated": {}

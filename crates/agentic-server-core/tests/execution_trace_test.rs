@@ -32,6 +32,8 @@ use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt as _;
 
+#[path = "execution_trace/background.rs"]
+mod background;
 #[path = "execution_trace/compaction.rs"]
 mod compaction;
 #[path = "support/messages_gateway_tools.rs"]

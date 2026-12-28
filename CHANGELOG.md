@@ -14,6 +14,11 @@ All notable changes to Agentic API are documented here.
 
 ### Added
 
+- Added SearchApi as a selectable `web_search` provider with `AGENTIC_WEB_SEARCH_PROVIDER=searchapi` and
+  `SEARCHAPI_API_KEY`. SearchApi returns Google results through its REST API. `language` maps to Google's `hl` plus
+  the `lr=lang_xx` result-language restrict where Google supports one; recency-filtered responses can carry opaque
+  `google.com/goto` redirect links, which the domain filter checks against the real host in the `domain` field and
+  drops when that field is missing.
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
 - Responses accepts the client-executed `computer` tool (#676). The model receives a `computer` function, its call is
   returned as a `computer_call`, and the client answers with a `computer_call_output` screenshot. `tool_choice` and

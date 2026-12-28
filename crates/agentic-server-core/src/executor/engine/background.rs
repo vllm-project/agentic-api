@@ -56,10 +56,15 @@ struct BackgroundTurn {
 /// for full capacity, the request's preparation errors, or the storage error
 /// that kept the row from being stored. No job starts on any error.
 pub(super) async fn run(request: BackgroundRequest, execution: ExecutionSpan) -> ExecutorResult<ResponsePayload> {
-    match Box::pin(admit(request)).await {
-        Ok((admission, turn)) => enqueue(admission, turn, execution).await,
-        Err(error) => Err(not_started(execution, error)),
+    let span = execution.span().clone();
+    async move {
+        match Box::pin(admit(request)).await {
+            Ok((admission, turn)) => enqueue(admission, turn, execution).await,
+            Err(error) => Err(not_started(execution, error)),
+        }
     }
+    .instrument(span)
+    .await
 }
 
 /// Record that the request ends with `error` before any job started.
