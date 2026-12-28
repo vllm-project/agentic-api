@@ -367,7 +367,7 @@ impl TryFrom<AgentsRequestPayload> for RequestPayload {
             })?,
             input,
             instructions: agent.instructions,
-            tools: agent.tools.as_deref().map(AgentTool::responses).transpose()?,
+            tools: agent.tools.as_deref().map(AgentTool::responses),
             reasoning: Some(Box::new(ReasoningConfig {
                 effort: reasoning.effort,
                 summary: reasoning.summary,

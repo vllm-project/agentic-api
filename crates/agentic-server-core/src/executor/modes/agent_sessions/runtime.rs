@@ -362,7 +362,7 @@ impl AgentSessionHandler {
             .into_iter()
             .filter(|record| record.item.turn_id == turn.id)
             .collect();
-        let answered = SessionItem::answered_calls(records.iter().map(|record| &record.item.data));
+        let answered = SessionItem::answered_calls(records.iter().map(|record| &record.item));
         for record in records {
             if !record.item.failed && record.item.is_unanswered_call(&answered) {
                 // OpenAI records the failed call without inventing a client tool result.

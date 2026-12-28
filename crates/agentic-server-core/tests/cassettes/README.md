@@ -1630,7 +1630,7 @@ Each group has a separate output path for each provider.
 | `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
 | `validation` | validation |
 | `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
-| `history-stores` | history-stores, history-validation, history-membership, history-retrieval, history-continuation, history-store-switch, history-delete-pending, history-unhappy-tools, history-function, history-function-error, history-function-cancel, history-stream, history-tool-search, history-custom, history-mcp-error, history-multi-agent |
+| `history-stores` | history-stores, history-validation, history-api-boundary, history-membership, history-retrieval, history-continuation, history-store-switch, history-delete-pending, history-unhappy-tools, history-function, history-function-error, history-function-cancel, history-stream, history-tool-search, history-custom, history-mcp-error, history-multi-agent |
 
 Use an isolated project and database for the history scenarios. The recorder lists
 stores and stops before saving a page with unrelated resources. It probes metadata
@@ -1663,8 +1663,10 @@ python -m pytest -q -s crates/agentic-server-core/tests/cassettes/test_agent_his
 
 Without `HISTORY_RECORD_DIR`, captures stay in pytest's temporary directory. The multi-agent
 probe is explicitly marked as an expected failure: multi-agent Sessions is separate work and the
-OpenAI reference timed out. The offline validator checks the 15 supported scenarios by default;
+OpenAI reference timed out. The offline validator checks the 16 supported scenarios by default;
 `--include-probes` additionally checks the multi-agent recording and currently reports its gap.
+`history-api-boundary` records malformed or misplaced `agent.tools` declarations and rejects the Agents-only
+history tool on Responses and Conversations. Server tests replay those OpenAI requests before inference.
 Concurrent recordings require separate gateway databases and proxy ports, with one writer per output file.
 
 ```bash

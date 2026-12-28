@@ -1,7 +1,14 @@
 //! Management operations use the same project owner and error boundary as Sessions.
 
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+
 use super::{AgentSessionHandler, SessionError, SessionResult};
 use crate::storage::StorageError;
+use crate::tool::history::{HistoryHandler, HistoryProvider};
+use crate::tool::{ToolError, ToolRegistry};
+use crate::types::agent_sessions::history::tool::{HistoryAccess, HistoryAnswer, HistoryQuery};
 use crate::types::agent_sessions::history::{
     HistoryPage, HistoryPageRequest, HistoryStore, HistoryStoreDeleted, HistoryStoreParams,
 };
@@ -32,6 +39,15 @@ pub(super) fn enrollment_error(error: StorageError, tools: &[AgentTool]) -> Sess
 }
 
 impl AgentSessionHandler {
+    /// Bind model-facing history calls to the same store and admitted session as the API.
+    pub(crate) fn bind_history(
+        &self,
+        registry: &mut ToolRegistry,
+        access: &Arc<HistoryAccess>,
+    ) -> Result<(), ToolError> {
+        registry.attach_history(HistoryHandler::new(Arc::new(self.clone())), access)
+    }
+
     /// # Errors
     /// Returns a validation error or a persistence error.
     pub async fn create_store(&self, tenant: &str, request: HistoryStoreParams) -> SessionResult<HistoryStore> {
@@ -91,5 +107,20 @@ impl AgentSessionHandler {
     ) -> SessionResult<HistoryPage<SessionResource>> {
         self.retrieve_store(tenant, id).await?;
         Ok(self.store.history_members(tenant, id, page).await?)
+    }
+}
+
+impl HistoryProvider for AgentSessionHandler {
+    fn query_history(
+        &self,
+        access: Arc<HistoryAccess>,
+        query: HistoryQuery,
+    ) -> BoxFuture<'_, Result<Option<HistoryAnswer>, ToolError>> {
+        Box::pin(async move {
+            self.store
+                .query_history(&access, &query)
+                .await
+                .map_err(|_| ToolError::Execution("History is unavailable.".into()))
+        })
     }
 }

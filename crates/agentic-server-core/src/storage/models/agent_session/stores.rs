@@ -1,4 +1,4 @@
-//! Store metadata and membership use agent records; content stays in the canonical item table.
+//! Store metadata and membership use agent records; client-facing content stays in the shared item table.
 
 use super::AgentSession;
 use crate::storage::models::item::Item;

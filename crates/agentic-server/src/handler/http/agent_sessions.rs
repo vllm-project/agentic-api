@@ -86,7 +86,11 @@ fn error_response(error: SessionError) -> Response {
 async fn read<T: DeserializeOwned>(req: Request, state: &AppState) -> Result<(Parts, T), Box<Response>> {
     let (parts, body) = req.into_parts();
     let bytes = read_bytes(body, state.max_request_body_size).await.map_err(Box::new)?;
-    let mut decoder = Deserializer::from_slice(&bytes);
+    decode(&bytes).map(|value| (parts, value))
+}
+
+fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Box<Response>> {
+    let mut decoder = Deserializer::from_slice(bytes);
     let value = serde_path_to_error::deserialize(&mut decoder).map_err(|error| {
         let path = error.path().to_string();
         let message = error.inner().to_string();
@@ -117,7 +121,7 @@ async fn read<T: DeserializeOwned>(req: Request, state: &AppState) -> Result<(Pa
             SessionRequestError::invalid(error.to_string(), None).into(),
         ))
     })?;
-    Ok((parts, value))
+    Ok(value)
 }
 
 fn wire_error(path: &str, message: &str) -> Option<SessionRequestError> {
@@ -160,7 +164,9 @@ fn wire_error(path: &str, message: &str) -> Option<SessionRequestError> {
         "an object with string keys and string values"
     } else if expected.starts_with("a string") {
         "a string"
-    } else if expected.starts_with("an object") || expected.starts_with("a map") {
+    } else if path == "agent.tools" && expected.starts_with("a sequence") {
+        "an array of objects"
+    } else if expected.starts_with("an object") || expected.starts_with("a map") || expected.starts_with("struct ") {
         "an object"
     } else {
         return None;

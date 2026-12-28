@@ -1452,7 +1452,7 @@ mod tests {
                         {"type": "future_member", "opaque": true}
                     ]
                 },
-                {"type": "future_tool", "opaque": true}
+                {"type": "unknown", "opaque": true}
             ]
         }))
         .unwrap();

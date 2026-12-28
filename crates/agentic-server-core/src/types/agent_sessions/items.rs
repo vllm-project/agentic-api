@@ -142,10 +142,10 @@ impl SessionItem {
     }
 
     /// Call IDs that have a function call output among `items`.
-    pub(crate) fn answered_calls<'a>(items: impl IntoIterator<Item = &'a InOutItem>) -> HashSet<String> {
+    pub(crate) fn answered_calls<'a>(items: impl IntoIterator<Item = &'a Self>) -> HashSet<String> {
         items
             .into_iter()
-            .filter_map(|item| match item {
+            .filter_map(|item| match &item.data {
                 InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(output.call_id.clone()),
                 _ => None,
             })

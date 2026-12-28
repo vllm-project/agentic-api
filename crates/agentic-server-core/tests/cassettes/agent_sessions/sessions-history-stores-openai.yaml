@@ -3464,8 +3464,208 @@ turns:
     body:
       id: histstore_6b31e7797e308191b3d598527e534c7b
       deleted: true
-- scenario: history-membership
+- scenario: history-api-boundary
   filename: t124
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+      tools:
+      - type: history
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: boundary-session-top-level-tools
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''tools''.'
+        param: tools
+- scenario: history-api-boundary
+  filename: t125
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        settings:
+          tools:
+          - type: history
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: boundary-session-nested-settings-tools
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''agent.settings''.'
+        param: agent.settings
+- scenario: history-api-boundary
+  filename: t126
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+      - model: gpt-6-astra
+        tools:
+        - type: history
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: boundary-session-agent-array
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_type
+        message: 'Invalid type for ''agent'': expected an object, but got an array
+          instead.'
+        param: agent
+- scenario: history-api-boundary
+  filename: t127
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        tools:
+          type: history
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: boundary-session-tools-object
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_type
+        message: 'Invalid type for ''agent.tools'': expected an array of objects,
+          but got an object instead.'
+        param: agent.tools
+- scenario: history-api-boundary
+  filename: t128
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        tools:
+        - type: history
+          stores: []
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: boundary-session-history-extra-field
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''agent.tools[0].stores''.'
+        param: agent.tools[0].stores
+- scenario: history-api-boundary
+  filename: t129
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6-astra
+      input: Reply OK.
+      tools:
+      - type: history
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: boundary-responses-history
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid value: ''history''. Supported values are: ''code_interpreter'',
+          ''programmatic_tool_calling'', ''function'', ''namespace'', ''tool_search'',
+          ''file_search'', ''web_search_preview'', ''web_search_preview_2025_03_11'',
+          ''image_generation'', ''mcp'', ''custom'', ''computer'', ''computer_use_preview'',
+          ''shell'', and ''apply_patch''.'
+        type: invalid_request_error
+        param: tools[0].type
+        code: invalid_value
+- scenario: history-api-boundary
+  filename: t130
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body:
+      tools:
+      - type: history
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: boundary-conversation-history
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Unknown parameter: ''tools''.'
+        type: invalid_request_error
+        param: tools
+        code: unknown_parameter
+- scenario: history-membership
+  filename: t131
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -3489,7 +3689,7 @@ turns:
       name: Membership a
       metadata: null
 - scenario: history-membership
-  filename: t125
+  filename: t132
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -3513,7 +3713,7 @@ turns:
       name: Membership b
       metadata: null
 - scenario: history-membership
-  filename: t126
+  filename: t133
   request:
     method: POST
     path: /v1/agents/sessions
@@ -3585,7 +3785,7 @@ turns:
       usage: null
       review: none
 - scenario: history-membership
-  filename: t127
+  filename: t134
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8/items
@@ -3626,7 +3826,7 @@ turns:
       last_id: msg_4e128159946212b15a25e55b4b83530c8db458c212ba41fdec
       has_more: false
 - scenario: history-membership
-  filename: t128
+  filename: t135
   request:
     method: POST
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -3656,7 +3856,7 @@ turns:
         message: duplicate history tool
         param: null
 - scenario: history-membership
-  filename: t129
+  filename: t136
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -3722,7 +3922,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t130
+  filename: t137
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a/sessions
@@ -3792,7 +3992,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t131
+  filename: t138
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9/sessions
@@ -3815,7 +4015,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t132
+  filename: t139
   request:
     method: POST
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -3845,7 +4045,7 @@ turns:
         message: duplicate history tool
         param: null
 - scenario: history-membership
-  filename: t133
+  filename: t140
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -3911,7 +4111,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t134
+  filename: t141
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a/sessions
@@ -3981,7 +4181,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t135
+  filename: t142
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9/sessions
@@ -4004,7 +4204,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t136
+  filename: t143
   request:
     method: POST
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -4071,7 +4271,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t137
+  filename: t144
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -4135,7 +4335,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t138
+  filename: t145
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a/sessions
@@ -4203,7 +4403,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t139
+  filename: t146
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9/sessions
@@ -4226,7 +4426,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t140
+  filename: t147
   request:
     method: POST
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -4252,7 +4452,7 @@ turns:
         message: 'Unknown parameter: ''agent.instructions''.'
         param: agent.instructions
 - scenario: history-membership
-  filename: t141
+  filename: t148
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -4316,7 +4516,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t142
+  filename: t149
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a/sessions
@@ -4384,7 +4584,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t143
+  filename: t150
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9/sessions
@@ -4407,7 +4607,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t144
+  filename: t151
   request:
     method: POST
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -4478,7 +4678,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t145
+  filename: t152
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -4544,7 +4744,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t146
+  filename: t153
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a/sessions
@@ -4614,7 +4814,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t147
+  filename: t154
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9/sessions
@@ -4637,7 +4837,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t148
+  filename: t155
   request:
     method: POST
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -4708,7 +4908,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t149
+  filename: t156
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -4774,7 +4974,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t150
+  filename: t157
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a/sessions
@@ -4844,7 +5044,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t151
+  filename: t158
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9/sessions
@@ -4914,7 +5114,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t152
+  filename: t159
   request:
     method: POST
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -4942,7 +5142,7 @@ turns:
         message: History store not found in this project.
         param: agent.tools[0].store_id
 - scenario: history-membership
-  filename: t153
+  filename: t160
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -5008,7 +5208,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t154
+  filename: t161
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a/sessions
@@ -5078,7 +5278,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t155
+  filename: t162
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9/sessions
@@ -5148,7 +5348,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t156
+  filename: t163
   request:
     method: POST
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -5177,7 +5377,7 @@ turns:
         message: 'Unknown parameter: ''agent.tools[0].extra''.'
         param: agent.tools[0].extra
 - scenario: history-membership
-  filename: t157
+  filename: t164
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -5243,7 +5443,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t158
+  filename: t165
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a/sessions
@@ -5313,7 +5513,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t159
+  filename: t166
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9/sessions
@@ -5383,7 +5583,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t160
+  filename: t167
   request:
     method: POST
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -5453,7 +5653,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t161
+  filename: t168
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -5519,7 +5719,7 @@ turns:
         total_tokens: 8437
       review: none
 - scenario: history-membership
-  filename: t162
+  filename: t169
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a/sessions
@@ -5589,7 +5789,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t163
+  filename: t170
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9/sessions
@@ -5659,7 +5859,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-membership
-  filename: t164
+  filename: t171
   request:
     method: GET
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8/items
@@ -5700,7 +5900,7 @@ turns:
       last_id: msg_4e128159946212b15a25e55b4b83530c8db458c212ba41fdec
       has_more: false
 - scenario: history-membership
-  filename: t165
+  filename: t172
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_011859006b3f849d806b31e7a8da34819f8b405fcfbabba1b8
@@ -5721,7 +5921,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-membership
-  filename: t166
+  filename: t173
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e7a7a2a48191be008300ae23bce9
@@ -5741,7 +5941,7 @@ turns:
       id: histstore_6b31e7a7a2a48191be008300ae23bce9
       deleted: true
 - scenario: history-membership
-  filename: t167
+  filename: t174
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e7a682688191b46b33df63a7b99a
@@ -5761,7 +5961,7 @@ turns:
       id: histstore_6b31e7a682688191b46b33df63a7b99a
       deleted: true
 - scenario: history-retrieval
-  filename: t168
+  filename: t175
   request:
     method: POST
     path: /v1/agents/sessions
@@ -5832,7 +6032,7 @@ turns:
       usage: null
       review: none
 - scenario: history-retrieval
-  filename: t169
+  filename: t176
   request:
     method: GET
     path: /v1/agents/sessions/sess_0953712f14b9ae99806b31e7c9ccc481a0b3504d01224b199d/items
@@ -5874,7 +6074,7 @@ turns:
       last_id: msg_0766e4868fe1486e016b31e7cc71a887d290fab7aa01e79184
       has_more: false
 - scenario: history-retrieval
-  filename: t170
+  filename: t177
   request:
     method: POST
     path: /v1/agents/sessions
@@ -5948,7 +6148,7 @@ turns:
       usage: null
       review: none
 - scenario: history-retrieval
-  filename: t171
+  filename: t178
   request:
     method: GET
     path: /v1/agents/sessions/sess_0de1ecdfcd377e6d806b31e7d0edf481a193d1069140d12383/items
@@ -6044,7 +6244,7 @@ turns:
       last_id: msg_0c16710070878f57016b31e7d976dc87d280429d58b1622c4e
       has_more: false
 - scenario: history-retrieval
-  filename: t172
+  filename: t179
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7c9ccd8819195939f0b97e0b819/sessions
@@ -6114,7 +6314,7 @@ turns:
       next: zXShdInbtguqNd8sMWMzyXOsdMyIWK94P0DoXN4I5-9zZXNzXzBkZTFlY2RmY2QzNzdlNmQ4MDZiMzFlN2QwZWRmNDgxYTE5M2QxMDY5MTQwZDEyMzgz
       has_more: true
 - scenario: history-retrieval
-  filename: t173
+  filename: t180
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7c9ccd8819195939f0b97e0b819/sessions
@@ -6185,7 +6385,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-retrieval
-  filename: t174
+  filename: t181
   request:
     method: POST
     path: /v1/agents/sessions/sess_0de1ecdfcd377e6d806b31e7d0edf481a193d1069140d12383/events
@@ -6213,7 +6413,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-retrieval
-  filename: t175
+  filename: t182
   request:
     method: GET
     path: /v1/agents/sessions/sess_0de1ecdfcd377e6d806b31e7d0edf481a193d1069140d12383/items
@@ -6384,7 +6584,7 @@ turns:
       last_id: msg_0c16710070878f57016b31e7e5ae9087d28ce6288da61c1e19
       has_more: false
 - scenario: history-retrieval
-  filename: t176
+  filename: t183
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0953712f14b9ae99806b31e7c9ccc481a0b3504d01224b199d
@@ -6405,7 +6605,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-retrieval
-  filename: t177
+  filename: t184
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7c9ccd8819195939f0b97e0b819/sessions
@@ -6475,7 +6675,7 @@ turns:
       next: zXShdInbtguqNd8sMWMzyXOsdMyIWK94P0DoXN4I5-9zZXNzXzBkZTFlY2RmY2QzNzdlNmQ4MDZiMzFlN2QwZWRmNDgxYTE5M2QxMDY5MTQwZDEyMzgz
       has_more: true
 - scenario: history-retrieval
-  filename: t178
+  filename: t185
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31e7c9ccd8819195939f0b97e0b819/sessions
@@ -6499,7 +6699,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-retrieval
-  filename: t179
+  filename: t186
   request:
     method: POST
     path: /v1/agents/sessions/sess_0de1ecdfcd377e6d806b31e7d0edf481a193d1069140d12383/events
@@ -6526,7 +6726,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-retrieval
-  filename: t180
+  filename: t187
   request:
     method: GET
     path: /v1/agents/sessions/sess_0de1ecdfcd377e6d806b31e7d0edf481a193d1069140d12383/items
@@ -6745,7 +6945,7 @@ turns:
       last_id: msg_0c16710070878f57016b31e7f0d1cc87d295607bd80a8724e7
       has_more: false
 - scenario: history-retrieval
-  filename: t181
+  filename: t188
   request:
     method: POST
     path: /v1/agents/sessions
@@ -6868,7 +7068,7 @@ turns:
       usage: null
       review: none
 - scenario: history-retrieval
-  filename: t182
+  filename: t189
   request:
     method: GET
     path: /v1/agents/sessions/sess_000975e91ad5bf63806b31e7f416e0819c91e260bf8c050736
@@ -6963,7 +7163,7 @@ turns:
       usage: null
       review: none
 - scenario: history-retrieval
-  filename: t183
+  filename: t190
   request:
     method: POST
     path: /v1/agents/sessions/sess_000975e91ad5bf63806b31e7f416e0819c91e260bf8c050736/events
@@ -6988,7 +7188,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-retrieval
-  filename: t184
+  filename: t191
   request:
     method: GET
     path: /v1/agents/sessions/sess_000975e91ad5bf63806b31e7f416e0819c91e260bf8c050736
@@ -7077,7 +7277,7 @@ turns:
       usage: null
       review: none
 - scenario: history-retrieval
-  filename: t185
+  filename: t192
   request:
     method: GET
     path: /v1/agents/sessions/sess_000975e91ad5bf63806b31e7f416e0819c91e260bf8c050736/items
@@ -7279,7 +7479,7 @@ turns:
       last_id: msg_f3d57c310b334aa0015b3daf9a58ccfc04f640c88cc8294f92
       has_more: false
 - scenario: history-retrieval
-  filename: t186
+  filename: t193
   request:
     method: GET
     path: /v1/agents/sessions/sess_000975e91ad5bf63806b31e7f416e0819c91e260bf8c050736/turns
@@ -7321,7 +7521,7 @@ turns:
       last_id: turn_000975e91ad5bf63806b31e7f416f0819c87d085b777ac4948
       has_more: false
 - scenario: history-retrieval
-  filename: t187
+  filename: t194
   request:
     method: POST
     path: /v1/agents/sessions/sess_000975e91ad5bf63806b31e7f416e0819c91e260bf8c050736/events
@@ -7348,7 +7548,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-retrieval
-  filename: t188
+  filename: t195
   request:
     method: GET
     path: /v1/agents/sessions/sess_000975e91ad5bf63806b31e7f416e0819c91e260bf8c050736/items
@@ -7580,7 +7780,7 @@ turns:
       last_id: msg_f3d57c310b334aa0015b3daf9a58ccfc04f640c88cc8294f92
       has_more: false
 - scenario: history-retrieval
-  filename: t189
+  filename: t196
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_000975e91ad5bf63806b31e7f416e0819c91e260bf8c050736
@@ -7601,7 +7801,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-retrieval
-  filename: t190
+  filename: t197
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0de1ecdfcd377e6d806b31e7d0edf481a193d1069140d12383
@@ -7622,7 +7822,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-retrieval
-  filename: t191
+  filename: t198
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e7c9ccd8819195939f0b97e0b819
@@ -7642,7 +7842,7 @@ turns:
       id: histstore_6b31e7c9ccd8819195939f0b97e0b819
       deleted: true
 - scenario: history-continuation
-  filename: t192
+  filename: t199
   request:
     method: POST
     path: /v1/agents/sessions
@@ -7714,7 +7914,7 @@ turns:
       usage: null
       review: none
 - scenario: history-continuation
-  filename: t193
+  filename: t200
   request:
     method: POST
     path: /v1/agents/sessions
@@ -7786,7 +7986,7 @@ turns:
       usage: null
       review: none
 - scenario: history-continuation
-  filename: t194
+  filename: t201
   request:
     method: POST
     path: /v1/agents/sessions
@@ -7859,7 +8059,7 @@ turns:
       usage: null
       review: none
 - scenario: history-continuation
-  filename: t195
+  filename: t202
   request:
     method: GET
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2/items
@@ -7955,7 +8155,7 @@ turns:
       last_id: msg_041795fb0e93c9de016b31e978a2cc87d286c14465a5e411b2
       has_more: false
 - scenario: history-continuation
-  filename: t196
+  filename: t203
   request:
     method: POST
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2/events
@@ -7982,7 +8182,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-continuation
-  filename: t197
+  filename: t204
   request:
     method: GET
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2/items
@@ -8129,7 +8329,7 @@ turns:
       last_id: msg_041795fb0e93c9de016b31e980018487d2a8ee19b7314d934f
       has_more: false
 - scenario: history-continuation
-  filename: t198
+  filename: t205
   request:
     method: POST
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2/events
@@ -8158,7 +8358,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-continuation
-  filename: t199
+  filename: t206
   request:
     method: GET
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2/items
@@ -8427,7 +8627,7 @@ turns:
       last_id: msg_041795fb0e93c9de016b31e98f38e487d2935f1e2f1c1d1f86
       has_more: false
 - scenario: history-continuation
-  filename: t200
+  filename: t207
   request:
     method: POST
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2/events
@@ -8454,7 +8654,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-continuation
-  filename: t201
+  filename: t208
   request:
     method: GET
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2/items
@@ -8773,7 +8973,7 @@ turns:
       last_id: msg_041795fb0e93c9de016b31e9967df487d280abe46b9fef736d
       has_more: false
 - scenario: history-continuation
-  filename: t202
+  filename: t209
   request:
     method: POST
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2/events
@@ -8800,7 +9000,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-continuation
-  filename: t203
+  filename: t210
   request:
     method: GET
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2/items
@@ -9166,7 +9366,7 @@ turns:
       last_id: msg_041795fb0e93c9de016b31e99d835c87d29792b9fdb22422e0
       has_more: false
 - scenario: history-continuation
-  filename: t204
+  filename: t211
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0031f6bd51be3a91806b31e971df00819ca785424f9146c0a2
@@ -9187,7 +9387,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-continuation
-  filename: t205
+  filename: t212
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_018c9a9550ed8ed5806b31e96d89b0819fa8772b510f2d1d8d
@@ -9208,7 +9408,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-continuation
-  filename: t206
+  filename: t213
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e96d89c48191bf644a63e52a0ff3
@@ -9228,7 +9428,7 @@ turns:
       id: histstore_6b31e96d89c48191bf644a63e52a0ff3
       deleted: true
 - scenario: history-continuation
-  filename: t207
+  filename: t214
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_04d4c021ef203b38806b31e969f1a881a384e0a42d08c14564
@@ -9249,7 +9449,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-continuation
-  filename: t208
+  filename: t215
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e969f1b48191b89b2b51d742431b
@@ -9269,7 +9469,7 @@ turns:
       id: histstore_6b31e969f1b48191b89b2b51d742431b
       deleted: true
 - scenario: history-store-switch
-  filename: t209
+  filename: t216
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -9293,7 +9493,7 @@ turns:
       name: a
       metadata: null
 - scenario: history-store-switch
-  filename: t210
+  filename: t217
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -9317,7 +9517,7 @@ turns:
       name: b
       metadata: null
 - scenario: history-store-switch
-  filename: t211
+  filename: t218
   request:
     method: POST
     path: /v1/agents/sessions
@@ -9389,7 +9589,7 @@ turns:
       usage: null
       review: none
 - scenario: history-store-switch
-  filename: t212
+  filename: t219
   request:
     method: POST
     path: /v1/agents/sessions/sess_05e1d162169a56fe806b31ed43ce04819cbcccbd41dd901527
@@ -9460,7 +9660,7 @@ turns:
         total_tokens: 8435
       review: none
 - scenario: history-store-switch
-  filename: t213
+  filename: t220
   request:
     method: POST
     path: /v1/agents/sessions/sess_05e1d162169a56fe806b31ed43ce04819cbcccbd41dd901527/events
@@ -9486,7 +9686,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-store-switch
-  filename: t214
+  filename: t221
   request:
     method: POST
     path: /v1/agents/sessions/sess_05e1d162169a56fe806b31ed43ce04819cbcccbd41dd901527
@@ -9553,7 +9753,7 @@ turns:
         total_tokens: 16892
       review: none
 - scenario: history-store-switch
-  filename: t215
+  filename: t222
   request:
     method: POST
     path: /v1/agents/sessions/sess_05e1d162169a56fe806b31ed43ce04819cbcccbd41dd901527/events
@@ -9579,7 +9779,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-store-switch
-  filename: t216
+  filename: t223
   request:
     method: GET
     path: /v1/agents/sessions/sess_05e1d162169a56fe806b31ed43ce04819cbcccbd41dd901527/items
@@ -9658,7 +9858,7 @@ turns:
       last_id: msg_0e8c06ca110f126e016b31ed558cd887d29e1c5c3c0cebd521
       has_more: false
 - scenario: history-store-switch
-  filename: t217
+  filename: t224
   request:
     method: POST
     path: /v1/agents/sessions
@@ -9732,7 +9932,7 @@ turns:
       usage: null
       review: none
 - scenario: history-store-switch
-  filename: t218
+  filename: t225
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f87cbed1036ef3e806b31ed595684819d900036f455f2fce6/items
@@ -9877,7 +10077,7 @@ turns:
       last_id: msg_0f4b8512e37dd383016b31ed621e2887d2a5df8317d93f9db1
       has_more: false
 - scenario: history-store-switch
-  filename: t219
+  filename: t226
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31ed4226e88191b5ec03547fcb9494/sessions
@@ -9947,7 +10147,7 @@ turns:
       next: -1OG98BJA6BKggJwT2lq0y___TTyO0t1P0XajIoKBkJzZXNzXzBmODdjYmVkMTAzNmVmM2U4MDZiMzFlZDU5NTY4NDgxOWQ5MDAwMzZmNDU1ZjJmY2U2
       has_more: true
 - scenario: history-store-switch
-  filename: t220
+  filename: t227
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31ed4226e88191b5ec03547fcb9494/sessions
@@ -10016,7 +10216,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-store-switch
-  filename: t221
+  filename: t228
   request:
     method: POST
     path: /v1/agents/sessions
@@ -10090,7 +10290,7 @@ turns:
       usage: null
       review: none
 - scenario: history-store-switch
-  filename: t222
+  filename: t229
   request:
     method: GET
     path: /v1/agents/sessions/sess_08fcc23945630976806b31ed66308c819fb13b4be74a37c40b/items
@@ -10236,7 +10436,7 @@ turns:
       last_id: msg_0e7ecc9bd8958c4b016b31ed6e4b9887d28b0070cd3f4a33c0
       has_more: false
 - scenario: history-store-switch
-  filename: t223
+  filename: t230
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31ed4299848191a68e55fe8b5bf9f8/sessions
@@ -10306,7 +10506,7 @@ turns:
       next: kR0FMOWsKyHe39Z-eFyeXqYvZQbN6URwtyEeDvzPqi5zZXNzXzA4ZmNjMjM5NDU2MzA5NzY4MDZiMzFlZDY2MzA4YzgxOWZiMTNiNGJlNzRhMzdjNDBi
       has_more: true
 - scenario: history-store-switch
-  filename: t224
+  filename: t231
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31ed4299848191a68e55fe8b5bf9f8/sessions
@@ -10375,7 +10575,7 @@ turns:
       next: null
       has_more: false
 - scenario: history-store-switch
-  filename: t225
+  filename: t232
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_08fcc23945630976806b31ed66308c819fb13b4be74a37c40b
@@ -10396,7 +10596,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-store-switch
-  filename: t226
+  filename: t233
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0f87cbed1036ef3e806b31ed595684819d900036f455f2fce6
@@ -10417,7 +10617,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-store-switch
-  filename: t227
+  filename: t234
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_05e1d162169a56fe806b31ed43ce04819cbcccbd41dd901527
@@ -10438,7 +10638,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-store-switch
-  filename: t228
+  filename: t235
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31ed4299848191a68e55fe8b5bf9f8
@@ -10458,7 +10658,7 @@ turns:
       id: histstore_6b31ed4299848191a68e55fe8b5bf9f8
       deleted: true
 - scenario: history-store-switch
-  filename: t229
+  filename: t236
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31ed4226e88191b5ec03547fcb9494
@@ -10478,7 +10678,7 @@ turns:
       id: histstore_6b31ed4226e88191b5ec03547fcb9494
       deleted: true
 - scenario: history-delete-pending
-  filename: t230
+  filename: t237
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -10501,7 +10701,7 @@ turns:
       name: null
       metadata: null
 - scenario: history-delete-pending
-  filename: t231
+  filename: t238
   request:
     method: POST
     path: /v1/agents/sessions
@@ -10600,7 +10800,7 @@ turns:
       usage: null
       review: none
 - scenario: history-delete-pending
-  filename: t232
+  filename: t239
   request:
     method: GET
     path: /v1/agents/sessions/sess_01242120720a9813806b31ed7ad9fc819eacf516802616c0a7
@@ -10679,7 +10879,7 @@ turns:
       usage: null
       review: none
 - scenario: history-delete-pending
-  filename: t233
+  filename: t240
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31ed7a6908819188657bc29d68b1fd
@@ -10699,7 +10899,7 @@ turns:
       id: histstore_6b31ed7a6908819188657bc29d68b1fd
       deleted: true
 - scenario: history-delete-pending
-  filename: t234
+  filename: t241
   request:
     method: POST
     path: /v1/agents/sessions/sess_01242120720a9813806b31ed7ad9fc819eacf516802616c0a7/events
@@ -10724,7 +10924,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-delete-pending
-  filename: t235
+  filename: t242
   request:
     method: GET
     path: /v1/agents/sessions/sess_01242120720a9813806b31ed7ad9fc819eacf516802616c0a7
@@ -10804,7 +11004,7 @@ turns:
         total_tokens: 25810
       review: none
 - scenario: history-delete-pending
-  filename: t236
+  filename: t243
   request:
     method: GET
     path: /v1/agents/sessions/sess_01242120720a9813806b31ed7ad9fc819eacf516802616c0a7/items
@@ -10890,7 +11090,7 @@ turns:
       last_id: msg_dbf959d69cca1295642ed85487ac453bd1775242d74b17b096
       has_more: false
 - scenario: history-delete-pending
-  filename: t237
+  filename: t244
   request:
     method: GET
     path: /v1/agents/sessions/sess_01242120720a9813806b31ed7ad9fc819eacf516802616c0a7/turns
@@ -10932,7 +11132,7 @@ turns:
       last_id: turn_01242120720a9813806b31ed7ada08819eaffaefafb0cfd726
       has_more: false
 - scenario: history-delete-pending
-  filename: t238
+  filename: t245
   request:
     method: GET
     path: /v1/agents/history_stores/histstore_6b31ed7a6908819188657bc29d68b1fd
@@ -10955,7 +11155,7 @@ turns:
         message: History store not found.
         param: null
 - scenario: history-delete-pending
-  filename: t239
+  filename: t246
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_01242120720a9813806b31ed7ad9fc819eacf516802616c0a7
@@ -10976,7 +11176,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-unhappy-tools
-  filename: t240
+  filename: t247
   request:
     method: POST
     path: /v1/agents/sessions
@@ -11048,7 +11248,7 @@ turns:
       usage: null
       review: none
 - scenario: history-unhappy-tools
-  filename: t241
+  filename: t248
   request:
     method: POST
     path: /v1/agents/sessions
@@ -11120,7 +11320,7 @@ turns:
       usage: null
       review: none
 - scenario: history-unhappy-tools
-  filename: t242
+  filename: t249
   request:
     method: POST
     path: /v1/agents/sessions
@@ -11193,7 +11393,7 @@ turns:
       usage: null
       review: none
 - scenario: history-unhappy-tools
-  filename: t243
+  filename: t250
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ec7f48003d18413806b31f177c73881a2891926f129c58dd8/items
@@ -11289,7 +11489,7 @@ turns:
       last_id: msg_0af4f682799dbe42016b31f17f87c087d28a323edc7572a81a
       has_more: false
 - scenario: history-unhappy-tools
-  filename: t244
+  filename: t251
   request:
     method: POST
     path: /v1/agents/sessions/sess_0ec7f48003d18413806b31f177c73881a2891926f129c58dd8/events
@@ -11316,7 +11516,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-unhappy-tools
-  filename: t245
+  filename: t252
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ec7f48003d18413806b31f177c73881a2891926f129c58dd8/items
@@ -11459,7 +11659,7 @@ turns:
       last_id: msg_0af4f682799dbe42016b31f18786a487d29a3250ff13fc8ef2
       has_more: false
 - scenario: history-unhappy-tools
-  filename: t246
+  filename: t253
   request:
     method: POST
     path: /v1/agents/sessions/sess_0ec7f48003d18413806b31f177c73881a2891926f129c58dd8/events
@@ -11487,7 +11687,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-unhappy-tools
-  filename: t247
+  filename: t254
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ec7f48003d18413806b31f177c73881a2891926f129c58dd8/items
@@ -11680,7 +11880,7 @@ turns:
       last_id: msg_0af4f682799dbe42016b31f190b37487d2ae681e97662dab0e
       has_more: false
 - scenario: history-unhappy-tools
-  filename: t248
+  filename: t255
   request:
     method: POST
     path: /v1/agents/sessions/sess_0ec7f48003d18413806b31f177c73881a2891926f129c58dd8/events
@@ -11707,7 +11907,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-unhappy-tools
-  filename: t249
+  filename: t256
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ec7f48003d18413806b31f177c73881a2891926f129c58dd8/items
@@ -11953,7 +12153,7 @@ turns:
       last_id: msg_0af4f682799dbe42016b31f19a0c1487d291c781a11107f7ef
       has_more: false
 - scenario: history-unhappy-tools
-  filename: t250
+  filename: t257
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0ec7f48003d18413806b31f177c73881a2891926f129c58dd8
@@ -11974,7 +12174,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-unhappy-tools
-  filename: t251
+  filename: t258
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_01b3f2a88f817996806b31f173be08819ebc945f43a9da7040
@@ -11995,7 +12195,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-unhappy-tools
-  filename: t252
+  filename: t259
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31f173be188191a18bdf066086269e
@@ -12015,7 +12215,7 @@ turns:
       id: histstore_6b31f173be188191a18bdf066086269e
       deleted: true
 - scenario: history-unhappy-tools
-  filename: t253
+  filename: t260
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_03438265fbc39de9806b31f16fd0d08192b84b3985bea4f8a5
@@ -12036,7 +12236,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-unhappy-tools
-  filename: t254
+  filename: t261
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31f16fd0e4819183ae10c8eefdd819
@@ -12056,7 +12256,7 @@ turns:
       id: histstore_6b31f16fd0e4819183ae10c8eefdd819
       deleted: true
 - scenario: history-function
-  filename: t255
+  filename: t262
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -12080,7 +12280,7 @@ turns:
       name: history-function
       metadata: null
 - scenario: history-function
-  filename: t256
+  filename: t263
   request:
     method: POST
     path: /v1/agents/sessions
@@ -12178,7 +12378,7 @@ turns:
       usage: null
       review: none
 - scenario: history-function
-  filename: t257
+  filename: t264
   request:
     method: GET
     path: /v1/agents/sessions/sess_03b85da8effc87ca806b31e8245140819db57d02e06bb1eaf2
@@ -12256,7 +12456,7 @@ turns:
       usage: null
       review: none
 - scenario: history-function
-  filename: t258
+  filename: t265
   request:
     method: GET
     path: /v1/agents/sessions/sess_03b85da8effc87ca806b31e8245140819db57d02e06bb1eaf2/items
@@ -12291,7 +12491,7 @@ turns:
       last_id: msg_cd67be702db2d3a81eccb5645c98b1bddf3b81cb2525895a71
       has_more: false
 - scenario: history-function
-  filename: t259
+  filename: t266
   request:
     method: GET
     path: /v1/agents/sessions/sess_03b85da8effc87ca806b31e8245140819db57d02e06bb1eaf2/turns
@@ -12326,7 +12526,7 @@ turns:
       last_id: turn_03b85da8effc87ca806b31e8245150819d9993759e4577fbc9
       has_more: false
 - scenario: history-function
-  filename: t260
+  filename: t267
   request:
     method: POST
     path: /v1/agents/sessions/sess_03b85da8effc87ca806b31e8245140819db57d02e06bb1eaf2/events
@@ -12351,7 +12551,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-function
-  filename: t261
+  filename: t268
   request:
     method: GET
     path: /v1/agents/sessions/sess_03b85da8effc87ca806b31e8245140819db57d02e06bb1eaf2
@@ -12430,7 +12630,7 @@ turns:
         total_tokens: 35922
       review: none
 - scenario: history-function
-  filename: t262
+  filename: t269
   request:
     method: GET
     path: /v1/agents/sessions/sess_03b85da8effc87ca806b31e8245140819db57d02e06bb1eaf2/items
@@ -12527,7 +12727,7 @@ turns:
       last_id: msg_0daebfc4ff83d495016b31e82ee94887d2abc1f998c4722861
       has_more: false
 - scenario: history-function
-  filename: t263
+  filename: t270
   request:
     method: GET
     path: /v1/agents/sessions/sess_03b85da8effc87ca806b31e8245140819db57d02e06bb1eaf2/turns
@@ -12569,7 +12769,7 @@ turns:
       last_id: turn_03b85da8effc87ca806b31e8245150819d9993759e4577fbc9
       has_more: false
 - scenario: history-function
-  filename: t264
+  filename: t271
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_03b85da8effc87ca806b31e8245140819db57d02e06bb1eaf2
@@ -12590,7 +12790,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-function
-  filename: t265
+  filename: t272
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e823f4d48191969b05d1b9699d38
@@ -12610,7 +12810,7 @@ turns:
       id: histstore_6b31e823f4d48191969b05d1b9699d38
       deleted: true
 - scenario: history-function-error
-  filename: t266
+  filename: t273
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -12634,7 +12834,7 @@ turns:
       name: history-function-error
       metadata: null
 - scenario: history-function-error
-  filename: t267
+  filename: t274
   request:
     method: POST
     path: /v1/agents/sessions
@@ -12732,7 +12932,7 @@ turns:
       usage: null
       review: none
 - scenario: history-function-error
-  filename: t268
+  filename: t275
   request:
     method: GET
     path: /v1/agents/sessions/sess_0815f7026b41045d806b31e8368708819dba4aa02a0375f32a
@@ -12810,7 +13010,7 @@ turns:
       usage: null
       review: none
 - scenario: history-function-error
-  filename: t269
+  filename: t276
   request:
     method: GET
     path: /v1/agents/sessions/sess_0815f7026b41045d806b31e8368708819dba4aa02a0375f32a/items
@@ -12845,7 +13045,7 @@ turns:
       last_id: msg_8ff97b6cbdacdab00016edabba81ceb70a294964cd86723d6c
       has_more: false
 - scenario: history-function-error
-  filename: t270
+  filename: t277
   request:
     method: GET
     path: /v1/agents/sessions/sess_0815f7026b41045d806b31e8368708819dba4aa02a0375f32a/turns
@@ -12880,7 +13080,7 @@ turns:
       last_id: turn_0815f7026b41045d806b31e8368714819d85fa5ba773754f0e
       has_more: false
 - scenario: history-function-error
-  filename: t271
+  filename: t278
   request:
     method: POST
     path: /v1/agents/sessions/sess_0815f7026b41045d806b31e8368708819dba4aa02a0375f32a/events
@@ -12905,7 +13105,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-function-error
-  filename: t272
+  filename: t279
   request:
     method: GET
     path: /v1/agents/sessions/sess_0815f7026b41045d806b31e8368708819dba4aa02a0375f32a
@@ -12977,7 +13177,7 @@ turns:
       usage: null
       review: none
 - scenario: history-function-error
-  filename: t273
+  filename: t280
   request:
     method: GET
     path: /v1/agents/sessions/sess_0815f7026b41045d806b31e8368708819dba4aa02a0375f32a/items
@@ -13066,7 +13266,7 @@ turns:
       last_id: msg_0139c1d48ea30c34016b31e83f6d0c87d29a3742992b038054
       has_more: false
 - scenario: history-function-error
-  filename: t274
+  filename: t281
   request:
     method: GET
     path: /v1/agents/sessions/sess_0815f7026b41045d806b31e8368708819dba4aa02a0375f32a/turns
@@ -13108,7 +13308,7 @@ turns:
       last_id: turn_0815f7026b41045d806b31e8368714819d85fa5ba773754f0e
       has_more: false
 - scenario: history-function-error
-  filename: t275
+  filename: t282
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0815f7026b41045d806b31e8368708819dba4aa02a0375f32a
@@ -13129,7 +13329,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-function-error
-  filename: t276
+  filename: t283
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e83626788191b8d253843242a82d
@@ -13149,7 +13349,7 @@ turns:
       id: histstore_6b31e83626788191b8d253843242a82d
       deleted: true
 - scenario: history-function-cancel
-  filename: t277
+  filename: t284
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -13173,7 +13373,7 @@ turns:
       name: history-function-cancel
       metadata: null
 - scenario: history-function-cancel
-  filename: t278
+  filename: t285
   request:
     method: POST
     path: /v1/agents/sessions
@@ -13271,7 +13471,7 @@ turns:
       usage: null
       review: none
 - scenario: history-function-cancel
-  filename: t279
+  filename: t286
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745
@@ -13349,7 +13549,7 @@ turns:
       usage: null
       review: none
 - scenario: history-function-cancel
-  filename: t280
+  filename: t287
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745/items
@@ -13384,7 +13584,7 @@ turns:
       last_id: msg_057bcba23ac2dfe938d63b5a3c9d8a1eaf252c3a0700203381
       has_more: false
 - scenario: history-function-cancel
-  filename: t281
+  filename: t288
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745/turns
@@ -13419,7 +13619,7 @@ turns:
       last_id: turn_0a2421eb899f1fa7806b31ea5d1870819fbf107ed1ef425040
       has_more: false
 - scenario: history-function-cancel
-  filename: t282
+  filename: t289
   request:
     method: POST
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745/events
@@ -13440,7 +13640,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-function-cancel
-  filename: t283
+  filename: t290
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745/items
@@ -13510,7 +13710,7 @@ turns:
       last_id: exec_7c73c53475c41fafd6ee0a12def70b9bdc9d865314b689df6b
       has_more: false
 - scenario: history-function-cancel
-  filename: t284
+  filename: t291
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745/turns
@@ -13552,7 +13752,7 @@ turns:
       last_id: turn_0a2421eb899f1fa7806b31ea5d1870819fbf107ed1ef425040
       has_more: false
 - scenario: history-function-cancel
-  filename: t285
+  filename: t292
   request:
     method: POST
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745/events
@@ -13578,7 +13778,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-function-cancel
-  filename: t286
+  filename: t293
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745
@@ -13657,7 +13857,7 @@ turns:
         total_tokens: 25903
       review: none
 - scenario: history-function-cancel
-  filename: t287
+  filename: t294
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745/items
@@ -13745,7 +13945,7 @@ turns:
       last_id: msg_0cf2878d836a7ae9016b31ea6a95bc87d2aa9e899d4d094b67
       has_more: false
 - scenario: history-function-cancel
-  filename: t288
+  filename: t295
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745/turns
@@ -13806,7 +14006,7 @@ turns:
       last_id: turn_0a2421eb899f1fa7806b31ea5d1870819fbf107ed1ef425040
       has_more: false
 - scenario: history-function-cancel
-  filename: t289
+  filename: t296
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0a2421eb899f1fa7806b31ea5d1860819fb4950759d7664745
@@ -13827,7 +14027,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-function-cancel
-  filename: t290
+  filename: t297
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31ea5cb350819196aaff2e17c590b3
@@ -13847,7 +14047,7 @@ turns:
       id: histstore_6b31ea5cb350819196aaff2e17c590b3
       deleted: true
 - scenario: history-stream
-  filename: t291
+  filename: t298
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -13871,7 +14071,7 @@ turns:
       name: history-stream
       metadata: null
 - scenario: history-stream
-  filename: t292
+  filename: t299
   request:
     method: POST
     path: /v1/agents/sessions
@@ -14219,7 +14419,7 @@ turns:
 
       '
 - scenario: history-stream
-  filename: t293
+  filename: t300
   request:
     method: POST
     path: /v1/agents/sessions/sess_0eacce869ad0f221806b31e85a21e4819eb51d5bd6b972b453/events
@@ -14244,7 +14444,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-stream
-  filename: t294
+  filename: t301
   request:
     method: GET
     path: /v1/agents/sessions/sess_0eacce869ad0f221806b31e85a21e4819eb51d5bd6b972b453/items
@@ -14337,7 +14537,7 @@ turns:
       last_id: msg_093483a439a7b1dd016b31e861452c87d29a681da44414036a
       has_more: false
 - scenario: history-stream
-  filename: t295
+  filename: t302
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0eacce869ad0f221806b31e85a21e4819eb51d5bd6b972b453
@@ -14358,7 +14558,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-stream
-  filename: t296
+  filename: t303
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e859740c8191b01ec582af8dcb4f
@@ -14378,7 +14578,7 @@ turns:
       id: histstore_6b31e859740c8191b01ec582af8dcb4f
       deleted: true
 - scenario: history-tool-search
-  filename: t297
+  filename: t304
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -14402,7 +14602,7 @@ turns:
       name: history-tool-search
       metadata: null
 - scenario: history-tool-search
-  filename: t298
+  filename: t305
   request:
     method: POST
     path: /v1/agents/sessions
@@ -14502,7 +14702,7 @@ turns:
       usage: null
       review: none
 - scenario: history-tool-search
-  filename: t299
+  filename: t306
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f0675f9e3ccf07a806b31e866e868819eb57a241173ed32c7
@@ -14580,7 +14780,7 @@ turns:
       usage: null
       review: none
 - scenario: history-tool-search
-  filename: t300
+  filename: t307
   request:
     method: POST
     path: /v1/agents/sessions/sess_0f0675f9e3ccf07a806b31e866e868819eb57a241173ed32c7/events
@@ -14605,7 +14805,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-tool-search
-  filename: t301
+  filename: t308
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f0675f9e3ccf07a806b31e866e868819eb57a241173ed32c7
@@ -14677,7 +14877,7 @@ turns:
       usage: null
       review: none
 - scenario: history-tool-search
-  filename: t302
+  filename: t309
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f0675f9e3ccf07a806b31e866e868819eb57a241173ed32c7/items
@@ -14778,7 +14978,7 @@ turns:
       last_id: msg_774c80ba04546e0d0652aea924597abfc5b77471e7f97ba403
       has_more: false
 - scenario: history-tool-search
-  filename: t303
+  filename: t310
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f0675f9e3ccf07a806b31e866e868819eb57a241173ed32c7/turns
@@ -14820,7 +15020,7 @@ turns:
       last_id: turn_0f0675f9e3ccf07a806b31e866e874819e866a4835949c4dd4
       has_more: false
 - scenario: history-tool-search
-  filename: t304
+  filename: t311
   request:
     method: POST
     path: /v1/agents/sessions/sess_0f0675f9e3ccf07a806b31e866e868819eb57a241173ed32c7/events
@@ -14847,7 +15047,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: history-tool-search
-  filename: t305
+  filename: t312
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f0675f9e3ccf07a806b31e866e868819eb57a241173ed32c7/items
@@ -14969,7 +15169,7 @@ turns:
       last_id: msg_774c80ba04546e0d0652aea924597abfc5b77471e7f97ba403
       has_more: false
 - scenario: history-tool-search
-  filename: t306
+  filename: t313
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0f0675f9e3ccf07a806b31e866e868819eb57a241173ed32c7
@@ -14990,7 +15190,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-tool-search
-  filename: t307
+  filename: t314
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e8667954819199a66ed05d19328c
@@ -15010,7 +15210,7 @@ turns:
       id: histstore_6b31e8667954819199a66ed05d19328c
       deleted: true
 - scenario: history-custom
-  filename: t308
+  filename: t315
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -15034,7 +15234,7 @@ turns:
       name: history-custom
       metadata: null
 - scenario: history-custom
-  filename: t309
+  filename: t316
   request:
     method: POST
     path: /v1/agents/sessions
@@ -15078,7 +15278,7 @@ turns:
           ''automations'', ''memory'', and ''history''.'
         param: agent.tools[1].type
 - scenario: history-custom
-  filename: t310
+  filename: t317
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e88006e08191a1a15e335a950a34
@@ -15098,7 +15298,7 @@ turns:
       id: histstore_6b31e88006e08191a1a15e335a950a34
       deleted: true
 - scenario: history-mcp-error
-  filename: t311
+  filename: t318
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -15122,7 +15322,7 @@ turns:
       name: history-mcp-error
       metadata: null
 - scenario: history-mcp-error
-  filename: t312
+  filename: t319
   request:
     method: POST
     path: /v1/agents/sessions
@@ -15214,7 +15414,7 @@ turns:
       usage: null
       review: none
 - scenario: history-mcp-error
-  filename: t313
+  filename: t320
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
@@ -15284,7 +15484,7 @@ turns:
       usage: null
       review: none
 - scenario: history-mcp-error
-  filename: t314
+  filename: t321
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/items
@@ -15307,7 +15507,7 @@ turns:
       last_id: null
       has_more: false
 - scenario: history-mcp-error
-  filename: t315
+  filename: t322
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/turns
@@ -15344,7 +15544,7 @@ turns:
       last_id: turn_0a869714684bcdac806b31fdab3eec81a089f1ac251ac22505
       has_more: false
 - scenario: history-mcp-error
-  filename: t316
+  filename: t323
   request:
     method: POST
     path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/events
@@ -15375,7 +15575,7 @@ turns:
         message: This session has failed and cannot accept new events.
         param: null
 - scenario: history-mcp-error
-  filename: t317
+  filename: t324
   request:
     method: POST
     path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
@@ -15435,7 +15635,7 @@ turns:
       usage: null
       review: none
 - scenario: history-mcp-error
-  filename: t318
+  filename: t325
   request:
     method: POST
     path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/events
@@ -15466,7 +15666,7 @@ turns:
         message: This session has failed and cannot accept new events.
         param: null
 - scenario: history-mcp-error
-  filename: t319
+  filename: t326
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/items
@@ -15489,7 +15689,7 @@ turns:
       last_id: null
       has_more: false
 - scenario: history-mcp-error
-  filename: t320
+  filename: t327
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
@@ -15510,7 +15710,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: history-mcp-error
-  filename: t321
+  filename: t328
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31fdaadf8c8191abd822829425b116
@@ -15531,7 +15731,7 @@ turns:
       deleted: true
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t322
+  filename: t329
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -15555,7 +15755,7 @@ turns:
       metadata: null
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t323
+  filename: t330
   request:
     method: POST
     path: /v1/agents/sessions
@@ -15630,7 +15830,7 @@ turns:
       review: none
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t324
+  filename: t331
   request:
     method: GET
     path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
@@ -15690,7 +15890,7 @@ turns:
       review: none
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t325
+  filename: t332
   request:
     method: GET
     path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e/turns
@@ -15726,7 +15926,7 @@ turns:
       has_more: false
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t326
+  filename: t333
   request:
     method: GET
     path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e/items
@@ -15789,7 +15989,7 @@ turns:
       has_more: false
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t327
+  filename: t334
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
@@ -15811,7 +16011,7 @@ turns:
       deleted: true
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t328
+  filename: t335
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e88a2edc8191ac2322de698db229

@@ -4,6 +4,49 @@ use super::*;
 const STORES: &str = "/v1/agents/history_stores";
 
 #[tokio::test]
+async fn history_declaration_api_boundaries_match_openai_before_inference() {
+    let model = MockServer::start_deque(Vec::new()).await;
+    let (state, _directory) = stored_state(model.url()).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let capture: Value = serde_yaml::from_str(include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-history-stores-openai.yaml"
+    ))
+    .unwrap();
+    let mut count = 0;
+    for turn in capture["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|turn| turn["scenario"] == "history-api-boundary")
+    {
+        let path = turn["request"]["path"].as_str().unwrap();
+        let response = client
+            .post(format!("{url}{path}"))
+            .json(&turn["request"]["body"])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            u64::from(response.status().as_u16()),
+            turn["response"]["status_code"].as_u64().unwrap(),
+            "{path}"
+        );
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            turn["response"]["body"],
+            "{path}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 7);
+    assert!(model.request_bodies().await.is_empty());
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
 async fn failed_sessions_reject_events_after_settings_changes_without_queuing_input() {
     let model = MockServer::start_deque(Vec::new()).await;
     let (state, directory) = stored_state(model.url()).await;
@@ -97,6 +140,30 @@ async fn history_store_http_contract() {
     let id = store["id"].as_str().unwrap();
     assert!(id.starts_with("histstore_"));
     let path = format!("{stores}/{id}");
+    let capture: Value = serde_yaml::from_str(include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-history-stores-openai.yaml"
+    ))
+    .unwrap();
+    for turn in capture["turns"].as_array().unwrap().iter().filter(|turn| {
+        let step = turn["request"]["headers"]["x-run-id"].as_str().unwrap_or_default();
+        turn["scenario"] == "history-validation"
+            && turn["response"]["status_code"] == 400
+            && (step.starts_with("validation-create-") || step.starts_with("validation-update-"))
+    }) {
+        let step = turn["request"]["headers"]["x-run-id"].as_str().unwrap();
+        let target = if step.starts_with("validation-create-") {
+            &stores
+        } else {
+            &path
+        };
+        let response = client.post(target).json(&turn["request"]["body"]).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{step}");
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            turn["response"]["body"],
+            "{step}"
+        );
+    }
     let updated = read_json(client.post(&path).json(&json!({"metadata":{"region":"EU"}}))).await;
     assert_eq!(updated["name"], "Trips");
     assert_eq!(updated["metadata"], json!({"region":"EU"}));
@@ -145,7 +212,7 @@ async fn history_store_http_contract() {
 }
 
 #[test]
-fn history_shares_the_responses_tool_declarations_but_keeps_access_private() {
+fn history_requires_admission_before_becoming_a_model_tool() {
     let mut body = json!({"agent":{"model":"test-model","tools":[
         {"type":"history","store_id":"histstore_private"},
         {"type":"function","name":"get_weather","description":"Get weather.","parameters":{"type":"object"}},
@@ -156,15 +223,9 @@ fn history_shares_the_responses_tool_declarations_but_keeps_access_private() {
     let request = RequestPayload::try_from(session).unwrap();
     let tools = serde_json::to_value(&request.tools).unwrap();
     let tools = tools.as_array().unwrap();
-    for name in ["history.search", "history.list", "history.read", "get_weather"] {
-        assert_eq!(
-            tools
-                .iter()
-                .filter(|tool| tool["type"] == "function" && tool["name"] == name)
-                .count(),
-            1
-        );
-    }
+    assert_eq!(tools.len(), 3);
+    assert_eq!(tools[0]["name"], "get_weather");
+    assert!(request.history_access.is_none());
     for kind in ["web_search_preview", "mcp"] {
         assert!(tools.iter().any(|tool| tool["type"] == kind));
     }
@@ -241,6 +302,28 @@ async fn history_web_and_mcp_finish_in_the_turn_while_only_the_client_function_w
     assert_stored_session_items(directory.path(), id, data).await;
     let requests = model.request_bodies().await;
     assert_eq!(requests.len(), 5);
+    for request in &requests {
+        let tools = request["tools"].as_array().unwrap();
+        for name in [
+            "history.search",
+            "history.list",
+            "history.read",
+            "web_search",
+            "mcp__stub__forecast",
+            "get_weather",
+        ] {
+            assert_eq!(
+                tools
+                    .iter()
+                    .filter(|tool| tool["type"] == "function" && tool["name"] == name)
+                    .count(),
+                1
+            );
+        }
+        assert!(request.get("history_access").is_none());
+        assert!(!request["tools"].to_string().contains("histstore_"));
+        assert!(tools.iter().all(|tool| tool["type"] == "function"));
+    }
     assert!(requests[2]["input"].to_string().contains("private search result"));
     exec.agent_sessions.shutdown().await;
     server.abort();

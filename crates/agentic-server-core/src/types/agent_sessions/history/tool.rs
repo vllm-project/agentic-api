@@ -2,14 +2,11 @@
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::AgentTool;
-use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::agent_sessions::{SessionItem, SessionTurnIdentity};
 use crate::types::io::{InOutItem, InputContent, InputItem, InputMessageContent, ItemLimit, OutputItem};
-use crate::types::tools::{FunctionToolParam, NonEmptyToolName};
 use crate::utils::common::deserialize_from_str;
 
 #[derive(Clone, Debug)]
@@ -52,39 +49,6 @@ impl HistoryOperation {
             Self::List => "history.list",
             Self::Read => "history.read",
         }
-    }
-
-    pub(crate) fn declaration(self) -> Result<FunctionToolParam, SessionRequestError> {
-        let name = NonEmptyToolName::try_from(self.name())
-            .map_err(|_| SessionRequestError::invalid("Invalid history operation.", Some("agent.tools")))?;
-        let (description, properties, required) = match self {
-            Self::Search => (
-                "Search messages in attached sessions. Optionally restrict to a session ID.",
-                json!({"query":{"type":"string","minLength":1},"session_id":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}}),
-                vec!["query"],
-            ),
-            Self::List => (
-                "List message references and snippets in a session. Continue using next_cursor.",
-                json!({"session_id":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}}),
-                vec!["session_id"],
-            ),
-            Self::Read => (
-                "Read the original message using the exact reference from history.search or history.list.",
-                json!({"ref":{"type":"object","properties":{"session_id":{"type":"string"},"turn_id":{"type":"string"},"item_id":{"type":"string"}},"required":["session_id","turn_id","item_id"],"additionalProperties":false},"offset":{"type":"integer","minimum":0},"limit_chars":{"type":"integer","minimum":1}}),
-                vec!["ref"],
-            ),
-        };
-        Ok(FunctionToolParam {
-            name,
-            description: Some(description.into()),
-            parameters: Some(
-                json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}),
-            ),
-            strict: None,
-            defer_loading: Some(false),
-            async_execution: Some(false),
-            extra: HashMap::new(),
-        })
     }
 
     pub(crate) fn parse(self, arguments: &str) -> Result<HistoryQuery, &'static str> {

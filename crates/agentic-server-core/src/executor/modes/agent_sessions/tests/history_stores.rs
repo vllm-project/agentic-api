@@ -9,7 +9,7 @@ async fn sqlite_history_store_contract() {
 }
 
 #[tokio::test]
-async fn history_search_declares_and_follows_its_cursor() {
+async fn history_search_follows_its_cursor() {
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
     let handler = AgentSessionHandler::new(AgentStore::new(pool));
     let store = handler
@@ -24,11 +24,6 @@ async fn history_search_declares_and_follows_its_cursor() {
         let item = SessionItem::from_message(message, &turn.id).unwrap();
         handler.store.create_items("owner", &turn, &[item]).await.unwrap();
     }
-    let declaration = HistoryOperation::Search.declaration().unwrap();
-    assert_eq!(
-        declaration.parameters.unwrap()["properties"]["cursor"]["type"],
-        "string"
-    );
     let access = HistoryAccess {
         tenant: "owner".into(),
         session: session.id,

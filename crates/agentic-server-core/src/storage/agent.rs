@@ -1,4 +1,4 @@
-//! Typed persistence for managed sessions. Only the session mode calls this store.
+//! Typed persistence for Agents sessions and history stores. Only the Agents mode calls this store.
 
 mod history;
 mod input;
@@ -22,6 +22,7 @@ use crate::types::agent_sessions::{SessionItem, SessionResource, SessionStatus, 
 use crate::types::io::InOutItem;
 use crate::utils::common::utcnow_str;
 
+/// Agents storage service, sharing the item store for session history and rehydration.
 #[derive(Clone, Debug)]
 pub struct AgentStore {
     pool: Option<Arc<DbPool>>,
@@ -258,7 +259,7 @@ impl AgentStore {
             .iter()
             .map(SessionItem::try_from)
             .collect::<StoreResult<Vec<_>>>()?;
-        let answered = SessionItem::answered_calls(items.iter().map(|item| &item.data));
+        let answered = SessionItem::answered_calls(&items);
         for (row, item) in rows.iter().zip(&items) {
             if !item.failed && item.is_unanswered_call(&answered) {
                 let mut metadata = SessionItemMetadata::try_from(row.metadata.as_str())?;

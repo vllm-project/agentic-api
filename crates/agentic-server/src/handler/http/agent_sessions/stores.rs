@@ -5,13 +5,14 @@ use agentic_core::executor::modes::agent_sessions::SessionResult;
 use agentic_core::types::agent_sessions::SessionResource;
 #[cfg(feature = "openapi")]
 use agentic_core::types::agent_sessions::history::{HistoryPage, HistoryStore, HistoryStoreDeleted};
-use agentic_core::types::agent_sessions::history::{HistoryPageRequest, HistoryStoreParams, HistoryStoreRequest};
+use agentic_core::types::agent_sessions::history::{HistoryPageRequest, HistoryStoreParams};
 use axum::Json;
 use axum::extract::{Path, RawQuery, Request, State};
+use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::{error_response, owner, read};
+use super::{decode, error_response, owner, read_bytes};
 use crate::app::AppState;
 
 fn response<T: Serialize>(result: SessionResult<T>) -> Response {
@@ -21,11 +22,35 @@ fn response<T: Serialize>(result: SessionResult<T>) -> Response {
     }
 }
 
+/// Store endpoints accept these empty root values as `{}`; field decoding still uses the shared typed decoder.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum EmptyBody {
+    Null(()),
+    Array([(); 0]),
+    Text(String),
+}
+
+async fn read_params(req: Request, state: &AppState) -> Result<(Parts, HistoryStoreParams), Box<Response>> {
+    let (parts, body) = req.into_parts();
+    let bytes = read_bytes(body, state.max_request_body_size).await.map_err(Box::new)?;
+    let empty = serde_json::from_slice::<EmptyBody>(&bytes).is_ok_and(|body| match body {
+        EmptyBody::Null(()) | EmptyBody::Array([]) => true,
+        EmptyBody::Text(text) => text.is_empty(),
+    });
+    let params = if empty {
+        HistoryStoreParams::default()
+    } else {
+        decode(&bytes)?
+    };
+    Ok((parts, params))
+}
+
 #[cfg_attr(feature = "openapi", utoipa::path(post, path = "/v1/agents/history_stores", tag = "History stores",
     request_body = HistoryStoreParams, responses((status = 200, description = "Create a history store.", body = HistoryStore)), security(("bearer_auth" = []))
 ))]
 pub(crate) async fn create_history_store(State(state): State<AppState>, req: Request) -> Response {
-    let (parts, params) = match read::<HistoryStoreRequest>(req, &state).await {
+    let (parts, params) = match read_params(req, &state).await {
         Ok(value) => value,
         Err(error) => return *error,
     };
@@ -33,7 +58,7 @@ pub(crate) async fn create_history_store(State(state): State<AppState>, req: Req
         state
             .exec_ctx
             .agent_sessions
-            .create_store(&owner(&parts.extensions), params.0)
+            .create_store(&owner(&parts.extensions), params)
             .await,
     )
 }
@@ -87,7 +112,7 @@ pub(crate) async fn update_history_store(
     Path(id): Path<String>,
     req: Request,
 ) -> Response {
-    let (parts, params) = match read::<HistoryStoreRequest>(req, &state).await {
+    let (parts, params) = match read_params(req, &state).await {
         Ok(value) => value,
         Err(error) => return *error,
     };
@@ -95,7 +120,7 @@ pub(crate) async fn update_history_store(
         state
             .exec_ctx
             .agent_sessions
-            .update_store(&owner(&parts.extensions), &id, params.0)
+            .update_store(&owner(&parts.extensions), &id, params)
             .await,
     )
 }

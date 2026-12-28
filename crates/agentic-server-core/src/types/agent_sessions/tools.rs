@@ -177,23 +177,11 @@ impl AgentTool {
         Ok(())
     }
 
-    pub(super) fn responses(tools: &[Self]) -> Result<Vec<ResponsesTool>, SessionRequestError> {
-        let mut declarations = Vec::with_capacity(tools.len());
-        let mut history = false;
-        for tool in tools {
-            if let Some(declaration) = tool.single_declaration() {
-                declarations.push(declaration);
-            } else if !history {
-                for operation in HistoryOperation::ALL {
-                    declarations.push(ResponsesTool::Function(operation.declaration()?));
-                }
-                history = true;
-            }
-        }
-        Ok(declarations)
+    pub(super) fn responses(tools: &[Self]) -> Vec<ResponsesTool> {
+        tools.iter().filter_map(Self::single_declaration).collect()
     }
 
-    /// History expands into several functions once per request, even when stores overlap.
+    /// History is admitted separately and normalized through the shared tool declaration path.
     fn single_declaration(&self) -> Option<ResponsesTool> {
         Some(match self {
             Self::History(_) => return None,

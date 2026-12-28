@@ -27,6 +27,7 @@ use super::shell::insert_shell_entry;
 use super::web_fetch::insert_web_fetch_entry;
 use super::web_search::insert_web_search_entry;
 use super::{CodexNamespaceHandler, McpHandler, NamespaceMap, ToolError, ToolOutput};
+use history::insert_history_entries;
 use hosted_search::insert_tool_search_entry;
 
 use crate::types::io::ResponsesInput;
@@ -365,6 +366,7 @@ impl ToolRegistry {
                 }
                 ToolDeclaration::WebFetch(p) => insert_web_fetch_binding(&mut entries, executors, p)?,
                 ToolDeclaration::FileSearch(p) => file_search::insert_file_search_binding(&mut entries, executors, p)?,
+                ToolDeclaration::History(_) => insert_unique_tool_entries(&mut entries, insert_history_entries)?,
                 ToolDeclaration::CodeInterpreter(param) => {
                     insert_code_interpreter_entry(&mut entries, executors, param)?;
                 }
@@ -750,7 +752,7 @@ mod tests {
                 "tools": [{"type": "function", "name": "run"}]
             },
             {"type": "custom", "name": "freeform"},
-            {"type": "future_tool", "opaque": true}
+            {"type": "unknown", "opaque": true}
         ]))
         .expect("mixed tool declarations")
         .into_iter()

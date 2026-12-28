@@ -1,8 +1,6 @@
 //! Project-owned history stores and their candidate-based pagination.
 
-mod request;
 pub(crate) mod tool;
-pub use request::HistoryStoreRequest;
 pub use tool::HistoryAccess;
 
 use super::tools::AgentTool;

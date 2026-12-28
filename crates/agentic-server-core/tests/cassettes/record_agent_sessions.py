@@ -30,7 +30,7 @@ GROUPS = {
     "tools": ("tools", "tools-stream", "tool-error", "tools-cancel", "tools-validation", "tools-reconnect", "responses-tools", "web-search", "mcp"),
     "validation": ("validation",),
     "requires-action": ("tools-message",),
-    "history-stores": ("history-stores", "history-validation", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
+    "history-stores": ("history-stores", "history-validation", "history-api-boundary", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -779,6 +779,24 @@ def history_stores(client, direct, model, _stream=False):
         send(client, "retained-turns", "GET", session_path + "/turns").raise_for_status()
 
 
+def history_api_boundary(client, _direct, model):
+    """Observe the API and nesting boundaries of the Agents-only history declaration."""
+    history = {"type": "history"}
+    cases = (
+        ("session-top-level-tools", PATH, {"agent": {"model": model}, "tools": [history]}),
+        ("session-nested-settings-tools", PATH, {"agent": {"model": model, "settings": {"tools": [history]}}}),
+        ("session-agent-array", PATH, {"agent": [{"model": model, "tools": [history]}]}),
+        ("session-tools-object", PATH, {"agent": {"model": model, "tools": history}}),
+        ("session-history-extra-field", PATH, {"agent": {"model": model, "tools": [{**history, "stores": []}]}}),
+        ("responses-history", "/v1/responses", {"model": model, "input": "Reply OK.", "tools": [history]}),
+        ("conversation-history", "/v1/conversations", {"tools": [history]}),
+    )
+    for label, path, body in cases:
+        response = send(client, "boundary-" + label, "POST", path, json=body)
+        if response.is_success:
+            send(client, "boundary-cleanup-" + label, "DELETE", f"{path}/{response.json()['id']}").raise_for_status()
+
+
 def history_validation(client, _direct, _model, _stream=False):
     """Capture accepted values and complete error envelopes without predicting either."""
     with ExitStack() as cleanup:
@@ -1131,6 +1149,7 @@ def run_history_scenario(name, client, direct, model):
         return history_tools(client, direct, model, name)
     scenarios = {
         "history-stores": history_stores, "history-validation": history_validation,
+        "history-api-boundary": history_api_boundary,
         "history-membership": history_membership, "history-retrieval": history_retrieval,
         "history-continuation": history_continuation, "history-store-switch": history_store_switch,
         "history-delete-pending": history_delete_pending, "history-multi-agent": history_multi_agent,

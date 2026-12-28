@@ -27,7 +27,7 @@ use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::telemetry::metrics::Stage;
 use crate::executor::telemetry::stages::inference_round;
 use crate::executor::upstream::{fetch_blocking_payload, fetch_stream_payload};
-use crate::tool::{ToolRegistry, record_discovered_mcp_tools, responses_declarations};
+use crate::tool::{ToolRegistry, record_discovered_mcp_tools};
 use crate::types::io::{InputItem, OutputItem, ResponseUsage, ResponsesInput};
 use crate::types::request_response::ResponsePayload;
 
@@ -72,13 +72,12 @@ pub(super) async fn build_tool_registry(
         .as_ref()
         .is_some_and(|include| include.iter().any(|field| field == "file_search_call.results"));
     let history = history.unwrap_or(&agent.request.enriched_request.input);
-    let mut registry: ToolRegistry = match agent.request.enriched_request.tools.as_mut() {
-        Some(tools) => {
+    let mut registry: ToolRegistry = match agent.request.enriched_request.tool_declarations() {
+        Some(mut declarations) => {
             // The Responses adapter boundary: the registry is built from the
             // converted declarations, and what MCP discovery recorded on them
             // is written back into the request's wire tools so the discovered
             // tools go upstream and are stored with the request.
-            let mut declarations = responses_declarations(tools);
             let policy = exec_ctx.gateway_scheduler_policy.clone();
             let registry = ToolRegistry::build_with_handlers_guarded(
                 &mut declarations,
@@ -88,7 +87,9 @@ pub(super) async fn build_tool_registry(
                 move || policy.acquire_materialization_permit(),
             )
             .await?;
-            record_discovered_mcp_tools(declarations, tools);
+            if let Some(tools) = &mut agent.request.enriched_request.tools {
+                record_discovered_mcp_tools(declarations, tools);
+            }
             registry
         }
         None => ToolRegistry::default(),

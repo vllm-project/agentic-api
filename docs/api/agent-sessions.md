@@ -104,13 +104,16 @@ the shared MCP discovery/execution path, preserves the structured MCP result, an
 supports `connection_origin: "service"` with an unauthenticated transport.
 `tool_search` uses the shared registry to discover deferred functions. Mixed requests
 can use web search, MCP, client functions and history through the same execution loop.
+The `history` declaration is accepted only in `agent.tools` on Agents requests. It is rejected
+by Responses and Conversations. Admitted history tools become function definitions at the shared
+inference boundary; their store IDs and access grants are never included in those definitions.
 Asynchronous functions, inline MCP credentials, vault credentials, cached search,
 saved agents, multi-agent configuration, budgets, and execution environments are not
 enabled by this first implementation. Requests that enable these capabilities receive validation errors.
 
 ## Execution and deployment
 
-Sessions reuse Responses rehydration, inference, tools, and canonical item storage.
+Sessions reuse Responses rehydration, inference, tools, and shared item storage.
 The shared `items` table carries session, turn, and agent identifiers. Session and turn
 tables hold typed lifecycle fields; checkpoints are reconstructed in memory from items
 and typed execution metadata. Completed turn state and public-history visibility commit together.

@@ -659,6 +659,11 @@ and session settings change in one transaction; removing or switching tools pres
 Each turn records whether history was enabled at admission. History search/list/read queries the
 existing published user and assistant items from those turns, with tenant and live-resource checks.
 Deleting a store removes access through that store but leaves session items intact.
+The history API uses `AgentSessionHandler` in `executor/modes/agent_sessions/stores`.
+The model-facing `HistoryHandler`, function schemas, and `HistoryProvider` interface live in `tool/history`.
+`AgentSessionHandler` implements the query interface and binds the authenticated access grant;
+both API and tool queries reach the same `AgentStore`. The tool handler imports no executor
+or storage implementation, and the mode remains the only caller of the session store.
 
 Future memory support belongs behind the same `AgentStore` boundary. Memory notes are mutable
 resources, not reconstructed chat transcripts; their typed content and ownership will extend the

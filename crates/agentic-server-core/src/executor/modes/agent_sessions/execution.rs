@@ -103,9 +103,15 @@ impl AgentSessionHandler {
             if let Some(usage) = response.usage {
                 turn.usage = Some(turn.usage.unwrap_or_default().saturating_add(usage));
             }
+            // Scheduling uses published history: hosted function calls already have answers and need no client action.
+            let items = self.store.items(id, true).await?;
+            let answered = SessionItem::answered_calls(items.iter().map(|record| &record.item));
             let mut failed_calls = false;
             for output in response.output {
                 if let Some(item) = SessionItem::from_output(output, &turn.id)? {
+                    if !item.is_unanswered_call(&answered) {
+                        continue;
+                    }
                     match item.required_action() {
                         Some(action) => session.required_actions.push(action),
                         None => failed_calls |= item.failed,

@@ -371,4 +371,5 @@ if __name__ == "__main__":
         verify_pair(args.directory, include_probes=args.include_probes)
     except (KeyError, ValueError, TypeError, StopIteration) as error:
         parser.error(f"History contract not verified: {error}")
-    print("History contracts match" if args.include_probes else "All 15 supported history scenarios match; multi-agent probe is separate work")
+    count = len(GROUPS["history-stores"]) - 1
+    print("History contracts match" if args.include_probes else f"All {count} supported history scenarios match; multi-agent probe is separate work")

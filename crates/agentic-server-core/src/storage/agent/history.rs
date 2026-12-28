@@ -6,8 +6,8 @@ use crate::storage::models::item::{self, Item};
 use crate::storage::types::item::{encode, encode_session};
 use crate::storage::{ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult};
 use crate::types::agent_sessions::{SessionItem, SessionTurn};
-use crate::types::io::{InOutItem, InputItem, OutputItem};
-use std::collections::HashMap;
+use crate::types::io::InOutItem;
+use either::Either;
 
 impl AgentStore {
     /// Load session-owned rows through the same item codec and checkpoint used by Responses.
@@ -35,38 +35,19 @@ impl AgentStore {
         ))
     }
 
-    /// Appends client-facing items and their session addresses in one transaction.
+    /// Appends public session items (left) and retained context (right) in one transaction.
     pub(crate) async fn persist(
         &self,
         tenant: &str,
         turn: &SessionTurn,
-        items: &[InOutItem],
+        items: &[Either<SessionItem, InOutItem>],
         metadata: &ResponseMetadata,
-        failures: &HashMap<String, String>,
     ) -> StoreResult<()> {
         let rows = items
             .iter()
-            .map(|item| {
-                if let Some(mut public) = SessionItem::from_canonical(item.clone(), &turn.id)
-                    .map_err(|_| StorageError::Validation("unsupported session item".into()))?
-                {
-                    let call_id = match item {
-                        InOutItem::Output(OutputItem::FunctionCall(call)) => Some(&call.call_id),
-                        InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(&output.call_id),
-                        _ => None,
-                    };
-                    if let Some(error) = call_id.and_then(|id| failures.get(id)) {
-                        public.failed = true;
-                        public.tool_error = Some(error.clone());
-                    }
-                    let mut row = encode_session(&public)?;
-                    // A hosted answer arrives with the call. Publish both when the turn finishes.
-                    if matches!(item, InOutItem::Input(InputItem::FunctionCallOutput(_))) {
-                        row.session_visibility = Some("pending".into());
-                    }
-                    return Ok(row);
-                }
-                encode(item)
+            .map(|item| match item {
+                Either::Left(public) => encode_session(public),
+                Either::Right(context) => encode(context),
             })
             .collect::<StoreResult<Vec<_>>>()?;
         self.insert_items(tenant, turn, rows, Append::Output(metadata)).await?;
@@ -113,7 +94,12 @@ impl AgentStore {
             row.turn_id = Some(turn.id.clone());
             row.agent_id = Some(turn.agent_id.clone());
             row.tenant_id = Some(tenant.into());
-            row.session_visibility = Some(visibility.unwrap_or_else(|| "context".into()));
+            row.session_visibility = Some(match (visibility, &append) {
+                (None, _) => "context".into(),
+                // All public items produced by execution become visible together when the turn finishes.
+                (Some(_), Append::Output(_)) => "pending".into(),
+                (Some(visibility), Append::Input) => visibility,
+            });
             item::attach_session_in_tx(&mut tx, row).await?;
         }
         match append {

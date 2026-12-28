@@ -114,7 +114,7 @@ pub enum ResponsesTool {
     /// text in `custom_tool_call.input` rather than JSON arguments.
     #[serde(rename = "custom")]
     Custom(CustomToolParam),
-    #[serde(rename = "unknown", other)]
+    #[serde(rename = "unknown")] // Preserve stored placeholders; undeclared wire kinds are rejected.
     Unknown,
 }
 
@@ -964,7 +964,7 @@ mod tests {
                 "x-extra": "kept"
             },
             {
-                "type": "future_tool",
+                "type": "unknown",
                 "opaque": true
             }
         ]);

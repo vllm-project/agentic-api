@@ -1,7 +1,6 @@
 //! Managed-session orchestration over the shared Responses execution path.
 
 mod execution;
-mod history;
 mod input;
 mod runtime;
 mod stores;
@@ -10,6 +9,7 @@ use std::collections::HashMap;
 #[cfg(test)]
 mod tests;
 
+use either::Either;
 use http::HeaderMap;
 use serde_json::Error as JsonError;
 use std::sync::Arc;
@@ -327,7 +327,7 @@ impl AgentSessionHandler {
             .as_deref()
             .ok_or_else(|| ExecutorError::InvalidRequest("session_id is required for agent rehydration".into()))?;
         let (mut checkpoint, items) = self.store.rehydrate(session_id).await?;
-        let answered = SessionItem::answered_calls(items.iter().map(|item| &item.data));
+        let answered = SessionItem::answered_calls(&items);
         let mut history = Vec::with_capacity(items.len());
         for mut item in items {
             let result = match &mut item.data {
@@ -369,14 +369,34 @@ impl AgentSessionHandler {
     pub(crate) async fn persist(
         &self,
         identity: &SessionTurnIdentity,
-        items: &[InOutItem],
+        items: Vec<InOutItem>,
         metadata: &ResponseMetadata,
         failures: &HashMap<String, String>,
     ) -> ExecutorResult<()> {
         let turn = self.execution_turn(identity).await?;
-        self.store
-            .persist(&identity.tenant_id, &turn, items, metadata, failures)
-            .await?;
+        let items = SessionItem::order_turn(items)
+            .into_iter()
+            .map(|item| {
+                let call_id = match &item {
+                    InOutItem::Output(OutputItem::FunctionCall(call)) => Some(&call.call_id),
+                    InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(&output.call_id),
+                    _ => None,
+                };
+                let error = call_id.and_then(|id| failures.get(id));
+                match SessionItem::from_canonical(item.clone(), &turn.id)? {
+                    Some(mut public) => {
+                        if let Some(error) = error {
+                            public.failed = true;
+                            public.tool_error = Some(error.clone());
+                        }
+                        Ok(Either::Left(public))
+                    }
+                    None => Ok(Either::Right(item)),
+                }
+            })
+            .collect::<Result<Vec<_>, SessionRequestError>>()
+            .map_err(|_| StorageError::Validation("unsupported session item".into()))?;
+        self.store.persist(&identity.tenant_id, &turn, &items, metadata).await?;
         Ok(())
     }
 
