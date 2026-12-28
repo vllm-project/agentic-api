@@ -44,6 +44,9 @@ impl AgentSessionHandler {
         let key = key.map_or_else(|| uuid7_str("request_"), str::to_owned);
         for _ in 0..8 {
             let (mut session, revision) = self.current(&tenant, id).await?;
+            if session.status == SessionStatus::Failed {
+                return Err(SessionError::Failed);
+            }
             let needs_resume = self.store.needs_resume(&tenant, id).await?;
             if needs_resume {
                 self.runtime.cancel(id).await;

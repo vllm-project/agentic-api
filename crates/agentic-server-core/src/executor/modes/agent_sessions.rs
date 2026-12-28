@@ -44,6 +44,8 @@ pub enum SessionError {
     NotFound { kind: &'static str, id: String },
     #[error("Session changed while the request was being processed")]
     Conflict,
+    #[error("This session has failed and cannot accept new events.")]
+    Failed,
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]

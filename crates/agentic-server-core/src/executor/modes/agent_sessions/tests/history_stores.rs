@@ -9,6 +9,60 @@ async fn sqlite_history_store_contract() {
 }
 
 #[tokio::test]
+async fn history_search_declares_and_follows_its_cursor() {
+    let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
+    let handler = AgentSessionHandler::new(AgentStore::new(pool));
+    let store = handler
+        .create_store("owner", HistoryStoreParams::default())
+        .await
+        .unwrap();
+    let (session, turn) = waiting_session(&handler, Some(&store.id)).await;
+    let attach = serde_json::from_value(json!({"agent":{"tools":[{"type":"history","store_id":store.id}]}})).unwrap();
+    handler.update("owner", &session.id, attach).await.unwrap();
+    for text in ["Marker one", "Marker two"] {
+        let message = serde_json::from_value(json!({"role":"user","content":text})).unwrap();
+        let item = SessionItem::from_message(message, &turn.id).unwrap();
+        handler.store.create_items("owner", &turn, &[item]).await.unwrap();
+    }
+    let declaration = HistoryOperation::Search.declaration().unwrap();
+    assert_eq!(
+        declaration.parameters.unwrap()["properties"]["cursor"]["type"],
+        "string"
+    );
+    let access = HistoryAccess {
+        tenant: "owner".into(),
+        session: session.id,
+        stores: [store.id].into(),
+    };
+    let first = HistoryOperation::Search
+        .parse(r#"{"query":"Marker","limit":1}"#)
+        .unwrap();
+    let Some(HistoryAnswer::Hits {
+        hits: first,
+        next_cursor: Some(cursor),
+        ..
+    }) = handler.store.query_history(&access, &first).await.unwrap()
+    else {
+        panic!("missing first search page");
+    };
+    let next = HistoryOperation::Search
+        .parse(&json!({"query":"Marker","limit":1,"cursor":cursor}).to_string())
+        .unwrap();
+    let Some(HistoryAnswer::Hits {
+        hits: next,
+        next_cursor,
+        ..
+    }) = handler.store.query_history(&access, &next).await.unwrap()
+    else {
+        panic!("missing next search page");
+    };
+    assert_eq!(first.len(), 1);
+    assert_eq!(next.len(), 1);
+    assert_ne!(first[0].r#ref, next[0].r#ref);
+    assert!(next_cursor.is_none());
+}
+
+#[tokio::test]
 #[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
 async fn postgres_history_store_contract() {
     let url = std::env::var("TEST_POSTGRES_URL").unwrap();

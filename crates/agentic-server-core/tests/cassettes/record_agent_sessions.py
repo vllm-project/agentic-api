@@ -700,6 +700,13 @@ def run_mixed_tools(client, direct, model, name, declarations, prompt, *, allow_
             send(client, name + "-followup", "POST", path + "/events", json={"events": [{"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Using the previous results, summarize what you found. Do not call tools again."}]}]}]}).raise_for_status()
             finish_session_tools(client, direct, path, name + "-followup", after_turn=previous_turn)
             send(client, name + "-followup-items", "GET", path + "/items").raise_for_status()
+        elif session["status"] == "failed":
+            event = {"events": [{"type": "agent.session.input.message", "input": [
+                {"role": "user", "content": [{"type": "input_text", "text": "Reply OK."}]}]}]}
+            send(client, name + "-failed-followup", "POST", path + "/events", json=event)
+            send(client, name + "-failed-update", "POST", path, json={"agent": {"tools": []}}).raise_for_status()
+            send(client, name + "-failed-followup-after-update", "POST", path + "/events", json=event)
+            send(client, name + "-failed-final-items", "GET", path + "/items").raise_for_status()
     finally:
         send(client, name + "-delete", "DELETE", path).raise_for_status()
 

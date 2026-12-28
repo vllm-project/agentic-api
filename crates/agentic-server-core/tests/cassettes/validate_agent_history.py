@@ -42,52 +42,55 @@ def check_history(turns):
         require(200 <= response["status_code"] < 300, f"{step} failed")
         return response["body"]
 
-    original = body("new-store")
-    require(body("rename")["metadata"] == original["metadata"], "rename changed metadata")
-    updated = body("retrieve-store")
-    require(updated["id"] == original["id"] and updated["name"] == "Travel", "store identity changed")
-    require(updated["metadata"] == {"new": "two"}, "metadata was not replaced")
-    require(body("delete-store")["deleted"] and body("retained-session")["id"] == body("attach")["id"],
-            "store deletion changed the session")
-    require(body("original-items")["data"] == body("retained-items")["data"], "store deletion changed items")
-    require(body("retained-turns")["data"], "store deletion removed turns")
-    require(responses["deleted-store"]["status_code"] == 404, "deleted store is accessible")
-    source = body("auto-store")["id"]
-    reader = body("search-read")["id"]
-    members = [item for step in responses if step.startswith("members-") for item in body(step)["data"]]
-    require({m["id"] for m in members if "agent" in m and "status" in m} == {source, reader}, "missing full members")
-    message = next(item for item in body("source-items")["data"] if item.get("role") == "user")
-    text = message["content"][0]["text"]
-    first = body("reader-items")["data"]
-    searches = [(call, answer) for call, answer in tool_results(first, "history.search")
-                if call["arguments"].get("session_id") == source]
-    hits = [hit for _, answer in searches for hit in answer["hits"]]
-    require(hits and all(hit["ref"]["session_id"] == source for hit in hits), "search missed the filtered session")
-    reference = next(hit["ref"] for hit in hits if "ZX721" in hit["snippet"])
-    require({"session_id", "turn_id", "item_id"} <= reference.keys(), "history reference omits an identity field")
-    reads = [(call, result) for call, result in tool_results(first, "history.read")]
-    require(any(call["arguments"].get("ref") == reference and result.get("ref") == reference
-                and result.get("text") == text and "next_offset" in result and "created_at" in result
-                for call, result in reads), "reader did not round-trip the search reference and text")
-    later = body("later-items")["data"]
-    lists = list(tool_results(later, "history.list"))
-    require(lists and all("items" in result and "next_cursor" in result for _, result in lists),
-            "history.list did not return items and next_cursor")
-    require(body("delete-source")["deleted"], "source deletion failed")
-    before = {item["id"] for item in later}
-    after = [item for item in body("deleted-items")["data"] if item["id"] not in before]
-    require(any(call["arguments"].get("session_id") == source and output["status"] == "failed"
-                and output.get("error") == "History session is unavailable"
-                for call, output in tool_outputs(after, "history.search")),
-            "search of a deleted source did not return the recorded unavailable-session error")
-    mixed = body("history-mixed-completed/items")["data"]
-    require({"web_search_call", "mcp_call"} <= {item["type"] for item in mixed}, "missing mixed hosted tools")
-    require({"get_weather", "history.search"} <= {i.get("name") for i in mixed if i["type"] == "function_call"},
-            "missing mixed function or history call")
-    require(any(True for _ in tool_results(mixed, "history.search")), "missing mixed history output")
-    for step in ("bad-metadata", "unknown", "null-name", "zero", "large", "bad-page", "wrong-cursor",
-                 "replace-metadata", "two-stores", "detach", "reattach"):
-        require(step in responses, f"missing {step}")
+    scenarios = {turn["scenario"] for turn in turns}
+    if "history-stores" in scenarios:
+        original = body("new-store")
+        require(body("rename")["metadata"] == original["metadata"], "rename changed metadata")
+        updated = body("retrieve-store")
+        require(updated["id"] == original["id"] and updated["name"] == "Travel", "store identity changed")
+        require(updated["metadata"] == {"new": "two"}, "metadata was not replaced")
+        require(body("delete-store")["deleted"] and body("retained-session")["id"] == body("attach")["id"],
+                "store deletion changed the session")
+        require(body("original-items")["data"] == body("retained-items")["data"], "store deletion changed items")
+        require(body("retained-turns")["data"], "store deletion removed turns")
+        require(responses["deleted-store"]["status_code"] == 404, "deleted store is accessible")
+        for step in ("bad-metadata", "unknown", "null-name", "zero", "large", "bad-page", "wrong-cursor",
+                     "replace-metadata", "two-stores", "detach", "reattach"):
+            require(step in responses, f"missing {step}")
+    if "history-retrieval" in scenarios:
+        source = body("auto-store")["id"]
+        reader = body("search-read")["id"]
+        members = [item for step in responses if step.startswith("members-") for item in body(step)["data"]]
+        require({m["id"] for m in members if "agent" in m and "status" in m} == {source, reader}, "missing full members")
+        message = next(item for item in body("source-items")["data"] if item.get("role") == "user")
+        text = message["content"][0]["text"]
+        first = body("reader-items")["data"]
+        searches = [(call, answer) for call, answer in tool_results(first, "history.search")
+                    if call["arguments"].get("session_id") == source]
+        hits = [hit for _, answer in searches for hit in answer["hits"]]
+        require(hits and all(hit["ref"]["session_id"] == source for hit in hits), "search missed the filtered session")
+        reference = next(hit["ref"] for hit in hits if "ZX721" in hit["snippet"])
+        require({"session_id", "turn_id", "item_id"} <= reference.keys(), "history reference omits an identity field")
+        reads = [(call, result) for call, result in tool_results(first, "history.read")]
+        require(any(call["arguments"].get("ref") == reference and result.get("ref") == reference
+                    and result.get("text") == text and "next_offset" in result and "created_at" in result
+                    for call, result in reads), "reader did not round-trip the search reference and text")
+        later = body("later-items")["data"]
+        lists = list(tool_results(later, "history.list"))
+        require(lists and all("items" in result and "next_cursor" in result for _, result in lists),
+                "history.list did not return items and next_cursor")
+        require(body("delete-source")["deleted"], "source deletion failed")
+        before = {item["id"] for item in later}
+        after = [item for item in body("deleted-items")["data"] if item["id"] not in before]
+        require(any(call["arguments"].get("session_id") == source and output["status"] == "failed"
+                    and output.get("error") == "History session is unavailable"
+                    for call, output in tool_outputs(after, "history.search")),
+                "search of a deleted source did not return the recorded unavailable-session error")
+        mixed = body("history-mixed-completed/items")["data"]
+        require({"web_search_call", "mcp_call"} <= {item["type"] for item in mixed}, "missing mixed hosted tools")
+        require({"get_weather", "history.search"} <= {i.get("name") for i in mixed if i["type"] == "function_call"},
+                "missing mixed function or history call")
+        require(any(True for _ in tool_results(mixed, "history.search")), "missing mixed history output")
 
 
 def indexed(turns):
@@ -228,8 +231,11 @@ def check_continuation(turns):
 def check_tool_variants(turns, scenarios=None):
     errors = []
     by_step = indexed(turns)
-    for scenario in scenarios or ("history-function", "history-function-error", "history-function-cancel", "history-stream"):
-        key = (scenario, "cancelled-items" if scenario.endswith("-cancel") else "completed-items")
+    for scenario in scenarios or ("history-function", "history-function-error", "history-function-cancel", "history-stream", "history-tool-search"):
+        step = "cancelled-items" if scenario.endswith("-cancel") else "completed-items"
+        if scenario == "history-tool-search":
+            step = "history-tool-search-completed/items"
+        key = (scenario, step)
         if key not in by_step:
             errors.append(f"{scenario}: missing terminal item capture")
             continue
@@ -276,6 +282,7 @@ def check_complex_history(turns):
         require(session["status"] == "failed" and session["error"] == "An internal error occurred."
                 and not session["required_actions"], "required MCP setup failure differs")
         require(not bodies["history-mcp-error-completed/items"]["data"], "failed MCP setup published input items")
+        require(not bodies["history-mcp-error-failed-final-items"]["data"], "failed session accepted follow-up input")
         turns = bodies["history-mcp-error-completed/turns"]["data"]
         require(len(turns) == 1 and turns[0]["status"] == "failed" and turns[0]["started_at"] is None
                 and turns[0]["error"] == {"code": "internal_error", "message": "An internal error occurred."},

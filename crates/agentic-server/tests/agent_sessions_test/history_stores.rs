@@ -4,6 +4,84 @@ use super::*;
 const STORES: &str = "/v1/agents/history_stores";
 
 #[tokio::test]
+async fn failed_sessions_reject_events_after_settings_changes_without_queuing_input() {
+    let model = MockServer::start_deque(Vec::new()).await;
+    let (state, directory) = stored_state(model.url()).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&json!({
+        "agent":{"model":"test-model","tools":[{"type":"history"},{"type":"mcp",
+            "server_label":"missing","required":true,
+            "transport":{"type":"http","server_url":format!("{}/missing-mcp", model.url())}}]},
+        "input":"Check history."
+    })))
+    .await;
+    let id = session["id"].as_str().unwrap();
+    let path = format!("{url}{PATH}/{id}");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if read_json(client.get(&path)).await["status"] == "failed" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let capture: Value = serde_yaml::from_str(include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-history-stores-openai.yaml"
+    ))
+    .unwrap();
+    for step in [
+        "history-mcp-error-failed-followup",
+        "history-mcp-error-failed-followup-after-update",
+    ] {
+        let expected = capture["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|turn| turn["request"]["headers"]["x-run-id"] == step)
+            .unwrap();
+        let rejected = client
+            .post(format!("{path}/events"))
+            .json(&expected["request"]["body"])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::CONFLICT);
+        assert_eq!(rejected.json::<Value>().await.unwrap(), expected["response"]["body"]);
+        let updated = read_json(client.post(&path).json(&json!({"agent":{"tools":[]}}))).await;
+        assert_eq!(updated["status"], "failed");
+    }
+    assert!(
+        read_json(client.get(format!("{path}/items"))).await["data"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        read_json(client.get(format!("{path}/turns"))).await["data"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let db = format!("sqlite://{}", directory.path().join("sessions.db").display());
+    let pool = create_pool_with_schema(Some(&db)).await.unwrap();
+    let queued: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE session_id = $1 AND session_input_state IS NOT NULL")
+            .bind(id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(queued, 0);
+    assert!(model.request_bodies().await.is_empty());
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
 async fn history_store_http_contract() {
     let (model, upstream) = common::spawn_mock_llm().await;
     let (state, _directory) = stored_state(&model).await;

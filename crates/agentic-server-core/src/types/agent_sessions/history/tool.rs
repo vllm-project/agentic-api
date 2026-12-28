@@ -60,7 +60,7 @@ impl HistoryOperation {
         let (description, properties, required) = match self {
             Self::Search => (
                 "Search messages in attached sessions. Optionally restrict to a session ID.",
-                json!({"query":{"type":"string","minLength":1},"session_id":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}}),
+                json!({"query":{"type":"string","minLength":1},"session_id":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}}),
                 vec!["query"],
             ),
             Self::List => (

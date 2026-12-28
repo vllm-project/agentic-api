@@ -22,12 +22,62 @@ def test_recorded_history_parity_and_separate_multi_agent_probe():
         verify_pair(directory, include_probes=True)
 
 
+@pytest.mark.parametrize("scenario", ["history-stores", "history-retrieval"])
+def test_live_history_checks_validate_each_scenario_and_reject_corrupted_content(scenario):
+    from validate_agent_history import check_history
+
+    capture = yaml.safe_load((Path(__file__).parent / "agent_sessions/sessions-history-stores-gateway.yaml").read_text())
+    turns = [turn for turn in capture["turns"] if turn["scenario"] == scenario]
+    check_history(turns)
+    bodies = {turn["request"]["headers"]["x-run-id"]: turn["response"]["body"] for turn in turns}
+    if scenario == "history-stores":
+        bodies["retained-items"]["data"] = []
+        error = "store deletion changed items"
+    else:
+        items = bodies["reader-items"]["data"]
+        calls = {item["call_id"] for item in items if item.get("name") == "history.read"}
+        assert calls
+        for item in items:
+            if item["type"] == "function_call_output" and item["call_id"] in calls:
+                result = json.loads(item["output"][0]["text"])
+                result["text"] = "Incorrect source text"
+                item["output"][0]["text"] = json.dumps(result)
+        error = "reader did not round-trip"
+    with pytest.raises(ValueError, match=error):
+        check_history(turns)
+
+
 def capture(marker):
     return {"turns": [{
         "filename": "t1",
         "request": {"headers": {"x-run-id": "create"}, "body": {"input": marker}},
         "response": {"status_code": 201, "sse": [f"data: {marker}", ""]},
     }]}
+
+
+def test_live_validation_failure_marks_the_saved_capture(monkeypatch, tmp_path):
+    import test_agent_history_live as live
+
+    source = yaml.safe_load((Path(__file__).parent / "agent_sessions/sessions-history-stores-gateway.yaml").read_text())
+    reference = [turn for turn in source["turns"] if turn["scenario"] == "history-stores"]
+    captured = copy.deepcopy(reference)
+    retained = next(turn for turn in captured if turn["request"]["headers"]["x-run-id"] == "retained-items")
+    retained["response"]["body"]["data"] = []
+
+    def start_proxy(*args, capture):
+        capture["turns"] = captured
+        return object()
+
+    monkeypatch.setenv("GATEWAY_BASE_URL", "http://unused.invalid")
+    monkeypatch.setenv("GATEWAY_MODEL", "unused")
+    monkeypatch.delenv("HISTORY_RECORD_DIR", raising=False)
+    monkeypatch.setattr(live.recorder, "_start_proxy", start_proxy)
+    monkeypatch.setattr(live.recorder, "_stop_proxy", lambda server: None)
+    monkeypatch.setattr(live, "run_history_scenario", lambda *args: None)
+    with pytest.raises(ValueError, match="store deletion changed items"):
+        live.test_live_gateway_history("history-stores", reference, tmp_path)
+    saved = yaml.safe_load((tmp_path / "sessions-history-stores-gateway.yaml").read_text())
+    assert all("store deletion changed items" in turn["scenario_failure"] for turn in saved["turns"])
 
 
 def test_refresh_keeps_other_scenarios_and_wire_payloads(tmp_path):

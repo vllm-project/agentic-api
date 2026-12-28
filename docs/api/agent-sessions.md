@@ -131,6 +131,10 @@ buffer fills, after an `error` event identifies the interrupted delivery; client
 retrieve saved items and turns afterward. Waiting for client tool results releases
 the inference slot until execution resumes.
 
+A required MCP setup failure leaves the session itself `failed`. New input events then
+return HTTP 409 with code `session_failed`, including after updating the session's tools.
+Create a new session to resume work after correcting the tool configuration.
+
 ## History stores
 
 A history store groups sessions in one project. The sessions own their messages and
@@ -198,7 +202,7 @@ functions require a reply from your application.
 
 | Function | Arguments | Result |
 | --- | --- | --- |
-| `history.search` | `query`, optional `session_id` and `limit` | `hits`, `partial`, `next_cursor`; each hit has `ref`, `snippet`, `created_at` |
+| `history.search` | `query`, optional `session_id`, `limit`, and `cursor` | `hits`, `partial`, `next_cursor`; each hit has `ref`, `snippet`, `created_at` |
 | `history.list` | `session_id`, optional `limit` and `cursor` | `items` with references, roles and snippets, plus `next_cursor` |
 | `history.read` | `ref: {session_id, turn_id, item_id}`, optional `offset` and `limit_chars` | `ref`, `text`, `created_at`, `next_offset` |
 

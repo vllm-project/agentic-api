@@ -17894,8 +17894,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: histstore_01a2bb27-f94c-7600-aa08-ab8029a72854
-      created_at: 1798436288
+      id: histstore_01a2bb4b-4d8e-7b00-bdaf-611bdc5b5b15
+      created_at: 1798438604
       name: history-mcp-error
       metadata: null
 - scenario: history-mcp-error
@@ -17910,7 +17910,7 @@ turns:
         instructions: Answer briefly.
         tools:
         - type: history
-          store_id: histstore_01a2bb27-f94c-7600-aa08-ab8029a72854
+          store_id: histstore_01a2bb4b-4d8e-7b00-bdaf-611bdc5b5b15
         - type: mcp
           server_label: gitmcp_tiktoken
           transport:
@@ -17938,16 +17938,16 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_01a2bb27-f952-7610-bb39-c4ee388e3b67
+      id: sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d
       object: agent.session
-      created_at: 1798436288
-      last_active_at: 1798436288
+      created_at: 1798438604
+      last_active_at: 1798438604
       expires_after: null
       status: in_progress
       required_actions: []
       error: null
       agent:
-        id: agent_01a2bb27-f952-7610-bb39-c4d02d4704b8
+        id: agent_01a2bb4b-4d95-7dd0-8cd0-c5e0e6b9fe21
         name: null
         model: Qwen/Qwen3.8-27B-FP8
         instructions: Answer briefly.
@@ -17961,7 +17961,7 @@ turns:
         service_tier: auto
         tools:
         - type: history
-          store_id: histstore_01a2bb27-f94c-7600-aa08-ab8029a72854
+          store_id: histstore_01a2bb4b-4d8e-7b00-bdaf-611bdc5b5b15
         - type: mcp
           server_label: gitmcp_tiktoken
           credential_id: null
@@ -17994,7 +17994,7 @@ turns:
   filename: t314
   request:
     method: GET
-    path: /v1/agents/sessions/sess_01a2bb27-f952-7610-bb39-c4ee388e3b67
+    path: /v1/agents/sessions/sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d
     query_params: {}
     body: {}
     headers:
@@ -18008,16 +18008,16 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_01a2bb27-f952-7610-bb39-c4ee388e3b67
+      id: sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d
       object: agent.session
-      created_at: 1798436288
-      last_active_at: 1798436288
+      created_at: 1798438604
+      last_active_at: 1798438604
       expires_after: null
       status: failed
       required_actions: []
       error: An internal error occurred.
       agent:
-        id: agent_01a2bb27-f952-7610-bb39-c4d02d4704b8
+        id: agent_01a2bb4b-4d95-7dd0-8cd0-c5e0e6b9fe21
         name: null
         model: Qwen/Qwen3.8-27B-FP8
         instructions: Answer briefly.
@@ -18031,7 +18031,7 @@ turns:
         service_tier: auto
         tools:
         - type: history
-          store_id: histstore_01a2bb27-f94c-7600-aa08-ab8029a72854
+          store_id: histstore_01a2bb4b-4d8e-7b00-bdaf-611bdc5b5b15
         - type: mcp
           server_label: gitmcp_tiktoken
           credential_id: null
@@ -18064,7 +18064,7 @@ turns:
   filename: t315
   request:
     method: GET
-    path: /v1/agents/sessions/sess_01a2bb27-f952-7610-bb39-c4ee388e3b67/items
+    path: /v1/agents/sessions/sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d/items
     query_params: {}
     body: {}
     headers:
@@ -18087,7 +18087,7 @@ turns:
   filename: t316
   request:
     method: GET
-    path: /v1/agents/sessions/sess_01a2bb27-f952-7610-bb39-c4ee388e3b67/turns
+    path: /v1/agents/sessions/sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d/turns
     query_params: {}
     body: {}
     headers:
@@ -18103,28 +18103,173 @@ turns:
     body:
       object: list
       data:
-      - id: turn_01a2bb27-f952-7610-bb39-c4fed6621d31
+      - id: turn_01a2bb4b-4d95-7dd0-8cd0-c60da1c8ca1d
         object: agent.session.turn
-        session_id: sess_01a2bb27-f952-7610-bb39-c4ee388e3b67
-        agent_id: agent_01a2bb27-f952-7610-bb39-c4d02d4704b8
+        session_id: sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d
+        agent_id: agent_01a2bb4b-4d95-7dd0-8cd0-c5e0e6b9fe21
         subagent_id: null
         status: failed
-        created_at: 1798436288
+        created_at: 1798438604
         started_at: null
-        completed_at: 1798436288
+        completed_at: 1798438604
         error:
           code: internal_error
           message: An internal error occurred.
         usage: null
         prompt_cache_options: null
-      first_id: turn_01a2bb27-f952-7610-bb39-c4fed6621d31
-      last_id: turn_01a2bb27-f952-7610-bb39-c4fed6621d31
+      first_id: turn_01a2bb4b-4d95-7dd0-8cd0-c60da1c8ca1d
+      last_id: turn_01a2bb4b-4d95-7dd0-8cd0-c60da1c8ca1d
       has_more: false
 - scenario: history-mcp-error
   filename: t317
   request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Reply OK.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: history-mcp-error-failed-followup
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: session_failed
+        message: This session has failed and cannot accept new events.
+        param: null
+- scenario: history-mcp-error
+  filename: t318
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d
+    query_params: {}
+    body:
+      agent:
+        tools: []
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: history-mcp-error-failed-update
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d
+      object: agent.session
+      created_at: 1798438604
+      last_active_at: 1798438604
+      expires_after: null
+      status: failed
+      required_actions: []
+      error: An internal error occurred.
+      agent:
+        id: agent_01a2bb4b-4d95-7dd0-8cd0-c5e0e6b9fe21
+        name: null
+        model: Qwen/Qwen3.8-27B-FP8
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
+- scenario: history-mcp-error
+  filename: t319
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Reply OK.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: history-mcp-error-failed-followup-after-update
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: session_failed
+        message: This session has failed and cannot accept new events.
+        param: null
+- scenario: history-mcp-error
+  filename: t320
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: history-mcp-error-failed-final-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data: []
+      first_id: null
+      last_id: null
+      has_more: false
+- scenario: history-mcp-error
+  filename: t321
+  request:
     method: DELETE
-    path: /v1/agents/sessions/sess_01a2bb27-f952-7610-bb39-c4ee388e3b67
+    path: /v1/agents/sessions/sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d
     query_params: {}
     body: {}
     headers:
@@ -18138,14 +18283,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_01a2bb27-f952-7610-bb39-c4ee388e3b67
+      id: sess_01a2bb4b-4d95-7dd0-8cd0-c5f8b1cd103d
       object: agent.session.deleted
       deleted: true
 - scenario: history-mcp-error
-  filename: t318
+  filename: t322
   request:
     method: DELETE
-    path: /v1/agents/history_stores/histstore_01a2bb27-f94c-7600-aa08-ab8029a72854
+    path: /v1/agents/history_stores/histstore_01a2bb4b-4d8e-7b00-bdaf-611bdc5b5b15
     query_params: {}
     body: {}
     headers:
@@ -18159,10 +18304,10 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: histstore_01a2bb27-f94c-7600-aa08-ab8029a72854
+      id: histstore_01a2bb4b-4d8e-7b00-bdaf-611bdc5b5b15
       deleted: true
 - scenario: history-multi-agent
-  filename: t319
+  filename: t323
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -18185,7 +18330,7 @@ turns:
       name: null
       metadata: null
 - scenario: history-multi-agent
-  filename: t320
+  filename: t324
   request:
     method: POST
     path: /v1/agents/sessions
@@ -18223,7 +18368,7 @@ turns:
         message: 'Unknown parameter: ''agent.multi_agent''.'
         param: agent.multi_agent
 - scenario: history-multi-agent
-  filename: t321
+  filename: t325
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_01a2bb2a-dff8-7853-b8a8-c31284a2ebaa

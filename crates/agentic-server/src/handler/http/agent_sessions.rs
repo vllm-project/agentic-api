@@ -58,6 +58,15 @@ fn error_response(error: SessionError) -> Response {
             StatusCode::CONFLICT,
             SessionRequestError::invalid(error.to_string(), None),
         ),
+        SessionError::Failed => (
+            StatusCode::CONFLICT,
+            SessionRequestError {
+                kind: "conflict_error".into(),
+                code: Some("session_failed".into()),
+                message: error.to_string(),
+                param: None,
+            },
+        ),
         error => {
             tracing::warn!(%error, "managed session request failed");
             (

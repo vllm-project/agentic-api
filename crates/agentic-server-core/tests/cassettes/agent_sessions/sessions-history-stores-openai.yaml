@@ -15117,8 +15117,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: histstore_6b31e95d82748191afaa5571546d6239
-      created_at: 1798433117
+      id: histstore_6b31fdaadf8c8191abd822829425b116
+      created_at: 1798438314
       name: history-mcp-error
       metadata: null
 - scenario: history-mcp-error
@@ -15133,7 +15133,7 @@ turns:
         instructions: Answer briefly.
         tools:
         - type: history
-          store_id: histstore_6b31e95d82748191afaa5571546d6239
+          store_id: histstore_6b31fdaadf8c8191abd822829425b116
         - type: mcp
           server_label: gitmcp_tiktoken
           transport:
@@ -15166,16 +15166,16 @@ turns:
         consumed: null
       metadata:
         suite: agentic-api-sessions-parity
-      id: sess_0d40c6b47f670dd9806b31e95ec01481928bf66adbb3e25be4
+      id: sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
       object: agent.session
-      created_at: 1798433118
-      last_active_at: 1798433118
+      created_at: 1798438315
+      last_active_at: 1798438315
       expires_after: null
       status: in_progress
       required_actions: []
       error: null
       agent:
-        id: agent_f46f0bfaffdd439c86e839db8f72beec2d12c50ceb2f42abb7
+        id: agent_4d6e459f687f47fdad599cd53f2cb8e1d8520313c4e64ab0a8
         name: null
         model: gpt-6-astra
         reasoning:
@@ -15189,7 +15189,7 @@ turns:
         instructions: Answer briefly.
         tools:
         - type: history
-          store_id: histstore_6b31e95d82748191afaa5571546d6239
+          store_id: histstore_6b31fdaadf8c8191abd822829425b116
         - type: mcp
           server_label: gitmcp_tiktoken
           credential_id: null
@@ -15217,7 +15217,7 @@ turns:
   filename: t313
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0d40c6b47f670dd9806b31e95ec01481928bf66adbb3e25be4
+    path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
     query_params: {}
     body: {}
     headers:
@@ -15236,16 +15236,16 @@ turns:
         consumed: null
       metadata:
         suite: agentic-api-sessions-parity
-      id: sess_0d40c6b47f670dd9806b31e95ec01481928bf66adbb3e25be4
+      id: sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
       object: agent.session
-      created_at: 1798433118
-      last_active_at: 1798433120
+      created_at: 1798438315
+      last_active_at: 1798438316
       expires_after: null
       status: failed
       required_actions: []
       error: An internal error occurred.
       agent:
-        id: agent_f46f0bfaffdd439c86e839db8f72beec2d12c50ceb2f42abb7
+        id: agent_4d6e459f687f47fdad599cd53f2cb8e1d8520313c4e64ab0a8
         name: null
         model: gpt-6-astra
         reasoning:
@@ -15259,7 +15259,7 @@ turns:
         instructions: Answer briefly.
         tools:
         - type: history
-          store_id: histstore_6b31e95d82748191afaa5571546d6239
+          store_id: histstore_6b31fdaadf8c8191abd822829425b116
         - type: mcp
           server_label: gitmcp_tiktoken
           credential_id: null
@@ -15287,7 +15287,7 @@ turns:
   filename: t314
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0d40c6b47f670dd9806b31e95ec01481928bf66adbb3e25be4/items
+    path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/items
     query_params: {}
     body: {}
     headers:
@@ -15310,7 +15310,7 @@ turns:
   filename: t315
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0d40c6b47f670dd9806b31e95ec01481928bf66adbb3e25be4/turns
+    path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/turns
     query_params: {}
     body: {}
     headers:
@@ -15327,27 +15327,172 @@ turns:
       object: list
       data:
       - prompt_cache_options: null
-        id: turn_0d40c6b47f670dd9806b31e95ec02c819294df8c98e4b3927f
+        id: turn_0a869714684bcdac806b31fdab3eec81a089f1ac251ac22505
         object: agent.session.turn
-        session_id: sess_0d40c6b47f670dd9806b31e95ec01481928bf66adbb3e25be4
-        agent_id: agent_f46f0bfaffdd439c86e839db8f72beec2d12c50ceb2f42abb7
+        session_id: sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
+        agent_id: agent_4d6e459f687f47fdad599cd53f2cb8e1d8520313c4e64ab0a8
         subagent_id: null
         status: failed
-        created_at: 1798433118
+        created_at: 1798438315
         started_at: null
-        completed_at: 1798433120
+        completed_at: 1798438316
         error:
           code: internal_error
           message: An internal error occurred.
         usage: null
-      first_id: turn_0d40c6b47f670dd9806b31e95ec02c819294df8c98e4b3927f
-      last_id: turn_0d40c6b47f670dd9806b31e95ec02c819294df8c98e4b3927f
+      first_id: turn_0a869714684bcdac806b31fdab3eec81a089f1ac251ac22505
+      last_id: turn_0a869714684bcdac806b31fdab3eec81a089f1ac251ac22505
       has_more: false
 - scenario: history-mcp-error
   filename: t316
   request:
+    method: POST
+    path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Reply OK.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: history-mcp-error-failed-followup
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: session_failed
+        message: This session has failed and cannot accept new events.
+        param: null
+- scenario: history-mcp-error
+  filename: t317
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
+    query_params: {}
+    body:
+      agent:
+        tools: []
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: history-mcp-error-failed-update
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: null
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
+      object: agent.session
+      created_at: 1798438315
+      last_active_at: 1798438316
+      expires_after: null
+      status: failed
+      required_actions: []
+      error: An internal error occurred.
+      agent:
+        id: agent_4d6e459f687f47fdad599cd53f2cb8e1d8520313c4e64ab0a8
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage: null
+      review: none
+- scenario: history-mcp-error
+  filename: t318
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Reply OK.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: history-mcp-error-failed-followup-after-update
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: session_failed
+        message: This session has failed and cannot accept new events.
+        param: null
+- scenario: history-mcp-error
+  filename: t319
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: history-mcp-error-failed-final-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data: []
+      first_id: null
+      last_id: null
+      has_more: false
+- scenario: history-mcp-error
+  filename: t320
+  request:
     method: DELETE
-    path: /v1/agents/sessions/sess_0d40c6b47f670dd9806b31e95ec01481928bf66adbb3e25be4
+    path: /v1/agents/sessions/sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
     query_params: {}
     body: {}
     headers:
@@ -15361,14 +15506,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_0d40c6b47f670dd9806b31e95ec01481928bf66adbb3e25be4
+      id: sess_0a869714684bcdac806b31fdab3ee081a0bc4e2f5da86d2e05
       object: agent.session.deleted
       deleted: true
 - scenario: history-mcp-error
-  filename: t317
+  filename: t321
   request:
     method: DELETE
-    path: /v1/agents/history_stores/histstore_6b31e95d82748191afaa5571546d6239
+    path: /v1/agents/history_stores/histstore_6b31fdaadf8c8191abd822829425b116
     query_params: {}
     body: {}
     headers:
@@ -15382,11 +15527,11 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: histstore_6b31e95d82748191afaa5571546d6239
+      id: histstore_6b31fdaadf8c8191abd822829425b116
       deleted: true
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t318
+  filename: t322
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -15410,7 +15555,7 @@ turns:
       metadata: null
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t319
+  filename: t323
   request:
     method: POST
     path: /v1/agents/sessions
@@ -15485,7 +15630,7 @@ turns:
       review: none
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t320
+  filename: t324
   request:
     method: GET
     path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
@@ -15545,7 +15690,7 @@ turns:
       review: none
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t321
+  filename: t325
   request:
     method: GET
     path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e/turns
@@ -15581,7 +15726,7 @@ turns:
       has_more: false
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t322
+  filename: t326
   request:
     method: GET
     path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e/items
@@ -15644,7 +15789,7 @@ turns:
       has_more: false
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t323
+  filename: t327
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
@@ -15666,7 +15811,7 @@ turns:
       deleted: true
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t324
+  filename: t328
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b31e88a2edc8191ac2322de698db229

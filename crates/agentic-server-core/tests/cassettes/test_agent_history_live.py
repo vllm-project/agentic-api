@@ -17,7 +17,7 @@ import yaml
 import record_cassette as recorder
 from record_agent_sessions import GROUPS, run_history_scenario, save_scenario
 from validate_agent_history import (
-    check_complex_history, check_continuation, check_tool_variants, compare_memberships, compare_outcomes,
+    check_complex_history, check_continuation, check_history, check_tool_variants, compare_memberships, compare_outcomes,
     history_contracts, stream_profile,
 )
 
@@ -48,30 +48,33 @@ def test_live_gateway_history(scenario, reference, tmp_path):
     server = recorder._start_proxy(output, base.rstrip("/"), port, capture=capture)
     failure = None
     try:
-        with httpx.Client(base_url=f"http://127.0.0.1:{port}", headers=headers, timeout=300) as client, \
-                httpx.Client(base_url=base, headers=headers, timeout=300) as direct:
-            # Every scenario sends fresh requests to the live server and waits for real inference/tool completion.
-            run_history_scenario(scenario, client, direct, model)
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", headers=headers, timeout=300) as client, \
+                    httpx.Client(base_url=base, headers=headers, timeout=300) as direct:
+                # Every scenario sends fresh requests to the live server and waits for real inference/tool completion.
+                run_history_scenario(scenario, client, direct, model)
+        finally:
+            recorder._stop_proxy(server)
+        actual = [{**turn, "scenario": scenario} for turn in capture["turns"]]
+        errors = compare_outcomes(expected, actual)
+        check_history(actual)
+        if scenario == "history-membership":
+            errors.extend(compare_memberships(expected, actual))
+        if scenario in ("history-function", "history-function-error", "history-function-cancel", "history-stream", "history-tool-search"):
+            errors.extend(check_tool_variants(actual, [scenario]))
+        if scenario == "history-stream":
+            assert stream_profile(actual) == stream_profile(expected)
+        if scenario == "history-continuation":
+            check_continuation(actual)
+        check_complex_history(actual)
+        left, right = history_contracts(expected), history_contracts(actual)
+        for name, contract in left.items():
+            assert name in right, f"Model did not execute recorded tool {name}"
+            assert contract["results"] == right[name]["results"], f"{name}: result fields differ"
+        assert not errors, "\n".join(errors)
     except BaseException as error:
         failure = f"{type(error).__name__}: {error}"
         raise
     finally:
-        recorder._stop_proxy(server)
         if capture["turns"]:
             save_scenario(output, scenario, capture, failure=failure)
-    actual = [{**turn, "scenario": scenario} for turn in capture["turns"]]
-    errors = compare_outcomes(expected, actual)
-    if scenario == "history-membership":
-        errors.extend(compare_memberships(expected, actual))
-    if scenario in ("history-function", "history-function-error", "history-function-cancel", "history-stream"):
-        errors.extend(check_tool_variants(actual, [scenario]))
-    if scenario == "history-stream":
-        assert stream_profile(actual) == stream_profile(expected)
-    if scenario == "history-continuation":
-        check_continuation(actual)
-    check_complex_history(actual)
-    left, right = history_contracts(expected), history_contracts(actual)
-    for name, contract in left.items():
-        assert name in right, f"Model did not execute recorded tool {name}"
-        assert contract["results"] == right[name]["results"], f"{name}: result fields differ"
-    assert not errors, "\n".join(errors)
