@@ -134,7 +134,7 @@ def record_stopping(client: httpx.Client, proxy_url: str, model: str) -> None:
     create("alpha beta gamma", input=[prompt, *parent["output"], prompt], store=False)
 
 
-def record_sampling(client: httpx.Client, proxy_url: str, model: str) -> None:
+def record_sampling(client: httpx.Client, proxy_url: str, model: str, backend: str) -> None:
     """Record the sampling values each backend reports. Qwen2.5-0.5B-Instruct's generation config sets 0.7 and 0.8."""
     def check(response: dict, temperature: float, top_p: float) -> dict:
         reported = response["temperature"], response["top_p"]
@@ -152,9 +152,12 @@ def record_sampling(client: httpx.Client, proxy_url: str, model: str) -> None:
     check(_item_request(client, proxy_url, "GET", f"/v1/responses/{omitted['id']}"), 0.7, 0.8)
     check(create(stream=True), 0.7, 0.8)
     check(create(temperature=0.3), 0.3, 0.8)
+    # The engine does not use top_p for greedy decoding. vLLM's HTTP server reports that as 1; the native backend
+    # reports the value vLLM resolved before the engine adjusts it.
+    check(create(temperature=0), 0, 1 if backend == "http" else 0.8)
 
 
-SCENARIO_TURNS = {"tools": 10, "stopping": 20, "sampling": 4}
+SCENARIO_TURNS = {"tools": 10, "stopping": 20, "sampling": 5}
 
 
 def main() -> None:
@@ -164,10 +167,13 @@ def main() -> None:
     parser.add_argument("--proxy-port", type=int, default=7070)
     parser.add_argument("--stream", action="store_true")
     parser.add_argument("--scenario", choices=SCENARIO_TURNS, default="tools")
+    parser.add_argument("--backend", choices=["http", "native"], help="the gateway's inference backend, for sampling")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.scenario != "tools" and args.stream:
         parser.error(f"the {args.scenario} scenario already exercises both JSON and SSE")
+    if args.scenario == "sampling" and args.backend is None:
+        parser.error("the sampling scenario needs --backend: the two report different values for temperature 0")
     temporary = args.output.with_suffix(".yaml.tmp")
     proxy = _start_proxy(temporary, args.gateway, args.proxy_port)
     try:
@@ -176,7 +182,7 @@ def main() -> None:
             if args.scenario == "stopping":
                 record_stopping(client, proxy_url, args.model)
             elif args.scenario == "sampling":
-                record_sampling(client, proxy_url, args.model)
+                record_sampling(client, proxy_url, args.model, args.backend)
             else:
                 record(client, proxy_url, args.model, args.stream)
     finally:

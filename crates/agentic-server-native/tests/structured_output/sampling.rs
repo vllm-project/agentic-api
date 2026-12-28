@@ -1,5 +1,5 @@
-//! Replay the recorded sampling requests through the native gateway. Every response reports the values both recorded
-//! backends reported for the same model.
+//! Replay the recorded sampling requests through the native gateway. Every response reports the values the engine
+//! receives, as in the native recording. The HTTP recording differs only in the top-p of the greedy request.
 
 use serde_json::Value;
 
@@ -15,22 +15,31 @@ fn sampling(response: &Value) -> [String; 2] {
 }
 
 #[tokio::test]
-async fn responses_report_the_sampling_values_the_engine_uses() {
-    for capture in [HTTP, NATIVE] {
+async fn responses_report_the_sampling_values_the_engine_receives() {
+    // The engine does not use top-p for greedy decoding. Only vLLM's HTTP server reports that, as 1.
+    for (capture, greedy_top_p) in [(HTTP, "1.0"), (NATIVE, "0.8")] {
         let cassette: Value = serde_yaml::from_str(capture).unwrap();
         // The second exchange retrieves the first response.
-        let [omitted, retrieved, streamed, explicit] = array(&cassette["turns"]) else {
-            panic!("expected four recorded exchanges")
+        let [omitted, retrieved, streamed, explicit, greedy] = array(&cassette["turns"]) else {
+            panic!("expected five recorded exchanges")
         };
         assert_eq!(sampling(&response(retrieved)), sampling(&response(omitted)));
 
-        // The temperature and top-p the engine receives.
-        let turns = [(omitted, [0.7, 0.8]), (streamed, [0.7, 0.8]), (explicit, [0.3, 0.8])];
+        // The temperature and top-p the engine receives, and the top-p the recorded backend reported.
+        let turns = [
+            (omitted, [0.7, 0.8], "0.8"),
+            (streamed, [0.7, 0.8], "0.8"),
+            (explicit, [0.3, 0.8], "0.8"),
+            (greedy, [0.0, 0.8], greedy_top_p),
+        ];
         let steps = turns.iter().map(|_| Generation::text("hello")).collect();
         let model = value_str(&omitted["request"]["body"]["model"]);
         let (url, queue, observations, server) = gateway::start(steps, model, |_| {}).await;
         let (client, responses) = (client(), format!("{url}/v1/responses"));
-        for (turn, received) in turns {
+        for (turn, received, recorded_top_p) in turns {
+            let expected = received.map(|value: f32| format!("{value:?}"));
+            assert_eq!(sampling(&response(turn)), [expected[0].as_str(), recorded_top_p]);
+
             let body = &turn["request"]["body"];
             let reply = client.post(&responses).json(body).send().await.unwrap();
             let raw = reply.error_for_status().unwrap().text().await.unwrap();
@@ -48,7 +57,7 @@ async fn responses_report_the_sampling_values_the_engine_uses() {
 
             assert_eq!(observations.sampling.lock().unwrap().pop(), Some(received));
             for snapshot in &snapshots {
-                assert_eq!(sampling(snapshot), sampling(&response(turn)), "{snapshot}");
+                assert_eq!(sampling(snapshot), expected, "{snapshot}");
             }
         }
         assert!(queue.lock().unwrap().is_empty());
