@@ -10,7 +10,7 @@ use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_budget::{RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedSize};
 use crate::types::event::{MessageStatus, ResponseStatus};
 use crate::types::io::{OutputItem, OutputMessage, ResponseUsage};
-use crate::types::request_response::{IncompleteDetails, ResponsePayload};
+use crate::types::request_response::{IncompleteDetails, ResponsePayload, StandardResponseFields};
 use crate::utils::common::serialize_to_value;
 use crate::utils::uuid7_str;
 
@@ -269,7 +269,10 @@ impl ResponseAccumulator {
             service_tier: self.service_tier,
             tools: None,
             tool_choice: None,
-            standard_fields: crate::types::request_response::StandardResponseFields::default(),
+            standard_fields: StandardResponseFields {
+                sampling: self.sampling,
+                ..StandardResponseFields::default()
+            },
         }
     }
 }

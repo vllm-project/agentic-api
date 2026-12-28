@@ -110,3 +110,20 @@ Python vLLM 0.34.0 omits the item from its own stream. Both gateway streams emit
 Retrieval and continuation preserve the message ID and empty content for both parents. The last two
 requests use `store: false` and replay the returned assistant item in the next request's `input`. The offline gateway
 replay feeds the entire control text in two token batches so the real decoder has to recognize the split delimiter.
+
+## Sampling values
+
+`sampling/http.yaml` and `sampling/native.yaml` record the `temperature` and `top_p` each backend reports: omitted over
+JSON, retrieved, omitted over SSE, with an explicit `temperature`, and with `temperature: 0`. The model, revision and
+engine versions are those of the stop recordings, with `generation_config = "auto"`, so omitted values are the model's
+0.7 and 0.8. The two backends differ only for `temperature: 0`, where the engine does not use `top_p`: vLLM's HTTP server
+reports it as 1, and the native backend reports the resolved 0.8.
+
+```bash
+python crates/agentic-server-native/tests/cassettes/record_native.py \
+  --scenario sampling --backend native --gateway http://127.0.0.1:9000 --model Qwen/Qwen2.5-0.5B-Instruct \
+  --output crates/agentic-server-native/tests/cassettes/sampling/native.yaml
+```
+
+The offline replay sends the recorded requests of both files through the native gateway with the same defaults. It checks
+what each backend reported and what the engine receives, which each response, stream event and stored snapshot must report.

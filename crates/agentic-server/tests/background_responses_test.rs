@@ -68,6 +68,20 @@ async fn background_response_is_queued_then_completes_with_a_stable_snapshot() {
 }
 
 #[tokio::test]
+async fn an_upstream_failure_is_stored_with_the_values_it_reported() {
+    let model = Model::start(vec![Turn::Fail]).await;
+    let db = TestDb::new().await;
+    let gateway = Gateway::start(&Gateway::config(&model.url, &db)).await;
+
+    let queued = gateway.create_background(json!({"temperature": 0.3})).await;
+    assert_eq!(queued["temperature"], 0.3, "no inference has run yet");
+    let failed = gateway.wait_for_status(id(&queued), "failed").await;
+    assert_eq!(failed["error"]["message"], "engine stopped");
+    assert_eq!(failed["temperature"], 0.6);
+    assert_eq!(failed["service_tier"], "priority");
+}
+
+#[tokio::test]
 async fn background_rejects_unstored_streaming_and_multi_agent_requests() {
     let model = Model::start(Vec::new()).await;
     let db = TestDb::new().await;

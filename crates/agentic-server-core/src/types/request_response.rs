@@ -29,7 +29,7 @@ pub use max_tool_calls::{JsonKind, MAX_TOOL_CALLS_PARAM, MaxToolCalls, MaxToolCa
 use serde_helpers::{
     default_true, deserialize_conversation, is_absent_or_default_tool_choice, serialize_conversation_object,
 };
-pub use standard_response::{ResponseReasoning, StandardResponseFields};
+pub use standard_response::{ResponseReasoning, ResponseSampling, StandardResponseFields};
 pub use text_config::{ResponseTextConfig, ResponseTextFormat};
 pub use unsupported::{BACKGROUND_PARAM, Background, PROMPT_PARAM, RejectedValue, UnsupportedParameterError};
 #[cfg(feature = "openapi")]
@@ -99,6 +99,10 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     pub text: Option<Box<T>>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
     #[serde(default, skip_serializing_if = "RequestField::is_missing")]
     pub top_logprobs: RequestField<i64>,
     pub max_output_tokens: Option<u32>,
@@ -177,6 +181,10 @@ pub struct UpstreamRequest<'a> {
     pub temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
     #[serde(skip_serializing_if = "RequestField::is_missing")]
     pub top_logprobs: &'a RequestField<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -334,6 +342,8 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             text: self.text.map(map_text).transpose()?,
             temperature: self.temperature,
             top_p: self.top_p,
+            presence_penalty: self.presence_penalty,
+            frequency_penalty: self.frequency_penalty,
             top_logprobs: self.top_logprobs,
             max_output_tokens: self.max_output_tokens,
             max_tool_calls: self.max_tool_calls,

@@ -230,10 +230,10 @@ The native adapter supplies text-only input, disabled logprobs and cache control
 service tiers through this existing table; operator sampling and reasoning restrictions remain effective.
 The deployment cache-options default applies when the selected model has no override.
 WebSocket policy rejection precedes checkpoint acquisition, preserving the parent
-for retry. Unknown effort/tier values and malformed `top_logprobs` fail decoding
+for retry. Unknown effort/tier values and a malformed `top_logprobs` or penalty fail decoding
 instead and follow the existing parse-error checkpoint cleanup.
 
-`reasoning.effort`, `service_tier`, and `top_logprobs` are modeled request fields.
+`reasoning.effort`, `service_tier`, `top_logprobs`, and the presence and frequency penalties are modeled request fields.
 `top_logprobs` preserves omission, explicit null, and signed integers through the
 upstream conversion; its numerical limits remain upstream-owned. Direct Rust
 construction must not place it in `extra`, which would bypass typed validation or
@@ -1160,7 +1160,7 @@ all persisted data comes from the enriched copy. Use the field-specific rules be
 | Build the model request | `enriched_request.to_upstream_request(stream)` | The model needs resolved history, tools, and the current round's selector. Converting the original copy would omit inherited history and tool results. |
 | Decide storage policy and route persistence | `original_request.store` and `original_request.conversation`, together with `ctx.continuation` | `should_persist` allows connection-local checkpoints for response-scoped sessions; explicit conversations honor `store: false`. Use that helper rather than checking either request's `store` field alone. |
 | Identify the parent response publicly or in stored metadata | `original_request.previous_response_id` | Rehydration clears the enriched copy's parent ID after inlining its history. The public response still identifies its parent. Generated response/conversation IDs come from `RequestContext`. |
-| Populate ordinary request-derived response fields | `original_request` through `StandardResponseFields::apply_request` and `RequestContext::inject_ids` | This covers fields such as `store`, `metadata`, `text`, and `max_output_tokens`; use the existing field-specific defaulting. Upstream-derived fields such as usage and the delivered `service_tier` come from execution results. |
+| Populate ordinary request-derived response fields | `original_request` through `StandardResponseFields::apply_request` and `RequestContext::inject_ids` | This covers fields such as `store`, `metadata`, `text`, and `max_output_tokens`; use the existing field-specific defaulting. Upstream-derived fields such as usage and the delivered `service_tier` come from execution results. So do the sampling values in `ResponseSampling`: the request only fills the ones the upstream did not report. |
 | Populate public response `tools` | Active `ToolSearchState::public_response_tools()`, otherwise `enriched_request.tools`, through response metadata sanitization | Use effective public declarations, including inherited tools. Remove private MCP discovery/auth fields. The original list can be absent; the upstream list contains lowered function schemas. |
 | Populate public response `tool_choice` | `RequestContext::public_tool_choice()`: `original_request.tool_choice`, falling back to `enriched_request.tool_choice` when absent | Preserve the submitted or inherited selector across the public lifecycle. Retain an inherited value on the original copy before relaxing the enriched selector; see below. |
 | Store items/history | `new_input_items`, finalized output items, and the existing session/conversation persistence helpers | Neither request's entire `input` is a generic list of new rows to insert. Persisting enriched history wholesale would repeat prior items. |
@@ -1579,6 +1579,8 @@ for item completion and final reconciliation. `slot.rs` charges supplied identit
 index insertion or late binding; IDs shared by a typed item and its indexes count once
 logically, including pending kinds with no typed snapshot yet. `accumulator/details.rs`
 charges retained terminal errors and incomplete reasons under the same JSON/SSE measurement.
+The accumulator also merges the sampling values in each `EventPayload::Response`, so a stream
+that steering cuts before its terminal event, or whose terminal event omits them, still reports them.
 Charges are cumulative without refunds.
 A rejected completion may temporarily allocate its single bounded wire payload before
 ingestion drops the failed round.

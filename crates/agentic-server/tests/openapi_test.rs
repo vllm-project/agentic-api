@@ -101,6 +101,7 @@ async fn responses_capability_parameter_schemas_match_typed_decoding() {
         serde_json::json!({"top_logprobs":-1,"reasoning":{"effort":"none"},"service_tier":"fast"}),
         serde_json::json!({"top_logprobs":21,"reasoning":{"effort":"minimal"},"service_tier":"ultrafast"}),
         serde_json::json!({"reasoning":{"effort":"max"},"service_tier":"scale"}),
+        serde_json::json!({"presence_penalty":0.5,"frequency_penalty":null}),
     ] {
         let mut wire = serde_json::json!({"model":"test-model","input":"hi"});
         wire.as_object_mut()
@@ -112,6 +113,8 @@ async fn responses_capability_parameter_schemas_match_typed_decoding() {
     for fields in [
         serde_json::json!({"top_logprobs":"3"}),
         serde_json::json!({"top_logprobs":1.5}),
+        serde_json::json!({"presence_penalty":"0.5"}),
+        serde_json::json!({"frequency_penalty":"0.5"}),
         serde_json::json!({"reasoning":{"effort":"hgih"}}),
         serde_json::json!({"service_tier":"custom"}),
     ] {

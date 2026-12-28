@@ -195,7 +195,7 @@ async fn run_compaction_trigger(
 ) -> ExecutorResult<ResponsePayload> {
     let model = agent.request.enriched_request.model.clone();
     let instructions = agent.request.enriched_request.instructions.clone();
-    let (compaction, usage, service_tier) = if agent.request.enriched_request.multi_agent_enabled() {
+    let (compaction, inference) = if agent.request.enriched_request.multi_agent_enabled() {
         MultiAgentRun::compact_root(agent, exec_ctx).await?
     } else {
         let auth = agent.upstream_headers().cloned();
@@ -215,10 +215,12 @@ async fn run_compaction_trigger(
     let ctx = &mut agent.request;
     let mut payload = ctx.response_shell(model, "completed");
     payload.output = vec![OutputItem::Compaction(compaction)];
-    payload.usage = Some(usage);
+    payload.usage = Some(inference.usage);
     payload.instructions = instructions;
-    payload.service_tier = service_tier;
+    payload.service_tier = inference.service_tier;
     ctx.inject_ids(&mut payload);
+    // The summary ran without this request's sampling values, so they do not stand in for unreported ones.
+    payload.standard_fields.sampling = inference.sampling;
     Ok(payload)
 }
 
@@ -341,6 +343,7 @@ mod tests {
             "created_at": 0,
             "model": "test-model",
             "service_tier": "default",
+            "temperature": 0.6,
             "status": "completed",
             "output": [{
                 "id": "msg_upstream",
@@ -641,6 +644,8 @@ mod tests {
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test-model",
             "service_tier": "priority",
+            "temperature": 0.3,
+            "top_p": 0.5,
             "prompt_cache_retention": "24h",
             "stream": false,
             "store": false,
@@ -659,6 +664,8 @@ mod tests {
         };
 
         assert_eq!(response.service_tier.as_deref(), Some("default"));
+        let sampling = response.standard_fields.sampling;
+        assert_eq!((sampling.temperature, sampling.top_p), (Some(0.6), None));
         assert_eq!(response.status, "completed");
         assert_eq!(response.output.len(), 1);
         let OutputItem::Compaction(item) = &response.output[0] else {
@@ -676,6 +683,7 @@ mod tests {
         let upstream = captured.lock().await.take().expect("summary inference ran");
         assert_eq!(upstream["service_tier"], "priority");
         assert_eq!(upstream["prompt_cache_retention"], "24h");
+        assert!(upstream.get("temperature").is_none() && upstream.get("top_p").is_none());
         assert!(
             !upstream.to_string().contains("compaction_trigger"),
             "trigger must never reach the upstream model"
@@ -949,6 +957,8 @@ mod tests {
         let payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test-model",
             "service_tier": "priority",
+            "temperature": 0.3,
+            "top_p": 0.5,
             "prompt_cache_retention": "24h",
             "stream": true,
             "store": false,
@@ -986,6 +996,10 @@ mod tests {
             }
             if event_type == "response.completed" {
                 assert_eq!(event["response"]["service_tier"], "default");
+            }
+            if event.get("response").is_some() {
+                assert_eq!(event["response"]["temperature"], 0.6, "{event_type}");
+                assert_eq!(event["response"]["top_p"], 1.0, "{event_type}");
             }
             if event_type == "response.output_item.done" && event["item"]["type"] == "compaction" {
                 compaction_done_count += 1;
