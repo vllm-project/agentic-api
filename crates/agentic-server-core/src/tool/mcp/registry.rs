@@ -18,13 +18,11 @@ pub(crate) fn insert_discovered_mcp_entry(
     let needs_approval = require_approval.is_some_and(|policy| policy.requires_approval(&param.tool_name));
     let server_label = param.server_label.clone();
     let internal_name = param.internal_name.clone();
+    let mut binding = GatewayBinding::new(handler, param);
+    binding.needs_approval = needs_approval;
     entries.insert(
         internal_name,
-        ToolEntry::gateway(
-            ToolType::Mcp,
-            Some(server_label),
-            Some(GatewayBinding::new(handler, param).with_approval(needs_approval)),
-        ),
+        ToolEntry::gateway(ToolType::Mcp, Some(server_label), Some(binding)),
     );
 }
 

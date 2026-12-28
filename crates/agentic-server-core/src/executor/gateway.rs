@@ -176,10 +176,6 @@ impl GatewayScheduler {
                     return None;
                 };
                 let entry = registry.lookup_call(call)?;
-                // A call that needs approval waits for the client, like a client-owned one.
-                if entry.needs_approval() {
-                    return None;
-                }
                 let ToolOwnership::Gateway(binding) = &entry.ownership else {
                     return None;
                 };

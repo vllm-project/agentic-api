@@ -11,19 +11,16 @@ use futures::future::OptionFuture;
 
 use super::session::{ResponseContinuation, ResponseSession};
 use crate::executor::error::{ExecutorError, ExecutorResult};
-use crate::executor::mcp_approval::ApprovalLedger;
 use crate::executor::multi_agent::{CheckpointLimits, ValidatedTreeCheckpoint};
 use crate::executor::pending_calls::CallLedger;
 use crate::executor::request::{ExecutionContext, RequestContext};
 use crate::executor::telemetry::metrics::Stage;
 use crate::storage::{ResponseCheckpoint, ResponseMetadata};
-use crate::tool::ToolError;
-use crate::tool::mcp::approval::MCP_APPROVAL_SCOPE;
 use crate::types::io::InOutItem;
 use crate::types::io::input::{is_search_item, retain_window};
 use crate::types::io::{InputItem, ResponsesInput, resolve_tool_choice, resolve_tools};
 use crate::types::request_response::RequestPayload;
-use crate::types::tools::{McpApprovalMode, McpApprovalPolicy, ResponsesTool};
+use crate::types::tools::ResponsesTool;
 use crate::utils::uuid7_str;
 
 /// Step 1 — Build [`RequestContext`] by rehydrating conversation history.
@@ -70,7 +67,6 @@ pub(crate) async fn rehydrate_with_continuation(
         // Every typed entry point reaches this check: executor-routed HTTP, WebSocket, split execution, embedders.
         exec_ctx.validate_supported_parameters(&request)?;
         validate_multi_agent_request(&request)?;
-        validate_approval_step(&request)?;
         // Stored turns never supply `max_tool_calls`, so the request value is final here.
         request.max_tool_calls_limit()?;
         // Fail before storage work for explicitly declared tools and new content;
@@ -138,7 +134,6 @@ pub(crate) async fn rehydrate_with_continuation(
             .validate_declarations(ctx.enriched_request.tool_declarations().as_deref())?;
         ctx.enriched_request.input.validate()?;
         validate_multi_agent_request(&ctx.enriched_request)?;
-        validate_approval_step(&ctx.enriched_request)?;
         validate_computer_output_declared(&ctx)?;
         Ok(ctx)
     })
@@ -150,11 +145,31 @@ pub(crate) async fn rehydrate_with_continuation(
 /// Use the submitted Responses history without accessing response or conversation storage.
 fn from_responses(ctx: &mut RequestContext) -> ExecutorResult<()> {
     let items = InOutItem::into_input_items(ctx.new_input_items.clone());
-    if items.iter().any(is_search_item) {
-        CallLedger::scan(&items)?.require_answered()?;
+    if items
+        .iter()
+        .any(|item| is_search_item(item) || is_mcp_approval_item(item))
+    {
+        settle_calls(ctx, &items, items.len())?;
     }
-    ApprovalLedger::scan(&items)?.require_answered()?;
     ctx.enriched_request.input = ResponsesInput::from(items);
+    Ok(())
+}
+
+fn is_mcp_approval_item(item: &InputItem) -> bool {
+    matches!(
+        item,
+        InputItem::McpApprovalRequest(_) | InputItem::McpApprovalResponse(_)
+    )
+}
+
+/// Refuses `items`, the turn's model input, while the client owes an answer to a synchronous call or an MCP approval
+/// request in them, and keeps the MCP calls that the last `sent` of them, this request's own, approve.
+fn settle_calls(ctx: &mut RequestContext, items: &[InputItem], sent: usize) -> ExecutorResult<()> {
+    let ledger = CallLedger::scan(items)?;
+    ledger.require_answered()?;
+    if ctx.original_request.input.has_mcp_approval_response() {
+        ctx.approved_mcp_calls = Some(ledger.approved_since(items.len().saturating_sub(sent)));
+    }
     Ok(())
 }
 
@@ -222,32 +237,6 @@ fn validate_multi_agent_request(request: &RequestPayload) -> ExecutorResult<()> 
         return Err(ExecutorError::InvalidRequest(
             "the computer tool is not supported with multi_agent".into(),
         ));
-    }
-    Ok(())
-}
-
-/// Refuses, before any discovery, what needs an approval step the request does not have: only a non-streaming,
-/// single-agent response can end with an `mcp_approval_request` and be resumed so far. A filter that gates some of a
-/// server's tools is checked once they are discovered.
-fn validate_approval_step(request: &RequestPayload) -> ExecutorResult<()> {
-    if !request.stream && !request.multi_agent_enabled() {
-        return Ok(());
-    }
-    let always = request.tools.iter().flatten().find_map(|tool| match tool {
-        ResponsesTool::Mcp(param) => (param.require_approval == Some(McpApprovalPolicy::Mode(McpApprovalMode::Always)))
-            .then_some(&param.server_label),
-        _ => None,
-    });
-    if let Some(server_label) = always {
-        return Err(ToolError::Config(format!(
-            "MCP server '{server_label}' sets require_approval to 'always'; {MCP_APPROVAL_SCOPE}"
-        ))
-        .into());
-    }
-    if request.input.has_mcp_approval_response() {
-        return Err(ExecutorError::InvalidRequest(format!(
-            "mcp_approval_response is not supported here; {MCP_APPROVAL_SCOPE}"
-        )));
     }
     Ok(())
 }
@@ -320,10 +309,9 @@ fn from_conversation(
     ctx.conversation_id.clone_from(&ctx.original_request.conversation);
     let history = mem::take(&mut checkpoint.history);
     if !restore_agent_tree(ctx, &checkpoint.metadata, exec_ctx.responses_config.max_retained_bytes)? {
-        // A turn is admitted only if it answers the history's pending call, so another turn may have answered it first.
-        // The same holds for an approval request: only one answer can be stored.
-        checkpoint.requires_latest =
-            CallLedger::scan(&history)?.awaits_output() || ctx.original_request.input.has_mcp_approval_response();
+        // A turn is admitted only if it answers the history's pending call or approval request, so another turn may have
+        // answered it first.
+        checkpoint.requires_latest = CallLedger::scan(&history)?.awaits_output();
         set_model_input(ctx, history, identity)?;
     }
     // A multi-agent tree is the latest turn's snapshot, not appended history: a multi-agent turn, which continues or
@@ -343,10 +331,11 @@ fn set_model_input(
     window: fn(Vec<InputItem>) -> Vec<InputItem>,
 ) -> ExecutorResult<()> {
     history.retain(|item| !matches!(item, InputItem::ComputerCall(call) if call.lacks_actions()));
-    history.extend(InOutItem::into_input_items(ctx.new_input_items.clone()));
+    let own = InOutItem::into_input_items(ctx.new_input_items.clone());
+    let sent = own.len();
+    history.extend(own);
     let items = window(history);
-    CallLedger::scan(&items)?.require_answered()?;
-    ApprovalLedger::scan(&items)?.require_answered()?;
+    settle_calls(ctx, &items, sent)?;
     ctx.enriched_request.previous_response_id = None;
     ctx.enriched_request.input = ResponsesInput::from(items);
     Ok(())

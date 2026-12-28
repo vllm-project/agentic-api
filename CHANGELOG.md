@@ -24,8 +24,9 @@ All notable changes to Agentic API are documented here.
   response with an `mcp_approval_request`; an `mcp_approval_response` in a later request, sent with
   `previous_response_id` or in the same `conversation`, runs the call or tells the model it was refused.
   `require_approval: "always"` and tools listed under both `always` and `never` are accepted. Streaming and
-  `multi_agent` requests still return `400` for a gated tool. In `agentic_core`, `InputItem`, `OutputItem` and
-  `ToolError` gain variants, and `McpApprovalPolicyError` loses `ConflictingTool`.
+  `multi_agent` requests still return `400` for a gated tool. In `agentic_core`, `InputItem`, `OutputItem`,
+  `ToolError`, `UnsupportedParameterError` and `ClientCallKind` gain variants, `RequestContext` gains
+  `approved_mcp_calls`, and `McpApprovalPolicyError` loses `ConflictingTool`.
 - `tool_choice` of type `mcp`, with or without `name`, and `allowed_tools` entries of type `mcp` are supported on
   Responses. The upstream receives the functions the server's discovered tools are offered as, and the response
   echoes the selector as sent. An undeclared server, or a single selector naming a tool the server does not offer,

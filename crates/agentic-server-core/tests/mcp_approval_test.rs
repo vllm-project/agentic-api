@@ -12,7 +12,6 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::post;
-use either::Either;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
@@ -287,10 +286,13 @@ fn named_ids(body: &Value) -> Vec<String> {
     ids.flatten().map(str::to_owned).collect()
 }
 
-/// The turns the gateway refuses where `OpenAI` does not. `mcp-approval` t7 filters by `read_only`, which the gateway does
-/// not support. In `mcp-approval-resume` t8 a request comes back with other arguments: `OpenAI` ignores them and runs the
-/// call it asked about, the gateway answers 400. Neither runs the changed call.
-const REFUSED: [(&str, &str); 2] = [("mcp-approval", "t7"), ("mcp-approval-resume", "t8")];
+/// The turn the gateway refuses where `OpenAI` does not: `mcp-approval` t7 filters by `read_only`, which the gateway does
+/// not support.
+const REFUSED: (&str, &str) = ("mcp-approval", "t7");
+
+/// The turn that the recorded gateway answered with a 400, since it was recorded before the gateway ran the stored call
+/// for a request that comes back with other arguments. The next recording replaces it.
+const OUTDATED: (&str, &str) = ("mcp-approval-resume", "t8");
 
 type Recording = support::Cassette<Value>;
 
@@ -320,7 +322,7 @@ fn recorded(recording: &Recording) -> Vec<(String, u16, Value)> {
 /// model repeats the calls and messages of the recording, but for the turns that never reach it.
 async fn replay(scenario: &str, recording: &Recording) -> (Vec<(String, u16, Value)>, Vec<Value>) {
     let turns = recording.turns.iter();
-    let turns = turns.filter(|turn| !REFUSED.contains(&(scenario, turn.filename.as_str())));
+    let turns = turns.filter(|turn| REFUSED != (scenario, turn.filename.as_str()));
     let answers = turns.filter_map(|turn| turn.response.body.as_ref());
     let model = answers.filter(|body| body["object"] == "response").flat_map(items_of);
     let model = model
@@ -381,12 +383,17 @@ async fn replay(scenario: &str, recording: &Recording) -> (Vec<(String, u16, Val
     (turns, server.calls().await)
 }
 
-/// Asserts that the gateway answers every turn as `OpenAI` does, but for the [`REFUSED`] ones.
-fn assert_answers_as_openai(scenario: &str, openai: &[(String, u16, Value)], gateway: &[(String, u16, Value)]) {
+/// Asserts that the gateway answers every turn as `OpenAI` does, but for the `refused` ones.
+fn assert_answers_as_openai(
+    scenario: &str,
+    openai: &[(String, u16, Value)],
+    gateway: &[(String, u16, Value)],
+    refused: &[(&str, &str)],
+) {
     assert_eq!(gateway.len(), openai.len(), "{scenario}");
     let outlines = outline(openai).into_iter().zip(outline(gateway));
     for ((name, status, _), (openai, gateway)) in openai.iter().zip(outlines) {
-        if REFUSED.contains(&(scenario, name)) {
+        if refused.contains(&(scenario, name)) {
             assert_eq!((status, &gateway["status"]), (&200, &json!(400)), "{scenario} {name}");
         } else {
             assert_eq!(gateway, openai, "{scenario} {name}");
@@ -405,15 +412,15 @@ async fn openais_recorded_requests_get_the_same_answers() {
         ("mcp-approval", None),
         (
             "mcp-approval-resume",
-            Some(vec![search("Azure Functions timer trigger"); 2]),
+            Some(vec![search("Azure Functions timer trigger"); 3]),
         ),
     ] {
         let openai = recording(scenario, "openai");
         let (answers, calls) = replay(scenario, &openai).await;
-        assert_answers_as_openai(scenario, &recorded(&openai), &answers);
+        assert_answers_as_openai(scenario, &recorded(&openai), &answers, &[REFUSED]);
         assert!(
             ran.is_none_or(|ran| calls == ran),
-            "t2 and t11 run one call each: {calls:?}"
+            "t2, t8 and t11 run one call each: {calls:?}"
         );
     }
 }
@@ -423,7 +430,7 @@ async fn openais_recorded_requests_get_the_same_answers() {
 fn the_recorded_gateway_answers_as_openai_does() {
     for scenario in ["mcp-approval", "mcp-approval-resume"] {
         let (openai, gateway) = (recording(scenario, "openai"), recording(scenario, "gateway"));
-        assert_answers_as_openai(scenario, &recorded(&openai), &recorded(&gateway));
+        assert_answers_as_openai(scenario, &recorded(&openai), &recorded(&gateway), &[REFUSED, OUTDATED]);
     }
 }
 
@@ -578,8 +585,8 @@ async fn two_requests_take_two_answers() {
     assert_eq!(model_history(&chat, 1).await, history.concat());
 }
 
-/// An approval holds for the call the model asked for. The request sent back with another record is refused, on its own
-/// and next to the history that holds it. Sent back as it was, it runs with the original arguments.
+/// An approval holds for the call the model asked for. The request sent back with another record runs the stored call,
+/// as on `OpenAI`; next to the history that holds it, it is a duplicate item.
 #[tokio::test]
 async fn an_approval_cannot_be_moved_to_other_arguments() {
     for lookup in LOOKUPS {
@@ -587,21 +594,17 @@ async fn an_approval_cannot_be_moved_to_other_arguments() {
         let chat = Chat::new(lookup, json!("always"), model).await;
         let first = chat.send(None, &json!("Update record A.")).await;
         let request = approval_requests(&first)[0];
-        let asked = serde_json::to_value(OutputItem::McpApprovalRequest(request.clone())).unwrap();
-        let mut changed = asked.clone();
+        let mut changed = serde_json::to_value(OutputItem::McpApprovalRequest(request.clone())).unwrap();
         changed["arguments"] = json!(r#"{"record":"B"}"#);
         let moved = json!([changed, answer(request, true)]);
         chat.refuses(chat.request(Some(&first.id), &moved), "Duplicate item found")
             .await;
-        if lookup == Lookup::PreviousResponse {
-            chat.refuses(chat.request(None, &moved), "does not match the stored request")
-                .await;
-            assert!(chat.records.calls().await.is_empty());
-            chat.send(None, &json!([asked, answer(request, true)])).await;
-        } else {
-            assert!(chat.records.calls().await.is_empty());
-            chat.send(None, &json!([answer(request, true)])).await;
-        }
+        let input = match lookup {
+            Lookup::PreviousResponse => moved,
+            Lookup::Conversation => json!([answer(request, true)]),
+        };
+        let resumed = chat.send(None, &input).await;
+        assert_eq!(mcp_calls(&resumed)[0].arguments, request.arguments, "{lookup:?}");
         assert_eq!(chat.records.calls().await, [ran("update_record", "A")], "{lookup:?}");
     }
 }
@@ -739,6 +742,21 @@ async fn an_approved_tool_must_still_be_available() {
     .await;
 }
 
+/// An agent tree has no approval step yet. A request that continues one need not name `multi_agent`, so the stored tree
+/// refuses the answer.
+#[tokio::test]
+async fn a_stored_agent_tree_refuses_an_answer() {
+    let model = vec![support::text_response("Done.")];
+    let chat = Chat::new(Lookup::PreviousResponse, json!("never"), model).await;
+    let mut request = chat.request(None, &json!("Read record A."));
+    request.multi_agent = Some(serde_json::from_value(json!({"enabled": true})).unwrap());
+    let first = chat.run(request).await.unwrap();
+    let answered = json!([{"type": "mcp_approval_response", "approval_request_id": "mcpr_1", "approve": true}]);
+    let continued = chat.request(Some(&first.id), &answered);
+    chat.refuses(continued, "multi-agent continuation accepts new messages")
+        .await;
+}
+
 /// The stored turn lists what the client sent and what it got back.
 #[tokio::test]
 async fn the_answer_is_stored_as_input() {
@@ -767,47 +785,4 @@ async fn the_answer_is_stored_as_input() {
         ]
     );
     assert_eq!(listed["data"][0]["approval_request_id"], json!(request.id));
-}
-
-/// Streams and agent trees have no approval step yet, so they say so before any inference.
-#[tokio::test]
-async fn streams_and_agent_trees_refuse_gated_tools_and_answers() {
-    let chat = Chat::new(Lookup::PreviousResponse, json!("always"), Vec::new()).await;
-    let agents = Some(serde_json::from_value(json!({"enabled": true})).unwrap());
-    let asked = json!({"type": "mcp_approval_request", "id": "mcpr_1", "server_label": "records",
-        "name": "update_record", "arguments": "{}"});
-    let answered = json!({"type": "mcp_approval_response", "approval_request_id": "mcpr_1", "approve": true});
-    for (stream, multi_agent) in [(true, None), (false, agents)] {
-        let refused = |input: &Value, policy: &str| {
-            let mut request = chat.request(None, input);
-            request.tools = Some(serde_json::from_value(json!([chat.records.tool(&json!(policy))])).unwrap());
-            request.stream = stream;
-            request.multi_agent.clone_from(&multi_agent);
-            request
-        };
-        for (request, message) in [
-            (
-                refused(&json!("Update record A."), "always"),
-                "sets require_approval to 'always'",
-            ),
-            (
-                refused(&json!([asked, answered]), "never"),
-                "mcp_approval_response is not supported here",
-            ),
-        ] {
-            match ExecuteRequest::new(request, Arc::clone(&chat.fixture.exec_ctx))
-                .run()
-                .await
-            {
-                Err(error) => {
-                    assert_eq!(error.http_status(), StatusCode::BAD_REQUEST, "{error}");
-                    assert!(error.to_string().contains(message), "{error}");
-                }
-                Ok(Either::Left(response)) => panic!("{message}: {:?}", response.output),
-                Ok(Either::Right(_)) => panic!("{message}: the stream started"),
-            }
-        }
-    }
-    assert!(chat.records.calls().await.is_empty());
-    assert!(chat.fixture.request_bodies().await.is_empty());
 }

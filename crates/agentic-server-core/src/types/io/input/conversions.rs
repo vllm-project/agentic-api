@@ -249,18 +249,6 @@ impl ResponsesInput {
         ]
     }
 
-    /// The refused approval requests by ID, each with the client's reason.
-    fn mcp_denials(&self) -> HashMap<String, Option<String>> {
-        self.input_items()
-            .filter_map(|item| match item.as_ref() {
-                InputItem::McpApprovalResponse(answer) if !answer.approve => {
-                    Some((answer.approval_request_id.clone(), answer.reason.clone()))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Append a history item, preserving shorthand text as the first user message.
     pub(crate) fn push(&mut self, item: impl Into<InOutItem>) {
         match self {
@@ -316,15 +304,19 @@ impl ResponsesInput {
         let Self::Items(_) = input else {
             return Ok(input);
         };
-        let denials = self.mcp_denials();
+        let denials: HashMap<_, _> = self
+            .mcp_approval_responses()
+            .filter(|answer| !answer.approve)
+            .map(|answer| (answer.approval_request_id.as_str(), answer.reason.as_deref()))
+            .collect();
         let mut model = Vec::new();
         for item in Vec::<InputItem>::from(input) {
             match item {
                 // An approved call is in the input as the `mcp_call` that ran it; one still waiting never happened.
                 InputItem::McpApprovalResponse(_) => {}
                 InputItem::McpApprovalRequest(request) => {
-                    if let Some(reason) = denials.get(&request.id) {
-                        model.extend(self.mcp_call_input(request.denied_call(reason.as_deref()), tools));
+                    if let Some(reason) = denials.get(request.id.as_str()).copied() {
+                        model.extend(self.mcp_call_input(request.denied_call(reason), tools));
                     }
                 }
                 InputItem::McpCall(call) => model.extend(self.mcp_call_input(call, tools)),

@@ -28,7 +28,7 @@ use crate::tool::{
     GatewayExecutorRegistration, GatewayExecutors, McpDiscoveryState, SelectedNames, ToolError,
     file_search::FileSearchService,
 };
-use crate::types::io::{AllowedToolsMode, InOutItem, ToolChoice};
+use crate::types::io::{AllowedToolsMode, InOutItem, McpApprovalRequest, ToolChoice};
 use crate::types::model_capabilities::ModelCapabilities;
 use crate::types::request_response::RequestPayload;
 
@@ -57,6 +57,9 @@ pub struct RequestContext {
     pub checkpoint: Option<ResponseCheckpoint>,
     /// Optional transient-session lease and canonical parent snapshot. Never serialized.
     pub continuation: Option<ResponseContinuation>,
+    /// The MCP approval requests this request approves, in the order the model made them. Their calls run before the
+    /// first inference round. `None` when the request answers none; empty when it refuses all it answers.
+    pub approved_mcp_calls: Option<Vec<McpApprovalRequest>>,
 }
 
 impl RequestContext {
@@ -76,6 +79,7 @@ impl RequestContext {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            approved_mcp_calls: None,
         }
     }
 

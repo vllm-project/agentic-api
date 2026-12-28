@@ -2,16 +2,10 @@
 
 use super::{ToolEntry, ToolRegistry};
 use crate::tool::ToolOwnership;
-use crate::tool::mcp::approval::approval_request_item;
+use crate::types::io::McpApprovalRequest;
 use crate::types::io::output::{FunctionToolCall, OutputItem};
 use crate::types::tools::ToolSearchExecution;
-
-impl ToolEntry {
-    /// Whether a call waits for the client's approval instead of running.
-    pub(crate) const fn needs_approval(&self) -> bool {
-        matches!(&self.ownership, ToolOwnership::Gateway(Some(binding)) if binding.needs_approval)
-    }
-}
+use crate::utils::uuid7_str;
 
 impl ToolRegistry {
     /// The entry that a call restored to its public form has under its bare name. A call with a namespace is the
@@ -23,38 +17,34 @@ impl ToolRegistry {
         self.lookup(&call.name)
     }
 
-    /// The `mcp_approval_request` item for a call whose MCP tool needs the client's approval, or `None` when the call
-    /// may run.
-    pub(crate) fn approval_request(&self, call: &FunctionToolCall) -> Option<OutputItem> {
-        let entry = self.lookup_call(call).filter(|entry| entry.needs_approval())?;
-        let ToolOwnership::Gateway(Some(binding)) = &entry.ownership else {
-            return None;
-        };
-        binding.mcp_tool().map(|tool| approval_request_item(call, tool))
-    }
-
-    /// A copy whose tools named by `calls` run at once: the client has approved these calls.
-    pub(crate) fn approving(&self, calls: &[OutputItem]) -> Self {
-        let mut registry = self.clone();
-        for item in calls {
+    /// Turns each call of a round to an MCP tool that needs approval into the `mcp_approval_request` that asks for it.
+    /// This is the only gate: a call the client approved later runs like any other. A request's ID is new, so it never
+    /// repeats an ID the model server reused.
+    pub(crate) fn request_approvals(&self, output: &mut [OutputItem]) {
+        for item in output {
             if let OutputItem::FunctionCall(call) = item
-                && let Some(entry) = registry.entries.get_mut(&call.name)
-                && let ToolOwnership::Gateway(Some(binding)) = &mut entry.ownership
+                && let Some(entry) = self.lookup_call(call)
+                && let ToolOwnership::Gateway(Some(binding)) = &entry.ownership
+                && binding.needs_approval
+                && let Some(tool) = binding.mcp_tool()
             {
-                binding.needs_approval = false;
+                *item = OutputItem::McpApprovalRequest(McpApprovalRequest {
+                    agent: call.agent.clone(),
+                    id: uuid7_str("mcpr_"),
+                    server_label: tool.server_label.clone(),
+                    name: tool.tool_name.clone(),
+                    arguments: call.arguments.clone(),
+                });
             }
         }
-        registry
     }
 
-    /// Whether an output item waits for the client: a function call no gateway executor owns or one that needs MCP
-    /// approval, a client-executed tool search, or a custom, shell or computer call.
+    /// Whether an output item waits for the client: a function call no gateway executor owns, an MCP approval request,
+    /// a client-executed tool search, or a custom, shell or computer call.
     #[must_use]
     pub fn requires_client_action(&self, item: &OutputItem) -> bool {
         match item {
-            OutputItem::FunctionCall(call) => self
-                .lookup_call(call)
-                .is_none_or(|entry| entry.needs_approval() || !entry.ownership.is_gateway()),
+            OutputItem::FunctionCall(call) => self.lookup_call(call).is_none_or(|entry| !entry.ownership.is_gateway()),
             OutputItem::ToolSearchCall(call) => call.execution == ToolSearchExecution::Client,
             OutputItem::CustomToolCall(_)
             | OutputItem::ShellCall(_)

@@ -440,6 +440,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            approved_mcp_calls: None,
         };
         let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
@@ -499,6 +500,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            approved_mcp_calls: None,
         };
         let plain_payload: RequestPayload = serde_json::from_value(serde_json::json!({
             "model": "test-model",
@@ -515,6 +517,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            approved_mcp_calls: None,
         };
         let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {
@@ -598,6 +601,7 @@ mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            approved_mcp_calls: None,
         };
         let mut exec_ctx = TestContext::new("http://127.0.0.1:1").build().await;
         exec_ctx.gateway_executors.insert(GatewayExecutorRegistration::Mcp {

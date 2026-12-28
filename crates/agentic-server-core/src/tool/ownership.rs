@@ -108,12 +108,6 @@ impl GatewayBinding {
         }
     }
 
-    #[must_use]
-    pub(crate) fn with_approval(mut self, needs_approval: bool) -> Self {
-        self.needs_approval = needs_approval;
-        self
-    }
-
     pub(crate) fn execute(
         &self,
         call_id: &str,

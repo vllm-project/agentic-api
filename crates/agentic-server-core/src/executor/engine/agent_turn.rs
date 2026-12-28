@@ -72,7 +72,7 @@ pub(super) async fn build_tool_registry(
         .include
         .as_ref()
         .is_some_and(|include| include.iter().any(|field| field == "file_search_call.results"));
-    executors.mcp_approvals = !agent.is_streaming() && !agent.request.enriched_request.multi_agent_enabled();
+    executors.mcp_approvals = agent.request.enriched_request.supports_mcp_approval();
     let history = history.unwrap_or(&agent.request.enriched_request.input);
     let mut registry: ToolRegistry = match agent.request.enriched_request.tools.as_mut() {
         Some(tools) => {
@@ -278,8 +278,9 @@ impl<'a> AgentTurn<'a> {
             });
         }
 
-        let current_output = std::mem::take(&mut payload.output);
+        let mut current_output = std::mem::take(&mut payload.output);
         self.registry.ensure_loaded_calls(&current_output)?;
+        self.registry.request_approvals(&mut current_output);
         let client_calls = ClientCalls::of(&current_output, &self.registry);
         let gateway_results = self
             .execute_round_output(&current_output, output_offset, response_budget)

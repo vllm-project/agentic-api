@@ -290,11 +290,11 @@ An approved call runs with the arguments of the stored request before the model 
 reads the refusal with the optional `reason`.
 
 A turn answers every open request of the history it continues, each once: a request left open or answered twice
-returns `400`, as on OpenAI. A stored request sent back with another tool or other arguments also returns `400`; OpenAI
-ignores the change and runs the stored call. Two turns that both continue the asking response are separate histories:
-each can approve the call, and each approval runs it. A `conversation` request must declare the MCP server again. With
-`store: false`, send the `mcp_approval_request` item back together with its answer. Streaming and `multi_agent`
-requests do not support approval yet.
+returns `400`, as on OpenAI. Two turns that both continue the asking response are separate histories: each can approve
+the call, and each approval runs it. A `conversation` request must declare the MCP server again. With `store: false`,
+send the `mcp_approval_request` item back together with its answer. Streaming and `multi_agent` requests do not support
+approval yet: `require_approval: "always"` and an `mcp_approval_response` return `400` with
+`code: "unsupported_value"`, before history lookup or tool discovery.
 
 #### Multi-agent
 

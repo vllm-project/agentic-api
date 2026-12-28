@@ -29,7 +29,6 @@ pub mod translate;
 mod gateway;
 pub mod gateway_accumulator;
 mod item_lifecycle;
-mod mcp_approval;
 mod pending_calls;
 mod pipeline;
 mod relay;

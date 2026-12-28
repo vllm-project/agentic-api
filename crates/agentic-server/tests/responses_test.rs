@@ -807,7 +807,7 @@ async fn unsupported_mcp_options_reject_before_the_stream() {
             serde_json::json!({"type": "mcp", "server_label": "docs", "server_url": "https://docs.example/mcp",
                 "require_approval": "always"}),
             &[true][..],
-            "MCP server 'docs' sets require_approval to 'always'; MCP approval works only in non-streaming",
+            "MCP require_approval 'always' is not supported with stream or multi_agent",
         ),
     ] {
         for &stream in streams {

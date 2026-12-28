@@ -1,13 +1,13 @@
 //! The MCP calls a request approves, which run before the turn's first inference round.
 
-use std::borrow::Cow;
-
 use super::AgentTurn;
 use crate::executor::error::ExecutorResult;
 use crate::executor::gateway::{execute_and_emit_output_calls, public_output_items};
-use crate::executor::mcp_approval::{ApprovalLedger, approved_call};
 use crate::executor::response_budget::ExecutorResponseBudget;
-use crate::types::io::OutputItem;
+use crate::tool::{McpApprovalError, ToolError, ToolRegistry};
+use crate::types::event::MessageStatus;
+use crate::types::io::{FunctionToolCall, McpApprovalRequest, OutputItem};
+use crate::utils::uuid7_str;
 
 impl AgentTurn<'_> {
     /// Runs the MCP calls this request approved, before its first inference round, and returns their public items. They
@@ -18,28 +18,16 @@ impl AgentTurn<'_> {
         output_offset: usize,
         response_budget: &ExecutorResponseBudget,
     ) -> ExecutorResult<Vec<OutputItem>> {
-        let request = &self.pipeline.request;
-        let sent = &request.original_request.input;
-        if !sent.has_mcp_approval_response() {
+        let Some(approved) = self.pipeline.request.approved_mcp_calls.take() else {
             return Ok(Vec::new());
-        }
-        let history: Vec<_> = request
-            .enriched_request
-            .input
-            .input_items()
-            .map(Cow::into_owned)
-            .collect();
-        let (request_ids, calls): (Vec<_>, Vec<_>) = ApprovalLedger::scan(&history)?
-            .approved_by(sent)
-            .into_iter()
-            .map(|request| Ok((request.id.as_str(), approved_call(request, &self.registry)?)))
-            .collect::<ExecutorResult<Vec<_>>>()?
-            .into_iter()
-            .unzip();
-        let registry = self.registry.approving(&calls);
+        };
+        let calls = approved
+            .iter()
+            .map(|request| approved_call(request, &self.registry))
+            .collect::<ExecutorResult<Vec<_>>>()?;
         let mut results = execute_and_emit_output_calls(
             &calls,
-            &registry,
+            &self.registry,
             output_offset,
             self.exec_ctx,
             response_budget,
@@ -49,10 +37,10 @@ impl AgentTurn<'_> {
         .await?;
         for result in &mut results {
             if let Some(OutputItem::McpCall(call)) = &mut result.public_output {
-                call.approval_request_id = request_ids.get(result.item_index).map(|id| (*id).to_owned());
+                call.approval_request_id = approved.get(result.item_index).map(|request| request.id.clone());
             }
         }
-        let output = public_output_items(&calls, false, &registry, &results)?;
+        let output = public_output_items(&calls, false, &self.registry, &results)?;
         if self.tool_call_budget.has_refused() {
             self.pipeline.withhold_builtin_tools();
         }
@@ -60,4 +48,32 @@ impl AgentTurn<'_> {
         self.record_gateway_results(results);
         Ok(output)
     }
+}
+
+/// The call an approved request asks for, under the name its tool has in this request's registry. The arguments are the
+/// ones the client approved.
+///
+/// # Errors
+/// [`McpApprovalError::ToolUnavailable`] when the request no longer declares the server or allows the tool, or when no
+/// tool search has loaded it.
+fn approved_call(request: &McpApprovalRequest, registry: &ToolRegistry) -> ExecutorResult<OutputItem> {
+    let tool = registry
+        .mcp_tool_by_identity(&request.server_label, &request.name)
+        .filter(|tool| !registry.is_deferred(&tool.internal_name))
+        .ok_or_else(|| {
+            ToolError::from(McpApprovalError::ToolUnavailable {
+                server_label: request.server_label.clone(),
+                tool_name: request.name.clone(),
+            })
+        })?;
+    Ok(OutputItem::FunctionCall(FunctionToolCall {
+        agent: None,
+        id: uuid7_str("fc_"),
+        call_id: uuid7_str("call_"),
+        name: tool.internal_name.clone(),
+        namespace: None,
+        arguments: request.arguments.clone(),
+        status: MessageStatus::Completed,
+        async_execution: false,
+    }))
 }
