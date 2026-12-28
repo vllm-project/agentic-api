@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
+use super::history::tool::HistoryOperation;
 use super::requests::SessionRequestError;
 use crate::types::tools::{
     DomainFilters, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpResultFormat, McpToolParam, ResponsesTool,
@@ -18,6 +19,15 @@ pub enum AgentTool {
     WebSearch(AgentWebSearch),
     Mcp(AgentMcp),
     ToolSearch,
+    History(AgentHistory),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentHistory {
+    /// Attach an existing store in this project. Omit to create a store when the session is saved.
+    pub store_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -144,9 +154,37 @@ impl AgentTool {
         self
     }
 
-    #[must_use]
-    pub(super) fn responses(&self) -> ResponsesTool {
-        match self {
+    pub(crate) fn validate_all(tools: &[Self]) -> Result<(), SessionRequestError> {
+        let history_count = tools.iter().filter(|tool| matches!(tool, Self::History(_))).count();
+        if history_count > 1 {
+            return Err(SessionRequestError::invalid("duplicate history tool", None));
+        }
+        let history = history_count == 1;
+        for (index, tool) in tools.iter().enumerate() {
+            tool.validate(index)?;
+            if history
+                && let Self::Function(function) = tool
+                && HistoryOperation::ALL
+                    .iter()
+                    .any(|op| op.name() == function.name.as_str())
+            {
+                return Err(SessionRequestError::invalid(
+                    "Function name conflicts with history.",
+                    Some(&format!("agent.tools[{index}].name")),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn responses(tools: &[Self]) -> Vec<ResponsesTool> {
+        tools.iter().filter_map(Self::single_declaration).collect()
+    }
+
+    /// History is admitted separately and normalized through the shared tool declaration path.
+    fn single_declaration(&self) -> Option<ResponsesTool> {
+        Some(match self {
+            Self::History(_) => return None,
             Self::Function(function) => ResponsesTool::Function(function.clone()),
             Self::ToolSearch => ResponsesTool::ToolSearch(ToolSearchToolParam {
                 execution: ToolSearchExecution::Server,
@@ -186,6 +224,6 @@ impl AgentTool {
                     ..McpToolParam::default()
                 })
             }
-        }
+        })
     }
 }

@@ -1,6 +1,7 @@
 //! HTTP transport for managed agent sessions.
 
 pub(crate) mod pages;
+pub(crate) mod stores;
 
 use std::sync::Arc;
 
@@ -44,13 +45,27 @@ fn error_response(error: SessionError) -> Response {
             SessionRequestError {
                 kind: "not_found_error".into(),
                 code: Some("not_found_error".into()),
-                message: error.to_string(),
+                message: match &error {
+                    SessionError::NotFound {
+                        kind: "history store", ..
+                    } => "History store not found.".into(),
+                    _ => error.to_string(),
+                },
                 param: None,
             },
         ),
         SessionError::Conflict => (
             StatusCode::CONFLICT,
             SessionRequestError::invalid(error.to_string(), None),
+        ),
+        SessionError::Failed => (
+            StatusCode::CONFLICT,
+            SessionRequestError {
+                kind: "conflict_error".into(),
+                code: Some("session_failed".into()),
+                message: error.to_string(),
+                param: None,
+            },
         ),
         error => {
             tracing::warn!(%error, "managed session request failed");
@@ -71,7 +86,11 @@ fn error_response(error: SessionError) -> Response {
 async fn read<T: DeserializeOwned>(req: Request, state: &AppState) -> Result<(Parts, T), Box<Response>> {
     let (parts, body) = req.into_parts();
     let bytes = read_bytes(body, state.max_request_body_size).await.map_err(Box::new)?;
-    let mut decoder = Deserializer::from_slice(&bytes);
+    decode(&bytes).map(|value| (parts, value))
+}
+
+fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Box<Response>> {
+    let mut decoder = Deserializer::from_slice(bytes);
     let value = serde_path_to_error::deserialize(&mut decoder).map_err(|error| {
         let path = error.path().to_string();
         let message = error.inner().to_string();
@@ -91,7 +110,9 @@ async fn read<T: DeserializeOwned>(req: Request, state: &AppState) -> Result<(Pa
                 param: Some(param),
             }
         } else {
-            invalid_tool_kind(&path, &message).unwrap_or_else(|| SessionRequestError::invalid(message, None))
+            wire_error(&path, &message)
+                .or_else(|| invalid_tool_kind(&path, &message))
+                .unwrap_or_else(|| SessionRequestError::invalid(message, None))
         };
         Box::new(error_response(rejection.into()))
     })?;
@@ -100,7 +121,67 @@ async fn read<T: DeserializeOwned>(req: Request, state: &AppState) -> Result<(Pa
             SessionRequestError::invalid(error.to_string(), None).into(),
         ))
     })?;
-    Ok((parts, value))
+    Ok(value)
+}
+
+fn wire_error(path: &str, message: &str) -> Option<SessionRequestError> {
+    if let Some(field) = message
+        .strip_prefix("unknown field `")
+        .and_then(|rest| rest.split('`').next())
+    {
+        let param = if path == "." {
+            field.into()
+        } else {
+            format!("{path}.{field}")
+        };
+        return Some(SessionRequestError {
+            kind: "invalid_request_error".into(),
+            code: Some("unknown_parameter".into()),
+            message: format!("Unknown parameter: '{param}'."),
+            param: Some(param),
+        });
+    }
+    let invalid = message.strip_prefix("invalid type: ")?;
+    let (actual, expected) = invalid.split_once(", expected ")?;
+    let actual = if actual.starts_with("integer") {
+        "an integer"
+    } else if actual.starts_with("boolean") {
+        "a boolean"
+    } else if actual.starts_with("floating point") {
+        "a number"
+    } else if actual.starts_with("string") {
+        "a string"
+    } else if actual == "sequence" {
+        "an array"
+    } else if actual == "map" {
+        "an object"
+    } else if actual == "null" || actual == "unit" {
+        "null"
+    } else {
+        return None;
+    };
+    let expected = if path == "metadata" {
+        "an object with string keys and string values"
+    } else if expected.starts_with("a string") {
+        "a string"
+    } else if path == "agent.tools" && expected.starts_with("a sequence") {
+        "an array of objects"
+    } else if expected.starts_with("an object") || expected.starts_with("a map") || expected.starts_with("struct ") {
+        "an object"
+    } else {
+        return None;
+    };
+    let label = if path == "." {
+        "Invalid type".into()
+    } else {
+        format!("Invalid type for '{path}'")
+    };
+    Some(SessionRequestError {
+        kind: "invalid_request_error".into(),
+        code: Some("invalid_type".into()),
+        message: format!("{label}: expected {expected}, but got {actual} instead."),
+        param: (path != ".").then(|| path.into()),
+    })
 }
 
 fn invalid_tool_kind(path: &str, message: &str) -> Option<SessionRequestError> {

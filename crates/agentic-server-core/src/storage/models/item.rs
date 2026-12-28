@@ -36,6 +36,12 @@ pub struct Item {
     /// turn completion. Initial context is retained without becoming new public output.
     #[sqlx(default)]
     pub session_visibility: Option<String>,
+    /// Accepted session input waiting to be applied: `queued` or `held`. Absent once published.
+    #[sqlx(default)]
+    pub session_input_state: Option<String>,
+    /// Groups items accepted in one submission for queue limits; cleared when applied.
+    #[sqlx(default)]
+    pub session_input_id: Option<String>,
     /// Unique database identity of this history entry.
     pub id: String,
 
@@ -443,11 +449,13 @@ pub(crate) async fn session_turn_items_in_tx(
     session: &str,
     turn: &str,
 ) -> DbResult<Vec<Item>> {
-    sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND turn_id = $2 ORDER BY seq")
-        .bind(session)
-        .bind(turn)
-        .fetch_all(&mut **tx)
-        .await
+    sqlx::query_as(
+        "SELECT * FROM items WHERE session_id = $1 AND turn_id = $2 AND session_input_state IS NULL ORDER BY seq",
+    )
+    .bind(session)
+    .bind(turn)
+    .fetch_all(&mut **tx)
+    .await
 }
 
 #[cfg(test)]
@@ -470,6 +478,8 @@ mod tests {
             turn_id: None,
             agent_id: None,
             session_visibility: None,
+            session_input_state: None,
+            session_input_id: None,
             tenant_id: None,
         }
     }

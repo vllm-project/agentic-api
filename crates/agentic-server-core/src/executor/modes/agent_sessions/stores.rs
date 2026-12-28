@@ -1,0 +1,126 @@
+//! Management operations use the same project owner and error boundary as Sessions.
+
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+
+use super::{AgentSessionHandler, SessionError, SessionResult};
+use crate::storage::StorageError;
+use crate::tool::history::{HistoryHandler, HistoryProvider};
+use crate::tool::{ToolError, ToolRegistry};
+use crate::types::agent_sessions::history::tool::{HistoryAccess, HistoryAnswer, HistoryQuery};
+use crate::types::agent_sessions::history::{
+    HistoryPage, HistoryPageRequest, HistoryStore, HistoryStoreDeleted, HistoryStoreParams,
+};
+use crate::types::agent_sessions::{SessionResource, requests::SessionRequestError, tools::AgentTool};
+
+fn missing(id: &str) -> SessionError {
+    SessionError::NotFound {
+        kind: "history store",
+        id: id.to_owned(),
+    }
+}
+
+pub(super) fn enrollment_error(error: StorageError, tools: &[AgentTool]) -> SessionError {
+    match error {
+        StorageError::NotFound { resource_type, .. } if resource_type == "history store" => {
+            let index = tools
+                .iter()
+                .position(|tool| matches!(tool, AgentTool::History(_)))
+                .unwrap_or(0);
+            SessionRequestError::invalid(
+                "History store not found in this project.",
+                Some(&format!("agent.tools[{index}].store_id")),
+            )
+            .into()
+        }
+        other => other.into(),
+    }
+}
+
+impl AgentSessionHandler {
+    /// Bind model-facing history calls to the same store and admitted session as the API.
+    pub(crate) fn bind_history(
+        &self,
+        registry: &mut ToolRegistry,
+        access: &Arc<HistoryAccess>,
+    ) -> Result<(), ToolError> {
+        registry.attach_history(HistoryHandler::new(Arc::new(self.clone())), access)
+    }
+
+    /// # Errors
+    /// Returns a validation error or a persistence error.
+    pub async fn create_store(&self, tenant: &str, request: HistoryStoreParams) -> SessionResult<HistoryStore> {
+        request.validate()?;
+        let store = request.into_store();
+        self.store.create_history_store(tenant, &store).await?;
+        Ok(store)
+    }
+
+    /// # Errors
+    /// Returns a storage error if the page cannot be read.
+    pub async fn list_stores(
+        &self,
+        tenant: &str,
+        page: &HistoryPageRequest,
+    ) -> SessionResult<HistoryPage<HistoryStore>> {
+        Ok(self.store.history_stores(tenant, page).await?)
+    }
+
+    /// # Errors
+    /// Returns the same missing-resource error for absent and foreign stores.
+    pub async fn retrieve_store(&self, tenant: &str, id: &str) -> SessionResult<HistoryStore> {
+        self.store.history_store(tenant, id).await?.ok_or_else(|| missing(id))
+    }
+
+    /// # Errors
+    /// Returns an error for invalid fields, a missing store or a failed write.
+    pub async fn update_store(
+        &self,
+        tenant: &str,
+        id: &str,
+        request: HistoryStoreParams,
+    ) -> SessionResult<HistoryStore> {
+        request.validate()?;
+        self.store
+            .update_history_store(tenant, id, &request)
+            .await?
+            .ok_or_else(|| missing(id))
+    }
+
+    /// # Errors
+    /// Returns an error if the store is missing or deletion fails.
+    pub async fn delete_store(&self, tenant: &str, id: String) -> SessionResult<HistoryStoreDeleted> {
+        if !self.store.delete_history_store(tenant, &id).await? {
+            return Err(missing(&id));
+        }
+        Ok(HistoryStoreDeleted { id, deleted: true })
+    }
+
+    /// # Errors
+    /// Returns an error if the store is missing or the page cannot be read.
+    pub async fn list_members(
+        &self,
+        tenant: &str,
+        id: &str,
+        page: &HistoryPageRequest,
+    ) -> SessionResult<HistoryPage<SessionResource>> {
+        self.retrieve_store(tenant, id).await?;
+        Ok(self.store.history_members(tenant, id, page).await?)
+    }
+}
+
+impl HistoryProvider for AgentSessionHandler {
+    fn query_history(
+        &self,
+        access: Arc<HistoryAccess>,
+        query: HistoryQuery,
+    ) -> BoxFuture<'_, Result<Option<HistoryAnswer>, ToolError>> {
+        Box::pin(async move {
+            self.store
+                .query_history(&access, &query)
+                .await
+                .map_err(|_| ToolError::Execution("History is unavailable.".into()))
+        })
+    }
+}

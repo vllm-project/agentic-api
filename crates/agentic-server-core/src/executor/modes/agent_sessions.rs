@@ -3,9 +3,13 @@
 mod execution;
 mod input;
 mod runtime;
+mod stores;
+use crate::types::agent_sessions::history::Enrollment;
+use std::collections::HashMap;
 #[cfg(test)]
 mod tests;
 
+use either::Either;
 use http::HeaderMap;
 use serde_json::Error as JsonError;
 use std::sync::Arc;
@@ -40,6 +44,8 @@ pub enum SessionError {
     NotFound { kind: &'static str, id: String },
     #[error("Session changed while the request was being processed")]
     Conflict,
+    #[error("This session has failed and cannot accept new events.")]
+    Failed,
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]
@@ -108,11 +114,12 @@ impl AgentSessionHandler {
         headers: HeaderMap,
     ) -> SessionResult<(SessionResource, Option<SessionSubscription>)> {
         request.validate()?;
-        let agent = request
+        let mut agent = request
             .agent
             .into_option()
             .ok_or_else(|| SessionRequestError::invalid("agent or agent_id must be provided", None))?
             .into_configuration()?;
+        let enrollment = Enrollment::resolve(&mut agent.tools);
         let now = utcnow_str();
         let session = SessionResource {
             id: uuid7_str("sess_"),
@@ -144,7 +151,10 @@ impl AgentSessionHandler {
         channel.emit(SessionEventData::Created {
             session: session.clone(),
         })?;
-        self.store.create(&tenant, &session, &turn, &context).await?;
+        self.store
+            .create(&tenant, &session, &turn, &context, &enrollment)
+            .await
+            .map_err(|error| stores::enrollment_error(error, &session.agent.tools))?;
         if let Err(error) = self
             .start_turn(TurnTask {
                 permit: Some(permit),
@@ -158,7 +168,7 @@ impl AgentSessionHandler {
             })
             .await
         {
-            self.store.discard(&tenant, &session.id).await?;
+            self.store.discard(&tenant, &session.id, &enrollment).await?;
             return Err(error);
         }
         Ok((session, subscription))
@@ -174,9 +184,7 @@ impl AgentSessionHandler {
         if let Some(agent) = request.agent.as_ref() {
             SessionRequestError::reject_unknown(&agent.extra, "agent.")?;
             if let Some(tools) = agent.tools.as_ref() {
-                for (index, tool) in tools.iter().enumerate() {
-                    tool.validate(index)?;
-                }
+                AgentTool::validate_all(tools)?;
             }
             if agent.reasoning.is_null() {
                 return Err(SessionRequestError::null_object("agent.reasoning").into());
@@ -218,13 +226,34 @@ impl AgentSessionHandler {
                 }
                 match &agent.tools {
                     RequestField::Value(tools) => {
+                        let previous = session.agent.tools.iter().find_map(|tool| match tool {
+                            AgentTool::History(history) => history.store_id.clone(),
+                            _ => None,
+                        });
                         session.agent.tools = tools.iter().cloned().map(AgentTool::with_defaults).collect();
+                        for tool in &mut session.agent.tools {
+                            if let AgentTool::History(history) = tool
+                                && history.store_id.is_none()
+                            {
+                                history.store_id.clone_from(&previous);
+                            }
+                        }
                     }
                     RequestField::Null => session.agent.tools.clear(),
                     RequestField::Missing => {}
                 }
             }
-            if self.store.update(tenant, revision, &session).await? {
+            let enrollment = request
+                .agent
+                .as_ref()
+                .filter(|agent| !agent.tools.is_missing())
+                .map(|_| Enrollment::resolve(&mut session.agent.tools));
+            if self
+                .store
+                .update(tenant, revision, &session, enrollment.as_ref())
+                .await
+                .map_err(|error| stores::enrollment_error(error, &session.agent.tools))?
+            {
                 return Ok(session);
             }
         }
@@ -340,11 +369,34 @@ impl AgentSessionHandler {
     pub(crate) async fn persist(
         &self,
         identity: &SessionTurnIdentity,
-        items: &[InOutItem],
+        items: Vec<InOutItem>,
         metadata: &ResponseMetadata,
+        failures: &HashMap<String, String>,
     ) -> ExecutorResult<()> {
         let turn = self.execution_turn(identity).await?;
-        self.store.persist(&identity.tenant_id, &turn, items, metadata).await?;
+        let items = SessionItem::order_turn(items)
+            .into_iter()
+            .map(|item| {
+                let call_id = match &item {
+                    InOutItem::Output(OutputItem::FunctionCall(call)) => Some(&call.call_id),
+                    InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(&output.call_id),
+                    _ => None,
+                };
+                let error = call_id.and_then(|id| failures.get(id));
+                match SessionItem::from_canonical(item.clone(), &turn.id)? {
+                    Some(mut public) => {
+                        if let Some(error) = error {
+                            public.failed = true;
+                            public.tool_error = Some(error.clone());
+                        }
+                        Ok(Either::Left(public))
+                    }
+                    None => Ok(Either::Right(item)),
+                }
+            })
+            .collect::<Result<Vec<_>, SessionRequestError>>()
+            .map_err(|_| StorageError::Validation("unsupported session item".into()))?;
+        self.store.persist(&identity.tenant_id, &turn, &items, metadata).await?;
         Ok(())
     }
 
