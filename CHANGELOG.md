@@ -26,9 +26,6 @@ All notable changes to Agentic API are documented here.
   with `api_error`; a stream already under way, a WebSocket `response.create` and a background job report the error
   in their failure event or failed response. Off by default. New instruments:
   `agentic.upstream.circuit.state` and `agentic.upstream.circuit.transitions`.
-
-### Added
-
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
 - Responses accepts the client-executed `computer` tool (#676). The model receives a `computer` function, its call is
   returned as a `computer_call`, and the client answers with a `computer_call_output` screenshot. `tool_choice` and

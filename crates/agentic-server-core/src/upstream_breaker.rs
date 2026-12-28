@@ -5,14 +5,17 @@
 //! every request for `open_duration`. The next request after that is a probe:
 //! a success closes the circuit and a failure reopens it. While the probe is in
 //! flight every other request is rejected; once it has run for `open_duration`
-//! one more probe is admitted, so neither a slow nor a hung probe holds the
-//! circuit, and the earlier probe's outcome still counts when it arrives.
+//! one more probe is admitted, so a slow probe does not hold the circuit, and
+//! the earlier probe's outcome still counts when it arrives. At most
+//! `MAX_RECOVERY_PROBES` are in flight in one half-open period; further
+//! requests are rejected until one ends.
 //!
 //! An outcome is settled when the response headers arrive. A failure is a
 //! connect error, a timeout, or a status in `failure_statuses`; a success is a
 //! `2xx` or `3xx`. Any other status, any other send error (such as a client
-//! upload that failed), and a request dropped before its headers arrived leave
-//! the circuit as it is. A stream that fails after its headers is not an input.
+//! upload that failed), a timeout while waiting on a client's upload, and a
+//! request dropped before its headers arrived leave the circuit as it is. A
+//! stream that fails after its headers is not an input.
 //! The state is per process and covers the one configured upstream.
 
 use std::num::NonZeroU32;
@@ -31,6 +34,8 @@ use crate::executor::telemetry::metrics::INSTRUMENTATION_SCOPE;
 use crate::utils::http::retry_after_seconds;
 
 const ATTR_CIRCUIT_STATE: &str = "agentic.circuit.state";
+/// Probes that may be in flight at once while the circuit is half-open.
+const MAX_RECOVERY_PROBES: u32 = 3;
 
 /// The shared breaker for one upstream; cheap to clone. The default admits
 /// every request and records nothing.
@@ -115,9 +120,11 @@ enum Phase {
     Open {
         until: Instant,
     },
-    /// The probe in flight, if any, holds the slot until `probe_deadline`.
+    /// The latest probe, if any, holds the slot until `probe_deadline`;
+    /// `probes` are still in flight.
     HalfOpen {
         probe_deadline: Option<Instant>,
+        probes: u32,
     },
 }
 
@@ -242,6 +249,7 @@ impl State {
                 let probe_deadline = now + open_duration;
                 let transition = self.enter(Phase::HalfOpen {
                     probe_deadline: Some(probe_deadline),
+                    probes: 1,
                 });
                 let ticket = Ticket {
                     generation: self.generation,
@@ -251,13 +259,16 @@ impl State {
             }
             Phase::HalfOpen {
                 probe_deadline: Some(deadline),
+                ..
             } if now < deadline => (Err(deadline - now), None),
+            Phase::HalfOpen { probes, .. } if probes >= MAX_RECOVERY_PROBES => (Err(open_duration), None),
             // No probe in flight, or the last one has run for the open duration:
             // admit another without dropping the earlier probe's outcome.
-            Phase::HalfOpen { .. } => {
+            Phase::HalfOpen { probes, .. } => {
                 let probe_deadline = now + open_duration;
                 self.phase = Phase::HalfOpen {
                     probe_deadline: Some(probe_deadline),
+                    probes: probes + 1,
                 };
                 let ticket = Ticket {
                     generation,
@@ -297,11 +308,17 @@ impl State {
                 since: now,
             })),
             (Phase::HalfOpen { .. }, Outcome::Failure) => Some(self.open(now, inner.open_duration)),
-            (Phase::HalfOpen { probe_deadline }, Outcome::Neutral) => {
+            (Phase::HalfOpen { probe_deadline, probes }, Outcome::Neutral) => {
                 // Only the current probe frees the slot; an earlier one no longer holds it.
-                if probe_deadline == ticket.probe_deadline {
-                    self.phase = Phase::HalfOpen { probe_deadline: None };
-                }
+                let probe_deadline = if probe_deadline == ticket.probe_deadline {
+                    None
+                } else {
+                    probe_deadline
+                };
+                self.phase = Phase::HalfOpen {
+                    probe_deadline,
+                    probes: probes.saturating_sub(1),
+                };
                 None
             }
             (Phase::Closed { .. }, Outcome::Neutral) | (Phase::Open { .. }, _) => None,
@@ -351,6 +368,15 @@ impl UpstreamPermit {
     /// Settle a request whose headers did not arrive in time.
     pub(crate) fn settle_timeout(self) {
         self.settle(Outcome::Failure);
+    }
+
+    /// Settle with the result of an upload: a timeout while the upload was
+    /// waiting on the client's body is the client stalling, not the upstream.
+    pub(crate) fn settle_upload(self, sent: &Result<reqwest::Response, reqwest::Error>, awaiting_client: bool) {
+        match sent {
+            Err(error) if error.is_timeout() && awaiting_client => self.settle(Outcome::Neutral),
+            _ => self.settle_sent(sent),
+        }
     }
 
     /// Settle with the result of a send.

@@ -191,6 +191,27 @@ async fn only_the_current_probe_frees_the_slot() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn recovery_probes_that_never_settle_are_bounded() {
+    let (breaker, first) = half_open(1).await;
+    let mut probes = vec![first];
+    for _ in 1..MAX_RECOVERY_PROBES {
+        advance(OPEN).await;
+        probes.push(breaker.admit().expect("an expired probe admits another"));
+    }
+    advance(OPEN).await;
+    assert_eq!(
+        retry_after(&breaker),
+        OPEN,
+        "no more probes while the earlier ones are still in flight"
+    );
+    advance(OPEN).await;
+    assert!(breaker.admit().is_err(), "time alone does not free a probe");
+    drop(probes.remove(0));
+    assert!(breaker.admit().is_ok(), "an ended probe makes room for another");
+    assert_eq!(breaker.state(), CircuitState::HalfOpen);
+}
+
+#[tokio::test(start_paused = true)]
 async fn outcomes_from_an_earlier_state_are_ignored() {
     let breaker = breaker(1);
     let before_trip = breaker.admit().unwrap();

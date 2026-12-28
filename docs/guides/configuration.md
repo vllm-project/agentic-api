@@ -336,9 +336,10 @@ gated. Direct inference has no HTTP upstream and is never gated.
 **What counts.** The outcome is taken when the upstream's response headers arrive. A failure is a failure to connect,
 a timeout, or a status in `upstream_breaker_failure_statuses`. A `2xx` or `3xx` is a success and resets the count.
 Any other status, including client errors and `500` unless listed, does not count either way. Neither does a request
-the client cancelled before the headers arrived, an upload that failed, or a connection that broke after the request
-was sent. `429` counts only when listed: it is otherwise forwarded like any rate-limit error. A stream that fails
-after its headers is not counted, because the client already has a response.
+the client cancelled before the headers arrived, an upload that failed, an upload that timed out while the gateway was
+still waiting for the client to send more of it, or a connection that broke after the request was sent. `429` counts
+only when listed: it is otherwise forwarded like any rate-limit error. A stream that fails after its headers is not
+counted, because the client already has a response.
 
 Timeouts come from the existing transport limits. Streaming Responses and Messages rounds time out when the response
 headers do not arrive within `STREAMING_CHUNK_TIMEOUT_S` (default 600 seconds); forwarded requests time out after 300 seconds without data (JSON) or 15
@@ -349,9 +350,12 @@ accepts connections and never answers them is only detected by other requests.
 still rejected. A successful probe closes the circuit, and a failed probe opens it again. A probe whose answer does
 not count, such as a `400` or an unlisted `5xx`, or one that is cancelled, does neither: the circuit stays half-open,
 and if it was the latest probe the next request becomes the probe. While earlier probes are still waiting, such as
-long non-streaming generations, one more probe is let through every `upstream_breaker_open_seconds`, and the first
-success or failure from any of them decides. While a probe holds the slot, `retry-after` is the time until the slot
-frees, so a client can wait up to twice `upstream_breaker_open_seconds` even when the probe answers sooner.
+long non-streaming generations, one more probe is let through every `upstream_breaker_open_seconds`, up to three
+waiting at once each time the circuit goes half-open, and the first success or failure from any of them decides.
+While a probe holds the slot, `retry-after` is the time until the slot frees, so a client can wait up to twice
+`upstream_breaker_open_seconds` even when the probe answers sooner. With three probes still waiting, no other request
+is sent until one of them ends, and `retry-after` is `upstream_breaker_open_seconds` because the gateway cannot know
+when that will be.
 
 While the circuit is open, requests are rejected without contacting the upstream, with `503` and `retry-after` hints
 when nothing has been streamed yet; see [Upstream circuit open](../api/index.md#upstream-circuit-open). The state is kept in each
