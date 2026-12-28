@@ -4,23 +4,13 @@ use crate::storage::{
     ConversationData, ConversationSnapshot, ConversationStore, QueuedTurn, ResponseCheckpoint, ResponseMetadata,
     StorageError,
 };
-use crate::types::conversations::{ConversationMetadata, ConversationResponse, InvalidMetadata};
+use crate::types::conversations::{ConversationMetadata, ConversationResponse};
 use crate::types::io::{InOutItem, InputItem};
 use crate::types::io::{ItemPage, ListItemsResponse};
 use crate::types::request_response::ResponsePayload;
 
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::request::RequestContext;
-
-impl From<InvalidMetadata> for ExecutorError {
-    fn from(error: InvalidMetadata) -> Self {
-        Self::UnsupportedValue {
-            param: Some(error.param().to_owned()),
-            code: Some(error.code()),
-            message: error.to_string(),
-        }
-    }
-}
 
 /// Handles all conversation store operations: creation, rehydration, and persistence.
 #[derive(Clone, Debug)]
@@ -37,13 +27,14 @@ impl ConversationHandler {
     /// Creates a tenant-owned conversation with its metadata and initial history.
     ///
     /// # Errors
-    /// Returns an error if more than 20 items are supplied or storage fails.
+    /// Returns an error if the metadata breaks a limit, more than 20 items are supplied or storage fails.
     pub async fn create(
         &self,
         tenant_id: &str,
         metadata: &ConversationMetadata,
         items: &[InOutItem],
     ) -> ExecutorResult<ConversationResponse> {
+        metadata.ensure_within_limits()?;
         if items.len() > 20 {
             return Err(ExecutorError::InvalidRequest(
                 "a conversation accepts at most 20 initial items".into(),
@@ -95,13 +86,14 @@ impl ConversationHandler {
     /// Updates metadata on a tenant-owned conversation.
     ///
     /// # Errors
-    /// Returns an error if the conversation does not exist or storage fails.
+    /// Returns an error if the metadata breaks a limit, the conversation does not exist or storage fails.
     pub async fn update_metadata(
         &self,
         tenant_id: &str,
         conversation_id: &str,
         metadata: ConversationMetadata,
     ) -> ExecutorResult<ConversationResponse> {
+        metadata.ensure_within_limits()?;
         self.store
             .update_metadata(tenant_id, conversation_id, metadata)
             .await

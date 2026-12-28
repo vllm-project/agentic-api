@@ -48,10 +48,10 @@ All notable changes to Agentic API are documented here.
 
 ### Fixed
 
-- Request `metadata` follows the Responses API's limits on conversation create and update, Responses and vector store
-  create (#521): at most 16 pairs, keys of 1 to 64 characters, values of up to 512, string values only. A request over
-  a limit is a 400 with the API's code, parameter and message. Conversations used to store metadata of any size, and
-  vector stores counted bytes. Metadata stored before still loads.
+- Request `metadata` follows the Responses API's limits on conversations, Responses, vector stores and Agents Sessions
+  (#521): at most 16 pairs, keys of 1 to 64 characters, values of up to 512, string values only. A request over a limit
+  is a 400 with the API's code, parameter and message, and the same error on the WebSocket. Conversations and sessions
+  used to store metadata of any size, and vector stores counted bytes. Metadata stored before still loads.
 - An `allowed_tools` `tool_choice` keeps limiting the model after a gateway tool runs: later rounds of the response
   send the same tools in `auto` mode, where they used to send `auto` and offer every declared tool. The Responses API
   keeps the restriction for the whole response.

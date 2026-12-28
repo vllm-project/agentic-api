@@ -118,7 +118,7 @@ pub(crate) async fn sessions(State(state): State<AppState>, RawQuery(query): Raw
             sessions.retain(|session| {
                 page.metadata
                     .iter()
-                    .all(|(key, value)| session.metadata.get(key) == Some(value))
+                    .all(|(key, value)| session.metadata.get(key) == Some(value.as_str()))
             });
             page.response(sessions, |session| &session.id, "session")
         }

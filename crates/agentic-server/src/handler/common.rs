@@ -20,7 +20,6 @@ use agentic_core::proxy::{
     ProxyAuth, ProxyBody, ProxyRequest, ProxyResponse, ProxyStreamRequest, error_response_for_auth,
     proxy_stream_with_path,
 };
-use agentic_core::types::conversations::RequestMetadata;
 use agentic_core::types::error_envelope::AnthropicErrorEnvelope;
 
 use crate::app::AppState;
@@ -229,24 +228,6 @@ pub(super) async fn read_json<T: DeserializeOwned>(body: Body, limit: NonZeroUsi
 #[allow(clippy::result_large_err)]
 pub(super) fn extract_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Response> {
     serde_json::from_slice::<T>(bytes).map_err(|error| executor_error_response(ExecutorError::from(error)))
-}
-
-/// [`read_json`] for a request that carries [`RequestMetadata`].
-#[allow(clippy::result_large_err)]
-pub(super) async fn read_json_with_metadata<T: DeserializeOwned>(
-    body: Body,
-    limit: NonZeroUsize,
-) -> Result<T, Response> {
-    let bytes = read_bytes(body, limit).await?;
-    extract_json_with_metadata(&bytes)
-}
-
-/// [`extract_json`] for a request that carries [`RequestMetadata`]: invalid metadata keeps its code and parameter.
-#[allow(clippy::result_large_err)]
-pub(super) fn extract_json_with_metadata<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Response> {
-    serde_json::from_slice::<T>(bytes).map_err(|error| {
-        executor_error_response(RequestMetadata::violation(bytes).map_or_else(|| error.into(), ExecutorError::from))
-    })
 }
 
 pub(super) fn error_response(status: StatusCode, error_type: &str, message: &str) -> Response {

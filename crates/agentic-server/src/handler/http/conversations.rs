@@ -2,13 +2,13 @@ use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 
 use agentic_core::executor::ExecutorError;
-use agentic_core::types::conversations::RequestMetadata;
+use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::request_response::{RejectedValue, UnsupportedParameterError};
 #[cfg(feature = "openapi")]
 use agentic_core::types::{ConversationResponse, CreateConversationRequest};
 use agentic_core::types::{DEFAULT_TENANT_ID, DeletedResponse, InOutItem, RequestField, UpdateConversationRequest};
 
-use super::super::common::{executor_error_response, extract_json_with_metadata, read_bytes, read_json_with_metadata};
+use super::super::common::{executor_error_response, extract_json, read_bytes, read_json};
 use crate::app::AppState;
 
 /// Decodes `POST /v1/conversations` in a single pass so an explicit
@@ -22,7 +22,7 @@ struct CreateConversationPayload {
     #[serde(default)]
     store: Option<serde_json::Value>,
     #[serde(default)]
-    metadata: Option<RequestMetadata>,
+    metadata: Option<ConversationMetadata>,
     #[serde(default)]
     items: Option<Vec<InOutItem>>,
 }
@@ -49,7 +49,7 @@ pub async fn create_conversation(State(state): State<AppState>, req: Request) ->
     let payload: CreateConversationPayload = if bytes.is_empty() {
         CreateConversationPayload::default()
     } else {
-        match extract_json_with_metadata(&bytes) {
+        match extract_json(&bytes) {
             Ok(payload) => payload,
             Err(error) => return error,
         }
@@ -123,16 +123,15 @@ pub async fn update_conversation(
     Path(conversation_id): Path<String>,
     req: Request,
 ) -> Response {
-    let request: UpdateConversationRequest =
-        match read_json_with_metadata(req.into_body(), state.max_request_body_size).await {
-            Ok(r) => r,
-            Err(e) => return e,
-        };
+    let request: UpdateConversationRequest = match read_json(req.into_body(), state.max_request_body_size).await {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
 
     match state
         .exec_ctx
         .conv_handler
-        .update_metadata(DEFAULT_TENANT_ID, &conversation_id, request.metadata.into())
+        .update_metadata(DEFAULT_TENANT_ID, &conversation_id, request.metadata)
         .await
     {
         Ok(conversation) => axum::Json(conversation).into_response(),

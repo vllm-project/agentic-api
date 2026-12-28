@@ -118,7 +118,7 @@ async fn final_root_tier_controls_json_sse_and_stored_snapshot() {
                     stream,
                     parallel_tool_calls: Some(true),
                     temperature: Some(0.4),
-                    metadata: Some(serde_json::from_value(serde_json::json!({"review": "multi-agent"})).unwrap()),
+                    metadata: Some([("review".to_owned(), "multi-agent".to_owned())].into()),
                     service_tier: Some(ServiceTier::Priority),
                     prompt_cache_retention: Some(crate::types::request_response::PromptCacheRetention::TwentyFourHours),
                     prompt_cache_options: cache_options
@@ -175,7 +175,7 @@ async fn final_root_tier_controls_json_sse_and_stored_snapshot() {
                 assert!(payload.standard_fields.store);
                 assert!(payload.standard_fields.parallel_tool_calls);
                 assert!((payload.standard_fields.temperature - 0.4).abs() < f64::EPSILON);
-                assert_eq!(payload.standard_fields.metadata["review"], "multi-agent");
+                assert_eq!(payload.standard_fields.metadata.get("review"), Some("multi-agent"));
                 assert_eq!(payload.standard_fields.completed_at.is_some(), status == "completed");
                 if status == "failed" {
                     assert!(matches!(

@@ -118,7 +118,7 @@ impl FileSearchService {
             usage_bytes: 0,
             file_counts: FileCounts::default(),
             status: "completed".into(),
-            metadata: request.metadata.into(),
+            metadata: request.metadata,
         };
         let mut attachments = Vec::new();
         let mut dimensions = None;

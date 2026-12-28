@@ -187,7 +187,7 @@ impl RequestPayload {
             max_output_tokens: self.max_output_tokens,
             ignore_eos: self.ignore_eos,
             truncation: self.truncation.as_deref(),
-            metadata: self.metadata.as_deref(),
+            metadata: self.metadata.as_ref(),
             parallel_tool_calls,
             safety_identifier: self.safety_identifier.as_deref(),
             prompt_cache_key: self.prompt_cache_key.as_deref(),

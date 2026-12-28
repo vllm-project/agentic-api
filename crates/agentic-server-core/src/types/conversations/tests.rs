@@ -25,20 +25,20 @@ fn batch_requests_match_wire_contract() {
     assert!(serde_json::from_value::<CreateItemRequest>(json!({"item":{"role":"user", "content":"hello"}})).is_err());
 }
 
-fn metadata_error(metadata: &serde_json::Value) -> Option<(&'static str, String)> {
-    let body = json!({"metadata": metadata}).to_string();
-    let rejected = serde_json::from_str::<UpdateConversationRequest>(&body).is_err();
-    let violation = RequestMetadata::violation(body.as_bytes());
-    assert_eq!(rejected, violation.is_some(), "{metadata}");
-    violation.map(|error| (error.code(), error.param().to_owned()))
+fn metadata_error(metadata: &serde_json::Value) -> InvalidMetadata {
+    let request: UpdateConversationRequest = serde_json::from_value(json!({ "metadata": metadata })).unwrap();
+    request.metadata.ensure_within_limits().unwrap_err()
 }
 
 #[test]
-fn request_metadata_limits_count_characters() {
+fn metadata_limits_count_characters() {
     let pairs = |count: usize| (0..count).map(|index| (format!("k{index}"), json!("v"))).collect();
     let (key, value) = ("\u{5024}".repeat(64), "\u{5024}".repeat(512));
-    assert_eq!(metadata_error(&serde_json::Value::Object(pairs(16))), None);
-    assert_eq!(metadata_error(&json!({ key.clone(): value })), None);
+    for accepted in [serde_json::Value::Object(pairs(16)), json!({ key.clone(): value })] {
+        let metadata: ConversationMetadata = serde_json::from_value(accepted.clone()).unwrap();
+        assert_eq!(metadata.ensure_within_limits(), Ok(()));
+        assert_eq!(serde_json::to_value(metadata).unwrap(), accepted);
+    }
 
     for (metadata, code, param) in [
         (
@@ -57,24 +57,33 @@ fn request_metadata_limits_count_characters() {
             "string_above_max_length",
             "metadata.k".to_owned(),
         ),
-        (json!({"k": null}), "invalid_type", "metadata.k".to_owned()),
     ] {
-        assert_eq!(metadata_error(&metadata), Some((code, param)));
+        let error = metadata_error(&metadata);
+        assert_eq!((error.code(), error.param()), (code, param.as_str()));
     }
 }
 
 #[test]
-fn a_body_without_a_metadata_violation_keeps_its_own_error() {
-    for body in [
-        r#"{"metadata": "text"}"#,
-        r#"{"items": 1}"#,
-        r#"{"items": 1, "metadata": {"k": "v"}}"#,
-        "{",
+fn metadata_errors_name_the_key_and_the_kind_the_client_sent() {
+    let key = format!("ab\u{5024}{}xyz", "k".repeat(60));
+    assert_eq!(
+        metadata_error(&json!({ key: "v" })).to_string(),
+        "Invalid property name in 'metadata': 'ab\u{5024}...xyz' is too long. Expected a string with maximum length 64, \
+         but got a string with length 66 instead."
+    );
+    for (value, kind) in [
+        (json!(null), "null"),
+        (json!(true), "a boolean"),
+        (json!(-1), "an integer"),
+        (json!(1.5), "a decimal number"),
+        (json!(["v"]), "an array"),
+        (json!({"a": "v"}), "an object"),
     ] {
-        assert!(
-            serde_json::from_str::<CreateConversationRequest>(body).is_err(),
-            "{body}"
+        let error = metadata_error(&json!({ "k": value }));
+        assert_eq!(error.code(), "invalid_type");
+        assert_eq!(
+            error.to_string(),
+            format!("Invalid type for 'metadata.k': expected a string, but got {kind} instead.")
         );
-        assert_eq!(RequestMetadata::violation(body.as_bytes()), None, "{body}");
     }
 }

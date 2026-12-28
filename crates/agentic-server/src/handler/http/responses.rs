@@ -11,7 +11,7 @@ use agentic_core::proxy::{ProxyAuth, upstream_request_headers};
 use agentic_core::types::io::DeletedResponse;
 use agentic_core::types::request_response::{CompactRequest, RequestPayload};
 
-use super::super::common::{executor_error_response, read_json, read_json_with_metadata, sse_response};
+use super::super::common::{executor_error_response, read_json, sse_response};
 use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
 
@@ -46,7 +46,7 @@ async fn execute_responses(state: &AppState, parts: Parts, payload: RequestPaylo
 ))]
 pub async fn responses(State(state): State<AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
-    let payload: RequestPayload = match read_json_with_metadata(body, state.max_request_body_size).await {
+    let payload: RequestPayload = match read_json(body, state.max_request_body_size).await {
         Ok(payload) => payload,
         Err(response) => return response,
     };

@@ -69,6 +69,9 @@ pub(crate) async fn rehydrate_with_continuation(
         validate_multi_agent_request(&request)?;
         // Stored turns never supply `max_tool_calls`, so the request value is final here.
         request.max_tool_calls_limit()?;
+        if let Some(metadata) = &request.metadata {
+            metadata.ensure_within_limits()?;
+        }
         // Fail before storage work for explicitly declared tools and new content;
         // check again once stored effective settings and history are resolved.
         exec_ctx

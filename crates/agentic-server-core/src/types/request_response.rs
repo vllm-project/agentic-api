@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::conversations::{ConversationMetadata, RequestMetadata};
+use super::conversations::ConversationMetadata;
 use super::io::input::file_references;
 use super::io::{FunctionTool, MultiAgentConfig, OutputItem, ResponseUsage, ResponsesInput, ToolChoice};
 use super::tools::ResponsesTool;
@@ -23,6 +23,7 @@ mod serde_helpers;
 mod standard_response;
 mod text_config;
 mod unsupported;
+pub(crate) use max_tool_calls::WireJson;
 pub use max_tool_calls::{JsonKind, MAX_TOOL_CALLS_PARAM, MaxToolCalls, MaxToolCallsError, OutOfRangeInteger};
 use serde_helpers::{
     default_true, deserialize_conversation, is_absent_or_default_tool_choice, serialize_conversation_object,
@@ -105,7 +106,7 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_eos: Option<bool>,
     pub truncation: Option<String>,
-    pub metadata: Option<RequestMetadata>,
+    pub metadata: Option<ConversationMetadata>,
     pub parallel_tool_calls: Option<bool>,
     /// Hosted collaboration configuration, interpreted by the gateway coordinator.
     /// Independent of the model's `parallel_tool_calls` generation preference.

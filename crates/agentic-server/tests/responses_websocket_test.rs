@@ -1688,7 +1688,7 @@ async fn websocket_preserves_actual_service_tier_without_inheriting_request_tier
 }
 
 #[tokio::test]
-async fn websocket_echoes_max_tool_calls_without_inheriting_it_and_rejects_invalid_values() {
+async fn websocket_echoes_max_tool_calls_without_inheriting_it_and_reports_invalid_values_like_http() {
     let mock = MockResponsesServer::start(vec![
         sse_response("resp_upstream_1", "msg_upstream_1", "first"),
         sse_response("resp_upstream_2", "msg_upstream_2", "second"),
@@ -1698,16 +1698,19 @@ async fn websocket_echoes_max_tool_calls_without_inheriting_it_and_rejects_inval
     let (gateway_url, _gateway) = spawn_gateway(fixture.state.clone()).await;
     let mut ws = connect_responses_ws(&gateway_url).await;
 
-    send_json(
-        &mut ws,
-        json!({"type": "response.create", "model": "test-model", "input": "bad", "max_tool_calls": 0}),
-    )
-    .await;
-    let rejected = recv_json(&mut ws).await;
-    assert_eq!(rejected["type"], "error");
-    assert_eq!(rejected["status"], 400);
-    assert_eq!(rejected["error"]["code"], "integer_below_min_value");
-    assert_eq!(rejected["error"]["param"], "max_tool_calls");
+    for (member, value, code, param) in [
+        ("max_tool_calls", json!(0), "integer_below_min_value", "max_tool_calls"),
+        ("metadata", json!({"k": 1}), "invalid_type", "metadata.k"),
+    ] {
+        let mut create = json!({"type": "response.create", "model": "test-model", "input": "bad"});
+        create[member] = value;
+        send_json(&mut ws, create).await;
+        let rejected = recv_json(&mut ws).await;
+        assert_eq!(rejected["type"], "error");
+        assert_eq!(rejected["status"], 400);
+        assert_eq!(rejected["error"]["code"], code);
+        assert_eq!(rejected["error"]["param"], param);
+    }
 
     send_json(
         &mut ws,
@@ -4960,7 +4963,7 @@ async fn websocket_overload_preserves_parent_for_accepted_queued_continuation() 
             queued["generate"] = json!(false);
             queued["input"] = json!("accepted continuation");
             if byte_limit {
-                queued["metadata"] = json!({"padding":"x".repeat(7 * 1024 * 1024)});
+                queued["instructions"] = json!("x".repeat(7 * 1024 * 1024));
             }
             send_json(&mut ws, queued.clone()).await;
             if !byte_limit {

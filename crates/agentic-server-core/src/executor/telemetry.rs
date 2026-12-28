@@ -213,6 +213,7 @@ impl From<&ExecutorError> for FailureCategory {
             | ExecutorError::InvalidInput(_)
             | ExecutorError::ClientItem(_)
             | ExecutorError::InvalidMaxToolCalls(_)
+            | ExecutorError::InvalidMetadata(_)
             | ExecutorError::UnsupportedValue { .. }
             | ExecutorError::UnsupportedParameter(_) => Self::InvalidRequest,
             ExecutorError::PayloadTooLarge(_) => Self::PayloadTooLarge,

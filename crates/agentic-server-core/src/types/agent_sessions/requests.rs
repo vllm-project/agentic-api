@@ -7,7 +7,7 @@ use super::config::{AgentCompaction, AgentExperimental, AgentMultiAgent, AgentRe
 use super::tools::AgentTool;
 use super::validation::{InvalidInputKind, UnknownFields};
 use super::{AgentConfiguration, SessionResource};
-use crate::types::conversations::ConversationMetadata;
+use crate::types::conversations::{ConversationMetadata, InvalidMetadata};
 use crate::types::io::ResponsesInput;
 use crate::types::request_response::{ReasoningConfig, RequestPayload, ResponseTextConfig, ResponseTextFormat};
 use crate::types::{ReasoningEffortLevel, RequestField, ServiceTier};
@@ -27,7 +27,7 @@ pub struct AgentsRequestPayload {
     #[serde(default)]
     pub environment: SessionEnvironmentParameters,
     pub input: Option<SessionInput>,
-    /// Custom metadata attached to this session; the shared alias contains only string key-value pairs.
+    /// Custom metadata attached to this session.
     pub metadata: Option<ConversationMetadata>,
     #[serde(default)]
     pub stream: bool,
@@ -172,6 +172,15 @@ impl SessionRequestError {
     }
 }
 
+impl From<InvalidMetadata> for SessionRequestError {
+    fn from(error: InvalidMetadata) -> Self {
+        Self {
+            code: Some(error.code().into()),
+            ..Self::invalid(error.to_string(), Some(error.param()))
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SessionEnvironmentParameters {
@@ -197,6 +206,9 @@ impl AgentsRequestPayload {
     pub fn validate(&self) -> Result<(), SessionRequestError> {
         SessionRequestError::reject_unknown(&self.extra, "")?;
         SessionRequestError::reject_unknown(&self.environment.extra, "environment.")?;
+        if let Some(metadata) = &self.metadata {
+            metadata.ensure_within_limits()?;
+        }
         match self.environment.kind.as_str() {
             "none" => {}
             "openai_hosted" | "self_hosted" => {

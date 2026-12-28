@@ -13,8 +13,8 @@ mod validation;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
 
+use crate::types::conversations::ConversationMetadata;
 use crate::types::io::ResponseUsage;
 use crate::types::request_response::PromptCacheOptions;
 use crate::utils::common::{utcnow_str, uuid7_str};
@@ -61,7 +61,7 @@ pub struct SessionResource {
     pub error: Option<String>,
     pub agent: AgentConfiguration,
     pub environment: SessionEnvironment,
-    pub metadata: BTreeMap<String, String>,
+    pub metadata: ConversationMetadata,
     pub vault_ids: Vec<String>,
     pub usage: Option<ResponseUsage>,
     pub spend_control: SpendControl,

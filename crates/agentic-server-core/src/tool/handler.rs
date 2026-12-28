@@ -234,6 +234,19 @@ pub enum ToolError {
 }
 
 impl ToolError {
+    /// Whether the request itself is at fault, so its sender gets a 400 `invalid_request_error`.
+    #[must_use]
+    pub const fn is_request_error(&self) -> bool {
+        matches!(
+            self,
+            Self::Config(_)
+                | Self::MissingOutput { .. }
+                | Self::UnknownCallOutput { .. }
+                | Self::UnknownParameter { .. }
+                | Self::ToolChoiceNotFound { .. }
+        )
+    }
+
     /// The message a failed gateway tool call returns to the model as its output, or this error when it fails the
     /// request instead.
     pub(crate) fn into_call_failure_message(self) -> Result<String, Self> {

@@ -15,7 +15,7 @@ use http::{StatusCode, header};
 use serde::Serialize;
 
 use crate::app::AppState;
-use crate::handler::common::{body_too_large, executor_error_response, read_json, read_json_with_metadata};
+use crate::handler::common::{body_too_large, executor_error_response, read_json};
 
 fn service(state: &AppState) -> Result<&FileSearchService, Box<Response>> {
     state
@@ -210,11 +210,13 @@ pub(crate) async fn create_vector_store(State(state): State<AppState>, req: Requ
         Ok(service) => service,
         Err(error) => return *error,
     };
-    let request: CreateVectorStoreRequest =
-        match read_json_with_metadata(req.into_body(), state.max_request_body_size).await {
-            Ok(request) => request,
-            Err(error) => return error,
-        };
+    let request: CreateVectorStoreRequest = match read_json(req.into_body(), state.max_request_body_size).await {
+        Ok(request) => request,
+        Err(error) => return error,
+    };
+    if let Err(error) = request.metadata.ensure_within_limits() {
+        return executor_error_response(error.into());
+    }
     result(search.create_vector_store(request).await)
 }
 

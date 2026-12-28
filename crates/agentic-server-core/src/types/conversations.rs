@@ -1,111 +1,91 @@
 //! Types for the OpenAI-compatible Conversations API.
 
 use std::collections::BTreeMap;
-use std::ops::Deref;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::io::InOutItem;
-use super::request_response::JsonKind;
+use super::request_response::{JsonKind, WireJson};
 
 /// Fallback tenant identifier used for unscoped local conversations and standalone response items.
 pub const DEFAULT_TENANT_ID: &str = "default_tenant";
-
-/// String key-value metadata as it is stored and returned, for conversations and responses alike. Requests carry
-/// [`RequestMetadata`]; rows saved before its limits applied still load.
-pub type ConversationMetadata = BTreeMap<String, String>;
 
 const MAX_METADATA_PAIRS: usize = 16;
 const MAX_METADATA_KEY_CHARS: usize = 64;
 const MAX_METADATA_VALUE_CHARS: usize = 512;
 
-/// Metadata a request may carry: at most 16 pairs, with keys of 1 to 64 characters and values of up to 512.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "BTreeMap<String, Value>", into = "ConversationMetadata")]
+/// String key-value metadata of a conversation, response, vector store or Agents session.
+///
+/// Decoding keeps what the client sent, so rows saved before the limits applied still load. Request admission checks
+/// the limits with [`Self::ensure_within_limits`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(value_type = BTreeMap<String, String>))]
-pub struct RequestMetadata(ConversationMetadata);
+pub struct ConversationMetadata(BTreeMap<String, WireJson>);
 
-impl RequestMetadata {
-    /// The rule that `metadata` in a request body breaks. Serde reduces it to a parse message, so a body that does not
-    /// decode is asked again for the error `OpenAI` reports.
+impl ConversationMetadata {
     #[must_use]
-    pub fn violation(body: &[u8]) -> Option<InvalidMetadata> {
-        #[derive(Deserialize)]
-        struct Body {
-            metadata: BTreeMap<String, Value>,
+    pub const fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The string stored under `key`.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&str> {
+        match self.0.get(key) {
+            Some(WireJson::String(value)) => Some(value),
+            _ => None,
         }
-        let body: Body = serde_json::from_slice(body).ok()?;
-        Self::try_from(body.metadata).err()
     }
-}
 
-impl Deref for RequestMetadata {
-    type Target = ConversationMetadata;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl From<RequestMetadata> for ConversationMetadata {
-    fn from(metadata: RequestMetadata) -> Self {
-        metadata.0
-    }
-}
-
-impl TryFrom<BTreeMap<String, Value>> for RequestMetadata {
-    type Error = InvalidMetadata;
-
-    fn try_from(metadata: BTreeMap<String, Value>) -> Result<Self, Self::Error> {
-        if metadata.len() > MAX_METADATA_PAIRS {
-            return Err(InvalidMetadata::TooManyPairs { count: metadata.len() });
+    /// Checks the metadata of a request: at most 16 pairs, keys of 1 to 64 characters, string values of up to 512.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidMetadata`] for the first rule the metadata breaks.
+    pub fn ensure_within_limits(&self) -> Result<(), InvalidMetadata> {
+        if self.0.len() > MAX_METADATA_PAIRS {
+            return Err(InvalidMetadata::TooManyPairs { count: self.0.len() });
         }
-        metadata
-            .into_iter()
-            .map(metadata_pair)
-            .collect::<Result<_, _>>()
-            .map(Self)
-    }
-}
-
-fn metadata_pair((key, value): (String, Value)) -> Result<(String, String), InvalidMetadata> {
-    if key.is_empty() {
-        return Err(InvalidMetadata::EmptyKey);
-    }
-    let length = key.chars().count();
-    if length > MAX_METADATA_KEY_CHARS {
-        return Err(InvalidMetadata::KeyTooLong {
-            param: metadata_param(&key),
-            length,
-        });
-    }
-    let received = match value {
-        Value::String(value) => {
-            let length = value.chars().count();
-            if length > MAX_METADATA_VALUE_CHARS {
-                return Err(InvalidMetadata::ValueTooLong {
-                    param: metadata_param(&key),
+        for (key, value) in &self.0 {
+            let length = key.chars().count();
+            if length == 0 {
+                return Err(InvalidMetadata::EmptyKey);
+            }
+            let param = || format!("metadata.{key}");
+            if length > MAX_METADATA_KEY_CHARS {
+                let start: String = key.chars().take(3).collect();
+                let end: String = key.chars().skip(length - 3).collect();
+                return Err(InvalidMetadata::KeyTooLong {
+                    param: param(),
+                    excerpt: format!("{start}...{end}"),
                     length,
                 });
             }
-            return Ok((key, value));
+            let WireJson::String(value) = value else {
+                return Err(InvalidMetadata::ValueNotString {
+                    param: param(),
+                    received: value.kind(),
+                });
+            };
+            let length = value.chars().count();
+            if length > MAX_METADATA_VALUE_CHARS {
+                return Err(InvalidMetadata::ValueTooLong { param: param(), length });
+            }
         }
-        Value::Null => JsonKind::Null,
-        Value::Bool(_) => JsonKind::Boolean,
-        Value::Number(number) if number.is_f64() => JsonKind::Decimal,
-        Value::Number(_) => JsonKind::Integer,
-        Value::Array(_) => JsonKind::Array,
-        Value::Object(_) => JsonKind::Object,
-    };
-    Err(InvalidMetadata::ValueNotString {
-        param: metadata_param(&key),
-        received,
-    })
+        Ok(())
+    }
 }
 
-fn metadata_param(key: &str) -> String {
-    format!("metadata.{key}")
+impl<const N: usize> From<[(String, String); N]> for ConversationMetadata {
+    fn from(pairs: [(String, String); N]) -> Self {
+        Self(pairs.map(|(key, value)| (key, WireJson::String(value))).into())
+    }
 }
 
 /// Request metadata `OpenAI` refuses, reported with its wording, code and parameter.
@@ -118,9 +98,13 @@ pub enum InvalidMetadata {
     #[error("Invalid property name in 'metadata': empty string. Property names must have a minimum length of 1.")]
     EmptyKey,
     #[error(
-        "Invalid property name in 'metadata': 'kkk...kkk' is too long. Expected a string with maximum length 64, but got a string with length {length} instead."
+        "Invalid property name in 'metadata': '{excerpt}' is too long. Expected a string with maximum length 64, but got a string with length {length} instead."
     )]
-    KeyTooLong { param: String, length: usize },
+    KeyTooLong {
+        param: String,
+        excerpt: String,
+        length: usize,
+    },
     #[error(
         "Invalid '{param}': string too long. Expected a string with maximum length 512, but got a string with length {length} instead."
     )]
@@ -161,7 +145,7 @@ impl InvalidMetadata {
 pub struct CreateConversationRequest {
     /// Optional metadata as a JSON object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<RequestMetadata>,
+    pub metadata: Option<ConversationMetadata>,
 
     /// Optional initial items to add to the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,7 +157,7 @@ pub struct CreateConversationRequest {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UpdateConversationRequest {
     /// Metadata as a JSON object.
-    pub metadata: RequestMetadata,
+    pub metadata: ConversationMetadata,
 }
 
 /// Response for a conversation resource.

@@ -4,6 +4,7 @@ use thiserror::Error;
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
 use crate::tool::{ToolError, UpstreamRequestError};
+use crate::types::conversations::InvalidMetadata;
 use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
 use crate::types::io::ClientItemError;
@@ -133,6 +134,9 @@ pub enum ExecutorError {
     /// The request's `max_tool_calls` is not an integer of at least one.
     #[error(transparent)]
     InvalidMaxToolCalls(#[from] MaxToolCallsError),
+    /// The request's `metadata` breaks a limit or holds a value that is not a string.
+    #[error(transparent)]
+    InvalidMetadata(#[from] InvalidMetadata),
     /// A rejected request parameter value, with its public code and parameter name; `None` is reported as a `null`
     /// parameter.
     #[error("{message}")]
@@ -236,19 +240,14 @@ impl ExecutorError {
                 StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
             }
             Self::Background(error) => error.http_status(),
+            Self::Tool(error) if error.is_request_error() => StatusCode::BAD_REQUEST,
             Self::Storage(StorageError::PreviousResponseNotFound { .. })
             | Self::ConversationLocked { .. }
-            | Self::Tool(
-                ToolError::Config(_)
-                | ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. },
-            )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
             | Self::ClientItem(_)
             | Self::InvalidMaxToolCalls(_)
+            | Self::InvalidMetadata(_)
             | Self::UnsupportedValue { .. }
             | Self::UnsupportedParameter(_)
             | Self::JsonError(_) => StatusCode::BAD_REQUEST,
@@ -291,18 +290,13 @@ impl ExecutorError {
                 },
             },
             Self::Background(error) => error.error_type(),
+            Self::Tool(error) if error.is_request_error() => "invalid_request_error",
             Self::ConversationLocked { .. }
-            | Self::Tool(
-                ToolError::Config(_)
-                | ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. },
-            )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
             | Self::ClientItem(_)
             | Self::InvalidMaxToolCalls(_)
+            | Self::InvalidMetadata(_)
             | Self::UnsupportedValue { .. }
             | Self::UnsupportedParameter(_)
             | Self::FileReferencesNotFound { .. }
@@ -353,6 +347,7 @@ impl ExecutorError {
             Self::PayloadTooLarge(_) => "body_too_large",
             Self::ResourceLimitExceeded { .. } => "response_resource_limit_exceeded",
             Self::InvalidMaxToolCalls(error) => error.code(),
+            Self::InvalidMetadata(error) => error.code(),
             Self::InvalidInput(error) => error.error_code().unwrap_or("invalid_request_error"),
             Self::UnsupportedValue { code, .. } => code.unwrap_or("unsupported_value"),
             Self::UnsupportedParameter(error) => error.code(),
@@ -386,6 +381,7 @@ impl ExecutorError {
             Self::Storage(StorageError::ItemReferenceNotFound { .. })
             | Self::Tool(ToolError::MissingOutput { .. } | ToolError::UnknownCallOutput { .. }) => Some("input"),
             Self::InvalidMaxToolCalls(_) => Some(MAX_TOOL_CALLS_PARAM),
+            Self::InvalidMetadata(error) => Some(error.param()),
             Self::InvalidInput(error) => error.error_param(),
             Self::UnsupportedParameter(error) => Some(error.param()),
             Self::McpListToolsFailed(_) => Some("tools"),
