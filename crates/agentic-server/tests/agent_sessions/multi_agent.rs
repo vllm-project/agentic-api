@@ -1,5 +1,8 @@
 //! Provider-backed request validation and live gateway coordination/persistence coverage.
 
+#[path = "multi_agent/recovery.rs"]
+mod recovery;
+
 use super::*;
 use agentic_core::types::agent_sessions::{SessionItem, SessionResource, SessionTurn};
 use axum::{Json, Router, response::IntoResponse, routing::post};

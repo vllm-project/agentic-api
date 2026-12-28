@@ -149,6 +149,10 @@ records with child ownership and a cursor for the items included in the coordina
 No additional tables or copies of public history are created. Child output and terminal turn
 state commit together under the session's execution lease.
 
+Automatic context compaction uses the shared per-agent compactor. Its checkpoints stay internal;
+root and child history routes retain their public transcripts. A model transport failure in a child
+fails that child's turn while the root can continue and later reuse the child.
+
 ## Execution and deployment
 
 Sessions reuse Responses rehydration, inference, tools, and shared item storage.
@@ -301,9 +305,9 @@ The recorder in `crates/agentic-server-core/tests/cassettes/record_agent_session
 records the same scenarios against OpenAI and the gateway. Run the `history-stores`
 group separately in an isolated test project for each provider. The live test
 `test_agent_history_live.py` executes fresh requests through a running gateway and compares
-them with the OpenAI recording. Its multi-agent probe is an expected failure: the gateway
-does not support multi-agent Sessions, and the OpenAI reference did not finish within the
-recording deadline. The existing groups cover lifecycle, streaming, tools,
+them with the OpenAI recording. Its historical multi-agent probe remains an expected failure
+because the OpenAI reference did not finish within the recording deadline. The separate
+`multi-agent` group contains completed delegation captures. The existing groups cover lifecycle, streaming, tools,
 validation and pending client actions.
 The tools group includes function calls and failures, optional result fields, tool search,
 reconnection while awaiting a tool result, and mixed web search/MCP/function scenarios
@@ -313,8 +317,10 @@ MCP, cancellation, steering, idempotency, disconnects, and stream options. Infer
 text, token usage, model-specific reasoning, identifiers, timestamps, and pricing
 vary by provider; protocol behavior is checked independently of those values.
 
-The compaction scenario covers accepted settings and continuation; it has not yet
-triggered automatic context compaction. Cross-API history captures distinguish copying
+The recorded compaction scenario covers accepted settings and continuation; it has not yet
+triggered automatic context compaction. Live gateway regressions separately exercise automatic
+root and child compaction, restart continuation, and partial child stream disconnects with a
+scripted inference server. Cross-API history captures distinguish copying
 a complete message from resolving an item reference. Sessions own their items independently
 of Conversations and Responses. References to session items in Responses or Conversations
 return the recorded 404; conversation references in Sessions return the recorded 400

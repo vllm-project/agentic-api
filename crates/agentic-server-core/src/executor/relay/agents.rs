@@ -12,6 +12,12 @@ use crate::utils::common::serialize_to_value;
 use serde_json::Value;
 
 impl StreamRelay {
+    // Sessions presents only the root transcript. Child coordination items keep their
+    // storage order, but a failed child has no partial client item to complete.
+    fn presents_agent(&self, agent: &str) -> bool {
+        !matches!(self.sink, RelaySink::Session(_)) || agent == "/root"
+    }
+
     pub(in crate::executor) fn session_identity(&self) -> Option<&SessionTurnIdentity> {
         match &self.sink {
             RelaySink::Session(presentation) => Some(&presentation.identity),
@@ -35,7 +41,7 @@ impl StreamRelay {
             .id()
             .ok_or_else(|| ExecutorError::StreamError("missing coordination item ID".into()))?;
         let index = self.projection.start_item(&agent.agent_name, id)?;
-        if self.is_live() {
+        if self.is_live() && self.presents_agent(&agent.agent_name) {
             let mut frame = materialized_item_frames(item, index as u64)
                 .next()
                 .expect("an item has an added frame")?;
@@ -46,7 +52,7 @@ impl StreamRelay {
     }
 
     pub(in crate::executor) fn has_live_agent_items(&self, agent: &AgentIdentity) -> bool {
-        self.projection.has_live_items(agent)
+        self.presents_agent(agent.as_str()) && self.projection.has_live_items(agent)
     }
 
     pub(in crate::executor) async fn accept_agent_frame(
@@ -54,6 +60,9 @@ impl StreamRelay {
         source: &AgentRoundId,
         mut frame: EventFrame,
     ) -> ExecutorResult<()> {
+        if !self.presents_agent(source.agent.as_str()) {
+            return Ok(());
+        }
         if let Some(local) = frame.wire.output_index {
             let index = if frame.event_type == SSEEventType::OutputItemAdded {
                 let item = frame
@@ -90,16 +99,19 @@ impl StreamRelay {
             .agent()
             .zip(item.id())
             .and_then(|(agent, id)| self.projection.take_item(&agent.agent_name, id));
-        if let Some(index) = presented {
-            if self.is_live() {
-                let mut frame = item_done_frame(item, index as u64)?;
-                frame.wire.agent = item.agent().cloned();
-                self.emit_local(&mut frame).await?;
-            }
+        let index = presented.map_or_else(|| self.projection.reserve(), Ok)?;
+        if !self.is_live()
+            || item
+                .agent()
+                .is_some_and(|agent| !self.presents_agent(&agent.agent_name))
+        {
             return Ok(index);
         }
-        let index = self.projection.reserve()?;
-        if self.is_live() {
+        if presented.is_some() {
+            let mut frame = item_done_frame(item, index as u64)?;
+            frame.wire.agent = item.agent().cloned();
+            self.emit_local(&mut frame).await?;
+        } else {
             for frame in materialized_item_frames(item, index as u64) {
                 let mut frame = frame?;
                 frame.wire.agent = item.agent().cloned();

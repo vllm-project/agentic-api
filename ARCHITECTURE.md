@@ -681,7 +681,12 @@ including hosted function answers. Root and child turns use the same public-item
 Root history queries filter on the root `agent_id`; child queries use their public subagent ID
 in the same item column. Child completion and its public items commit atomically under the
 root execution lease. The relay presents the Sessions coordination variants and suppresses
-child token streams, whose transcripts are available through the child history routes.
+child token streams before allocating public presentation addresses. Their completed transcripts
+are available through the child history routes; an upstream disconnect in a hidden child stream
+fails that child without leaving a partial root-stream item. Responses still fails the response
+if an upstream disconnect leaves a publicly presented child item unfinished. Shared per-agent
+compaction checkpoints remain internal Session context and use the existing item codec and tree
+continuation state; they are not emitted or listed as public Session items.
 Cancellation reaches the tree owner, which joins child tasks and preserves completed items
 before the session mode settles the root turn. Cancellation or recovery during a client-tool
 wait also closes parked child turns and publishes their completed items. Rehydration reconciles

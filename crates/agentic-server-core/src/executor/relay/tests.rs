@@ -4,7 +4,7 @@ use crate::executor::gateway_accumulator::STREAM_EVENT_BUFFER;
 use crate::executor::upstream::tests::request_context;
 use crate::types::agent::AgentIdentity;
 use crate::types::agent_sessions::SessionEventData;
-use crate::types::io::OutputItem;
+use crate::types::io::{AgentAttribution, AgentSessionCall, GatewayCallStatus, OutputItem, WaitForSubagents};
 use crate::utils::common::serialize_to_string;
 use futures::poll;
 use serde_json::json;
@@ -774,5 +774,61 @@ async fn a_session_never_presents_raw_reasoning_content_parts() {
 
     let added = subscription.next().await.expect("reasoning item added");
     assert!(matches!(added.data, SessionEventData::ItemAdded { .. }));
+    assert!(poll!(Box::pin(subscription.next())).is_pending());
+}
+
+#[tokio::test]
+async fn session_child_calls_keep_their_start_order_without_live_public_items() {
+    let channel = Arc::new(SessionChannel::new(
+        "sess".into(),
+        DEFAULT_MAX_STREAM_EVENT_BYTES,
+        CancellationToken::new(),
+    ));
+    let mut subscription = channel.subscribe(false);
+    let identity = SessionTurnIdentity {
+        tenant_id: "tenant".into(),
+        session_id: "sess".into(),
+        turn_id: "turn".into(),
+        agent_id: "agent".into(),
+    };
+    let mut relay = StreamRelay::session(identity, channel, 0, RelayLimits::default());
+    let child = AgentIdentity::root().child("worker").unwrap();
+    let source = AgentRoundId {
+        agent: child.clone(),
+        round: 0,
+    };
+    relay
+        .accept_agent_frame(&source, item_added(0, "partial"))
+        .await
+        .unwrap();
+    assert!(
+        relay.projection.index(&source, 0).is_err(),
+        "hidden frames have no presentation state"
+    );
+    let mut call = AgentSessionCall {
+        id: "wait_child".into(),
+        status: GatewayCallStatus::InProgress,
+        parameters: WaitForSubagents {
+            sender_agent_id: "child".into(),
+            recipient_agent_ids: Vec::new(),
+        },
+        agent: Some(AgentAttribution {
+            agent_name: child.to_string(),
+        }),
+    };
+    let child_call = OutputItem::WaitForSubagentsCall(call.clone());
+    let index = relay.start_agent_item(&child_call).await.unwrap();
+    assert!(!relay.has_live_agent_items(&child));
+    call.id = "wait_root".into();
+    call.agent = Some(AgentAttribution {
+        agent_name: "/root".into(),
+    });
+    let root_call = OutputItem::WaitForSubagentsCall(call);
+    assert!(relay.start_agent_item(&root_call).await.unwrap() > index);
+    assert!(relay.has_live_agent_items(&AgentIdentity::root()));
+    assert_eq!(relay.emit_agent_item(&child_call).await.unwrap(), index);
+    assert!(!relay.projection.has_live_items(&child));
+    let event = subscription.next().await.unwrap();
+    assert!(matches!(&event.data, SessionEventData::ItemAdded { item, .. } if item.id == "wait_root"));
     assert!(poll!(Box::pin(subscription.next())).is_pending());
 }

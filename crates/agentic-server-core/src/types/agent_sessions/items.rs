@@ -105,7 +105,11 @@ impl SessionItem {
             OutputItem::WaitForSubagentsCall(item) => item.id.clone(),
             OutputItem::InterruptSubagentCall(item) => item.id.clone(),
 
-            OutputItem::McpListTools(_) | OutputItem::ToolSearchCall(_) | OutputItem::ToolSearchOutput(_) => {
+            // These items remain inference context, outside the Sessions public item union.
+            OutputItem::McpListTools(_)
+            | OutputItem::ToolSearchCall(_)
+            | OutputItem::ToolSearchOutput(_)
+            | OutputItem::Compaction(_) => {
                 return Ok(None);
             }
             _ => {
